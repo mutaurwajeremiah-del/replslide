@@ -1,0 +1,1098 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Optional
+
+from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap, QRadialGradient
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QPushButton,
+    QSizePolicy,
+    QSpinBox,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from application.presenter_timer import format_clock, timer_display_seconds
+from application.powerpoint_diagnosis import is_fallback_error
+from contracts.enums import (
+    AnnotationTool,
+    BackendMode,
+    BlankKind,
+    CapabilityName,
+    CapabilityStatus,
+    SessionState,
+    TargetPane,
+    WindowMode,
+)
+from contracts.ports import Clock, Scheduler
+from contracts.view_states import PresentationViewState, SlideSummary
+from domain.presentation_state import NavSnapshot, step_label
+from theme.icons import IconProvider
+from theme.tokens import ThemeTokens
+from ui import chrome
+from ui.widgets.step_dots import StepDots
+from ui.slide_badges import decorate_item, sorter_signature
+from ui.overlays.annotation_overlay import AnnotationOverlay
+from ui.overlays.annotation_palette import AnnotationPalette
+from ui.overlays.touch_ink import TouchInkWatcher
+
+
+BUILD_MS = 380
+TRANSITION_MS = 320
+
+
+class _StageCanvas(QWidget):
+    """16:9 letterboxed stage host rendering slide stills, outlines, blank curtains, or COM target rect."""
+
+    geometry_changed = Signal()
+    attach_requested = Signal()
+    retry_requested = Signal()
+    static_fallback_requested = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("stageCanvas")
+        self.setAccessibleName("Presentation slide stage")
+        self._state = PresentationViewState()
+        self._letterbox_color = QColor(14, 16, 20)
+        self._surface_color = QColor(26, 30, 37)
+        self._text_color = QColor(231, 234, 240)
+        self._muted_color = QColor(162, 172, 186)
+        self._accent_color = QColor(120, 162, 255)
+        self._cached_still_path = ""
+        self._cached_pixmap: Optional[QPixmap] = None
+        self._temp_slide: Optional[QPixmap] = None  # P3-26 whiteboard/image shown as a slide
+
+        # Motion: bullet builds fade + rise in, slide changes cross-fade.
+        self._reduced_motion = False
+        self._build_from = 0  # bullets at index >= this are mid-reveal
+        self._build_t = 1.0
+        self._build_anim = QVariantAnimation(self)
+        self._build_anim.setDuration(BUILD_MS)
+        self._build_anim.setStartValue(0.0)
+        self._build_anim.setEndValue(1.0)
+        self._build_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._build_anim.valueChanged.connect(self._on_build_tick)
+        self._prev_frame: Optional[QPixmap] = None
+        self._prev_rect = QRect()
+        self._trans_dir = 1
+        self._trans_t = 1.0
+        self._trans_anim = QVariantAnimation(self)
+        self._trans_anim.setDuration(TRANSITION_MS)
+        self._trans_anim.setStartValue(0.0)
+        self._trans_anim.setEndValue(1.0)
+        self._trans_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._trans_anim.valueChanged.connect(self._on_trans_tick)
+        self._trans_anim.finished.connect(self._drop_prev_frame)
+
+        # Centered Empty / Error overlay card
+        layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.card = QFrame(self)
+        self.card.setObjectName("cardSurface")
+        self.card.setMaximumWidth(420)
+        cl = QVBoxLayout(self.card)
+        cl.setContentsMargins(24, 20, 24, 20)
+        cl.setSpacing(10)
+
+        self.card_title = QLabel("No Presentation Attached", self.card)
+        tf = QFont(self.font())
+        tf.setPixelSize(16)
+        tf.setWeight(QFont.Weight.DemiBold)
+        self.card_title.setFont(tf)
+        self.card_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.card_body = QLabel(
+            "Attach a PowerPoint (.pptx) deck to run live animations or browse slides side by side with your code.",
+            self.card,
+        )
+        self.card_body.setWordWrap(True)
+        self.card_body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        btn_row = QHBoxLayout()
+        self.btn_attach = QPushButton("Attach Presentation…", self.card)
+        self.btn_attach.setObjectName("primaryButton")
+        self.btn_attach.clicked.connect(self.attach_requested.emit)
+        self.btn_retry = QPushButton("Retry PowerPoint", self.card)
+        self.btn_retry.clicked.connect(self.retry_requested.emit)
+        self.btn_static = QPushButton("Use Outline View", self.card)
+        self.btn_static.clicked.connect(self.static_fallback_requested.emit)
+        btn_row.addWidget(self.btn_attach)
+        btn_row.addWidget(self.btn_retry)
+        btn_row.addWidget(self.btn_static)
+
+        cl.addWidget(self.card_title)
+        cl.addWidget(self.card_body)
+        cl.addLayout(btn_row)
+        layout.addWidget(self.card)
+        self._refresh_card()
+
+    def set_colors(self, colors: dict[str, str]) -> None:
+        for attr, key in (
+            ("_letterbox_color", "stage-letterbox"),
+            ("_surface_color", "surface"),
+            ("_text_color", "text"),
+            ("_muted_color", "text-muted"),
+            ("_accent_color", "accent"),
+        ):
+            c = QColor(colors.get(key, ""))
+            if c.isValid():
+                setattr(self, attr, c)
+        self.update()
+
+    def set_reduced_motion(self, reduced: bool) -> None:
+        self._reduced_motion = bool(reduced)
+        if self._reduced_motion:
+            self._build_anim.stop()
+            self._trans_anim.stop()
+            self._build_t = self._trans_t = 1.0
+            self._prev_frame = None
+            self.update()
+
+    def visible_bullet_count(self, state: Optional[PresentationViewState] = None) -> int:
+        """How many bullets of the current slide the build step has revealed."""
+        st = state or self._state
+        if not (1 <= st.slide_index <= len(st.slides)):
+            return 0
+        total = len(st.slides[st.slide_index - 1].bullets)
+        steps, step = st.step_count, st.step_index
+        if not steps or step is None or total == 0:
+            return total
+        step = max(0, min(int(step), int(steps)))
+        if steps == total:
+            return step
+        return min(total, round(step * total / steps))
+
+    def _animatable(self, state: PresentationViewState) -> bool:
+        if self._reduced_motion or not self.isVisible():
+            return False
+        if state.backend_mode is BackendMode.COM_LIVE and state.window_mode is WindowMode.ALIGNED:
+            return False  # the real PowerPoint window animates itself
+        return bool(state.deck_name) and state.session_state is not SessionState.ERROR
+
+    def _on_build_tick(self, value) -> None:
+        self._build_t = float(value)
+        self.update(self.slide_viewport_rect())
+
+    def _on_trans_tick(self, value) -> None:
+        self._trans_t = float(value)
+        self.update(self.slide_viewport_rect().adjusted(-40, -30, 40, 30))
+
+    def _drop_prev_frame(self) -> None:
+        self._prev_frame = None
+        self._trans_t = 1.0
+        self.update()
+
+    def _begin_motion(self, old: PresentationViewState, new: PresentationViewState) -> None:
+        if not self._animatable(new):
+            return
+        slide_changed = old.deck_name == new.deck_name and old.slide_index != new.slide_index and old.slide_index > 0
+        blank_changed = old.blank is not new.blank or old.end_of_show != new.end_of_show
+        if slide_changed or blank_changed:
+            # Snapshot what is on screen now; it fades out over the new slide.
+            rect = self.slide_viewport_rect()
+            frame = self.grab(rect)
+            if not frame.isNull():
+                self._prev_frame = frame
+                self._prev_rect = rect
+                self._trans_dir = 1 if new.slide_index >= old.slide_index else -1
+                self._trans_t = 0.0
+                self._trans_anim.stop()
+                self._trans_anim.start()
+            self._build_anim.stop()
+            self._build_t = 1.0
+            return
+        if old.deck_name == new.deck_name and old.slide_index == new.slide_index:
+            before = self.visible_bullet_count(old)
+            after = self.visible_bullet_count(new)
+            if after > before:
+                self._build_from = before
+                self._build_t = 0.0
+                self._build_anim.stop()
+                self._build_anim.start()
+
+    def apply_state(self, state: PresentationViewState) -> None:
+        old = self._state
+        self._begin_motion(old, state)
+        self._state = state
+        if state.current_still_path != self._cached_still_path:
+            self._cached_still_path = state.current_still_path
+            self._cached_pixmap = None
+            if state.current_still_path and Path(state.current_still_path).is_file():
+                pm = QPixmap(state.current_still_path)
+                if not pm.isNull():
+                    self._cached_pixmap = pm
+        self._refresh_card()
+        self.update()
+
+    def slide_viewport_rect(self) -> QRect:
+        """Compute centered 16:9 letterbox rectangle in widget-local logical coordinates."""
+        w = max(1, self.width())
+        h = max(1, self.height())
+        margin = 18 if w > 360 else 8
+        aw = max(1, w - 2 * margin)
+        ah = max(1, h - 2 * margin)
+        tw = aw
+        th = round(aw * 9.0 / 16.0)
+        if th > ah:
+            th = ah
+            tw = round(ah * 16.0 / 9.0)
+        x = (w - tw) // 2
+        y = (h - th) // 2
+        return QRect(x, y, max(1, tw), max(1, th))
+
+    def global_slide_rect(self) -> tuple[tuple[int, int, int, int], float]:
+        """Return ((global_x, global_y, w, h), dpr) for external PowerPoint HWND alignment."""
+        r = self.slide_viewport_rect()
+        tl = self.mapToGlobal(QPoint(r.x(), r.y()))
+        return ((tl.x(), tl.y(), r.width(), r.height()), float(self.devicePixelRatioF()))
+
+    def set_temp_slide(self, pixmap: Optional[QPixmap]) -> None:
+        """P3-26: show a whiteboard/image as a temporary slide (never written into the .pptx)."""
+        self._temp_slide = pixmap if pixmap is not None and not pixmap.isNull() else None
+        self._refresh_card()
+        self.update()
+
+    @property
+    def has_temp_slide(self) -> bool:
+        return self._temp_slide is not None
+
+    def _refresh_card(self) -> None:
+        st = self._state
+        if getattr(self, "_temp_slide", None) is not None:
+            self.card.hide()
+            return
+        if not st.deck_name:
+            self.card.show()
+            self.card_title.setText("No Presentation Attached")
+            self.card_body.setText(
+                "Attach a PowerPoint (.pptx) deck or drop a .pptx file onto this window."
+            )
+            self.btn_attach.show()
+            self.btn_retry.hide()
+            self.btn_static.hide()
+        elif st.session_state is SessionState.ERROR:
+            self.card.show()
+            self.card_title.setText("Presentation Needs Attention")
+            self.card_body.setText(
+                st.error.safe_message if st.error is not None else "PowerPoint stopped responding."
+            )
+            self.btn_attach.hide()
+            self.btn_retry.show()
+            self.btn_static.show()
+        else:
+            self.card.hide()
+
+    def _stage_content_rect(self) -> tuple[float, float, float, float]:
+        r = self.canvas.slide_viewport_rect()
+        offset = self.canvas.mapTo(self.stage_overlay, QPoint(0, 0))
+        return (
+            float(r.x() + offset.x()),
+            float(r.y() + offset.y()),
+            float(max(1, r.width())),
+            float(max(1, r.height())),
+        )
+
+    def _on_canvas_geometry_changed(self) -> None:
+        self.stage_overlay.setGeometry(self.canvas_host.rect())
+        self.stage_overlay.update()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.geometry_changed.emit()
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        self.geometry_changed.emit()
+
+    def _paint_temp_slide(self) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.fillRect(self.rect(), self._letterbox_color)
+        target = self.slide_viewport_rect()
+        painter.fillRect(target, QColor(255, 255, 255))
+        pm = self._temp_slide.scaled(target.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+        painter.drawPixmap(target.x() + (target.width() - pm.width()) // 2, target.y() + (target.height() - pm.height()) // 2, pm)
+        painter.end()
+
+    def paintEvent(self, event) -> None:
+        self._paint_stage(event)
+        if self._prev_frame is not None and self._trans_t < 1.0:
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+            t = self._trans_t
+            painter.setOpacity(1.0 - t)
+            shift = -self._trans_dir * 28.0 * t
+            painter.drawPixmap(QPointF(self._prev_rect.x() + shift, self._prev_rect.y()), self._prev_frame)
+            painter.end()
+
+    def _paint_stage(self, event) -> None:
+        del event
+        if self._temp_slide is not None:
+            self._paint_temp_slide()
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.fillRect(self.rect(), self._letterbox_color)
+        glow = QRadialGradient(QPointF(self.width() / 2, self.height() * 0.44), max(self.width(), self.height()) * 0.62)
+        lift = QColor(self._accent_color)
+        lift.setAlpha(34)
+        glow.setColorAt(0.0, lift)
+        glow.setColorAt(0.55, QColor(self._accent_color.red(), self._accent_color.green(), self._accent_color.blue(), 10))
+        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.fillRect(self.rect(), glow)
+
+        st = self._state
+        if not st.deck_name or st.session_state is SessionState.ERROR:
+            painter.end()
+            return
+
+        target = self.slide_viewport_rect()
+
+        if st.blank is BlankKind.BLACK:
+            painter.fillRect(target, QColor(0, 0, 0))
+            painter.end()
+            return
+        if st.blank is BlankKind.WHITE:
+            painter.fillRect(target, QColor(255, 255, 255))
+            painter.end()
+            return
+
+        if st.end_of_show:
+            painter.fillRect(target, QColor(0, 0, 0))
+            painter.setPen(QColor(240, 240, 240))
+            painter.drawText(target, Qt.AlignmentFlag.AlignCenter, "End of slide show — click Next or Esc to exit")
+            painter.end()
+            return
+
+        if (
+            st.backend_mode is BackendMode.COM_LIVE
+            and st.session_state is SessionState.RUNNING
+            and st.window_mode is WindowMode.ALIGNED
+        ):
+            # External aligned PowerPoint window covers target; draw subtle backing label underneath
+            painter.fillRect(target, QColor(18, 20, 26))
+            painter.setPen(self._muted_color)
+            painter.drawText(
+                target,
+                Qt.AlignmentFlag.AlignCenter,
+                f"Live PowerPoint Slide Show · Slide {st.slide_index} of {st.slide_count}",
+            )
+            painter.end()
+            return
+
+        if self._cached_pixmap is not None:
+            scaled = self._cached_pixmap.scaled(
+                target.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            px = target.x() + (target.width() - scaled.width()) // 2
+            py = target.y() + (target.height() - scaled.height()) // 2
+            self._paint_slide_frame(painter, QRect(px, py, scaled.width(), scaled.height()))
+            painter.drawPixmap(px, py, scaled)
+            painter.end()
+            return
+
+        # Structured Slide Outline Card (Mode D or READY without exported thumbnail)
+        self._paint_slide_frame(painter, target)
+        if self._prev_frame is not None and self._trans_t < 1.0:
+            painter.translate(self._trans_dir * 28.0 * (1.0 - self._trans_t), 0.0)
+        painter.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(target), 7, 7)
+        painter.setClipPath(clip)
+        painter.fillRect(target, self._surface_color)
+        summary: Optional[SlideSummary] = None
+        if 1 <= st.slide_index <= len(st.slides):
+            summary = st.slides[st.slide_index - 1]
+
+        pad = max(20, target.width() // 16)
+        inner = QRectF(
+            target.x() + pad,
+            target.y() + pad * 0.9,
+            max(40, target.width() - 2 * pad),
+            max(40, target.height() - 1.8 * pad),
+        )
+        scale = max(0.45, min(1.6, target.height() / 300.0))
+
+        # Title with accent bar
+        title_text = summary.title if summary is not None else f"Slide {st.slide_index}"
+        t_font = QFont(self.font())
+        t_font.setPixelSize(int(max(12, min(34, 24 * scale))))
+        t_font.setWeight(QFont.Weight.DemiBold)
+        painter.setFont(t_font)
+        fm = painter.fontMetrics()
+        title_h = min(fm.height() * 2 + 4, inner.height() * 0.4)
+        bar_h = fm.ascent()
+        painter.fillRect(QRectF(inner.x(), inner.y() + (fm.height() - bar_h) / 2 + 1, max(3.0, 4 * scale), bar_h), self._accent_color)
+        painter.setPen(self._text_color)
+        title_rect = QRectF(inner.x() + 12 * scale + 4, inner.y(), inner.width() - 16 * scale, title_h)
+        painter.drawText(
+            title_rect,
+            Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap,
+            title_text,
+        )
+        used = painter.boundingRect(title_rect, Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, title_text).height()
+        used = min(used, title_h)
+
+        # Bullets with accent dots
+        footer_h = 22 * scale
+        y = inner.y() + min(title_h, used) + 16 * scale
+        if summary is not None and summary.bullets:
+            b_font = QFont(self.font())
+            b_font.setPixelSize(int(max(10, min(22, 15 * scale))))
+            painter.setFont(b_font)
+            bfm = painter.fontMetrics()
+            dot_r = max(2.0, 3.0 * scale)
+            text_x = inner.x() + 20 * scale
+            limit = inner.bottom() - footer_h
+            shown = self.visible_bullet_count()
+            for b_idx, raw in enumerate(summary.bullets):
+                if b_idx >= shown:
+                    break  # not built yet: waits for the next click
+                text = raw.lstrip("•").strip()
+                rising = b_idx >= self._build_from and self._build_t < 1.0
+                if rising:
+                    painter.save()
+                    painter.setOpacity(self._build_t)
+                    painter.translate(0.0, (1.0 - self._build_t) * 14.0 * scale)
+                rect = QRectF(text_x, y, inner.right() - text_x, limit - y)
+                if rect.height() < bfm.height():
+                    break
+                bound = painter.boundingRect(rect, Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, text)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(self._accent_color)
+                painter.drawEllipse(QRectF(inner.x() + 4 * scale, y + bfm.height() / 2 - dot_r, 2 * dot_r, 2 * dot_r))
+                painter.setPen(self._text_color)
+                painter.drawText(rect, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft | Qt.TextFlag.TextWordWrap, text)
+                if rising:
+                    painter.restore()
+                y += bound.height() + 10 * scale
+            remaining = len(summary.bullets) - shown
+            if remaining > 0:
+                hint_font = QFont(self.font())
+                hint_font.setPixelSize(int(max(9, min(13, 10 * scale))))
+                painter.setFont(hint_font)
+                hint = QColor(self._muted_color)
+                hint.setAlpha(150)
+                painter.setPen(hint)
+                painter.drawText(
+                    QRectF(inner.x(), inner.bottom() - footer_h * 2.1, inner.width(), footer_h),
+                    Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight,
+                    f"Next ▸ reveals {remaining} more",
+                )
+
+        # Footer: deck name · slide counter
+        f_font = QFont(self.font())
+        f_font.setPixelSize(int(max(9, min(14, 10 * scale))))
+        painter.setFont(f_font)
+        painter.setPen(self._muted_color)
+        foot = QRectF(inner.x(), inner.bottom() - footer_h, inner.width(), footer_h)
+        painter.drawText(foot, Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft, Path(st.deck_name).stem.replace("_", " "))
+        painter.drawText(
+            foot,
+            Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignRight,
+            f"{st.slide_index:02d} / {max(st.slide_count, 1):02d}",
+        )
+        # Progress line along the bottom edge
+        if st.slide_count > 0:
+            frac = max(0.0, min(1.0, st.slide_index / st.slide_count))
+            painter.fillRect(QRectF(target.x(), target.bottom() - 2, target.width() * frac, 3), self._accent_color)
+        painter.restore()
+        painter.end()
+
+    def _paint_slide_frame(self, painter: QPainter, target: QRect) -> None:
+        """Soft drop shadow and hairline border around the slide, like a projected sheet."""
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        for i, alpha in enumerate((34, 22, 14, 8)):
+            grow = 2 + i * 4
+            shadow = QRectF(target).adjusted(-grow, -grow + 6, grow, grow + 10)
+            painter.setBrush(QColor(0, 0, 0, alpha))
+            painter.drawRoundedRect(shadow, 9 + grow, 9 + grow)
+        border = QColor(self._text_color)
+        border.setAlpha(46)
+        painter.setPen(border)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(QRectF(target).adjusted(-0.5, -0.5, 0.5, 0.5), 7, 7)
+        painter.restore()
+
+
+class StagePane(QWidget):
+    """Right presentation stage pane with capability banner, sorter, notes, and 48 px control bar (D6)."""
+
+    attach_presentation_requested = Signal()
+    start_show_requested = Signal(bool)
+    end_show_requested = Signal()
+    next_requested = Signal()
+    prev_requested = Signal()
+    goto_slide_requested = Signal(int)
+    temp_slide_closed = Signal()  # P3-26
+    goto_step_requested = Signal(int)  # P3-29 build-step dots
+    maximise_toggled = Signal()  # P3-29 Stage-only layout
+    blank_requested = Signal(object)
+    clicker_toggled = Signal(bool)
+    timer_toggle_requested = Signal()
+    timer_reset_requested = Signal()
+    reload_deck_requested = Signal()
+    retry_requested = Signal()
+    mode_switch_requested = Signal(object)
+    com_fallback_requested = Signal()  # P1-7
+    stage_mode_requested = Signal()
+    stage_alignment_changed = Signal(object, float)
+
+    def __init__(
+        self,
+        tokens: ThemeTokens,
+        clock: Clock,
+        scheduler: Scheduler,
+        *,
+        icons: Optional[IconProvider] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("stagePane")
+        self.setAccessibleName("Presentation stage pane")
+        self.setMinimumWidth(tokens.size("pane_min_stage"))
+
+        self._tokens = tokens
+        self._icons = icons
+        self._state = PresentationViewState()
+        self._syncing = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Header: STAGE / deck.pptx  [backend]  ...  sorter notes | annotate spotlight | full screen
+        self.header = chrome.PaneHeader("Stage", "No presentation", self)
+        hdr = self.header
+        self.lbl_deck = QLabel("Presentation Stage", hdr)
+        self.lbl_deck.hide()  # accessible mirror of the full deck name (header title is elided)
+
+        self.lbl_badges = chrome.chip(hdr, "", "chipAccent")
+        self.lbl_badges.hide()
+        hdr.insert_after_title(self.lbl_badges)
+        self.lbl_temp_slide = chrome.chip(hdr, "Temporary slide", "chipLive")  # P3-26
+        self.lbl_temp_slide.setToolTip("Shown on the Stage only; not added to the presentation")
+        self.lbl_temp_slide.hide()
+        hdr.insert_after_title(self.lbl_temp_slide)
+        self.btn_close_temp = chrome.tool_button(hdr, icon="x", tip="Back to the slides")
+        self.btn_close_temp.setAccessibleName("Close temporary slide")
+        self.btn_close_temp.clicked.connect(self.clear_temp_slide)
+        self.btn_close_temp.hide()
+        hdr.insert_after_title(self.btn_close_temp)
+
+        self.mode_combo = QComboBox(hdr)
+        self.mode_combo.setAccessibleName("Presentation backend mode")
+        self.mode_combo.setToolTip("How slides are shown: live PowerPoint, exported slide images, or text outline")
+        self.mode_combo.addItem("Live PowerPoint", BackendMode.COM_LIVE)
+        self.mode_combo.addItem("Slide Images", BackendMode.COM_STILLS)
+        self.mode_combo.addItem("PDF Preview", BackendMode.LIBREOFFICE_PDF)
+        self.mode_combo.addItem("Outline", BackendMode.OUTLINE_ONLY)
+        self.mode_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.mode_combo.setMinimumContentsLength(10)
+        self.mode_combo.currentIndexChanged.connect(self._on_mode_combo_changed)
+        hdr.add_widget(self.mode_combo)
+
+        self.btn_annot = chrome.tool_button(hdr, icon="highlighter", tip="Annotate Stage (Ctrl+Shift+M)", checkable=True)
+        self.btn_annot.setAccessibleName("Annotate stage")
+        self.btn_annot.toggled.connect(self._on_stage_annot_toggled)
+        hdr.add_widget(self.btn_annot)
+
+        self.btn_spot = chrome.tool_button(hdr, icon="spotlight", tip="Stage Spotlight (Ctrl+Shift+L)", checkable=True)
+        self.btn_spot.setAccessibleName("Toggle stage Spotlight")
+        self.btn_spot.toggled.connect(self._on_stage_spot_toggled)
+        hdr.add_widget(self.btn_spot)
+
+        self.btn_max_stage = chrome.tool_button(hdr, icon="expand", tip="Maximise Stage (Ctrl+Shift+2)")
+        self.btn_max_stage.setAccessibleName("Maximise Stage")
+        self.btn_max_stage.clicked.connect(self.maximise_toggled.emit)
+        hdr.add_widget(self.btn_max_stage)
+
+        self.btn_full_stage = chrome.tool_button(hdr, icon="maximize", tip="Open the projector, ReplSlide Stage (F11)")
+        self.btn_full_stage.setAccessibleName("Open the projector (ReplSlide Stage)")
+        self.btn_full_stage.clicked.connect(self.stage_mode_requested.emit)
+        hdr.add_widget(self.btn_full_stage)
+
+        root.addWidget(hdr)
+
+        # Persistent Capability Banner (D6.2 — 6 variants)
+        self.cap_banner = QFrame(self)
+        self.cap_banner.setObjectName("bannerInfo")
+        cbl = QHBoxLayout(self.cap_banner)
+        cbl.setContentsMargins(12, 3, 4, 3)
+        cbl.setSpacing(8)
+        self.lbl_cap_icon = QLabel(self.cap_banner)
+        self.lbl_cap_icon.setFixedSize(16, 16)
+        cbl.addWidget(self.lbl_cap_icon)
+        self.lbl_cap = QLabel("", self.cap_banner)
+        self.lbl_cap.setWordWrap(True)
+        cbl.addWidget(self.lbl_cap, 1)
+        self._cap_dismissed_text = ""
+
+        self.btn_reload_deck = QPushButton("Reload Deck", self.cap_banner)
+        self.btn_reload_deck.clicked.connect(self.reload_deck_requested.emit)
+        self.btn_reload_deck.hide()
+        cbl.addWidget(self.btn_reload_deck)
+        # P1-7: one-click recovery when Windows blocks PowerPoint automation.
+        self.btn_cap_fallback = QPushButton("Switch to Stills / Outline", self.cap_banner)
+        self.btn_cap_fallback.setAccessibleName("Switch to Stills or Outline mode")
+        self.btn_cap_fallback.setToolTip("Show the deck without PowerPoint automation")
+        self.btn_cap_fallback.clicked.connect(self.com_fallback_requested.emit)
+        self.btn_cap_fallback.hide()
+        cbl.addWidget(self.btn_cap_fallback)
+        self.btn_cap_close = chrome.tool_button(self.cap_banner, icon="x", tip="Dismiss this notice", size=14)
+        self.btn_cap_close.clicked.connect(self._dismiss_cap_banner)
+        cbl.addWidget(self.btn_cap_close)
+        self.cap_banner.hide()
+        root.addWidget(self.cap_banner)
+
+        # Canvas Host + In-Pane AnnotationOverlay
+        self.canvas_host = QWidget(self)
+        chl = QVBoxLayout(self.canvas_host)
+        chl.setContentsMargins(0, 0, 0, 0)
+        chl.setSpacing(0)
+        self.canvas = _StageCanvas(self.canvas_host)
+        self.canvas.attach_requested.connect(self.attach_presentation_requested.emit)
+        self.canvas.retry_requested.connect(self.retry_requested.emit)
+        self.canvas.static_fallback_requested.connect(
+            lambda: self.mode_switch_requested.emit(BackendMode.OUTLINE_ONLY)
+        )
+        self.canvas.geometry_changed.connect(self._emit_alignment)
+        chl.addWidget(self.canvas, 1)
+
+        self.stage_overlay = AnnotationOverlay(
+            TargetPane.STAGE,
+            clock,
+            scheduler,
+            {},
+            self.canvas_host,
+        )
+        self.stage_overlay.set_content_rect_provider(self._stage_content_rect)
+        self.canvas.geometry_changed.connect(self._on_canvas_geometry_changed)
+        self.stage_overlay.raise_()
+        root.addWidget(self.canvas_host, 1)
+
+        # Collapsible Slide Sorter Drawer
+        self.sorter_list = QListWidget(self)
+        self.sorter_list.setFlow(QListWidget.Flow.LeftToRight)
+        self.sorter_list.setFixedHeight(84)
+        self.sorter_list.setIconSize(QSize(64, 36))  # P3-30 thumbnails / hidden badge
+        self.sorter_list.setAccessibleName("Slide sorter")
+        self.sorter_list.itemActivated.connect(self._on_sorter_item_activated)
+        self.sorter_list.itemClicked.connect(self._on_sorter_item_activated)
+        self.sorter_list.hide()
+        root.addWidget(self.sorter_list)
+
+        # Collapsible Speaker Notes Strip
+        self.speaker_notes_box = QPlainTextEdit(self)
+        self.speaker_notes_box.setReadOnly(True)
+        self.speaker_notes_box.setMaximumHeight(110)
+        self.speaker_notes_box.setPlaceholderText("No speaker notes on this slide.")
+        self.speaker_notes_box.setAccessibleName("Speaker notes")
+        self.speaker_notes_box.hide()
+        root.addWidget(self.speaker_notes_box)
+
+        # 48 px Stage Control Bar:  [<] Slide 3 / 7 · Step 2/4 ......  [#] [B][W] [clicker] 00:00 [timer] [Present] [>]
+        self.ctrl_bar = QFrame(self)
+        self.ctrl_bar.setObjectName("stageControlBar")
+        self.ctrl_bar.setFixedHeight(tokens.size("stage_bar"))
+        bar = QHBoxLayout(self.ctrl_bar)
+        bar.setContentsMargins(8, 0, 8, 0)
+        bar.setSpacing(4)
+
+        nav_sz = max(32, tokens.size("stage_nav_button") - 4)
+        self.btn_prev = QPushButton("", self.ctrl_bar)
+        self.btn_prev.setFixedSize(nav_sz, nav_sz)
+        self.btn_prev.setAccessibleName("Previous animation step or slide")
+        self.btn_prev.setToolTip("Previous Step (Alt+Left)")
+        self.btn_prev.clicked.connect(self.prev_requested.emit)
+        chrome.decorate(self.btn_prev, "chevron-left", role="text", size=18)
+        bar.addWidget(self.btn_prev)
+
+        self.lbl_position = QLabel("No deck", self.ctrl_bar)
+        self.lbl_position.setObjectName("positionLabel")
+        self.lbl_position.setAccessibleName("Slide and animation step indicator")
+        self.lbl_position.setContentsMargins(8, 0, 4, 0)
+        self.lbl_position.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
+        bar.addWidget(self.lbl_position)
+        self.step_dots = StepDots(self.ctrl_bar)
+        self.step_dots.step_clicked.connect(self.goto_step_requested.emit)
+        bar.addWidget(self.step_dots)
+
+        self.spin_goto = QSpinBox(self.ctrl_bar)
+        self.spin_goto.setRange(1, 1)
+        self.spin_goto.setFixedWidth(58)
+        self.spin_goto.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.spin_goto.setToolTip("Jump to slide (Ctrl+G)")
+        self.spin_goto.setAccessibleName("Jump to slide number")
+        self.spin_goto.setKeyboardTracking(False)
+        self.spin_goto.valueChanged.connect(self._on_goto_spin_changed)
+        bar.addWidget(self.spin_goto)
+        bar.addStretch(1)
+
+        self.btn_sorter = chrome.tool_button(self.ctrl_bar, icon="layout-grid", tip="Slide Sorter (Alt+S)", checkable=True)
+        self.btn_sorter.setAccessibleName("Toggle slide sorter")
+        self.btn_sorter.toggled.connect(lambda on: self.sorter_list.setVisible(on))
+        bar.addWidget(self.btn_sorter)
+
+        self.btn_notes = chrome.tool_button(self.ctrl_bar, icon="sticky-note", tip="Speaker Notes (Alt+N)", checkable=True)
+        self.btn_notes.setAccessibleName("Toggle speaker notes")
+        self.btn_notes.toggled.connect(lambda on: self.speaker_notes_box.setVisible(on))
+        bar.addWidget(self.btn_notes)
+
+        
+        self.btn_black = chrome.tool_button(self.ctrl_bar, text="B", tip="Blank screen black (Alt+Shift+B)", checkable=True)
+        self.btn_black.setAccessibleName("Blank screen black")
+        self.btn_black.setObjectName("outlineButton")
+        self.btn_black.clicked.connect(lambda: self.blank_requested.emit(BlankKind.BLACK))
+        bar.addWidget(self.btn_black)
+
+        self.btn_white = chrome.tool_button(self.ctrl_bar, text="W", tip="Blank screen white (Alt+Shift+W)", checkable=True)
+        self.btn_white.setAccessibleName("Blank screen white")
+        self.btn_white.setObjectName("outlineButton")
+        self.btn_white.clicked.connect(lambda: self.blank_requested.emit(BlankKind.WHITE))
+        bar.addWidget(self.btn_white)
+
+        self.btn_clicker = chrome.tool_button(
+            self.ctrl_bar, icon="mouse-pointer", tip="Clicker mode: presenter remote PageUp/PageDown work everywhere",
+            checkable=True,
+        )
+        self.btn_clicker.setAccessibleName("Clicker mode")
+        self.btn_clicker.toggled.connect(self.clicker_toggled.emit)
+        bar.addWidget(self.btn_clicker)
+
+        self.btn_timer = chrome.tool_button(self.ctrl_bar, icon="timer", tip="Start / Pause Presenter Timer (Alt+Shift+T)")
+        self.btn_timer.setAccessibleName("Start or pause presenter timer")
+        self.btn_timer.clicked.connect(self.timer_toggle_requested.emit)
+        bar.addWidget(self.btn_timer)
+
+        self.lbl_timer = QLabel("00:00", self.ctrl_bar)
+        self.lbl_timer.setObjectName("mutedLabel")
+        self.lbl_timer.setAccessibleName("Presenter timer")
+        self.lbl_timer.setMinimumWidth(42)
+        bar.addWidget(self.lbl_timer)
+
+        self.btn_start_end = QPushButton("Present", self.ctrl_bar)
+        self.btn_start_end.setObjectName("primaryButton")
+        self.btn_start_end.setToolTip("Start or End Slide Show (F5 / Esc)")
+        self.btn_start_end.setAccessibleName("Start or end slide show")
+        self.btn_start_end.clicked.connect(self._on_start_or_end_clicked)
+        chrome.decorate(self.btn_start_end, "play", role="on-accent", size=14)
+        # The global command bar owns the visible Present button; this one stays as the
+        # pane-local action for keyboard focus zones and standalone use.
+        self.btn_start_end.setVisible(False)
+        bar.addWidget(self.btn_start_end)
+
+        self.btn_next = QPushButton("", self.ctrl_bar)
+        self.btn_next.setObjectName("primaryButton")
+        self.btn_next.setFixedSize(nav_sz, nav_sz)
+        self.btn_next.setAccessibleName("Next animation step or slide")
+        self.btn_next.setToolTip("Next Step (Alt+Right)")
+        self.btn_next.clicked.connect(self.next_requested.emit)
+        chrome.decorate(self.btn_next, "chevron-right", role="on-accent", size=18)
+        bar.addWidget(self.btn_next)
+
+        root.addWidget(self.ctrl_bar)
+
+        # Floating Stage Annotation Palette
+        self.palette_overlay = AnnotationPalette(icons, self)
+        self.palette_overlay.hide()
+        self.palette_overlay.set_anchor(self)
+        self._wire_palette()
+        self.stage_touch = TouchInkWatcher(self.stage_overlay, [self.canvas])
+
+    def _wire_palette(self) -> None:
+        self.palette_overlay.tool_selected.connect(self._on_palette_tool)
+        self.palette_overlay.brush_selected.connect(self.stage_overlay.set_brush)
+        self.palette_overlay.pin_requested.connect(self.stage_overlay.pin_last_mark)
+        self.palette_overlay.duration_selected.connect(self.stage_overlay.set_duration)
+        self.palette_overlay.clear_requested.connect(self.stage_overlay.clear_all)
+        self.palette_overlay.exit_requested.connect(self._end_annotation_session)
+        self.palette_overlay.spotlight_toggled.connect(lambda on: self.btn_spot.setChecked(on))
+        self.palette_overlay.spotlight_pin_toggled.connect(self.stage_overlay.toggle_spotlight_pin)
+        self.palette_overlay.spotlight_config_changed.connect(self.stage_overlay.configure_spotlight)
+        self.stage_overlay.spotlight_changed.connect(self._on_spotlight_state_changed)
+
+    def _on_palette_tool(self, tool: AnnotationTool) -> None:
+        self.stage_overlay.set_tool(tool)
+        if tool is AnnotationTool.SPOTLIGHT:
+            self.btn_spot.setChecked(True)
+
+    def _end_annotation_session(self) -> None:
+        """Done / Esc: annotate and Spotlight both off, toolbar hidden."""
+        self.btn_annot.setChecked(False)
+        self.btn_spot.setChecked(False)
+        self.palette_overlay.set_session_active(False)
+
+    def _on_stage_annot_toggled(self, on: bool) -> None:
+        self.stage_overlay.set_armed(on)
+        if not on and self.btn_spot.isChecked():
+            # Switching annotate off from its button ends the session the toolbar belongs to.
+            self.btn_spot.setChecked(False)
+        self.palette_overlay.set_session_active(on or self.stage_overlay.spotlight_machine.active)
+
+    def _on_stage_spot_toggled(self, on: bool) -> None:
+        self.stage_overlay.set_spotlight_active(on)
+        self.palette_overlay.sync_spotlight_state(self.stage_overlay.spotlight_view_state())
+        self.palette_overlay.set_session_active(on or self.btn_annot.isChecked())
+
+    def _on_spotlight_state_changed(self, st) -> None:
+        if self.btn_spot.isChecked() != st.active:
+            self.btn_spot.blockSignals(True)
+            self.btn_spot.setChecked(st.active)
+            self.btn_spot.blockSignals(False)
+        self.palette_overlay.sync_spotlight_state(st)
+
+    def apply_theme(self, colors: dict[str, str], annot_colors: dict[str, str], spot_tokens: dict[str, object]) -> None:
+        self.canvas.set_colors(colors)
+        self.stage_overlay.set_colors(annot_colors)
+        self.stage_overlay.set_spotlight_tokens(spot_tokens)
+
+    def show_temp_slide(self, image, label: str = "Temporary slide") -> None:
+        """P3-26: put a whiteboard or image on the Stage as a slide (all backends)."""
+        from PySide6.QtGui import QImage
+
+        pm = QPixmap.fromImage(image) if isinstance(image, QImage) else image
+        self.canvas.set_temp_slide(pm)
+        self.lbl_temp_slide.setText(label)
+        self.lbl_temp_slide.show()
+        self.btn_close_temp.show()
+
+    def clear_temp_slide(self) -> None:
+        if self.canvas.has_temp_slide:
+            self.canvas.set_temp_slide(None)
+            self.lbl_temp_slide.hide()
+            self.btn_close_temp.hide()
+            self.temp_slide_closed.emit()
+
+    @property
+    def has_temp_slide(self) -> bool:
+        return self.canvas.has_temp_slide
+
+    def set_maximised(self, on: bool) -> None:
+        """P3-29: header button shows Restore when the Stage fills the window."""
+        chrome.set_icon_name(self.btn_max_stage, "shrink" if on else "expand")
+        self.btn_max_stage.setToolTip("Restore Split (Ctrl+Shift+2)" if on else "Maximise Stage (Ctrl+Shift+2)")
+        self.btn_max_stage.setAccessibleName("Restore split layout" if on else "Maximise Stage")
+
+    def apply_state(self, state: PresentationViewState) -> None:
+        """Render authoritative PresentationViewState across banner, canvas, sorter, and bar."""
+        old = self._state
+        if self.has_temp_slide and old is not None and (
+            state.slide_index != old.slide_index or state.deck_name != old.deck_name
+        ):
+            # P3-26: navigating, closing the deck or switching project returns to the slides
+            # (slide 0 -> 0 on close_project is caught by the deck change).
+            self.clear_temp_slide()
+        self._syncing = True
+        try:
+            self._state = state
+            self.lbl_deck.setText(state.deck_name or "Presentation Stage")
+            self.header.set_title(state.deck_name or "No presentation")
+            self.lbl_badges.setText(" · ".join(b.upper() for b in state.badges))
+            self.lbl_badges.setVisible(bool(state.badges))
+            self.mode_combo.setVisible(bool(state.deck_name))
+            self.canvas.apply_state(state)
+
+            # Sync mode combo
+            m_idx = self.mode_combo.findData(state.backend_mode)
+            if m_idx >= 0:
+                self.mode_combo.setCurrentIndex(m_idx)
+
+            # Update Capability Banner (D6.2 6 variants)
+            self._update_capability_banner(state)
+
+            # Update Sorter
+            sig = sorter_signature(state.slides)
+            if getattr(self, "_sorter_sig", None) != sig:  # P3-30: rebuild on hidden/title/thumb changes too
+                self._sorter_sig = sig
+                self.sorter_list.clear()
+                for s in state.slides:
+                    self.sorter_list.addItem(decorate_item(QListWidgetItem(), s))
+            if 1 <= state.slide_index <= self.sorter_list.count():
+                self.sorter_list.setCurrentRow(state.slide_index - 1)
+
+            # Update Speaker Notes
+            self.speaker_notes_box.setPlainText(state.current_notes or "")
+
+            # Update Control Bar
+            has_deck = bool(state.deck_name)
+            running = state.session_state is SessionState.RUNNING
+            self.btn_start_end.setEnabled(
+                has_deck
+                and state.backend_mode is not BackendMode.NONE
+                and state.session_state in (SessionState.READY, SessionState.RUNNING)
+            )
+            self.btn_start_end.setText("End Show" if running else "Present")
+            chrome.set_icon_name(self.btn_start_end, "square-filled" if running else "play")
+
+            can_nav = has_deck and (running or state.backend_mode is not BackendMode.COM_LIVE)
+            self.btn_prev.setEnabled(can_nav and state.slide_count > 0)
+            self.btn_next.setEnabled(can_nav and state.slide_count > 0)
+
+            steps_sup = (
+                state.capabilities.get(CapabilityName.STEP_COUNT.value) is not None
+                and state.capabilities[CapabilityName.STEP_COUNT.value].status
+                is CapabilityStatus.SUPPORTED
+            )
+            snap = (
+                NavSnapshot(
+                    slide=state.slide_index,
+                    slide_count=state.slide_count,
+                    click_index=state.step_index,
+                    click_count=state.step_count,
+                    running=running,
+                    end_of_show=state.end_of_show,
+                )
+                if state.slide_count > 0
+                else None
+            )
+            self.lbl_position.setText(
+                step_label(snap, steps_supported=steps_sup, no_response=state.no_response)
+                or ("Ready" if has_deck else "No presentation")
+            )
+            self.step_dots.set_steps(
+                state.step_count if steps_sup else None, state.step_index,
+                # At the end-of-show screen the first Previous only leaves that screen,
+                # so a dot click would land one step off: wait until back on the slide.
+                enabled=can_nav and state.blank is BlankKind.NONE and not state.end_of_show,
+            )
+
+            self.spin_goto.setEnabled(has_deck and state.slide_count > 0)
+            self.spin_goto.setRange(1, max(1, state.slide_count))
+            if state.slide_index > 0:
+                self.spin_goto.setValue(state.slide_index)
+
+            self.btn_black.setEnabled(running)
+            self.btn_white.setEnabled(running)
+            self.btn_black.setChecked(state.blank is BlankKind.BLACK)
+            self.btn_white.setChecked(state.blank is BlankKind.WHITE)
+            self.btn_clicker.setChecked(state.clicker_mode)
+
+            self.lbl_timer.setText(format_clock(timer_display_seconds(state.timer)))
+            self._emit_alignment()
+        finally:
+            self._syncing = False
+
+    def _update_capability_banner(self, st: PresentationViewState) -> None:
+        if not st.deck_name:
+            self.cap_banner.hide()
+            return
+        self.cap_banner.show()
+        self.btn_reload_deck.setVisible(st.deck_changed_on_disk)
+        self.btn_cap_fallback.setVisible(
+            st.session_state is SessionState.ERROR
+            and st.error is not None
+            and is_fallback_error(st.error.code, st.error.recovery_action)
+        )
+
+        if st.session_state is SessionState.ERROR:
+            self.cap_banner.setObjectName("bannerError")
+            msg = st.error.safe_message if st.error else "PowerPoint closed unexpectedly."
+            self.lbl_cap.setText(msg)
+        elif st.deck_changed_on_disk:
+            self.cap_banner.setObjectName("bannerWarning")
+            self.lbl_cap.setText("The presentation file changed on disk. Reload when ready.")
+        elif st.backend_mode is BackendMode.COM_LIVE and st.window_mode is WindowMode.ALIGNED:
+            self.cap_banner.setObjectName("bannerSuccess")
+            self.lbl_cap.setText("Live PowerPoint · Aligned in Stage — animations and builds play.")
+        elif st.backend_mode is BackendMode.COM_LIVE:
+            self.cap_banner.setObjectName("bannerInfo")
+            self.lbl_cap.setText("Live PowerPoint · Separate Slide Show Window")
+        elif st.backend_mode is BackendMode.COM_STILLS:
+            self.cap_banner.setObjectName("bannerWarning")
+            self.lbl_cap.setText("Static Slide Images — animations and media don't play here.")
+        elif st.backend_mode is BackendMode.LIBREOFFICE_PDF:
+            self.cap_banner.setObjectName("bannerWarning")
+            self.lbl_cap.setText("LibreOffice Static PDF preview — no animations.")
+        elif st.backend_mode is BackendMode.OUTLINE_ONLY:
+            self.cap_banner.setObjectName("bannerWarning")
+            self.lbl_cap.setText("Outline Mode — titles, bullets and notes only (no slide renderer found).")
+        else:
+            self.cap_banner.setObjectName("bannerError")
+            self.lbl_cap.setText("No presentation backend available on this machine")
+        kind = self.cap_banner.objectName()
+        icon_name, role = {
+            "bannerError": ("x-circle", "error"),
+            "bannerWarning": ("alert-triangle", "warning"),
+            "bannerSuccess": ("check", "success"),
+        }.get(kind, ("info", "accent"))
+        colors = chrome.current_colors()
+        key = {"error": "error", "warning": "warning", "success": "success"}.get(role, "accent")
+        if self._icons is not None and colors.get(key):
+            self.lbl_cap_icon.setPixmap(self._icons.pixmap(icon_name, colors[key], 16, self.devicePixelRatioF()))
+        if self.lbl_cap.text() == self._cap_dismissed_text and kind != "bannerError" and not st.deck_changed_on_disk:
+            self.cap_banner.hide()
+        self.cap_banner.style().unpolish(self.cap_banner)
+        self.cap_banner.style().polish(self.cap_banner)
+        for child in self.cap_banner.findChildren(QLabel):
+            child.style().unpolish(child)
+            child.style().polish(child)
+
+    def _dismiss_cap_banner(self) -> None:
+        self._cap_dismissed_text = self.lbl_cap.text()
+        self.cap_banner.hide()
+
+    def _stage_content_rect(self) -> tuple[float, float, float, float]:
+        r = self.canvas.slide_viewport_rect()
+        offset = self.canvas.mapTo(self.stage_overlay, QPoint(0, 0))
+        return (
+            float(r.x() + offset.x()),
+            float(r.y() + offset.y()),
+            float(max(1, r.width())),
+            float(max(1, r.height())),
+        )
+
+    def _on_canvas_geometry_changed(self) -> None:
+        self.stage_overlay.setGeometry(self.canvas_host.rect())
+        self.stage_overlay.update()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.stage_overlay.setGeometry(self.canvas_host.rect())
+        self._emit_alignment()
+
+    def _emit_alignment(self) -> None:
+        if (
+            self._state.backend_mode is BackendMode.COM_LIVE
+            and self._state.session_state is SessionState.RUNNING
+            and self._state.window_mode is WindowMode.ALIGNED
+            and self.isVisible()
+        ):
+            rect, dpr = self.canvas.global_slide_rect()
+            self.stage_alignment_changed.emit(rect, dpr)
+
+    def _on_start_or_end_clicked(self) -> None:
+        if self._state.session_state is SessionState.RUNNING:
+            self.end_show_requested.emit()
+        else:
+            self.start_show_requested.emit(True)
+
+    def _on_goto_spin_changed(self, val: int) -> None:
+        if not self._syncing:
+            self.goto_slide_requested.emit(int(val))
+
+    def _on_sorter_item_activated(self, item: QListWidgetItem) -> None:
+        idx = item.data(Qt.ItemDataRole.UserRole)
+        if isinstance(idx, int):
+            self.goto_slide_requested.emit(idx)
+
+    def _on_mode_combo_changed(self) -> None:
+        if self._syncing:
+            return
+        mode = self.mode_combo.currentData()
+        if isinstance(mode, BackendMode):
+            self.mode_switch_requested.emit(mode)

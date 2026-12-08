@@ -1,0 +1,291 @@
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+from PySide6.QtCore import QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QImage, QPalette
+from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QPushButton, QSplitter, QTextBrowser, QWidget
+
+from application.notes_sections import SECTION_RE, heading_line, insert_section, section_at_line
+
+from application.math_notes import URL_SCHEME, CachedRenderer, MathRenderer, has_math, render_math_markdown
+
+
+_FRONT_MATTER_LINE = re.compile(r"^([A-Za-z0-9_-]+):\s*(.*?)\s*$")
+_DISPLAY_MATH = re.compile(r"\$\$(.+?)\$\$", re.DOTALL)
+_INLINE_MATH = re.compile(r"(?<!\$)\$(?!\s)([^$\n]*?\S)\$(?!\$)")
+
+
+def _inline_source(match: re.Match[str]) -> str:
+    content = match.group(1)
+    return match.group(0) if content.isdecimal() else "`" + content + "`"
+
+
+def parse_front_matter(text: str) -> tuple[dict[str, str], str]:
+    """Parse a leading, closed YAML-like key/value block and return its remaining body."""
+    source = text.lstrip("\ufeff")
+    lines = source.splitlines(keepends=True)
+    if not lines or lines[0].rstrip() != "---":
+        return {}, text
+    closing = None
+    for index in range(1, len(lines)):
+        if lines[index].rstrip() == "---":
+            closing = index
+            break
+    if closing is None:
+        return {}, text
+    metadata: dict[str, str] = {}
+    for line in lines[1:closing]:
+        match = _FRONT_MATTER_LINE.match(line.rstrip("\r\n"))
+        if match:
+            metadata[match.group(1)] = match.group(2)
+    return metadata, "".join(lines[closing + 1 :])
+
+
+def preview_markdown(text: str) -> str:
+    """Remove front matter and render math expressions as source code spans or blocks."""
+    _, body = parse_front_matter(text)
+    body = _DISPLAY_MATH.sub(lambda match: "```text\n" + match.group(1).strip("\n") + "\n```", body)
+    return _INLINE_MATH.sub(_inline_source, body)
+
+
+class _MathPreview(QTextBrowser):
+    """QTextBrowser that serves rendered formulas from memory (P1-5)."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.math_images: dict[str, QImage] = {}
+
+    def loadResource(self, kind: int, url: QUrl):  # noqa: N802 - Qt naming
+        if url.scheme() == URL_SCHEME:
+            img = self.math_images.get(url.toString())
+            if img is not None:
+                return img
+        return super().loadResource(kind, url)
+
+
+class NotesView(QWidget):
+    """Text editor, rendered Markdown preview, and split display for slide notes."""
+
+    text_changed = Signal(int)
+    slide_linked = Signal(int)
+    jump_requested = Signal(int)  # P2-17: "Jump to slide N" chip clicked
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("notesView")
+        self.setAccessibleName("Slide notes")
+        self.editor = QPlainTextEdit(self)
+        self.editor.setObjectName("notesEditor")
+        self.editor.setAccessibleName("Notes text")
+        self.preview = _MathPreview(self)
+        self._math_renderer: Optional[MathRenderer] = None
+        self.math_errors: list[str] = []
+        self.preview.setObjectName("notesPreview")
+        self.preview.setAccessibleName("Notes preview")
+        self.preview.setOpenLinks(False)
+        self.preview.setOpenExternalLinks(False)
+        self._splitter = QSplitter(self)
+        self._splitter.addWidget(self.editor)
+        self._splitter.addWidget(self.preview)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self._splitter)
+        self._mode = "edit"
+        self.preview.hide()
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(150)
+        self._preview_timer.timeout.connect(self._refresh_preview)
+        # The front-matter "slide: N" link is only followed when N itself changes, and
+        # only after typing pauses - otherwise every keystroke yanked the Stage back.
+        self._last_linked_slide: Optional[int] = None
+        self._link_timer = QTimer(self)
+        self._link_timer.setSingleShot(True)
+        self._link_timer.setInterval(400)
+        self._link_timer.timeout.connect(self._check_slide_link)
+        self.editor.textChanged.connect(self._on_text_changed)
+        self._colors: dict[str, str] = {}
+
+        # P2-17: per-slide sections + reverse sync chip.
+        self.follow_slides = True
+        self._stage_slide = 0
+        self._pending_preview_slide: Optional[int] = None
+        self.jump_chip = QPushButton("", self)
+        self.jump_chip.setObjectName("ghostButton")
+        self.jump_chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.jump_chip.setAccessibleName("Jump the slides to this notes section")
+        self.jump_chip.hide()
+        self.jump_chip.clicked.connect(self._on_jump_chip)
+        self.editor.cursorPositionChanged.connect(self._update_jump_chip)
+
+    def set_text(self, text: str) -> None:
+        """Replace the editable note text without transforming the saved source."""
+        self._last_linked_slide = self._front_matter_slide(text)
+        self.editor.setPlainText(text)
+        self._link_timer.stop()
+        # P2-17: notes loaded after the Stage already moved - follow it now.
+        if self.follow_slides and self._stage_slide > 0 and not self.editor.hasFocus():
+            self.scroll_to_slide(self._stage_slide)
+
+    # -- P2-17: per-slide sections ----------------------------------------------
+
+    def caret_section(self) -> Optional[int]:
+        return section_at_line(self.text(), self.editor.textCursor().blockNumber())
+
+    def set_stage_slide(self, slide: int) -> bool:
+        """Stage moved: scroll Notes to ``## Slide N`` (never while the lecturer is typing).
+        Returns True when it scrolled."""
+        self._stage_slide = int(slide or 0)
+        scrolled = False
+        if self.follow_slides and not self.editor.hasFocus():
+            scrolled = self.scroll_to_slide(self._stage_slide)
+        self._update_jump_chip()
+        return scrolled
+
+    def scroll_to_slide(self, slide: int) -> bool:
+        line = heading_line(self.text(), slide)
+        if line is None:
+            return False
+        block = self.editor.document().findBlockByNumber(line)
+        cur = self.editor.textCursor()
+        # Put the heading at the top of the view: scroll to the end first, then back, so
+        # ensureCursorVisible() leaves the heading at the top (word wrap safe: the scroll
+        # bar counts wrapped lines, not blocks).
+        cur.movePosition(cur.MoveOperation.End)
+        self.editor.setTextCursor(cur)
+        self.editor.ensureCursorVisible()
+        cur.setPosition(block.position())
+        self.editor.setTextCursor(cur)
+        self.editor.ensureCursorVisible()
+        if self._preview_timer.isActive():
+            self._pending_preview_slide = slide  # the preview is about to be rebuilt
+        self._scroll_preview_to(slide)
+        return True
+
+    def _scroll_preview_to(self, slide: int) -> None:
+        doc = self.preview.document()
+        block = doc.begin()
+        while block.isValid():
+            level = block.blockFormat().headingLevel()
+            m = SECTION_RE.match("#" * level + " " + block.text().strip()) if 1 <= level <= 3 else None
+            if m and int(m.group(1)) == slide:
+                self.preview.verticalScrollBar().setValue(int(doc.documentLayout().blockBoundingRect(block).top()))
+                return
+            block = block.next()
+
+    def _update_jump_chip(self) -> None:
+        section = self.caret_section()
+        show = section is not None and self._stage_slide > 0 and section != self._stage_slide
+        if show:
+            self.jump_chip.setText(f"Jump to slide {section}")
+            self.jump_chip.adjustSize()
+            self.jump_chip.move(max(4, self.width() - self.jump_chip.width() - 16), 8)
+            self.jump_chip.raise_()
+        self.jump_chip.setVisible(show)
+
+    def _on_jump_chip(self) -> None:
+        section = self.caret_section()
+        if section is not None:
+            self.jump_requested.emit(section)
+
+    def add_section_for_slide(self, slide: int) -> int:
+        """Insert (or find) ``## Slide N`` and put the caret under it. Returns the line."""
+        text, line = insert_section(self.text(), slide)
+        if text != self.text():
+            cur = self.editor.textCursor()
+            cur.select(cur.SelectionType.Document)
+            cur.insertText(text)  # one undoable edit
+        block = self.editor.document().findBlockByNumber(min(line + 1, self.editor.blockCount() - 1))
+        cur = self.editor.textCursor()
+        cur.setPosition(block.position())
+        self.editor.setTextCursor(cur)
+        self.editor.setFocus()
+        return line
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        if self.jump_chip.isVisible():
+            self._update_jump_chip()
+
+    def text(self) -> str:
+        """Return the exact plain text currently stored by the editor."""
+        return self.editor.toPlainText()
+
+    def set_mode(self, mode: str) -> None:
+        """Select edit, preview, or side-by-side split mode."""
+        if mode not in {"edit", "preview", "split"}:
+            raise ValueError("mode must be edit, preview, or split")
+        self._mode = mode
+        self.editor.setVisible(mode in {"edit", "split"})
+        self.preview.setVisible(mode in {"preview", "split"})
+        if mode in {"preview", "split"}:
+            self._preview_timer.start()
+
+    def revision(self) -> int:
+        """Return the editor document's monotonically increasing revision number."""
+        return int(self.editor.document().revision())
+
+    def set_colors(self, colors: dict[str, str]) -> None:
+        """Apply the editor and preview colors from active theme tokens."""
+        self._colors = dict(colors)
+        editor_bg = self._colors.get("ed-bg", "")
+        text = self._colors.get("text", "")
+        surface = self._colors.get("surface", "")
+        border = self._colors.get("border", "")
+        self.setStyleSheet(
+            f"QPlainTextEdit {{ color: {text}; background: {editor_bg}; border: none; padding: 10px 14px; }}"
+            f"QTextBrowser {{ color: {text}; background: {surface}; border: none; border-left: 1px solid {border}; padding: 10px 18px; }}"
+        )
+
+    def _on_text_changed(self) -> None:
+        revision = self.revision()
+        self.text_changed.emit(revision)
+        self._link_timer.start()
+        self._preview_timer.start()
+
+    @staticmethod
+    def _front_matter_slide(text: str) -> Optional[int]:
+        metadata, _ = parse_front_matter(text)
+        slide = str(metadata.get("slide", "")).strip()
+        return int(slide) if slide.isdecimal() else None
+
+    def _check_slide_link(self) -> None:
+        slide = self._front_matter_slide(self.text())
+        if slide is not None and slide != self._last_linked_slide:
+            self._last_linked_slide = slide
+            self.slide_linked.emit(slide)
+        elif slide is None:
+            self._last_linked_slide = None
+
+    def set_math_renderer(self, renderer: Optional[MathRenderer]) -> None:
+        """P1-5: typeset $…$ / $$…$$ with an offline renderer (None = show as code)."""
+        self._math_renderer = CachedRenderer(renderer) if renderer is not None else None
+        if not self.preview.isHidden():
+            self._preview_timer.start()
+
+    def _refresh_preview(self) -> None:
+        self._render_preview()
+        pending, self._pending_preview_slide = self._pending_preview_slide, None
+        if pending:
+            self._scroll_preview_to(pending)
+
+    def _render_preview(self) -> None:
+        _, body = parse_front_matter(self.text())
+        self.math_errors = []
+        if self._math_renderer is not None and has_math(body):
+            color = getattr(self, "_colors", {}).get("text", "") or self.preview.palette().color(
+                QPalette.ColorRole.Text
+            ).name()
+            size = max(10, self.preview.font().pixelSize() if self.preview.font().pixelSize() > 0 else 16)
+            md, resources, errors = render_math_markdown(body, self._math_renderer, color=color, size_px=size)
+            # Errors are "<formula>: <message>"; match the renderer's own message, not the formula.
+            missing = any(e.rsplit(": ", 1)[-1].startswith("math renderer not installed") for e in errors)
+            if not missing:
+                self.math_errors = errors
+                self.preview.math_images = {r.url: QImage.fromData(r.png) for r in resources}
+                self.preview.setMarkdown(md)
+                return
+        self.preview.math_images = {}
+        self.preview.setMarkdown(preview_markdown(self.text()))

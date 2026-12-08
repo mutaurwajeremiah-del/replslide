@@ -1,0 +1,31 @@
+# Virtual environment
+.venv/
+venv/
+
+# Python caches and test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Build and packaging output
+.build/
+build/
+dist/
+*.spec.bak
+
+# Local ReplSlide project state
+.pw/
+
+# Local working notes, screenshots and exports (not part of the repo)
+docs/
+design/
+_shots/
+output/
+
+# Local test scratch (pytest --basetemp)
+tmp/

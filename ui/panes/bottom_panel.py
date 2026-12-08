@@ -1,0 +1,638 @@
+from __future__ import annotations
+
+import dataclasses
+
+import csv
+import re
+from pathlib import Path
+from typing import Callable, Optional, Sequence
+
+from PySide6.QtCore import QModelIndex, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QMenu,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSplitter,
+    QTabBar,
+    QTabWidget,
+    QTableView,
+    QToolButton,
+    QTreeView,
+    QVBoxLayout,
+    QWidget,
+)
+
+from application.checkpoint_service import RunHistoryEntry
+from contracts.enums import DiagnosticCategory, RunState
+from core.units import format_bytes, format_duration
+from contracts.view_states import (
+    BenchmarkViewState,
+    ProblemItem,
+    ProblemsViewState,
+    RunViewState,
+)
+from theme.tokens import ThemeTokens
+from domain.viz import is_viz_line
+from ui import chrome
+from ui.models.benchmark_model import SORT_ROLE, BenchmarkTableModel
+from ui.models.problems_model import ProblemsFilterProxy, ProblemsModel
+from ui.widgets.viz_view import VisualizerView
+from ui.widgets.benchmark_chart import BenchmarkChart
+from ui.widgets.console_view import ConsoleView
+
+_FILE_LINE_RE = re.compile(r"([A-Za-z0-9_./\\-]+\.(?:c|cpp|cc|cxx|h|hpp|py)):(\d+)")
+
+
+class BottomPanel(QWidget):
+    """Collapsible bottom panel with Terminal, Output, Problems, and Benchmark Results (D5.6)."""
+
+    collapsed_changed = Signal(bool)
+    size_preset_requested = Signal(str)
+    stop_run_requested = Signal()
+    stdin_submitted = Signal(str)
+    eof_requested = Signal()
+    location_activated = Signal(str, int)
+    dismiss_problem_requested = Signal(str)
+    intentional_problem_requested = Signal(str)
+    restore_problem_requested = Signal(str)
+    open_benchmark_dialog_requested = Signal()
+    cancel_benchmark_requested = Signal()
+
+    def __init__(
+        self,
+        tokens: ThemeTokens,
+        *,
+        run_history_provider: Callable[[], Sequence[RunHistoryEntry]] = lambda: (),
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("bottomPanel")
+        self.setAccessibleName("Bottom output and diagnostics panel")
+        self._tokens = tokens
+        self._run_history_provider = run_history_provider
+        self._collapsed = False
+        self._last_run_id = ""
+        self._expanded_height = tokens.size("bottom_panel_default")
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Header strip (always visible, even when collapsed): tabs · run status · size presets
+        self.header = QFrame(self)
+        self.header.setObjectName("tabStrip")
+        self.header.setFixedHeight(tokens.size("bottom_panel_collapsed"))
+        hl = QHBoxLayout(self.header)
+        hl.setContentsMargins(4, 0, 6, 0)
+        hl.setSpacing(6)
+
+        self.tab_strip = QTabBar(self.header)
+        self.tab_strip.setObjectName("panelTabs")
+        self.tab_strip.setDrawBase(False)
+        self.tab_strip.setExpanding(False)
+        self.tab_strip.setDocumentMode(True)
+        self.tab_strip.setUsesScrollButtons(False)
+        self.tab_strip.setElideMode(Qt.TextElideMode.ElideNone)
+        self.tab_strip.setAccessibleName("Bottom panel tabs")
+        self.tab_strip.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        hl.addWidget(self.tab_strip)
+
+        self.lbl_status_chip = chrome.chip(self.header, "Idle", "chip")
+        self.lbl_status_chip.setAccessibleName("Run status")
+        hl.addWidget(self.lbl_status_chip)
+
+        self.lbl_problems_badge = QLabel("Problems: 0", self.header)
+        self.lbl_problems_badge.hide()  # count is shown on the Problems tab itself
+        hl.addStretch(1)
+
+        self.btn_size_compact = chrome.tool_button(self.header, text="Compact", tip="Compact panel height", checkable=True)
+        self.btn_size_expanded = chrome.tool_button(self.header, text="Expanded", tip="Taller panel", checkable=True)
+        self.btn_size_max = chrome.tool_button(self.header, text="Max", tip="Panel fills most of the window", checkable=True)
+        self._size_buttons = {
+            "compact": self.btn_size_compact,
+            "expanded": self.btn_size_expanded,
+            "max": self.btn_size_max,
+        }
+        for key, btn in self._size_buttons.items():
+            btn.clicked.connect(lambda _c=False, k=key: self._request_size(k))
+        self.btn_size_compact.setChecked(True)
+        hl.addWidget(chrome.segmented(self.header, tuple(self._size_buttons.values())))
+
+        self.btn_toggle = chrome.tool_button(self.header, icon="chevron-down", tip="Hide panel (Ctrl+J)")
+        self.btn_toggle.setAccessibleName("Toggle bottom panel (Ctrl+J)")
+        self.btn_toggle.clicked.connect(lambda: self.set_collapsed(not self._collapsed))
+        hl.addWidget(self.btn_toggle)
+
+        root.addWidget(self.header)
+
+        # Tabbed Body (its own tab bar is hidden; the header strip mirrors it)
+        self.tabs = QTabWidget(self)
+        self.tabs.setAccessibleName("Bottom panel tabs")
+        self.tabs.setDocumentMode(True)
+        self.tabs.tabBar().hide()
+        self._build_terminal_tab()
+        self._build_output_tab()
+        self._build_problems_tab()
+        self._build_benchmark_tab()
+        self._build_visualizer_tab()  # P2-11
+        self._build_lens_tab()  # P3-23
+        for i in range(self.tabs.count()):
+            self.tab_strip.addTab(self.tabs.tabText(i))
+        self.tab_strip.currentChanged.connect(self._on_strip_changed)
+        self.tabs.currentChanged.connect(self._on_tabs_changed)
+        self.tab_strip.tabBarClicked.connect(self._on_strip_clicked)
+        root.addWidget(self.tabs, 1)
+        # Let the panel shrink to a compact strip: scroll views need not reserve tall minimums.
+        for view in (self.console.output, self.build_log, self.problems_tree, self.bench_table, self.bench_chart):
+            view.setMinimumHeight(28)
+        self.tabs.setMinimumHeight(max(60, tokens.size("bottom_panel_min") - tokens.size("bottom_panel_collapsed")))
+
+    def _on_strip_changed(self, idx: int) -> None:
+        if 0 <= idx < self.tabs.count() and self.tabs.currentIndex() != idx:
+            self.tabs.setCurrentIndex(idx)
+
+    def _on_strip_clicked(self, idx: int) -> None:
+        if self._collapsed and idx >= 0:
+            self.set_collapsed(False)
+
+    def _on_tabs_changed(self, idx: int) -> None:
+        if self.tab_strip.currentIndex() != idx:
+            self.tab_strip.blockSignals(True)
+            self.tab_strip.setCurrentIndex(idx)
+            self.tab_strip.blockSignals(False)
+
+    def _set_tab_label(self, idx: int, text: str) -> None:
+        self.tabs.setTabText(idx, text)
+        if idx < self.tab_strip.count():
+            self.tab_strip.setTabText(idx, text)
+
+    def _request_size(self, key: str) -> None:
+        for k, b in self._size_buttons.items():
+            b.setChecked(k == key)
+        if self._collapsed:
+            self.set_collapsed(False)
+        self.size_preset_requested.emit(key)
+
+    def _build_terminal_tab(self) -> None:
+        page = QWidget(self)
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
+
+        tbar = QFrame(page)
+        tbar.setObjectName("toolbarStrip")
+        tl = QHBoxLayout(tbar)
+        tl.setContentsMargins(8, 3, 8, 3)
+        tl.setSpacing(6)
+
+        self.lbl_cmd_preview = QLabel("Ready to run.", tbar)
+        self.lbl_cmd_preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        tl.addWidget(self.lbl_cmd_preview, 1)
+
+        # Runtime + peak memory of the last program run, beside (never over) the output.
+        self.lbl_run_metrics = QLabel("", tbar)
+        self.lbl_run_metrics.setObjectName("metricChip")
+        self.lbl_run_metrics.setAccessibleName("Last run time and peak memory")
+        self.lbl_run_metrics.setToolTip(
+            "Runtime: wall-clock time of the program itself (build excluded, process start-up included).\n"
+            "Peak memory: the most memory the program (and any child processes) held at once."
+        )
+        self.lbl_run_metrics.hide()
+        tl.addWidget(self.lbl_run_metrics)
+
+        self.btn_term_stop = QPushButton("Stop", tbar)
+        self.btn_term_stop.setEnabled(False)
+        self.btn_term_stop.clicked.connect(self.stop_run_requested.emit)
+        tl.addWidget(self.btn_term_stop)
+
+        self.btn_term_eof = QToolButton(tbar)
+        self.btn_term_eof.setText("EOF (Ctrl+D)")
+        self.btn_term_eof.setEnabled(False)
+        self.btn_term_eof.clicked.connect(self.eof_requested.emit)
+        tl.addWidget(self.btn_term_eof)
+
+        self.btn_term_clear = QToolButton(tbar)
+        self.btn_term_clear.setText("Clear")
+        self.btn_term_clear.clicked.connect(lambda: self.console.clear())
+        tl.addWidget(self.btn_term_clear)
+
+        self.btn_history = QToolButton(tbar)
+        self.btn_history.setText("History")
+        chrome.decorate(self.btn_history, "history")
+        self.btn_history.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._history_menu = QMenu(self.btn_history)
+        self._history_menu.aboutToShow.connect(self._populate_history_menu)
+        self.btn_history.setMenu(self._history_menu)
+        tl.addWidget(self.btn_history)
+
+        pl.addWidget(tbar)
+
+        self.console = ConsoleView(page)
+        self.console.input_submitted.connect(self.stdin_submitted.emit)
+        self.console.eof_requested.connect(self.eof_requested.emit)
+        pl.addWidget(self.console, 1)
+        self.tabs.addTab(page, "Terminal")
+
+    def _build_output_tab(self) -> None:
+        page = QWidget(self)
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(4, 4, 4, 4)
+        self.build_log = QPlainTextEdit(page)
+        self.build_log.setReadOnly(True)
+        self.build_log.setAccessibleName("Compiler and build output")
+        self.build_log.setPlaceholderText("Compiler messages and system notices appear here. Double-click a file:line line to jump.")
+        self.build_log.mouseDoubleClickEvent = self._on_build_log_double_click  # type: ignore[method-assign]
+        pl.addWidget(self.build_log, 1)
+        self.tabs.addTab(page, "Output")
+
+    def _build_problems_tab(self) -> None:
+        page = QWidget(self)
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
+
+        fbar = QFrame(page)
+        fbar.setObjectName("toolbarStrip")
+        fl = QHBoxLayout(fbar)
+        fl.setContentsMargins(8, 3, 8, 3)
+        fl.setSpacing(4)
+
+        self._cat_buttons: dict[DiagnosticCategory, QToolButton] = {}
+        for cat, label in (
+            (DiagnosticCategory.COMPILER_ERROR, "Errors"),
+            (DiagnosticCategory.WARNING, "Warnings"),
+            (DiagnosticCategory.INCOMPLETE, "Incomplete"),
+            (DiagnosticCategory.DIFFERS_FROM_REFERENCE, "Differs"),
+            (DiagnosticCategory.POSSIBLY_OMITTED, "Omitted"),
+        ):
+            cb = QToolButton(fbar)
+            cb.setObjectName("filterChip")
+            cb.setText(f"{label} (0)")
+            cb.setCheckable(True)
+            cb.setChecked(True)
+            cb.setAccessibleName(f"Filter {label}")
+            cb.toggled.connect(self._sync_problem_filters)
+            self._cat_buttons[cat] = cb
+            fl.addWidget(cb)
+
+        fl.addStretch(1)
+        self.chk_show_dismissed = QCheckBox("Show dismissed / intentional", fbar)
+        self.chk_show_dismissed.toggled.connect(lambda on: self.problems_proxy.set_show_dismissed(on))
+        fl.addWidget(self.chk_show_dismissed)
+        pl.addWidget(fbar)
+
+        self.problems_model = ProblemsModel(self)
+        self.problems_proxy = ProblemsFilterProxy(self)
+        self.problems_proxy.setSourceModel(self.problems_model)
+
+        self.problems_tree = QTreeView(page)
+        self.problems_tree.setModel(self.problems_proxy)
+        self.problems_tree.setAccessibleName("Problems tree")
+        self.problems_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        self.problems_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self.problems_tree.header().setStretchLastSection(False)
+        self.problems_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.problems_tree.setRootIsDecorated(True)
+        self.problems_tree.setUniformRowHeights(True)
+        self.problems_tree.activated.connect(self._on_problem_activated)
+        self.problems_tree.selectionModel().currentChanged.connect(self._on_problem_selected)
+        pl.addWidget(self.problems_tree, 1)
+
+        # Detail & Action strip
+        dbar = QFrame(page)
+        dbar.setObjectName("toolbarStrip")
+        dl = QHBoxLayout(dbar)
+        dl.setContentsMargins(8, 3, 8, 3)
+        dl.setSpacing(6)
+        self.lbl_problem_why = QLabel("Select an item to see details.", dbar)
+        self.lbl_problem_why.setWordWrap(True)
+        dl.addWidget(self.lbl_problem_why, 1)
+
+        self.btn_open_ref_loc = QPushButton("Open Reference", dbar)
+        self.btn_open_ref_loc.setEnabled(False)
+        self.btn_open_ref_loc.clicked.connect(self._jump_to_selected_ref)
+        dl.addWidget(self.btn_open_ref_loc)
+
+        self.btn_mark_intentional = QPushButton("Mark Intentional", dbar)
+        self.btn_mark_intentional.setEnabled(False)
+        self.btn_mark_intentional.clicked.connect(self._mark_selected_intentional)
+        dl.addWidget(self.btn_mark_intentional)
+
+        self.btn_dismiss_prob = QPushButton("Dismiss", dbar)
+        self.btn_dismiss_prob.setEnabled(False)
+        self.btn_dismiss_prob.clicked.connect(self._dismiss_selected_problem)
+        dl.addWidget(self.btn_dismiss_prob)
+
+        pl.addWidget(dbar)
+        self.problem_detail_bar = dbar
+        dbar.setVisible(False)  # appears once a problem is selected
+        self.tabs.addTab(page, "Problems (0)")
+
+    def _build_benchmark_tab(self) -> None:
+        page = QWidget(self)
+        pl = QVBoxLayout(page)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(0)
+
+        bbar = QFrame(page)
+        bbar.setObjectName("toolbarStrip")
+        bl = QHBoxLayout(bbar)
+        bl.setContentsMargins(8, 3, 8, 3)
+        bl.setSpacing(6)
+
+        self.btn_run_bench = QPushButton("Run Benchmark…", bbar)
+        self.btn_run_bench.setObjectName("primaryButton")
+        self.btn_run_bench.clicked.connect(self.open_benchmark_dialog_requested.emit)
+        bl.addWidget(self.btn_run_bench)
+
+        self.bench_progress = QProgressBar(bbar)
+        self.bench_progress.setRange(0, 100)
+        self.bench_progress.hide()
+        bl.addWidget(self.bench_progress)
+
+        self.btn_cancel_bench = QPushButton("Cancel", bbar)
+        self.btn_cancel_bench.clicked.connect(self.cancel_benchmark_requested.emit)
+        self.btn_cancel_bench.hide()
+        bl.addWidget(self.btn_cancel_bench)
+
+        bl.addStretch(1)
+        self.btn_export_csv = QPushButton("Export CSV…", bbar)
+        self.btn_export_csv.clicked.connect(self._export_benchmark_csv)
+        bl.addWidget(self.btn_export_csv)
+        pl.addWidget(bbar)
+
+        split = QSplitter(Qt.Orientation.Horizontal, page)
+        self.bench_model = BenchmarkTableModel(self)
+        self.bench_sort = QSortFilterProxyModel(self)
+        self.bench_sort.setSourceModel(self.bench_model)
+        self.bench_sort.setSortRole(SORT_ROLE)
+
+        self.bench_table = QTableView(split)
+        self.bench_table.setModel(self.bench_sort)
+        self.bench_table.setSortingEnabled(True)
+        self.bench_table.setAccessibleName("Benchmark results table")
+        self.bench_table.horizontalHeader().setStretchLastSection(True)
+        # Numeric columns size to their content so IQR / Peak memory are not clipped.
+        self.bench_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        split.addWidget(self.bench_table)
+
+        self.bench_chart = BenchmarkChart(split)
+        split.addWidget(self.bench_chart)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        pl.addWidget(split, 1)
+
+        self.lbl_bench_disclaimer = QLabel(
+            "Empirical wall-clock measurements suggest scaling behaviour; they do not prove asymptotic Big-O complexity.",
+            page,
+        )
+        self.lbl_bench_disclaimer.setContentsMargins(8, 3, 8, 4)
+        self.lbl_bench_disclaimer.setWordWrap(True)
+        pl.addWidget(self.lbl_bench_disclaimer)
+
+        self.tabs.addTab(page, "Benchmark Results")
+
+    def _build_visualizer_tab(self) -> None:
+        self.visualizer = VisualizerView(self)
+        self.visualizer.setAccessibleName("Visualizer for @viz output")
+        self.viz_enabled = True  # strip @viz lines from the Terminal and animate them here
+        self.tabs.addTab(self.visualizer, "Visualizer")
+
+    def _build_lens_tab(self) -> None:
+        from ui.execution_lens import ExecutionLensPanel
+
+        self.lens = ExecutionLensPanel(self)
+        self.lens.setAccessibleName("Execution Lens: step through a recorded run")
+        self.tabs.addTab(self.lens, "Execution Lens")
+
+    # -- Public API -------------------------------------------------------
+
+    @property
+    def is_collapsed(self) -> bool:
+        return self._collapsed
+
+    def set_collapsed(self, collapsed: bool) -> None:
+        if bool(collapsed) == self._collapsed:
+            return
+        if not self._collapsed:
+            self._expanded_height = max(self._tokens.size("bottom_panel_min"), self.height())
+        self._collapsed = bool(collapsed)
+        self.tabs.setVisible(not self._collapsed)
+        chrome.set_icon_name(self.btn_toggle, "chevron-up" if self._collapsed else "chevron-down")
+        self.btn_toggle.setToolTip("Show panel (Ctrl+J)" if self._collapsed else "Hide panel (Ctrl+J)")
+        if self._collapsed:
+            self.setFixedHeight(self._tokens.size("bottom_panel_collapsed"))
+        else:
+            self.setMinimumHeight(self._tokens.size("bottom_panel_min"))
+            self.setMaximumHeight(16777215)
+            self.resize(self.width(), self._expanded_height)
+        self.collapsed_changed.emit(self._collapsed)
+
+    def select_tab(self, name: str) -> None:
+        idx = {"terminal": 0, "output": 1, "problems": 2, "benchmark": 3, "visualizer": 4}.get(name.lower(), 0)
+        if self._collapsed:
+            self.set_collapsed(False)
+        self.tabs.setCurrentIndex(idx)
+
+    def apply_theme(self, colors: dict[str, str]) -> None:
+        self.console.set_colors(colors)
+        self.bench_chart.set_colors(colors)
+        self.visualizer.set_colors(colors)
+
+    def apply_run_state(self, state: RunViewState) -> None:
+        # Each Run/Build numbers its output lines from 1 again. Reset on the run id,
+        # not on COMPILING: Python runs go straight to RUNNING, and the console would
+        # otherwise drop every line of run #2 as "already seen".
+        if state.run_id and state.run_id != self._last_run_id:
+            self._last_run_id = state.run_id
+            self.console.clear()
+            self.build_log.clear()
+            self.visualizer.reset()
+        state = self._route_viz_lines(state)
+        self.console.apply_run_state(state)
+        for line in state.output_stream:
+            if line.stream.value in ("stderr", "system"):
+                self.build_log.appendPlainText(line.text)
+
+        active = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
+        self._update_run_metrics(state)
+        self.btn_term_stop.setEnabled(active)
+        self.btn_term_eof.setEnabled(state.state is RunState.RUNNING)
+
+        if state.command_preview:
+            self.lbl_cmd_preview.setText(f"$ {state.command_preview}")
+        if state.summary is not None and state.summary.message:
+            self.lbl_status_chip.setText(state.summary.message)
+        else:
+            self.lbl_status_chip.setText(state.state.value.capitalize())
+        kind = "chip"
+        if state.state is RunState.RUNNING:
+            kind = "chipLive"
+        elif state.state in (RunState.COMPILING, RunState.STOPPING):
+            kind = "chipAccent"
+        elif state.state is RunState.FINISHED and state.summary is not None:
+            ok = state.summary.kind.value == "exit_code" and (state.summary.exit_code or 0) == 0
+            kind = "chipSuccess" if ok else "chipError"
+        chrome.set_chip_kind(self.lbl_status_chip, kind)
+
+    def _route_viz_lines(self, state: RunViewState) -> RunViewState:
+        """P2-11: stdout ``@viz`` lines feed the Visualizer and (when it is on) are hidden
+        from the Terminal; everything else passes through untouched."""
+        if not self.viz_enabled or not state.output_stream:
+            return state
+        kept = []
+        had_frames = bool(self.visualizer.timeline.frames)
+        for line in state.output_stream:
+            if line.stream.value == "stdout" and is_viz_line(line.text):
+                self.visualizer.feed(line.text)
+            else:
+                kept.append(line)
+        if not had_frames and self.visualizer.timeline.frames:
+            self.tabs.setCurrentWidget(self.visualizer)  # first frame of this run: show it
+        if len(kept) == len(state.output_stream):
+            return state
+        return dataclasses.replace(state, output_stream=tuple(kept))
+
+    def _update_run_metrics(self, state: RunViewState) -> None:
+        if state.state in (RunState.COMPILING, RunState.RUNNING):
+            if state.state is RunState.COMPILING:
+                self.lbl_run_metrics.hide()
+            return
+        elapsed = state.run_phase_elapsed_s
+        if state.state is RunState.FINISHED and elapsed is not None:
+            parts = [f"⏱ {format_duration(elapsed)}"]
+            if state.peak_memory_bytes:
+                parts.append(f"{format_bytes(state.peak_memory_bytes)} peak")
+            self.lbl_run_metrics.setText("   ·   ".join(parts))
+            self.lbl_run_metrics.show()
+
+    def apply_problems_state(self, state: ProblemsViewState) -> None:
+        self.problems_model.update_state(state)
+        self.problems_tree.expandAll()
+        total = sum(state.counts_by_category.values())
+        self.lbl_problems_badge.setText(f"Problems: {total}")
+        self._set_tab_label(2, f"Problems  {total}" if total else "Problems")
+        for cat, btn in self._cat_buttons.items():
+            base = btn.text().split(" (")[0]
+            btn.setText(f"{base} ({state.counts_by_category.get(cat, 0)})")
+
+    def apply_benchmark_state(self, state: BenchmarkViewState) -> None:
+        self.bench_model.update_state(state)
+        self.bench_chart.update_state(state)
+        self.bench_progress.setVisible(state.running)
+        self.btn_cancel_bench.setVisible(state.running)
+        self.btn_run_bench.setEnabled(not state.running)
+        if state.progress is not None:
+            self.bench_progress.setValue(round(state.progress * 100))
+        if state.caption:
+            self.lbl_bench_disclaimer.setText(state.caption)
+
+    # -- Internal Slots ---------------------------------------------------
+
+    def _populate_history_menu(self) -> None:
+        self._history_menu.clear()
+        entries = self._run_history_provider()
+        if not entries:
+            act = self._history_menu.addAction("No runs recorded in this session")
+            act.setEnabled(False)
+            return
+        for ent in entries:
+            act = self._history_menu.addAction(
+                f"[{ent.timestamp_utc}] {Path(ent.source_file).name or 'run'} — {ent.summary.message} ({ent.elapsed_s:.2f}s)"
+            )
+            act.setEnabled(False)
+
+    def _on_build_log_double_click(self, event) -> None:
+        QPlainTextEdit.mouseDoubleClickEvent(self.build_log, event)
+        line_txt = self.build_log.textCursor().block().text()
+        m = _FILE_LINE_RE.search(line_txt)
+        if m:
+            self.location_activated.emit(m.group(1), int(m.group(2)))
+
+    def _sync_problem_filters(self) -> None:
+        selected = {cat for cat, btn in self._cat_buttons.items() if btn.isChecked()}
+        self.problems_proxy.set_categories(selected if len(selected) < len(self._cat_buttons) else set())
+
+    def _selected_problem(self) -> Optional[ProblemItem]:
+        idx = self.problems_tree.currentIndex()
+        if not idx.isValid():
+            return None
+        src_idx = self.problems_proxy.mapToSource(idx)
+        return self.problems_model.item_at(src_idx)
+
+    def _on_problem_selected(self, current: QModelIndex, _prev: QModelIndex) -> None:
+        del current
+        item = self._selected_problem()
+        if item is None:
+            self.lbl_problem_why.setText("Select an item to see details.")
+            self.problem_detail_bar.setVisible(False)
+            self.btn_open_ref_loc.setEnabled(False)
+            self.btn_mark_intentional.setEnabled(False)
+            self.btn_dismiss_prob.setEnabled(False)
+            return
+        self.lbl_problem_why.setText(item.why or item.message)
+        self.problem_detail_bar.setVisible(True)
+        self.btn_open_ref_loc.setEnabled(item.reference_location is not None)
+        self.btn_mark_intentional.setEnabled(
+            item.category in (DiagnosticCategory.DIFFERS_FROM_REFERENCE, DiagnosticCategory.POSSIBLY_OMITTED)
+            and not item.intentional
+        )
+        self.btn_dismiss_prob.setEnabled(True)
+        self.btn_dismiss_prob.setText("Restore" if (item.dismissed or item.intentional) else "Dismiss")
+
+    def _on_problem_activated(self, proxy_index: QModelIndex) -> None:
+        src_idx = self.problems_proxy.mapToSource(proxy_index)
+        item = self.problems_model.item_at(src_idx)
+        if item is not None and item.file:
+            self.location_activated.emit(item.file, max(1, item.line))
+
+    def _jump_to_selected_ref(self) -> None:
+        item = self._selected_problem()
+        if item is not None and item.reference_location is not None:
+            self.location_activated.emit(
+                item.reference_location.file,
+                max(1, item.reference_location.line),
+            )
+
+    def _mark_selected_intentional(self) -> None:
+        item = self._selected_problem()
+        if item is not None:
+            self.intentional_problem_requested.emit(item.id)
+
+    def _dismiss_selected_problem(self) -> None:
+        item = self._selected_problem()
+        if item is None:
+            return
+        if item.dismissed or item.intentional:
+            self.restore_problem_requested.emit(item.id)
+        else:
+            self.dismiss_problem_requested.emit(item.id)
+
+    def _export_benchmark_csv(self) -> None:
+        rows = self.bench_model._state.rows
+        if not rows:
+            return
+        dest, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Benchmark Results CSV",
+            "benchmark_results.csv",
+            "CSV Files (*.csv)",
+        )
+        if not dest:
+            return
+        with open(dest, "w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(
+                ["implementation", "language", "toolchain", "flags", "repetitions", "median_ns", "min_ns", "max_ns", "iqr_ns", "peak_memory_bytes", "correctness", "notes"]
+            )
+            for r in rows:
+                writer.writerow(
+                    [r.implementation_id, r.language, r.toolchain, r.flags, r.repetitions, r.median_ns, r.min_ns, r.max_ns, r.iqr_ns, r.peak_memory_bytes, r.correctness.value, r.notes]
+                )

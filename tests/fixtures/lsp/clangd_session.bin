@@ -1,0 +1,5 @@
+Content-Length: 264
+
+{"jsonrpc": "2.0", "id": 1, "result": {"capabilities": {"textDocumentSync": {"openClose": true, "change": 2}, "completionProvider": {"triggerCharacters": [".", "<", ">", ":", "\"", "/", "*"]}}, "serverInfo": {"name": "clangd", "version": "clangd version 18.1.8"}}}Content-Length: 623
+
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///c%3A/Users/hp/Lectures/sort/src/main.c", "version": 3, "diagnostics": [{"range": {"start": {"line": 11, "character": 4}, "end": {"line": 11, "character": 10}}, "severity": 1, "code": "undeclared_var_use", "source": "clang", "message": "Use of undeclared identifier 'lenght'; did you mean 'length'?\n\nmain.c:8:9: note: 'length' declared here"}, {"range": {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 5}}, "severity": 2, "code": "-Wunused-variable", "source": "clang", "message": "Unused variable 'tmp'"}]}}

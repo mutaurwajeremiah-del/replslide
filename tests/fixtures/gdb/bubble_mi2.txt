@@ -1,0 +1,61 @@
+=thread-group-added,id="i1"
+~"Reading symbols from ./bs...\n"
+(gdb) 
+^done
+(gdb) 
+^done,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00000000000011a6",func="main",file="bs.c",fullname="/tmp/g/bs.c",line="3",thread-groups=["i1"],times="0",original-location="main"}
+(gdb) 
+=thread-group-started,id="i1",pid="2024"
+=thread-created,id="1",group-id="i1"
+=breakpoint-modified,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00005555555551a6",func="main",file="bs.c",fullname="/tmp/g/bs.c",line="3",thread-groups=["i1"],times="0",original-location="main"}
+=library-loaded,id="/lib64/ld-linux-x86-64.so.2",target-name="/lib64/ld-linux-x86-64.so.2",host-name="/lib64/ld-linux-x86-64.so.2",symbols-loaded="0",thread-group="i1",ranges=[{from="0x00007ffff7fc6000",to="0x00007ffff7ff0175"}]
+^running
+*running,thread-id="all"
+(gdb) 
+=library-loaded,id="/lib/x86_64-linux-gnu/libc.so.6",target-name="/lib/x86_64-linux-gnu/libc.so.6",host-name="/lib/x86_64-linux-gnu/libc.so.6",symbols-loaded="0",thread-group="i1",ranges=[{from="0x00007ffff7c28800",to="0x00007ffff7db0039"}]
+~"[Thread debugging using libthread_db enabled]\n"
+~"Using host libthread_db library \"/lib/x86_64-linux-gnu/libthread_db.so.1\".\n"
+=breakpoint-modified,bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x00005555555551a6",func="main",file="bs.c",fullname="/tmp/g/bs.c",line="3",thread-groups=["i1"],times="1",original-location="main"}
+~"\n"
+~"Breakpoint 1, main () at bs.c:3\n"
+~"3\tint main(void) {\n"
+*stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x00005555555551a6",func="main",args=[],file="bs.c",fullname="/tmp/g/bs.c",line="3",arch="i386:x86-64"},thread-id="1",stopped-threads="all",core="1"
+(gdb) 
+^done,stack=[frame={level="0",addr="0x00005555555551a6",func="main",file="bs.c",fullname="/tmp/g/bs.c",line="3",arch="i386:x86-64"}]
+(gdb) 
+^done,variables=[{name="a",value="{0, 0, -134325536, 32767}"},{name="n",value="0"}]
+(gdb) 
+^running
+*running,thread-id="all"
+(gdb) 
+*stopped,reason="end-stepping-range",frame={addr="0x00005555555551b5",func="main",args=[],file="bs.c",fullname="/tmp/g/bs.c",line="4",arch="i386:x86-64"},thread-id="1",stopped-threads="all",core="1"
+(gdb) 
+^done,variables=[{name="a",value="{0, 0, -134325536, 32767}"},{name="n",value="0"}]
+(gdb) 
+^running
+*running,thread-id="all"
+(gdb) 
+*stopped,reason="end-stepping-range",frame={addr="0x00005555555551d1",func="main",args=[],file="bs.c",fullname="/tmp/g/bs.c",line="5",arch="i386:x86-64"},thread-id="1",stopped-threads="all",core="1"
+(gdb) 
+^running
+*running,thread-id="all"
+(gdb) 
+*stopped,reason="end-stepping-range",frame={addr="0x00005555555551d8",func="main",args=[],file="bs.c",fullname="/tmp/g/bs.c",line="6",arch="i386:x86-64"},thread-id="1",stopped-threads="all",core="1"
+(gdb) 
+^running
+*running,thread-id="all"
+(gdb) 
+*stopped,reason="end-stepping-range",frame={addr="0x00005555555551e1",func="main",args=[],file="bs.c",fullname="/tmp/g/bs.c",line="7",arch="i386:x86-64"},thread-id="1",stopped-threads="all",core="1"
+(gdb) 
+^done,variables=[{name="j",value="0"},{name="i",value="0"},{name="a",value="{5, 2, 9, 1}"},{name="n",value="4"}]
+(gdb) 
+^running
+*running,thread-id="all"
+(gdb) 
+1 2 5 9
+~"[Inferior 1 (process 2024) exited normally]\n"
+=thread-exited,id="1",group-id="i1"
+=thread-group-exited,id="i1",exit-code="0"
+*stopped,reason="exited-normally"
+(gdb) 
+^exit

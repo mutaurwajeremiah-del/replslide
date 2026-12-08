@@ -1,0 +1,219 @@
+from __future__ import annotations
+
+from collections import deque
+from typing import Mapping, Optional
+
+from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPalette, QTextCharFormat, QTextCursor, QKeyEvent
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from contracts.enums import RunState, StreamTag
+from contracts.view_states import RunViewState
+
+
+class ConsoleView(QWidget):
+    """Bounded program output viewer with a run-scoped input row."""
+
+    from PySide6.QtCore import Signal
+
+    input_submitted = Signal(str)
+    eof_requested = Signal()
+
+    def __init__(self, parent=None) -> None:
+        """Create a read-only output pane and one-line stdin control."""
+        super().__init__(parent)
+        self._last_seq = 0
+        self._colors: dict[str, str] = {}
+        self._queued_lines: deque[tuple[str, StreamTag]] = deque(maxlen=50_000)
+        self._pending_text = ""
+        self._pending_start: Optional[int] = None
+
+        self.setObjectName("consoleView")
+        self.output = QPlainTextEdit(self)
+        self.output.setObjectName("programOutput")
+        self.output.setAccessibleName("Program output")
+        self.output.setReadOnly(True)
+        self.output.setMaximumBlockCount(50_000)
+        from ui.chrome import monospace_font
+
+        self.output.setFont(monospace_font())
+
+        self.waiting_label = QLabel(self)
+        self.waiting_label.setObjectName("consoleWaitingHint")
+        self.waiting_label.setWordWrap(True)
+        self.input = QLineEdit(self)
+        self.input.setObjectName("programInput")
+        self.input.setAccessibleName("Program input")
+        self.input.setPlaceholderText("Program input — type here while your program is running, then press Enter")
+        self.input.setFont(self.output.font())
+        self.send_button = QPushButton("Send", self)
+        self.send_button.setObjectName("sendProgramInput")
+        self.send_button.setAccessibleName("Send program input")
+        self.input.setEnabled(False)
+        self.send_button.setEnabled(False)
+
+        input_row = QHBoxLayout()
+        input_row.setContentsMargins(8, 4, 8, 6)
+        input_row.setSpacing(6)
+        input_row.addWidget(self.input, 1)
+        input_row.addWidget(self.send_button)
+        self.waiting_label.setContentsMargins(10, 2, 10, 0)
+        self.waiting_label.hide()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.output, 1)
+        layout.addWidget(self.waiting_label)
+        layout.addLayout(input_row)
+
+        self._flush_timer = QTimer(self)
+        self._flush_timer.setSingleShot(True)
+        self._flush_timer.setInterval(33)
+        self._flush_timer.timeout.connect(self._flush_output)
+        self.input.returnPressed.connect(self._submit_input)
+        self.send_button.clicked.connect(self._submit_input)
+        self.input.installEventFilter(self)
+
+    def apply_run_state(self, state: RunViewState) -> None:
+        """Queue only unseen output lines and refresh live prompt and run controls."""
+        for line in state.output_stream:
+            if line.seq > self._last_seq:
+                self._queued_lines.append((line.text, line.stream))
+                self._last_seq = line.seq
+        self._pending_text = state.pending_text
+        if state.summary is not None and state.summary.message:
+            self.waiting_label.setText(state.summary.message)
+        else:
+            self.waiting_label.setText(state.waiting_hint or "")
+        self.waiting_label.setVisible(bool(self.waiting_label.text()))
+        enabled = state.state == RunState.RUNNING
+        self.input.setEnabled(enabled)
+        self.send_button.setEnabled(enabled)
+        if self._queued_lines or self._pending_text or self._pending_start is not None:
+            if not self._flush_timer.isActive():
+                self._flush_timer.start()
+
+    def set_colors(self, colors: Mapping[str, str]) -> None:
+        """Apply token colours to output streams, input surface, and hint label."""
+        self._colors = dict(colors)
+        palette = self.output.palette()
+        self.output.setPalette(palette)
+        self.output.setStyleSheet(
+            "QPlainTextEdit { background: "
+            + colors.get("ed-bg", "")
+            + "; color: "
+            + colors.get("text", "")
+            + "; border: none; padding: 6px 8px; }"
+        )
+        self.input.setStyleSheet(
+            "QLineEdit { background: "
+            + colors.get("surface-sunken", "")
+            + "; color: "
+            + colors.get("text", "")
+            + "; border: 1px solid "
+            + colors.get("border", "")
+            + "; border-radius: 6px; padding: 0 8px; min-height: 26px; }"
+            + "QLineEdit:disabled { color: " + colors.get("text-disabled", "") + "; }"
+            + "QLineEdit:focus { border: 1px solid "
+            + colors.get("accent", "")
+            + "; }"
+        )
+        self.waiting_label.setStyleSheet("color: " + colors.get("text-muted", "") + ";")
+        self._flush_output()
+
+    def set_font_size(self, px: int) -> None:
+        """Set a monospace pixel size for program output and input."""
+        size = max(1, int(px))
+        for widget in (self.output, self.input):
+            font = QFont(widget.font())
+            font.setPixelSize(size)
+            widget.setFont(font)
+
+    def clear(self) -> None:
+        """Clear visible and queued output and reset the per-run sequence cursor."""
+        self._flush_timer.stop()
+        self._queued_lines.clear()
+        self.output.clear()
+        self._last_seq = 0
+        self._pending_text = ""
+        self._pending_start = None
+
+    def eventFilter(self, watched, event) -> bool:
+        """Map Ctrl+D in the input field to an end-of-input request."""
+        if watched is self.input and event.type() == QEvent.Type.KeyPress:
+            key_event = event
+            if (
+                isinstance(key_event, QKeyEvent)
+                and key_event.key() == Qt.Key.Key_D
+                and key_event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            ):
+                self.eof_requested.emit()
+                return True
+        return super().eventFilter(watched, event)
+
+    def _stream_format(self, stream: StreamTag) -> QTextCharFormat:
+        key = {
+            StreamTag.STDOUT: "text",
+            StreamTag.STDERR: "error",
+            StreamTag.STDIN_ECHO: "text-muted",
+            StreamTag.SYSTEM: "text-muted",
+        }.get(stream, "text")
+        color = self._colors.get(key)
+        text_format = QTextCharFormat()
+        if color:
+            text_format.setForeground(QColor(color))
+        else:
+            text_format.setForeground(self.output.palette().color(QPalette.ColorRole.Text))
+        return text_format
+
+    def _remove_pending_block(self) -> None:
+        if self._pending_start is None:
+            return
+        cursor = QTextCursor(self.output.document())
+        cursor.setPosition(min(self._pending_start, self.output.document().characterCount() - 1))
+        cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+        cursor.removeSelectedText()
+        self._pending_start = None
+
+    def _append_line(self, text: str, stream: StreamTag) -> None:
+        cursor = QTextCursor(self.output.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        if cursor.block().text():
+            cursor.insertBlock()
+        cursor.insertText(text, self._stream_format(stream))
+
+    def _flush_output(self) -> None:
+        """Coalesce text inserts, replacing the pending live block without duplication."""
+        if not self._queued_lines and self._pending_start is None and not self._pending_text:
+            return
+        scrollbar = self.output.verticalScrollBar()
+        follow_tail = scrollbar.value() >= scrollbar.maximum()
+        old_value = scrollbar.value()
+        self._remove_pending_block()
+        while self._queued_lines:
+            text, stream = self._queued_lines.popleft()
+            self._append_line(text, stream)
+        if self._pending_text:
+            cursor = QTextCursor(self.output.document())
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            if cursor.block().text():
+                cursor.insertBlock()
+            self._pending_start = cursor.block().position()
+            cursor.insertText(self._pending_text, self._stream_format(StreamTag.STDOUT))
+        if follow_tail:
+            scrollbar.setValue(scrollbar.maximum())
+        else:
+            scrollbar.setValue(min(old_value, scrollbar.maximum()))
+
+    def _submit_input(self) -> None:
+        text = self.input.text()
+        self.input_submitted.emit(text)
+        self.input.clear()

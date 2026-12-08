@@ -1,0 +1,1489 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Callable, Optional, Sequence
+
+from PySide6.QtCore import QPoint, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QImage, QTextCursor
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QCheckBox,
+    QComboBox,
+    QFileDialog,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QPushButton,
+    QSlider,
+    QStackedWidget,
+    QTabBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
+
+from application.checkpoint_service import CheckpointEntry
+from application.suggestion_machine import SuggestionMachine
+from contracts.enums import AnnotationTool, TargetPane, WorkbenchMode
+from contracts.ports import Clock, Scheduler
+from contracts.view_states import (
+    Caret,
+    EditorViewState,
+    ProblemItem,
+    Selection,
+)
+from domain.extensions import ContributedSnippet
+from domain.language_profile import C_PROFILE, LanguageProfile
+from domain.whiteboard import WhiteboardDoc
+from theme.icons import IconProvider
+from theme.tokens import ThemeTokens
+from ui import chrome
+from ui.overlays.annotation_overlay import AnnotationOverlay
+from ui.overlays.annotation_palette import AnnotationPalette
+from ui.overlays.touch_ink import TouchInkWatcher
+from ui.widgets.code_editor import CodeEditor
+from ui.widgets.image_view import ImageView
+from ui.widgets.notes_view import NotesView
+from ui.widgets.whiteboard_view import MATH_STAMPS, WhiteboardView
+
+
+def _same_file(reported: str, active: str) -> bool:
+    """True when a compiler-reported path names the active tab (absolute, src/-relative or bare)."""
+    if not reported or not active:
+        return False
+    a = reported.replace(chr(92), "/").casefold().lstrip("./")
+    b = active.replace(chr(92), "/").casefold().lstrip("./")
+    return a == b or a.endswith("/" + b) or b.endswith("/" + a)
+
+
+class WorkbenchPane(QWidget):
+    """Left workbench pane hosting Code, Notes, Whiteboard, and Image modes (D5)."""
+
+    mode_changed = Signal(object)
+    tab_selected = Signal(str)
+    tab_close_requested = Signal(str)
+    tab_moved = Signal(str, int)
+    new_file_requested = Signal()
+    attach_reference_requested = Signal()
+    open_reference_requested = Signal(str)
+    copy_reference_requested = Signal(str)
+    compare_reference_requested = Signal()
+    show_differences_toggled = Signal(bool)
+    buffer_edited = Signal(str, str, object, object)
+    caret_changed = Signal(str, object, object)
+    save_checkpoint_requested = Signal(str)
+    restore_checkpoint_requested = Signal(str)
+    notes_edited = Signal(str)
+    slide_link_requested = Signal(int)
+    whiteboard_edited = Signal(object)
+    board_theme_changed = Signal(str)  # P2-20
+    send_to_stage_requested = Signal(str)  # P3-26: "board" | "image"
+    trace_over_requested = Signal(str)  # P3-26: "slide" | "image" | "file" | "remove"
+    import_image_requested = Signal()
+    run_requested = Signal()
+    build_requested = Signal()
+    stop_requested = Signal()
+    maximize_toggled = Signal(bool)
+
+    def __init__(
+        self,
+        tokens: ThemeTokens,
+        clock: Clock,
+        scheduler: Scheduler,
+        *,
+        icons: Optional[IconProvider] = None,
+        suggestion_machine: Optional[SuggestionMachine] = None,
+        has_references: Callable[[], bool] = lambda: False,
+        reference_version: Callable[[], int] = lambda: 0,
+        snippets_provider: Callable[[str], Sequence[ContributedSnippet]] = lambda _lang: (),
+        checkpoints_provider: Callable[[], Sequence[CheckpointEntry]] = lambda: (),
+        profile_resolver: Callable[[str], Optional[LanguageProfile]] = lambda _p: None,
+        current_slide_getter: Callable[[], int] = lambda: 1,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("workbenchPane")
+        self.setAccessibleName("Lab pane")
+        self.setMinimumWidth(tokens.size("pane_min_workbench"))
+
+        self._tokens = tokens
+        self._clock = clock
+        self._scheduler = scheduler
+        self._icons = icons
+        self._snippets_provider = snippets_provider
+        self._checkpoints_provider = checkpoints_provider
+        self._profile_resolver = profile_resolver
+        self._current_slide_getter = current_slide_getter
+        self._colors: dict[str, str] = {}
+        self._annot_colors: dict[str, str] = {}
+        self._mode = WorkbenchMode.CODE
+        self._active_path: Optional[str] = None
+        self._tab_paths: list[str] = []
+        self._tab_labels: list[str] = []
+        self._loaded_epoch = -1
+        self._large_file_chars = 2 * 1024 * 1024
+        self._syncing_tabs = False
+        self._loading_buffer = False
+        self._loaded_text: str = ""
+        self._image_paths: list[Path] = []
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        # Mode switcher (segmented) + run/annotate cluster.  These live in the pane
+        # header by default; MainWindow lifts them into the global command bar.
+        self._mode_group = QButtonGroup(self)
+        self._mode_group.setExclusive(True)
+        self.btn_mode_code = self._make_mode_btn("Code", "Code mode (Alt+1)", WorkbenchMode.CODE, "code")
+        self.btn_mode_notes = self._make_mode_btn("Notes", "Notes mode (Alt+2)", WorkbenchMode.NOTES, "notebook")
+        self.btn_mode_board = self._make_mode_btn("Whiteboard", "Whiteboard mode (Alt+3)", WorkbenchMode.BOARD, "pen-tool")
+        self.btn_mode_image = self._make_mode_btn("Image", "Image mode (Alt+4)", WorkbenchMode.IMAGE, "image")
+        self.btn_mode_code.setChecked(True)
+        self.mode_switcher = chrome.segmented(
+            self, (self.btn_mode_code, self.btn_mode_notes, self.btn_mode_board, self.btn_mode_image)
+        )
+        self.mode_switcher.setAccessibleName("Lab mode")
+
+        self.action_cluster = QWidget(self)
+        al = QHBoxLayout(self.action_cluster)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.setSpacing(4)
+
+        self.btn_build = QPushButton("Build", self.action_cluster)
+        self.btn_build.setAccessibleName("Build C or C++ file")
+        self.btn_build.setToolTip("Build (Ctrl+Shift+B)")
+        self.btn_build.clicked.connect(self.build_requested.emit)
+        chrome.decorate(self.btn_build, "hammer")
+        al.addWidget(self.btn_build)
+
+        self.btn_run = QPushButton("Run", self.action_cluster)
+        self.btn_run.setObjectName("runButton")
+        self.btn_run.setAccessibleName("Run active file")
+        self.btn_run.setToolTip("Run (Ctrl+F5)")
+        self.btn_run.clicked.connect(self.run_requested.emit)
+        chrome.decorate(self.btn_run, "play", role="success")
+        al.addWidget(self.btn_run)
+
+        self.btn_stop = QPushButton("Stop", self.action_cluster)
+        self.btn_stop.setObjectName("dangerButton")
+        self.btn_stop.setAccessibleName("Stop running program")
+        self.btn_stop.setToolTip("Stop (Ctrl+Shift+F5)")
+        self.btn_stop.clicked.connect(self.stop_requested.emit)
+        chrome.decorate(self.btn_stop, "square-filled", role="error", size=12)
+        self.btn_stop.setVisible(False)
+        al.addWidget(self.btn_stop)
+
+        al.addWidget(chrome.divider(self.action_cluster))
+
+        self.btn_annot = chrome.tool_button(
+            self.action_cluster, text="Annotate", icon="highlighter",
+            tip="Toggle Lab Annotation (Ctrl+Shift+M)", checkable=True,
+        )
+        self.btn_annot.setAccessibleName("Annotate workbench pane")
+        self.btn_annot.toggled.connect(self._on_workbench_annot_toggled)
+        al.addWidget(self.btn_annot)
+
+        self.btn_spot = chrome.tool_button(
+            self.action_cluster, text="Spotlight", icon="spotlight",
+            tip="Toggle Lab Spotlight (Ctrl+Shift+L)", checkable=True,
+        )
+        self.btn_spot.setAccessibleName("Spotlight workbench pane")
+        self.btn_spot.toggled.connect(self._on_workbench_spotlight_toggled)
+        al.addWidget(self.btn_spot)
+
+        # Pane header: WORKBENCH / <mode>
+        self.header = chrome.PaneHeader("Lab", "Code", self)
+        self.lbl_header_chip = chrome.chip(self.header, "", "chipAccent")
+        self.lbl_header_chip.hide()
+        self.header.insert_after_title(self.lbl_header_chip)
+        self._header_cmd_slot = QHBoxLayout()
+        self._header_cmd_slot.setSpacing(6)
+        self._header_cmd_slot.addWidget(self.mode_switcher)
+        self._header_cmd_slot.addWidget(self.action_cluster)
+        self.header.row.addLayout(self._header_cmd_slot)
+        self.btn_maximize = chrome.tool_button(
+            self.header, icon="maximize", tip="Maximise Lab (Ctrl+Shift+1)", checkable=True,
+        )
+        self.btn_maximize.toggled.connect(self.maximize_toggled.emit)
+        self.header.add_widget(self.btn_maximize)
+        root.addWidget(self.header)
+
+        # Stacked Modes
+        self.stack = QStackedWidget(self)
+        self._build_code_page(suggestion_machine, has_references, reference_version)
+        self._build_notes_page()
+        self._build_board_page()
+        self._build_image_page()
+        root.addWidget(self.stack, 1)
+
+        # Floating Annotation Palette over Workbench
+        self.palette_overlay = AnnotationPalette(icons, self)
+        self.palette_overlay.hide()
+        self.palette_overlay.set_anchor(self)
+        self._wire_palette()
+
+        # Finger drag on code or an image starts a short-lived ink stroke (see touch_ink.py).
+        self.code_touch = TouchInkWatcher(self.code_overlay, [self.editor])
+        self.image_touch = TouchInkWatcher(self.image_overlay, [self.image_view])
+
+    def detach_commands(self) -> tuple[QWidget, QWidget]:
+        """Remove the mode switcher and action cluster from the header so a host can place them."""
+        for w in (self.mode_switcher, self.action_cluster):
+            self._header_cmd_slot.removeWidget(w)
+        return self.mode_switcher, self.action_cluster
+
+    def set_header_chip(self, text: str) -> None:
+        self.lbl_header_chip.setText(text)
+        self.lbl_header_chip.setVisible(bool(text))
+
+    def _make_mode_btn(self, text: str, tip: str, mode: WorkbenchMode, icon: str = "") -> QToolButton:
+        btn = QToolButton(self)
+        btn.setObjectName("modeTabButton")
+        btn.setText(text)
+        btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        if icon:
+            chrome.decorate(btn, icon)
+            btn.setObjectName("modeTabButton")
+        btn.setToolTip(tip)
+        btn.setAccessibleName(tip)
+        btn.setCheckable(True)
+        self._mode_group.addButton(btn)
+        btn.clicked.connect(lambda _c=False, m=mode: self.set_mode(m))
+        return btn
+
+    # -- Code Page --------------------------------------------------------
+
+    def _build_code_page(
+        self,
+        suggestion_machine: Optional[SuggestionMachine],
+        has_references: Callable[[], bool],
+        reference_version: Callable[[], int],
+    ) -> None:
+        self.code_page = QWidget(self)
+        cl = QVBoxLayout(self.code_page)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+
+        # Tab strip + New File + Overflow + Snippets + Checkpoints
+        tab_strip = QFrame(self.code_page)
+        tab_strip.setObjectName("tabStrip")
+        tab_strip.setFixedHeight(36)
+        tl = QHBoxLayout(tab_strip)
+        tl.setContentsMargins(4, 0, 6, 0)
+        tl.setSpacing(2)
+
+        self.tab_bar = QTabBar(tab_strip)
+        self.tab_bar.setTabsClosable(True)
+        self.tab_bar.setMovable(True)
+        self.tab_bar.setExpanding(False)
+        self.tab_bar.setDocumentMode(True)
+        self.tab_bar.setDrawBase(False)
+        self.tab_bar.setElideMode(Qt.TextElideMode.ElideNone)
+        self.tab_bar.setUsesScrollButtons(True)
+        self.tab_bar.setAccessibleName("Open code file tabs")
+        self.tab_bar.currentChanged.connect(self._on_tab_current_changed)
+        self.tab_bar.tabCloseRequested.connect(self._on_tab_close_clicked)
+        self.tab_bar.tabMoved.connect(self._on_tab_moved)
+        tl.addWidget(self.tab_bar, 1)
+
+        self.btn_new_file = QToolButton(tab_strip)
+        chrome.decorate(self.btn_new_file, "plus")
+        self.btn_new_file.setToolTip("New Source File (Ctrl+Shift+N)")
+        self.btn_new_file.setAccessibleName("New source file")
+        self.btn_new_file.clicked.connect(self.new_file_requested.emit)
+        tl.addWidget(self.btn_new_file)
+
+        self.btn_overflow = QToolButton(tab_strip)
+        chrome.decorate(self.btn_overflow, "chevron-down")
+        self.btn_overflow.setToolTip("All Open Tabs")
+        self.btn_overflow.setAccessibleName("All open tabs menu")
+        self.btn_overflow.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._overflow_menu = QMenu(self.btn_overflow)
+        self._overflow_menu.aboutToShow.connect(self._populate_overflow_menu)
+        self.btn_overflow.setMenu(self._overflow_menu)
+        tl.addWidget(self.btn_overflow)
+
+        self.btn_snippets = QToolButton(tab_strip)
+        self.btn_snippets.setText("Snippets")
+        self.btn_snippets.setToolTip("Insert a classroom snippet")
+        chrome.decorate(self.btn_snippets, "file-code")
+        self.btn_snippets.setAccessibleName("Insert classroom snippet")
+        self.btn_snippets.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._snippets_menu = QMenu(self.btn_snippets)
+        self._snippets_menu.aboutToShow.connect(self._populate_snippets_menu)
+        self.btn_snippets.setMenu(self._snippets_menu)
+        tl.addWidget(self.btn_snippets)
+
+        self.btn_checkpoints = QToolButton(tab_strip)
+        self.btn_checkpoints.setText("Checkpoints")
+        self.btn_checkpoints.setToolTip("Save or restore a named code checkpoint")
+        chrome.decorate(self.btn_checkpoints, "flag")
+        self.btn_checkpoints.setAccessibleName("Code checkpoints menu")
+        self.btn_checkpoints.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self._checkpoints_menu = QMenu(self.btn_checkpoints)
+        self._checkpoints_menu.aboutToShow.connect(self._populate_checkpoints_menu)
+        self.btn_checkpoints.setMenu(self._checkpoints_menu)
+        tl.addWidget(self.btn_checkpoints)
+
+        cl.addWidget(tab_strip)
+
+        # Reference Bar (shown when references are attached or quick attach)
+        self.ref_bar = QFrame(self.code_page)
+        self.ref_bar.setObjectName("subStrip")
+        self.ref_bar.setFixedHeight(34)
+        rl = QHBoxLayout(self.ref_bar)
+        rl.setContentsMargins(12, 0, 6, 0)
+        rl.setSpacing(6)
+        self.lbl_refs = QLabel("References: none attached", self.ref_bar)
+        self.lbl_refs.setObjectName("mutedLabel")
+        rl.addWidget(self.lbl_refs, 1)
+
+        self.chk_ref_diffs = QCheckBox("Differences", self.ref_bar)
+        self.chk_ref_diffs.setToolTip("Show structural differences against the reference")
+        self.chk_ref_diffs.setChecked(True)
+        self.chk_ref_diffs.setAccessibleName("Show structural differences against reference")
+        self.chk_ref_diffs.toggled.connect(self.show_differences_toggled.emit)
+        rl.addWidget(self.chk_ref_diffs)
+
+        self.btn_compare_ref = QPushButton("Compare…", self.ref_bar)
+        self.btn_compare_ref.setAccessibleName("Compare with reference file")
+        self.btn_compare_ref.clicked.connect(self.compare_reference_requested.emit)
+        self.btn_compare_ref.setObjectName("ghostButton")
+        chrome.decorate(self.btn_compare_ref, "git-compare")
+        rl.addWidget(self.btn_compare_ref)
+
+        self.btn_attach_ref = QPushButton("Attach Reference…", self.ref_bar)
+        self.btn_attach_ref.setAccessibleName("Attach reference code file")
+        self.btn_attach_ref.clicked.connect(self.attach_reference_requested.emit)
+        self.btn_attach_ref.setObjectName("ghostButton")
+        self.btn_attach_ref.setText("Attach…")
+        self.btn_attach_ref.setToolTip("Attach a reference code file")
+        chrome.decorate(self.btn_attach_ref, "paperclip")
+        rl.addWidget(self.btn_attach_ref)
+        cl.addWidget(self.ref_bar)
+
+        # Read-Only Reference Banner (shown when viewing a read-only reference buffer)
+        self.ro_banner = QFrame(self.code_page)
+        self.ro_banner.setObjectName("bannerInfo")
+        rol = QHBoxLayout(self.ro_banner)
+        rol.setContentsMargins(10, 4, 10, 4)
+        self.lbl_ro = QLabel(
+            "Read-only reference file — protected so original teaching reference stays intact.",
+            self.ro_banner,
+        )
+        self.lbl_ro.setWordWrap(True)
+        self.btn_copy_ro = QPushButton("Copy to Project (src/)", self.ro_banner)
+        self.btn_copy_ro.setAccessibleName("Copy reference file into writable src folder")
+        self.btn_copy_ro.clicked.connect(self._on_copy_reference_clicked)
+        rol.addWidget(self.lbl_ro, 1)
+        rol.addWidget(self.btn_copy_ro)
+        self.ro_banner.hide()
+        cl.addWidget(self.ro_banner)
+
+        # Collapsible Find / Replace Bar
+        self.find_bar = QFrame(self.code_page)
+        self.find_bar.setObjectName("toolbarStrip")
+        fl = QHBoxLayout(self.find_bar)
+        fl.setContentsMargins(8, 4, 8, 4)
+        fl.setSpacing(4)
+        self.find_input = QLineEdit(self.find_bar)
+        self.find_input.setPlaceholderText("Find in file…")
+        self.find_input.setAccessibleName("Find text")
+        self.find_input.textChanged.connect(self._refresh_find_count)
+        self.find_input.returnPressed.connect(lambda: self._find_step(backwards=False))
+        fl.addWidget(self.find_input, 1)
+
+        self.lbl_find_count = QLabel("0", self.find_bar)
+        fl.addWidget(self.lbl_find_count)
+
+        self.chk_case = QCheckBox("Aa", self.find_bar)
+        self.chk_case.setToolTip("Match case")
+        self.chk_case.toggled.connect(self._refresh_find_count)
+        fl.addWidget(self.chk_case)
+
+        self.chk_word = QCheckBox("Word", self.find_bar)
+        self.chk_word.setToolTip("Whole word")
+        self.chk_word.toggled.connect(self._refresh_find_count)
+        fl.addWidget(self.chk_word)
+
+        btn_prev_m = QToolButton(self.find_bar)
+        chrome.decorate(btn_prev_m, "chevron-up")
+        btn_prev_m.setAccessibleName("Previous match")
+        btn_prev_m.clicked.connect(lambda: self._find_step(backwards=True))
+        fl.addWidget(btn_prev_m)
+
+        btn_next_m = QToolButton(self.find_bar)
+        chrome.decorate(btn_next_m, "chevron-down")
+        btn_next_m.setAccessibleName("Next match")
+        btn_next_m.clicked.connect(lambda: self._find_step(backwards=False))
+        fl.addWidget(btn_next_m)
+
+        self.replace_input = QLineEdit(self.find_bar)
+        self.replace_input.setPlaceholderText("Replace with…")
+        self.replace_input.setAccessibleName("Replacement text")
+        fl.addWidget(self.replace_input, 1)
+
+        self.btn_replace_all = QPushButton("Replace All", self.find_bar)
+        self.btn_replace_all.clicked.connect(self._do_replace_all)
+        fl.addWidget(self.btn_replace_all)
+
+        btn_close_find = QToolButton(self.find_bar)
+        chrome.decorate(btn_close_find, "x")
+        btn_close_find.setAccessibleName("Close find bar")
+        btn_close_find.clicked.connect(self.find_bar.hide)
+        fl.addWidget(btn_close_find)
+        self.find_bar.hide()
+        cl.addWidget(self.find_bar)
+
+        # Editor + Empty State + Annotation Overlay container
+        self.editor_host = QWidget(self.code_page)
+        ehl = QVBoxLayout(self.editor_host)
+        ehl.setContentsMargins(0, 0, 0, 0)
+        ehl.setSpacing(0)
+
+        self.editor = CodeEditor(C_PROFILE, suggestion_machine, self.editor_host)
+        if suggestion_machine is not None:
+            self.editor.set_machine(
+                suggestion_machine,
+                has_references=has_references,
+                reference_set_version=reference_version,
+            )
+        self.editor.revision_changed.connect(self._on_editor_revision_changed)
+        self.editor.caret_moved.connect(self._on_editor_caret_moved)
+        self.editor.read_only_edit_attempted.connect(lambda: self.ro_banner.setVisible(True))
+        ehl.addWidget(self.editor, 1)
+
+        self.empty_code_card = QFrame(self.editor_host)
+        ecl = QVBoxLayout(self.empty_code_card)
+        ecl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lbl_empty = QLabel("No code file open.", self.empty_code_card)
+        btn_empty_new = QPushButton("Create Source File…", self.empty_code_card)
+        btn_empty_new.setObjectName("primaryButton")
+        btn_empty_new.clicked.connect(self.new_file_requested.emit)
+        ecl.addWidget(lbl_empty)
+        ecl.addWidget(btn_empty_new)
+        self.empty_code_card.hide()
+        ehl.addWidget(self.empty_code_card, 1)
+
+        self.code_overlay = AnnotationOverlay(
+            TargetPane.CODE,
+            self._clock,
+            self._scheduler,
+            {},
+            self.editor_host,
+        )
+        self.code_overlay.raise_()
+
+        cl.addWidget(self.editor_host, 1)
+        self.stack.addWidget(self.code_page)
+
+    # -- Notes Page -------------------------------------------------------
+
+    def _build_notes_page(self) -> None:
+        self.notes_page = QWidget(self)
+        nl = QVBoxLayout(self.notes_page)
+        nl.setContentsMargins(0, 0, 0, 0)
+        nl.setSpacing(0)
+
+        nt_bar = QFrame(self.notes_page)
+        nt_bar.setObjectName("tabStrip")
+        nt_bar.setFixedHeight(36)
+        ntl = QHBoxLayout(nt_bar)
+        ntl.setContentsMargins(6, 0, 6, 0)
+        ntl.setSpacing(2)
+
+        for lbl, prefix, icon, tip in (
+            ("H1", "# ", "heading", "Heading"),
+            ("H2", "## ", "", "Sub-heading"),
+            ("Bold", "**bold**", "bold", "Bold"),
+            ("Code", "`code`", "code", "Inline code"),
+            ("List", "- ", "list", "Bullet list"),
+        ):
+            b = chrome.tool_button(nt_bar, text="" if icon else lbl, icon=icon or None, tip=f"Insert {tip.lower()}")
+            if not icon:
+                b.setText(lbl)
+            b.setAccessibleName(f"Insert {lbl} markdown")
+            b.clicked.connect(lambda _c=False, p=prefix: self._insert_notes_snippet(p))
+            ntl.addWidget(b)
+        ntl.addWidget(chrome.divider(nt_bar))
+
+        btn_link_slide = QPushButton("Link to slide", nt_bar)
+        btn_link_slide.setObjectName("ghostButton")
+        btn_link_slide.setToolTip("Link these notes to the slide that is showing now")
+        chrome.decorate(btn_link_slide, "link")
+        btn_link_slide.setAccessibleName("Insert YAML front matter linking current slide")
+        btn_link_slide.clicked.connect(self._link_notes_to_current_slide)
+        ntl.addWidget(btn_link_slide)
+
+        ntl.addStretch(1)
+        self._notes_mode_group = QButtonGroup(self)
+        self._notes_mode_group.setExclusive(True)
+        notes_mode_btns = []
+        for label, mode_val in (("Edit", "edit"), ("Split", "split"), ("Preview", "preview")):
+            mb = QToolButton(nt_bar)
+            mb.setText(label)
+            mb.setCheckable(True)
+            mb.setChecked(mode_val == "split")
+            mb.setAccessibleName(f"Notes {label} view")
+            mb.clicked.connect(lambda _c=False, mv=mode_val: self.notes_view.set_mode(mv))
+            self._notes_mode_group.addButton(mb)
+            notes_mode_btns.append(mb)
+        ntl.addWidget(chrome.segmented(nt_bar, notes_mode_btns))
+
+        nl.addWidget(nt_bar)
+
+        self.notes_view = NotesView(self.notes_page)
+        self._notes_save_timer = QTimer(self)
+        self._notes_save_timer.setSingleShot(True)
+        self._notes_save_timer.setInterval(400)
+        self._notes_save_timer.timeout.connect(lambda: self.notes_edited.emit(self.notes_view.text()))
+        self.notes_view.text_changed.connect(lambda _rev: self._notes_save_timer.start())
+        self.notes_view.slide_linked.connect(self.slide_link_requested.emit)
+        self.notes_view.set_mode("split")  # matches the segmented control's default
+        nl.addWidget(self.notes_view, 1)
+        self.stack.addWidget(self.notes_page)
+
+    def flush_pending_notes(self) -> None:
+        """Immediately emit any debounced notes edit before closing or switching projects."""
+        if self._notes_save_timer.isActive():
+            self._notes_save_timer.stop()
+            self.notes_edited.emit(self.notes_view.text())
+
+    # -- Whiteboard Page --------------------------------------------------
+
+    def _build_board_page(self) -> None:
+        self.board_page = QWidget(self)
+        bl = QVBoxLayout(self.board_page)
+        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setSpacing(0)
+
+        wb_bar = QFrame(self.board_page)
+        wb_bar.setObjectName("tabStrip")
+        wb_bar.setFixedHeight(40)
+        wbl = QHBoxLayout(wb_bar)
+        wbl.setContentsMargins(6, 0, 6, 0)
+        wbl.setSpacing(2)
+
+        self._wb_tool_group = QButtonGroup(self)
+        self._wb_tool_group.setExclusive(True)
+        self._wb_tool_buttons: dict[str, QToolButton] = {}
+        for label, tool_id, icon in (
+            ("Pen", "pen", "pen-tool"),
+            ("Highlighter", "highlighter", "highlighter"),
+            ("Eraser", "eraser", "eraser"),
+            ("Rectangle", "rect", "square"),
+            ("Ellipse", "ellipse", "circle"),
+            ("Line", "line", "minus"),
+            ("Arrow", "arrow", "arrow-up-right"),
+            ("Text", "text", "type"),
+        ):
+            tb = chrome.tool_button(wb_bar, icon=icon, tip=label, checkable=True)
+            tb.setAccessibleName(f"Whiteboard {label} tool")
+            if tool_id == "pen":
+                tb.setChecked(True)
+            self._wb_tool_group.addButton(tb)
+            self._wb_tool_buttons[tool_id] = tb
+            tb.clicked.connect(lambda _c=False, t=tool_id: self.whiteboard.set_tool(t))
+            wbl.addWidget(tb)
+
+        # P2-20: maths symbol stamps (click places the chosen symbol in the current ink).
+        # Two plain buttons instead of a split button (which the theme cannot draw cleanly):
+        # the symbol button picks the Stamp tool, the chevron opens a grid of symbols.
+        self.btn_wb_stamp = chrome.tool_button(wb_bar, text=MATH_STAMPS[0], tip="Maths symbol stamp: click the board to place it", checkable=True)
+        self.btn_wb_stamp.setAccessibleName("Whiteboard maths symbol stamp")
+        self.btn_wb_stamp.setMinimumWidth(30)
+        self.btn_wb_stamp.clicked.connect(lambda _c=False: self._choose_stamp(self.whiteboard.stamp))
+        self._wb_tool_group.addButton(self.btn_wb_stamp)
+        self._wb_tool_buttons["stamp"] = self.btn_wb_stamp
+        wbl.addWidget(self.btn_wb_stamp)
+        self.btn_wb_stamp_pick = chrome.tool_button(wb_bar, icon="chevron-down", tip="Choose the maths symbol", icon_only=True)
+        self.btn_wb_stamp_pick.setAccessibleName("Choose the whiteboard maths symbol")
+        self.stamp_menu = self._build_stamp_palette(self.btn_wb_stamp_pick)
+        self.btn_wb_stamp_pick.setMenu(self.stamp_menu)
+        self.btn_wb_stamp_pick.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_wb_stamp_pick.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
+        wbl.addWidget(self.btn_wb_stamp_pick)
+        wbl.addWidget(chrome.divider(wb_bar))
+
+        # Colour swatches drive a hidden combo that keeps the token key for the pen.
+        self.wb_color_combo = QComboBox(wb_bar)
+        self.wb_color_combo.setAccessibleName("Whiteboard stroke color")
+        self.wb_color_combo.hide()
+        self._wb_swatch_group = QButtonGroup(self)
+        self._wb_swatch_group.setExclusive(True)
+        self._wb_swatches: list[tuple[QToolButton, str]] = []
+        for i, (label, tok_key) in enumerate((
+            ("Ink", "text"),
+            ("Blue", "accent"),
+            ("Red", "error"),
+            ("Green", "success"),
+            ("Amber", "warning"),
+        )):
+            self.wb_color_combo.addItem(label, tok_key)
+            sw = QToolButton(wb_bar)
+            sw.setObjectName("swatch")
+            sw.setCheckable(True)
+            sw.setChecked(i == 0)
+            sw.setToolTip(f"{label} ink")
+            sw.setAccessibleName(f"{label} ink colour")
+            sw.setFixedSize(22, 22)
+            sw.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            sw.clicked.connect(lambda _c=False, idx=i: self.wb_color_combo.setCurrentIndex(idx))
+            self._wb_swatch_group.addButton(sw)
+            self._wb_swatches.append((sw, tok_key))
+            wbl.addWidget(sw)
+        self.wb_color_combo.currentIndexChanged.connect(self._update_wb_pen)
+
+        self.wb_width_combo = QComboBox(wb_bar)
+        self.wb_width_combo.setAccessibleName("Whiteboard stroke width")
+        self.wb_width_combo.setToolTip("Stroke width")
+        for label, w_val in (("Thin", 2.0), ("Medium", 4.0), ("Bold", 8.0)):
+            self.wb_width_combo.addItem(label, w_val)
+        self.wb_width_combo.setCurrentIndex(1)
+        # Size to the longest label so "Medium" is never clipped at the 14px UI font.
+        self.wb_width_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.wb_width_combo.currentIndexChanged.connect(self._update_wb_pen)
+        wbl.addSpacing(4)
+        wbl.addWidget(self.wb_width_combo)
+
+        wbl.addStretch(1)
+        btn_wb_undo = chrome.tool_button(wb_bar, icon="undo", tip="Undo stroke (Ctrl+Z)")
+        btn_wb_undo.clicked.connect(lambda: self.whiteboard.undo())
+        wbl.addWidget(btn_wb_undo)
+
+        btn_wb_redo = chrome.tool_button(wb_bar, icon="redo", tip="Redo stroke (Ctrl+Y)")
+        btn_wb_redo.clicked.connect(lambda: self.whiteboard.redo())
+        wbl.addWidget(btn_wb_redo)
+
+        # P2-20: board zoom and an app-independent light/dark board.
+        self.btn_wb_zoom_out = chrome.tool_button(wb_bar, icon="zoom-out", tip="Zoom out (Ctrl+wheel)")
+        self.btn_wb_zoom_out.clicked.connect(lambda: self.whiteboard.zoom_out())
+        wbl.addWidget(self.btn_wb_zoom_out)
+        self.btn_wb_zoom_reset = chrome.tool_button(wb_bar, text="100 %", tip="Reset zoom")
+        self.btn_wb_zoom_reset.setAccessibleName("Whiteboard zoom; click to reset")
+        self.btn_wb_zoom_reset.clicked.connect(lambda: self.whiteboard.reset_zoom())
+        wbl.addWidget(self.btn_wb_zoom_reset)
+        self.btn_wb_zoom_in = chrome.tool_button(wb_bar, icon="zoom-in", tip="Zoom in (Ctrl+wheel)")
+        self.btn_wb_zoom_in.clicked.connect(lambda: self.whiteboard.zoom_in())
+        wbl.addWidget(self.btn_wb_zoom_in)
+        self.btn_wb_theme = chrome.tool_button(wb_bar, icon="moon", tip="Dark board (independent of the app theme)")
+        self.btn_wb_theme.setAccessibleName("Toggle light or dark board")
+        self.btn_wb_theme.clicked.connect(self.toggle_board_theme)
+        wbl.addWidget(self.btn_wb_theme)
+        wbl.addWidget(chrome.divider(wb_bar))
+
+        self.btn_wb_clear = chrome.tool_button(wb_bar, icon="trash", tip="Clear the board (click twice)")
+        self.btn_wb_clear.setAccessibleName("Clear the board")
+        self._clear_armed = False
+        self._clear_timer = QTimer(self)
+        self._clear_timer.setSingleShot(True)
+        self._clear_timer.setInterval(3000)
+        self._clear_timer.timeout.connect(self._disarm_clear)
+        self.btn_wb_clear.clicked.connect(self._on_clear_board_clicked)
+        wbl.addWidget(self.btn_wb_clear)
+
+        # P3-26: trace over a picture, and show the board on the Stage as a slide
+        self.btn_wb_trace = chrome.tool_button(wb_bar, icon="layers", tip="Trace over a picture…")
+        self.btn_wb_trace.setAccessibleName("Trace over a picture")
+        self.btn_wb_trace.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.wb_trace_menu = QMenu(self.btn_wb_trace)
+        self.wb_trace_menu.addAction("Current Slide", lambda: self.trace_over_requested.emit("slide"))
+        self.wb_trace_menu.addAction("Open Image (Image mode)", lambda: self.trace_over_requested.emit("image"))
+        self.wb_trace_menu.addAction("Image File…", lambda: self.trace_over_requested.emit("file"))
+        self.wb_trace_menu.addSeparator()
+        self.wb_opacity = QSlider(Qt.Orientation.Horizontal)
+        self.wb_opacity.setRange(5, 100)
+        self.wb_opacity.setValue(35)
+        self.wb_opacity.setAccessibleName("Underlay opacity")
+        self.wb_opacity.setToolTip("Underlay opacity")
+        self.wb_opacity.valueChanged.connect(lambda v: self.whiteboard.set_underlay_opacity(v / 100.0))
+        op_act = QWidgetAction(self.wb_trace_menu)
+        op_act.setDefaultWidget(self.wb_opacity)
+        self.wb_trace_menu.addAction(op_act)
+        self.wb_trace_menu.addAction("Remove Underlay", lambda: self.trace_over_requested.emit("remove"))
+        self.btn_wb_trace.setMenu(self.wb_trace_menu)
+        wbl.addWidget(self.btn_wb_trace)
+
+        self.btn_wb_stage = chrome.tool_button(wb_bar, icon="presentation", tip="Send board to Stage as a temporary slide")
+        self.btn_wb_stage.setAccessibleName("Send whiteboard to Stage")
+        self.btn_wb_stage.clicked.connect(lambda: self.send_to_stage_requested.emit("board"))
+        wbl.addWidget(self.btn_wb_stage)
+
+        btn_wb_export = chrome.tool_button(wb_bar, icon="download", tip="Export board as PNG…")
+        btn_wb_export.clicked.connect(self._export_whiteboard_png)
+        wbl.addWidget(btn_wb_export)
+
+        bl.addWidget(wb_bar)
+
+        self.wb_host = QWidget(self.board_page)
+        wbhl = QVBoxLayout(self.wb_host)
+        wbhl.setContentsMargins(0, 0, 0, 0)
+        self.whiteboard = WhiteboardView(WhiteboardDoc(), {}, self.wb_host)
+        self.whiteboard.changed.connect(lambda: self.whiteboard_edited.emit(self.whiteboard._doc))
+        self.whiteboard.zoom_changed.connect(lambda z: self.btn_wb_zoom_reset.setText(f"{int(round(z * 100))} %"))
+        self._board_theme = "auto"  # "auto" follows the app; "light" / "dark" are fixed
+        self._board_palettes: dict[str, dict[str, str]] = {}
+        wbhl.addWidget(self.whiteboard, 1)
+
+        self.board_overlay = AnnotationOverlay(
+            TargetPane.WHITEBOARD,
+            self._clock,
+            self._scheduler,
+            {},
+            self.wb_host,
+        )
+        self.board_overlay.raise_()
+        bl.addWidget(self.wb_host, 1)
+        self.stack.addWidget(self.board_page)
+
+    # -- Image Page -------------------------------------------------------
+
+    def _build_image_page(self) -> None:
+        self.image_page = QWidget(self)
+        il = QVBoxLayout(self.image_page)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setSpacing(0)
+
+        im_bar = QFrame(self.image_page)
+        im_bar.setObjectName("tabStrip")
+        im_bar.setFixedHeight(40)
+        iml = QHBoxLayout(im_bar)
+        iml.setContentsMargins(6, 0, 6, 0)
+        iml.setSpacing(4)
+
+        self.image_combo = QComboBox(im_bar)
+        self.image_combo.setAccessibleName("Project image selector")
+        self.image_combo.currentIndexChanged.connect(self._on_image_selected)
+        iml.addWidget(self.image_combo, 1)
+
+        btn_imp_img = QPushButton("Import…", im_bar)
+        btn_imp_img.setObjectName("ghostButton")
+        btn_imp_img.setToolTip("Import an image into this project")
+        chrome.decorate(btn_imp_img, "upload")
+        btn_imp_img.clicked.connect(self.import_image_requested.emit)
+        iml.addWidget(btn_imp_img)
+
+        iml.addWidget(chrome.divider(im_bar))
+        btn_fit = chrome.tool_button(im_bar, icon="scan", tip="Fit to view")
+        btn_fit.clicked.connect(lambda: self.image_view.fit())
+        iml.addWidget(btn_fit)
+
+        btn_100 = chrome.tool_button(im_bar, text="1:1", tip="Actual size (100%)")
+        btn_100.clicked.connect(lambda: self.image_view.reset())
+        iml.addWidget(btn_100)
+
+        btn_zout = chrome.tool_button(im_bar, icon="zoom-out", tip="Zoom out")
+        btn_zout.clicked.connect(lambda: self.image_view.zoom_by(1 / 1.25))
+        iml.addWidget(btn_zout)
+
+        btn_zin = chrome.tool_button(im_bar, icon="zoom-in", tip="Zoom in")
+        btn_zin.clicked.connect(lambda: self.image_view.zoom_by(1.25))
+        iml.addWidget(btn_zin)
+
+        self.lbl_img_zoom = QLabel("100%", im_bar)
+        self.lbl_img_zoom.setObjectName("mutedLabel")
+        self.lbl_img_zoom.setMinimumWidth(40)
+        iml.addWidget(self.lbl_img_zoom)
+
+        self.btn_img_stage = chrome.tool_button(im_bar, icon="presentation", tip="Send image to Stage as a temporary slide")
+        self.btn_img_stage.setAccessibleName("Send image to Stage")
+        self.btn_img_stage.clicked.connect(lambda: self.send_to_stage_requested.emit("image"))
+        iml.addWidget(self.btn_img_stage)
+
+        lbl_img_ro = chrome.chip(im_bar, "Read-only", "chip")
+        lbl_img_ro.setToolTip("Annotations never change the source image file")
+        iml.addWidget(lbl_img_ro)
+        il.addWidget(im_bar)
+
+        self.img_host = QWidget(self.image_page)
+        imhl = QVBoxLayout(self.img_host)
+        imhl.setContentsMargins(0, 0, 0, 0)
+        self.image_view = ImageView(self.img_host)
+        self.image_view.zoom_changed.connect(lambda z: self.lbl_img_zoom.setText(f"{round(z * 100)}%"))
+        imhl.addWidget(self.image_view, 1)
+
+        self.image_empty = QFrame(self.img_host)
+        el = QVBoxLayout(self.image_empty)
+        el.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.setSpacing(10)
+        e_title = QLabel("No images in this project yet", self.image_empty)
+        e_title.setObjectName("sectionTitle")
+        e_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        e_body = QLabel("Import a diagram or screenshot to show it beside your slides.\nThe original file is never changed — annotations float on top.", self.image_empty)
+        e_body.setObjectName("mutedLabel")
+        e_body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        e_body.setWordWrap(True)
+        e_btn = QPushButton("Import image…", self.image_empty)
+        e_btn.setObjectName("primaryButton")
+        chrome.decorate(e_btn, "upload", role="on-accent")
+        e_btn.clicked.connect(self.import_image_requested.emit)
+        el.addWidget(e_title)
+        el.addWidget(e_body)
+        el.addWidget(e_btn, 0, Qt.AlignmentFlag.AlignCenter)
+        imhl.addWidget(self.image_empty, 1)
+        self.image_combo.setPlaceholderText("No images")
+        self.image_view.hide()
+
+        self.image_overlay = AnnotationOverlay(
+            TargetPane.IMAGE,
+            self._clock,
+            self._scheduler,
+            {},
+            self.img_host,
+        )
+        self.image_overlay.set_content_rect_provider(self._image_content_rect)
+        self.image_view.view_changed.connect(self.image_overlay.update)
+        self.image_overlay.raise_()
+        il.addWidget(self.img_host, 1)
+        self.stack.addWidget(self.image_page)
+
+    # -- Palette & Overlay Coordination -----------------------------------
+
+    def active_overlay(self) -> AnnotationOverlay:
+        if self._mode is WorkbenchMode.BOARD:
+            return self.board_overlay
+        if self._mode is WorkbenchMode.IMAGE:
+            return self.image_overlay
+        return self.code_overlay
+
+    def _wire_palette(self) -> None:
+        self.palette_overlay.tool_selected.connect(self._apply_palette_tool)
+        self.palette_overlay.brush_selected.connect(self._apply_palette_brush)
+        self.palette_overlay.duration_selected.connect(self._apply_palette_duration)
+        self.palette_overlay.clear_requested.connect(lambda: self.active_overlay().clear_all())
+        self.palette_overlay.pin_requested.connect(lambda: self.active_overlay().pin_last_mark())
+        self.palette_overlay.exit_requested.connect(self._end_annotation_session)
+        self.palette_overlay.spotlight_toggled.connect(lambda on: self.btn_spot.setChecked(on))
+        self.palette_overlay.spotlight_pin_toggled.connect(
+            lambda: self.active_overlay().toggle_spotlight_pin()
+        )
+        self.palette_overlay.spotlight_config_changed.connect(self._apply_spotlight_cfg)
+        for ov in (self.code_overlay, self.board_overlay, self.image_overlay):
+            ov.spotlight_changed.connect(self._on_any_spotlight_changed)
+
+    def _end_annotation_session(self) -> None:
+        """Done / Esc: annotate and Spotlight both off, toolbar hidden."""
+        self.btn_annot.setChecked(False)
+        self.btn_spot.setChecked(False)
+        self.palette_overlay.set_session_active(False)
+
+    def _on_workbench_annot_toggled(self, on: bool) -> None:
+        ov = self.active_overlay()
+        ov.set_armed(on)
+        if not on and self.btn_spot.isChecked():
+            # Switching annotate off from its button ends the session the toolbar belongs to.
+            self.btn_spot.setChecked(False)
+        self.palette_overlay.set_session_active(on or ov.spotlight_machine.active)
+
+    def _on_workbench_spotlight_toggled(self, on: bool) -> None:
+        ov = self.active_overlay()
+        ov.set_spotlight_active(on)
+        self.palette_overlay.sync_spotlight_state(ov.spotlight_view_state())
+        self.palette_overlay.set_session_active(on or self.btn_annot.isChecked())
+
+    def _on_any_spotlight_changed(self, state) -> None:
+        ov = self.active_overlay()
+        cur = ov.spotlight_view_state()
+        if self.btn_spot.isChecked() != cur.active:
+            self.btn_spot.blockSignals(True)
+            self.btn_spot.setChecked(cur.active)
+            self.btn_spot.blockSignals(False)
+        self.palette_overlay.sync_spotlight_state(cur)
+
+    def _apply_palette_tool(self, tool: AnnotationTool) -> None:
+        for ov in (self.code_overlay, self.board_overlay, self.image_overlay):
+            ov.set_tool(tool)
+        if tool is AnnotationTool.SPOTLIGHT:
+            self.btn_spot.setChecked(True)
+
+    def _apply_palette_brush(self, key: str) -> None:
+        for ov in (self.code_overlay, self.board_overlay, self.image_overlay):
+            ov.set_brush(key)
+
+    def _apply_palette_duration(self, seconds: Optional[float]) -> None:
+        for ov in (self.code_overlay, self.board_overlay, self.image_overlay):
+            ov.set_duration(seconds)
+
+    def _apply_spotlight_cfg(self, cfg) -> None:
+        for ov in (self.code_overlay, self.board_overlay, self.image_overlay):
+            ov.configure_spotlight(cfg)
+
+    # -- Public API for MainWindow ----------------------------------------
+
+    @property
+    def mode(self) -> WorkbenchMode:
+        return self._mode
+
+    def set_mode(self, mode: WorkbenchMode) -> None:
+        self._mode = WorkbenchMode(mode)
+        idx = {
+            WorkbenchMode.CODE: 0,
+            WorkbenchMode.NOTES: 1,
+            WorkbenchMode.BOARD: 2,
+            WorkbenchMode.IMAGE: 3,
+        }[self._mode]
+        self.stack.setCurrentIndex(idx)
+        btn = {
+            WorkbenchMode.CODE: self.btn_mode_code,
+            WorkbenchMode.NOTES: self.btn_mode_notes,
+            WorkbenchMode.BOARD: self.btn_mode_board,
+            WorkbenchMode.IMAGE: self.btn_mode_image,
+        }[self._mode]
+        if not btn.isChecked():
+            btn.setChecked(True)
+        self.header.set_title(btn.text())
+        self._sync_overlay_geometries()
+        self.mode_changed.emit(self._mode)
+
+    def apply_theme(self, colors: dict[str, str], annot_colors: dict[str, str], spot_tokens: dict[str, object]) -> None:
+        self._colors = dict(colors)
+        self._annot_colors = dict(annot_colors)
+        self.editor.set_colors(colors)
+        self.notes_view.set_colors(colors)
+        self._apply_board_colors()
+        for ov in (self.code_overlay, self.board_overlay, self.image_overlay):
+            ov.set_colors(annot_colors)
+            ov.set_spotlight_tokens(spot_tokens)
+
+    def set_run_active(self, running: bool) -> None:
+        self.btn_run.setVisible(not running)
+        self.btn_stop.setVisible(running)
+        self.btn_build.setEnabled(not running)
+
+    def apply_editor_state(
+        self,
+        state: EditorViewState,
+        buffer_reader: Callable[[str], str],
+    ) -> None:
+        """Synchronize tab bar, reference bar, and active editor document."""
+        self._syncing_tabs = True
+        try:
+            new_paths = [of.path for of in state.open_files]
+            new_labels = [
+                f"{'🔒 ' if of.read_only else ''}{of.display_name}{' ●' if of.dirty else ''}"
+                for of in state.open_files
+            ]
+            if new_paths == self._tab_paths and self.tab_bar.count() == len(new_paths):
+                # Same tabs in the same order: only relabel what changed (dirty dot, lock)
+                # instead of tearing the whole bar down on every keystroke.
+                for idx, label in enumerate(new_labels):
+                    if idx >= len(self._tab_labels) or self._tab_labels[idx] != label:
+                        self.tab_bar.setTabText(idx, label)
+            else:
+                while self.tab_bar.count() > 0:
+                    self.tab_bar.removeTab(0)
+                for idx, (path, label) in enumerate(zip(new_paths, new_labels)):
+                    self.tab_bar.addTab(label)
+                    self.tab_bar.setTabToolTip(idx, path)
+            self._tab_paths = new_paths
+            self._tab_labels = new_labels
+            if state.active_path in new_paths:
+                active_idx = new_paths.index(state.active_path)
+                if self.tab_bar.currentIndex() != active_idx:
+                    self.tab_bar.setCurrentIndex(active_idx)
+        finally:
+            self._syncing_tabs = False
+
+        if state.reference_files:
+            self.lbl_refs.setText("Reference: " + ", ".join(state.reference_files))
+            self.btn_compare_ref.setEnabled(state.active_path is not None)
+        else:
+            self.lbl_refs.setText("References: none attached")
+            self.btn_compare_ref.setEnabled(False)
+
+        has_tabs = len(state.open_files) > 0 and state.active_path is not None
+        self.editor.setVisible(has_tabs)
+        self.empty_code_card.setVisible(not has_tabs)
+        if not has_tabs:
+            self._active_path = None
+            self.ro_banner.hide()
+            return
+
+        assert state.active_path is not None
+        active_meta = next((f for f in state.open_files if f.path == state.active_path), None)
+        is_ro = bool(active_meta.read_only) if active_meta else False
+        self.ro_banner.setVisible(is_ro)
+
+        epoch = int(getattr(state, "buffer_epoch", 0))
+        if self._active_path != state.active_path or self._loaded_epoch != epoch:
+            self._loaded_epoch = epoch
+            text = buffer_reader(state.active_path)
+            prof = self._profile_resolver(state.active_path) or C_PROFILE
+            self._loading_buffer = True
+            try:
+                self._active_path = state.active_path
+                self._loaded_text = text
+                self.editor.set_profile(prof)
+                self.editor.set_reference_mode(is_ro)
+                self.editor.set_large_file_mode(len(text) > self._large_file_chars)
+                self.editor.setPlainText(text)
+            finally:
+                self._loading_buffer = False
+        else:
+            self._loading_buffer = True
+            try:
+                self.editor.set_reference_mode(is_ro)
+            finally:
+                self._loading_buffer = False
+
+    def update_gutter_diagnostics(self, items: Sequence[ProblemItem]) -> None:
+        if not self._active_path:
+            self.editor.set_gutter_markers({})
+            return
+        markers: dict[int, str] = {}
+        for it in items:
+            if not _same_file(it.file, self._active_path) or it.dismissed or it.intentional or it.line <= 0:
+                continue
+            kind = (
+                "error"
+                if it.category.value == "compiler_error"
+                else "warning"
+                if it.category.value in ("warning", "incomplete")
+                else "difference"
+            )
+            prev = markers.get(it.line)
+            if prev == "error" or (prev == "warning" and kind == "difference"):
+                continue
+            markers[it.line] = kind
+        self.editor.set_gutter_markers(markers)
+
+    def load_project_assets(self, notes_text: str, board_doc: WhiteboardDoc, images: Sequence[Path]) -> None:
+        self._notes_save_timer.stop()
+        self.notes_view.blockSignals(True)
+        self.notes_view.set_text(notes_text)
+        self.notes_view.blockSignals(False)
+        self.whiteboard.load_doc(board_doc)
+        self.refresh_underlay()
+        self.set_images(images)
+
+    def refresh_underlay(self) -> None:
+        """P3-26: load the trace-over picture named by the board (resolver set by the window)."""
+        u = getattr(self.whiteboard._doc, "underlay", None)
+        resolver = getattr(self, "underlay_resolver", None)
+        path = resolver(u.file) if (u is not None and resolver is not None) else None
+        img = QImage(str(path)) if path else None
+        self.whiteboard.set_underlay_image(img)
+        if u is not None:
+            self.wb_opacity.blockSignals(True)
+            self.wb_opacity.setValue(round(u.opacity * 100))
+            self.wb_opacity.blockSignals(False)
+
+    def current_image_path(self) -> Optional[Path]:
+        idx = self.image_combo.currentIndex() if hasattr(self, "image_combo") else -1
+        return self._image_paths[idx] if 0 <= idx < len(getattr(self, "_image_paths", [])) else None
+
+    def set_images(self, images: Sequence[Path], select_path: Optional[Path] = None) -> None:
+        self._image_paths = list(images)
+        self.image_combo.blockSignals(True)
+        self.image_combo.clear()
+        sel_idx = 0
+        for idx, p in enumerate(self._image_paths):
+            self.image_combo.addItem(p.name, str(p))
+            if select_path is not None and p.resolve() == select_path.resolve():
+                sel_idx = idx
+        self.image_combo.blockSignals(False)
+        if self._image_paths:
+            self.image_combo.setCurrentIndex(sel_idx)
+            self._on_image_selected(sel_idx)
+        self._sync_image_empty_state()
+
+    def _sync_image_empty_state(self) -> None:
+        empty = not self._image_paths
+        self.image_empty.setVisible(empty)
+        self.image_view.setVisible(not empty)
+        self.image_combo.setEnabled(not empty)
+
+    def show_find_bar(self, *, replace: bool = False) -> None:
+        self.set_mode(WorkbenchMode.CODE)
+        self.replace_input.setVisible(replace)
+        self.btn_replace_all.setVisible(replace)
+        self.find_bar.show()
+        self.find_input.setFocus()
+        self.find_input.selectAll()
+
+    def prompt_goto_line(self) -> None:
+        self.set_mode(WorkbenchMode.CODE)
+        max_line = max(1, self.editor.blockCount())
+        cur_line = self.editor.textCursor().blockNumber() + 1
+        line, ok = QInputDialog.getInt(
+            self,
+            "Go to Line",
+            f"Line number (1–{max_line}):",
+            cur_line,
+            1,
+            max_line,
+        )
+        if ok:
+            self.editor.goto_line(line)
+
+    def _image_content_rect(self) -> tuple[float, float, float, float]:
+        if not self.image_view.isVisible():
+            return (
+                0.0,
+                0.0,
+                float(max(1, self.image_overlay.width())),
+                float(max(1, self.image_overlay.height())),
+            )
+        r = self.image_view.content_viewport_rect()
+        offset = self.image_view.mapTo(self.image_overlay, QPoint(0, 0))
+        return (
+            float(r.x() + offset.x()),
+            float(r.y() + offset.y()),
+            float(max(1.0, r.width())),
+            float(max(1.0, r.height())),
+        )
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._sync_overlay_geometries()
+
+    def _sync_overlay_geometries(self) -> None:
+        self.code_overlay.setGeometry(self.editor_host.rect())
+        self.board_overlay.setGeometry(self.wb_host.rect())
+        self.image_overlay.setGeometry(self.img_host.rect())
+
+    # -- Internal Slots ---------------------------------------------------
+
+    def _on_tab_current_changed(self, idx: int) -> None:
+        if self._syncing_tabs or not (0 <= idx < len(self._tab_paths)):
+            return
+        self.tab_selected.emit(self._tab_paths[idx])
+
+    def _on_tab_moved(self, from_idx: int, to_idx: int) -> None:
+        if self._syncing_tabs:
+            return
+        if not (0 <= from_idx < len(self._tab_paths) and 0 <= to_idx < len(self._tab_paths)):
+            return
+        path = self._tab_paths.pop(from_idx)
+        self._tab_paths.insert(to_idx, path)
+        if from_idx < len(self._tab_labels):
+            label = self._tab_labels.pop(from_idx)
+            self._tab_labels.insert(to_idx, label)
+        self.tab_moved.emit(path, to_idx)
+
+    def set_large_file_threshold(self, chars: int) -> None:
+        """Files longer than this open with reduced highlighting (Editor setting)."""
+        self._large_file_chars = max(1, int(chars))
+
+    def reset_for_project_switch(self) -> None:
+        """Forget per-project editor state so the next project starts clean."""
+        self._notes_save_timer.stop()
+        self.notes_view.blockSignals(True)
+        try:
+            self.notes_view.set_text("")
+        finally:
+            self.notes_view.blockSignals(False)
+        self._syncing_tabs = True
+        try:
+            while self.tab_bar.count() > 0:
+                self.tab_bar.removeTab(0)
+        finally:
+            self._syncing_tabs = False
+        self._tab_paths = []
+        self._tab_labels = []
+        self._active_path = None
+        self._loaded_epoch = -1
+        self._loaded_text = ""
+        self._loading_buffer = True
+        try:
+            self.editor.setPlainText("")
+        finally:
+            self._loading_buffer = False
+        self.editor.set_gutter_markers({})
+        self.find_bar.hide()
+        self.editor.setVisible(False)
+        self.empty_code_card.setVisible(True)
+        self.ro_banner.hide()
+
+    def _on_tab_close_clicked(self, idx: int) -> None:
+        if 0 <= idx < len(self._tab_paths):
+            self.tab_close_requested.emit(self._tab_paths[idx])
+
+    def _populate_overflow_menu(self) -> None:
+        self._overflow_menu.clear()
+        for p in self._tab_paths:
+            act = self._overflow_menu.addAction(Path(p).name)
+            act.triggered.connect(lambda _c=False, path=p: self.tab_selected.emit(path))
+
+    def _populate_snippets_menu(self) -> None:
+        self._snippets_menu.clear()
+        lang_id = self.editor._profile.id
+        snippets = self._snippets_provider(lang_id)
+        if not snippets:
+            empty = self._snippets_menu.addAction("No snippets enabled for this language")
+            empty.setEnabled(False)
+            return
+        for snip in snippets:
+            act = self._snippets_menu.addAction(f"{snip.prefix} — {snip.name}")
+            act.setToolTip(snip.description)
+            act.triggered.connect(lambda _c=False, body=snip.body: self._insert_code_snippet(body))
+
+    def _insert_code_snippet(self, body: str) -> None:
+        if self.editor.isReadOnly():
+            return
+        cursor = self.editor.textCursor()
+        cursor.beginEditBlock()
+        cursor.insertText(body)
+        cursor.endEditBlock()
+        self.editor.setTextCursor(cursor)
+        self.editor.setFocus()
+
+    def _populate_checkpoints_menu(self) -> None:
+        self._checkpoints_menu.clear()
+        act_save = self._checkpoints_menu.addAction("Save Checkpoint…")
+        act_save.setEnabled(bool(self._active_path and not self.editor.isReadOnly()))
+        act_save.triggered.connect(self._prompt_save_checkpoint)
+        self._checkpoints_menu.addSeparator()
+        entries = self._checkpoints_provider()
+        if not entries:
+            none_act = self._checkpoints_menu.addAction("No saved checkpoints yet")
+            none_act.setEnabled(False)
+            return
+        for cp in entries:
+            act = self._checkpoints_menu.addAction(
+                f"Restore '{cp.label}' ({Path(cp.rel_path).name} · {cp.created_utc[11:16]})"
+            )
+            act.triggered.connect(lambda _c=False, cid=cp.id: self.restore_checkpoint_requested.emit(cid))
+
+    def _prompt_save_checkpoint(self) -> None:
+        label, ok = QInputDialog.getText(
+            self,
+            "Save Code Checkpoint",
+            "Checkpoint label (e.g. 'Before optimization'):",
+        )
+        if ok and label.strip():
+            self.save_checkpoint_requested.emit(label.strip())
+
+    def _on_copy_reference_clicked(self) -> None:
+        if self._active_path:
+            self.copy_reference_requested.emit(self._active_path)
+
+    def _on_editor_revision_changed(self, _rev: int) -> None:
+        if self._loading_buffer or not self._active_path:
+            return
+        current_text = self.editor.toPlainText()
+        if current_text == self._loaded_text:
+            return
+        self._loaded_text = current_text
+        caret, sel = self._current_caret_and_selection()
+        self.buffer_edited.emit(self._active_path, current_text, caret, sel)
+
+    def _on_editor_caret_moved(self, _line: int, _col: int) -> None:
+        if self._loading_buffer or not self._active_path:
+            return
+        caret, sel = self._current_caret_and_selection()
+        self.caret_changed.emit(self._active_path, caret, sel)
+
+    def _current_caret_and_selection(self) -> tuple[Caret, Optional[Selection]]:
+        cur = self.editor.textCursor()
+        caret = Caret(cur.blockNumber() + 1, cur.positionInBlock() + 1)
+        if not cur.hasSelection():
+            return caret, None
+        doc = self.editor.document()
+        b_start = doc.findBlock(cur.selectionStart())
+        b_end = doc.findBlock(cur.selectionEnd())
+        sel = Selection(
+            start_line=b_start.blockNumber() + 1,
+            start_col=cur.selectionStart() - b_start.position() + 1,
+            end_line=b_end.blockNumber() + 1,
+            end_col=cur.selectionEnd() - b_end.position() + 1,
+        )
+        return caret, sel
+
+    def _refresh_find_count(self) -> None:
+        cnt = self.editor.find_all_count(
+            self.find_input.text(),
+            case_sensitive=self.chk_case.isChecked(),
+            whole_word=self.chk_word.isChecked(),
+        )
+        self.lbl_find_count.setText(f"{cnt} match(es)")
+
+    def _find_step(self, *, backwards: bool) -> None:
+        self.editor.find_next(
+            self.find_input.text(),
+            case_sensitive=self.chk_case.isChecked(),
+            whole_word=self.chk_word.isChecked(),
+            backwards=backwards,
+        )
+
+    def _do_replace_all(self) -> None:
+        if self.editor.isReadOnly():
+            return
+        self.editor.replace_all(
+            self.find_input.text(),
+            self.replace_input.text(),
+            case_sensitive=self.chk_case.isChecked(),
+            whole_word=self.chk_word.isChecked(),
+        )
+        self._refresh_find_count()
+
+    def _insert_notes_snippet(self, snippet: str) -> None:
+        cur = self.notes_view.editor.textCursor()
+        cur.insertText(snippet)
+        self.notes_view.editor.setTextCursor(cur)
+        self.notes_view.editor.setFocus()
+
+    def _link_notes_to_current_slide(self) -> None:
+        slide_no = max(1, int(self._current_slide_getter()))
+        txt = self.notes_view.text()
+        header = f"---\nslide: {slide_no}\n---\n\n"
+        if txt.startswith("---\n"):
+            end_idx = txt.find("\n---", 4)
+            if end_idx != -1:
+                rest = txt[end_idx + 4 :].lstrip("\r\n")
+                self.notes_view.set_text(header + rest)
+                return
+        self.notes_view.set_text(header + txt)
+
+    def _update_wb_pen(self) -> None:
+        col_tok = str(self.wb_color_combo.currentData() or "text")
+        w_val = float(self.wb_width_combo.currentData() or 4.0)
+        self.whiteboard.set_pen(col_tok, w_val)
+
+    # -- P2-20 whiteboard comfort pack ----------------------------------------
+
+    def _build_stamp_palette(self, parent: QWidget) -> QMenu:
+        """A grid of symbols (7 per row) rather than a 27-item list."""
+        menu = QMenu(parent)
+        grid_host = QWidget(menu)
+        grid = QGridLayout(grid_host)
+        grid.setContentsMargins(6, 6, 6, 6)
+        grid.setSpacing(2)
+        self._stamp_cells: list[QToolButton] = []
+        for i, sym in enumerate(MATH_STAMPS):
+            cell = QToolButton(grid_host)
+            cell.setText(sym)
+            cell.setObjectName("iconButton")
+            cell.setToolTip(f"Stamp {sym}")
+            cell.setAccessibleName(f"Stamp {sym}")
+            cell.setAutoRaise(True)
+            cell.clicked.connect(lambda _c=False, sy=sym: (self._choose_stamp(sy), menu.close()))
+            grid.addWidget(cell, i // 7, i % 7)
+            self._stamp_cells.append(cell)
+        act = QWidgetAction(menu)
+        act.setDefaultWidget(grid_host)
+        menu.addAction(act)
+        return menu
+
+    def _choose_stamp(self, symbol: str) -> None:
+        self.whiteboard.set_stamp(symbol)
+        self.btn_wb_stamp.setText(symbol)
+        self.btn_wb_stamp.setChecked(True)
+
+    def _on_clear_board_clicked(self) -> None:
+        """Two-click confirmation: the first click arms Clear for 3 s, the second clears."""
+        if not self._clear_armed:
+            self._clear_armed = True
+            # The icon-only style caps the width at one icon; drop it so the text fits.
+            self._set_clear_object_name("")
+            self.btn_wb_clear.setText("Click again to clear")
+            chrome.decorate(self.btn_wb_clear, "trash")
+            self.btn_wb_clear.setToolTip("Click again within 3 seconds to clear the whole board")
+            self._clear_timer.start()
+            return
+        self._disarm_clear()
+        self.whiteboard.clear_board()
+
+    def _disarm_clear(self) -> None:
+        self._clear_armed = False
+        self._clear_timer.stop()
+        self.btn_wb_clear.setText("")
+        chrome.decorate(self.btn_wb_clear, "trash")
+        self.btn_wb_clear.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        self._set_clear_object_name("iconButton")
+        self.btn_wb_clear.setToolTip("Clear the board (click twice)")
+
+    def _set_clear_object_name(self, name: str) -> None:
+        btn = self.btn_wb_clear
+        if btn.objectName() != name:
+            btn.setObjectName(name)
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            btn.updateGeometry()
+
+    def set_board_palettes(self, light: dict[str, str], dark: dict[str, str]) -> None:
+        """Token colour sets for a fixed light or dark board (from the design tokens)."""
+        self._board_palettes = {"light": dict(light), "dark": dict(dark)}
+        self._apply_board_colors()
+
+    @property
+    def board_theme(self) -> str:
+        return self._board_theme
+
+    def set_board_theme(self, theme: str) -> None:
+        self._board_theme = theme if theme in ("auto", "light", "dark") else "auto"
+        self._apply_board_colors()
+        self.board_theme_changed.emit(self._board_theme)
+
+    def effective_board_theme(self) -> str:
+        if self._board_theme != "auto":
+            return self._board_theme
+        bg = QColor(self._colors.get("ed-bg") or self._colors.get("surface") or "")
+        return "dark" if bg.isValid() and bg.lightness() < 128 else "light"
+
+    def toggle_board_theme(self) -> None:
+        self.set_board_theme("light" if self.effective_board_theme() == "dark" else "dark")
+
+    def _apply_board_colors(self) -> None:
+        colors = dict(getattr(self, "_colors", {}) or {})
+        if self._board_theme in self._board_palettes:
+            colors.update(self._board_palettes[self._board_theme])
+        self.whiteboard.set_colors(colors)
+        self._style_swatches(colors)
+        dark = self.effective_board_theme() == "dark"
+        if hasattr(self, "btn_wb_theme"):
+            chrome.decorate(self.btn_wb_theme, "sun" if dark else "moon")
+            self.btn_wb_theme.setToolTip(
+                "Light board (independent of the app theme)" if dark else "Dark board (independent of the app theme)"
+            )
+
+    def _style_swatches(self, board_colors: dict[str, str]) -> None:
+        """P2-20: swatches show the ink colours the board will draw with (board palette
+        for the fill, app palette for the ring so they sit in the toolbar)."""
+        app = dict(getattr(self, "_colors", {}) or {})
+        ring = app.get("surface", "")
+        sel = app.get("text", "")
+        for sw, tok in getattr(self, "_wb_swatches", ()):
+            fill = board_colors.get(tok, "") or app.get(tok, "")
+            sw.setStyleSheet(
+                f"QToolButton#swatch {{ background: {fill}; border: 2px solid {ring}; border-radius: 11px; min-height: 0; padding: 0; }}"
+                f"QToolButton#swatch:checked {{ border: 2px solid {sel}; }}"
+                f"QToolButton#swatch:hover {{ border: 2px solid {app.get('border-strong', sel)}; }}"
+            )
+
+    def _export_whiteboard_png(self) -> None:
+        dest, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export Whiteboard as PNG",
+            "whiteboard.png",
+            "PNG Images (*.png)",
+        )
+        if dest:
+            include = True
+            if self.whiteboard.underlay_rect() is not None:  # P3-26: underlay is optional in exports
+                include = self.ask_include_underlay()
+            self.whiteboard.export_png(Path(dest), scale=2.0, include_underlay=include)
+
+    def ask_include_underlay(self) -> bool:
+        from PySide6.QtWidgets import QMessageBox
+
+        return QMessageBox.question(
+            self, "Export Whiteboard", "Include the picture you traced over in the exported image?",
+        ) == QMessageBox.StandardButton.Yes
+
+    def _on_image_selected(self, idx: int) -> None:
+        if not (0 <= idx < len(self._image_paths)):
+            return
+        from contracts.errors import ValidationError
+
+        try:
+            self.image_view.load(self._image_paths[idx])
+            self.image_view.fit()
+        except ValidationError:
+            return

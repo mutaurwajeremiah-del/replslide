@@ -1,0 +1,414 @@
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, Signal
+from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtWidgets import (
+    QFrame,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from application.presenter_timer import format_clock, timer_display_seconds
+from application.projector_layout import PROJECTOR_SOURCES, SOURCE_LABELS, ProjectorLayout
+from contracts.enums import TargetPane
+from contracts.ports import Clock, Scheduler
+from contracts.view_states import PresentationViewState
+from ui import chrome
+from ui.overlays.annotation_overlay import AnnotationOverlay
+from ui.overlays.stage_overlay_window import raise_topmost
+from ui.panes.stage_pane import _StageCanvas
+from ui.projector_mirror import ProjectorMirror
+
+
+class StageModeWindow(QWidget):
+    """The projector, ReplSlide Stage (F11): full screen on the extended display.
+
+    It shows slides, a live mirror of code / output / whiteboard / image, or slides and a
+    mirror side by side ("Projector shows"). With live PowerPoint the windowed slide show
+    is placed over the slides region, so PowerPoint keeps rendering animations while the
+    app drives it. Auto-hiding presenter pill and 2.5 s cursor hide (D4.3).
+    """
+
+    exit_requested = Signal()
+    next_requested = Signal()
+    prev_requested = Signal()
+    spotlight_toggled = Signal()
+    annotate_toggled = Signal()
+    alignment_changed = Signal(object, float)
+    slides_region_hidden = Signal()  # the layout has no slide region: park live PowerPoint
+    source_chosen = Signal(str)  # a "Projector shows" choice made from the pill
+
+    def __init__(
+        self,
+        clock: Clock,
+        scheduler: Scheduler,
+        owner: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(owner, Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.setObjectName("stageModeWindow")
+        self.setAccessibleName("ReplSlide Stage projector")
+        self.setMouseTracking(True)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+
+        self.body = QWidget(self)
+        self.body.setObjectName("projectorBody")
+        body = QHBoxLayout(self.body)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        root.addWidget(self.body, 1)
+
+        self.canvas = _StageCanvas(self.body)
+        self.canvas.setMouseTracking(True)
+        self.canvas.geometry_changed.connect(self._emit_alignment)
+        body.addWidget(self.canvas, 1)
+
+        self.mirror = ProjectorMirror(self.body)
+        self.mirror.setMouseTracking(True)
+        self.mirror.hide()
+        body.addWidget(self.mirror, 1)
+        self._layout = ProjectorLayout(source="slides", slides=True, mirror=None)
+
+        self.overlay = AnnotationOverlay(TargetPane.STAGE, clock, scheduler, {}, self)
+        self.overlay.set_content_rect_provider(self._stage_content_rect)
+        self.canvas.geometry_changed.connect(self.overlay.update)
+        self.canvas.geometry_changed.connect(self._place_overlay)
+        self.overlay.raise_()
+
+        # Auto-hiding bottom Presenter Pill
+        self.pill = QFrame(self)
+        self.pill.setObjectName("annotationPalette")
+        pl = QHBoxLayout(self.pill)
+        pl.setContentsMargins(12, 6, 12, 6)
+        pl.setSpacing(8)
+
+        self.btn_prev = QPushButton("", self.pill)
+        self.btn_prev.setToolTip("Previous (Left / PageUp)")
+        self.btn_prev.setAccessibleName("Previous step")
+        self.btn_prev.setFixedSize(36, 32)
+        self.btn_prev.clicked.connect(self.prev_requested.emit)
+        chrome.decorate(self.btn_prev, "chevron-left", role="text", size=18)
+        pl.addWidget(self.btn_prev)
+
+        self.lbl_slide = QLabel("Slide 0 / 0", self.pill)
+        self.lbl_slide.setObjectName("positionLabel")
+        pl.addWidget(self.lbl_slide)
+
+        self.btn_next = QPushButton("", self.pill)
+        self.btn_next.setObjectName("primaryButton")
+        self.btn_next.setToolTip("Next (Right / PageDown / Space)")
+        self.btn_next.setAccessibleName("Next step")
+        self.btn_next.setFixedSize(36, 32)
+        self.btn_next.clicked.connect(self.next_requested.emit)
+        chrome.decorate(self.btn_next, "chevron-right", role="on-accent", size=18)
+        pl.addWidget(self.btn_next)
+
+        self.lbl_timer = QLabel("00:00", self.pill)
+        self.lbl_timer.setObjectName("mutedLabel")
+        pl.addWidget(self.lbl_timer)
+
+        self.btn_spot = QToolButton(self.pill)
+        self.btn_spot.setToolTip("Spotlight (Ctrl+Shift+L)")
+        self.btn_spot.setAccessibleName("Toggle Spotlight")
+        chrome.decorate(self.btn_spot, "spotlight", size=18)
+        self.btn_spot.clicked.connect(self.spotlight_toggled.emit)
+        pl.addWidget(self.btn_spot)
+
+        # P1-6 (S-02): ink straight from the F11 pill.
+        self.btn_annot = QToolButton(self.pill)
+        self.btn_annot.setCheckable(True)
+        self.btn_annot.setToolTip("Annotate (Ctrl+Shift+M) — 1 red, 2 green, 3 highlight")
+        self.btn_annot.setAccessibleName("Toggle annotation")
+        chrome.decorate(self.btn_annot, "highlighter", size=18)
+        self.btn_annot.clicked.connect(self.annotate_toggled.emit)
+        pl.addWidget(self.btn_annot)
+
+        # "Projector shows": slides, a live surface, or both side by side.
+        self.btn_source = QToolButton(self.pill)
+        self.btn_source.setToolTip("What the projector shows (Ctrl+Alt+P for the next view)")
+        self.btn_source.setAccessibleName("Projector shows")
+        self.btn_source.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_source.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.source_menu = QMenu(self.btn_source)
+        self._source_group = QActionGroup(self.source_menu)
+        self._source_group.setExclusive(True)
+        self._source_actions: dict[str, QAction] = {}
+        for key in PROJECTOR_SOURCES:
+            act = self.source_menu.addAction(SOURCE_LABELS[key])
+            act.setCheckable(True)
+            act.setData(key)
+            self._source_group.addAction(act)
+            self._source_actions[key] = act
+            act.triggered.connect(lambda _checked=False, k=key: self.source_chosen.emit(k))
+        self.btn_source.setMenu(self.source_menu)
+        self.btn_source.setText("Shows: Slides")
+        pl.addWidget(self.btn_source)
+
+        self.btn_exit = QPushButton("Exit", self.pill)
+        self.btn_exit.setToolTip("Close the projector (Esc)")
+        self.btn_exit.setObjectName("ghostButton")
+        chrome.decorate(self.btn_exit, "minimize")
+        self.btn_exit.clicked.connect(self.exit_requested.emit)
+        pl.addWidget(self.btn_exit)
+
+        self.pill.adjustSize()
+        self.pill.raise_()
+
+        # P1-6 (S-05): fade the pill in and out with the motion tokens.
+        self.fade_ms = 180  # MainWindow sets motion_ms("panel"), or 0 for reduced motion
+        self._pill_opacity = QGraphicsOpacityEffect(self.pill)
+        self._pill_opacity.setOpacity(1.0)
+        self.pill.setGraphicsEffect(self._pill_opacity)
+        self._pill_anim = QPropertyAnimation(self._pill_opacity, b"opacity", self)
+        self._pill_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._pill_anim.finished.connect(self._on_fade_finished)
+        self._fading_out = False
+
+        # P1-6 (S-03): in live PowerPoint mode the slideshow HWND covers this window, so the
+        # pill moves into its own frameless, topmost, non-activating tool window.
+        self._live = False
+        self._pill_host = QWidget(
+            self,
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
+        )
+        self._pill_host.setObjectName("stageModePillHost")
+        self._pill_host.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self._pill_host.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self._pill_host.hide()
+
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setSingleShot(True)
+        self._idle_timer.setInterval(2500)
+        self._idle_timer.timeout.connect(self._on_idle_timeout)
+
+        self.installEventFilter(self)
+        self.canvas.installEventFilter(self)
+        self.mirror.installEventFilter(self)
+
+    # -- projector layout ---------------------------------------------------
+
+    @property
+    def projector_layout(self) -> ProjectorLayout:
+        return self._layout
+
+    def set_projector_layout(self, layout: ProjectorLayout, chosen: str) -> None:
+        """Show slides, a mirrored surface, or both; ``chosen`` is the menu entry (may be Follow)."""
+        act = self._source_actions.get(chosen)
+        if act is not None:
+            act.setChecked(True)
+        label = SOURCE_LABELS.get(layout.source, layout.source)
+        prefix = "Follow: " if chosen == "follow" else "Shows: "
+        self.btn_source.setText(prefix + label)
+        self._reposition_pill()
+        if layout == self._layout:
+            return
+        self._layout = layout
+        self.canvas.setVisible(layout.slides)
+        self.mirror.setVisible(layout.mirror is not None)
+        self.mirror.set_surface(layout.mirror)
+        self._place_overlay()
+        self._emit_alignment()
+
+    def enter_on_geometry(self, screen_rect: QRect) -> None:
+        self.setGeometry(screen_rect)
+        self.showFullScreen()
+        self._reposition_pill()
+        self._wake_controls()
+        self._emit_alignment()
+
+    def apply_theme(self, colors: dict[str, str], annot_colors: dict[str, str], spot_tokens: dict[str, object]) -> None:
+        self.canvas.set_colors(colors)
+        self.mirror.set_colors(colors.get("stage-letterbox", "black"), colors.get("border", "darkgray"))
+        self.overlay.set_colors(annot_colors)
+        self.overlay.set_spotlight_tokens(spot_tokens)
+
+    def apply_state(self, state: PresentationViewState) -> None:
+        self.canvas.apply_state(state)
+        self.lbl_slide.setText(f"Slide {state.slide_index} / {state.slide_count}")
+        self.lbl_timer.setText(format_clock(timer_display_seconds(state.timer)))
+        self._reposition_pill()
+        self._emit_alignment()
+
+    def _emit_alignment(self) -> None:
+        if not self.isVisible():
+            return
+        if self._layout.slides:
+            rect, dpr = self.canvas.global_slide_rect()
+            self.alignment_changed.emit(rect, dpr)
+        else:
+            self.slides_region_hidden.emit()
+
+    def _place_overlay(self) -> None:
+        """Ink and Spotlight here cover the slide region; mirrored surfaces carry their own."""
+        if self._layout.slides:
+            tl = self.canvas.mapTo(self, QPoint(0, 0))
+            self.overlay.setGeometry(QRect(tl, self.canvas.size()))
+            self.overlay.show()
+            self.overlay.raise_()
+        else:
+            self.overlay.hide()
+
+    def _reposition_pill(self) -> None:
+        self.pill.adjustSize()
+        x = max(8, (self.width() - self.pill.width()) // 2)
+        y = max(8, self.height() - self.pill.height() - 18)
+        if self._live:
+            top_left = self.mapToGlobal(self.rect().topLeft())
+            self._pill_host.setGeometry(top_left.x() + x, top_left.y() + y, self.pill.width(), self.pill.height())
+            self.pill.move(0, 0)
+        else:
+            self.pill.move(x, y)
+
+    # -- live PowerPoint (S-03) ------------------------------------------------
+
+    @property
+    def live_mode(self) -> bool:
+        return self._live
+
+    def set_live_mode(self, live: bool) -> None:
+        """Host the pill in a topmost tool window while PowerPoint's slideshow covers us."""
+        live = bool(live)
+        if live and self._fading_out:
+            # A fade-out in flight would hide the pill for good: in live mode it never re-wakes.
+            self._pill_anim.stop()
+            self._fading_out = False
+            self._pill_opacity.setOpacity(1.0)
+        if live == self._live:
+            if live:
+                self.lift_above_slideshow()
+            return
+        self._live = live
+        visible = self.pill.isVisible()
+        self.pill.setParent(self._pill_host if live else self)
+        if live and self.isVisible():
+            self._pill_host.show()
+        elif not live:
+            self._pill_host.hide()
+        self._reposition_pill()
+        if visible or self.isVisible():
+            self.pill.show()
+            self.pill.raise_()
+        self.lift_above_slideshow()
+
+    def lift_above_slideshow(self) -> None:
+        if self._live and self._pill_host.isVisible():
+            raise_topmost(int(self._pill_host.winId()))
+
+    def set_annotation_checked(self, on: bool) -> None:
+        self.btn_annot.blockSignals(True)
+        self.btn_annot.setChecked(bool(on))
+        self.btn_annot.blockSignals(False)
+
+    # -- pill visibility + fade (S-05) ---------------------------------------
+
+    def _fade(self, target: float) -> None:
+        self._pill_anim.stop()
+        if self.fade_ms <= 0:
+            self._pill_opacity.setOpacity(target)
+            self._on_fade_finished()
+            return
+        self._pill_anim.setDuration(int(self.fade_ms))
+        self._pill_anim.setStartValue(self._pill_opacity.opacity())
+        self._pill_anim.setEndValue(target)
+        self._pill_anim.start()
+
+    def _on_fade_finished(self) -> None:
+        if self._fading_out:
+            self._fading_out = False
+            self.pill.hide()
+            if self._live:
+                self._pill_host.hide()
+
+    def _wake_controls(self) -> None:
+        self.unsetCursor()
+        self._fading_out = False
+        if not self.pill.isVisible():
+            self._pill_opacity.setOpacity(0.0)
+        if self._live and self.isVisible():
+            self._pill_host.show()
+        self.pill.show()
+        self.pill.raise_()
+        self.lift_above_slideshow()
+        self._fade(1.0)
+        self._idle_timer.start()
+
+    def _on_idle_timeout(self) -> None:
+        if self._live:
+            # PowerPoint's window swallows mouse moves, so a hidden pill could never be
+            # woken again: in live mode it stays up (it is small and bottom-centred).
+            return
+        if not self.pill.underMouse():
+            self._fading_out = True
+            self._fade(0.0)
+            if not self.overlay.spotlight_machine.active and not self.overlay.armed:
+                self.setCursor(Qt.CursorShape.BlankCursor)
+
+    def _stage_content_rect(self) -> tuple[float, float, float, float]:
+        r = self.canvas.slide_viewport_rect()
+        offset = self.canvas.mapTo(self.overlay, QPoint(0, 0))
+        return (
+            float(r.x() + offset.x()),
+            float(r.y() + offset.y()),
+            float(max(1, r.width())),
+            float(max(1, r.height())),
+        )
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.body.layout().activate()
+        self._place_overlay()
+        self._reposition_pill()
+
+    def set_key_router(self, router) -> None:
+        """Send keys through the app's central keyboard router (B/W, Spotlight, G, T ...)."""
+        self._key_router = router
+
+    def keyPressEvent(self, event) -> None:
+        router = getattr(self, "_key_router", None)
+        if router is not None and router(event):
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_F11):
+            self.exit_requested.emit()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Right, Qt.Key.Key_PageDown, Qt.Key.Key_Space):
+            self.next_requested.emit()
+            event.accept()
+            return
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_PageUp, Qt.Key.Key_Backspace):
+            self.prev_requested.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def eventFilter(self, watched, event) -> bool:
+        if event.type() == QEvent.Type.MouseMove:
+            self._wake_controls()
+        return super().eventFilter(watched, event)
+
+    def moveEvent(self, event) -> None:
+        super().moveEvent(event)
+        if self._live:
+            self._reposition_pill()
+
+    def closeEvent(self, event) -> None:
+        self._idle_timer.stop()
+        self._pill_anim.stop()
+        if self._live:
+            self.set_live_mode(False)
+        self.unsetCursor()
+        super().closeEvent(event)

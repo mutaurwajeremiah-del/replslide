@@ -1,0 +1,94 @@
+{
+  "PR-1": [
+    "core/paths.py",
+    "core/pathsafe.py",
+    "core/atomicio.py",
+    "core/logging_config.py",
+    "core/events.py",
+    "core/operations.py",
+    "core/settings.py",
+    "core/recents.py",
+    "core/diagnostic_report.py",
+    "core/crash_hook.py",
+    "tests/fakes/demo_scenarios.py"
+  ],
+  "PR-2": [
+    "domain/project.py",
+    "domain/manifest_schema.py",
+    "domain/workspace_state.py",
+    "infrastructure/persistence/atomic_file_store.py",
+    "infrastructure/persistence/project_repository.py",
+    "infrastructure/persistence/project_lock.py",
+    "infrastructure/persistence/journal.py",
+    "infrastructure/persistence/project_archive.py",
+    "infrastructure/powerpoint/deck_files.py",
+    "application/project_service.py",
+    "application/autosave_service.py"
+  ],
+  "PR-3": [
+    "infrastructure/execution/run_plan.py",
+    "infrastructure/execution/toolchain.py",
+    "infrastructure/execution/diagnostics_parsers.py",
+    "infrastructure/execution/output_pipeline.py",
+    "infrastructure/execution/run_state.py",
+    "infrastructure/execution/job_object.py",
+    "infrastructure/execution/environment_probe.py",
+    "application/execution_service.py",
+    "tests/fakes/fake_process_port.py",
+    "tools/probe_machine.py"
+  ],
+  "PR-4": [
+    "domain/language_profile.py",
+    "domain/text_edit_rules.py",
+    "domain/suggestion.py",
+    "infrastructure/analysis/reference_index.py",
+    "infrastructure/analysis/completion_engine.py",
+    "application/suggestion_machine.py",
+    "domain/diagnostics.py",
+    "infrastructure/analysis/reference_compare.py",
+    "application/find_in_project.py"
+  ],
+  "PR-5": [
+    "domain/presentation_state.py",
+    "domain/capabilities.py",
+    "application/backend_selector.py",
+    "infrastructure/powerpoint/backend.py",
+    "infrastructure/powerpoint/com_worker.py",
+    "infrastructure/powerpoint/fake_backend.py",
+    "infrastructure/powerpoint/probe_report.py",
+    "infrastructure/powerpoint/static_backend.py",
+    "infrastructure/powerpoint/window_geometry.py",
+    "application/keep_awake.py"
+  ],
+  "PR-6": [
+    "domain/annotations.py",
+    "domain/whiteboard.py",
+    "application/presenter_timer.py",
+    "application/tab_controller.py",
+    "application/keyboard_router.py",
+    "application/command_state.py",
+    "domain/benchmark.py",
+    "application/benchmark_service.py",
+    "infrastructure/analysis/benchmark_runner.py"
+  ],
+  "PR-7": [
+    "ui/qt_adapters.py",
+    "ui/widgets/highlighter.py",
+    "ui/widgets/line_number_area.py",
+    "ui/widgets/ghost_text.py",
+    "ui/widgets/code_editor.py",
+    "ui/widgets/console_view.py",
+    "ui/models/problems_model.py",
+    "ui/models/benchmark_model.py"
+  ],
+  "PR-8": [
+    "theme/tokens.py",
+    "theme/palette.py",
+    "theme/icons.py",
+    "ui/overlays/annotation_overlay.py",
+    "ui/widgets/image_view.py",
+    "ui/widgets/whiteboard_view.py",
+    "ui/widgets/notes_view.py",
+    "ui/widgets/benchmark_chart.py"
+  ]
+}

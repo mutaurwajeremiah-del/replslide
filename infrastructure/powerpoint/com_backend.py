@@ -1,0 +1,670 @@
+from __future__ import annotations
+
+import logging
+import sys
+import threading
+from pathlib import Path
+from typing import Any, Mapping, Optional, Tuple
+
+from contracts.enums import BackendMode, BlankKind, CapabilityName, CapabilityStatus
+from contracts.errors import ComBackendError, MissingDependencyError, ValidationError
+from contracts.ports import Clock
+from contracts.view_states import Capability
+from domain.presentation_state import NavSnapshot
+from infrastructure.powerpoint.aligned_window import (
+    find_slideshow_hwnd,
+    is_hwnd_alive,
+    snapshot_visible_hwnds,
+)
+from infrastructure.powerpoint.backend import DeckInfo, ShowInfo
+from infrastructure.powerpoint.com_worker import ComWorker
+
+logger = logging.getLogger(__name__)
+
+_PP_SHOW_SPEAKER = 1
+_PP_SHOW_WINDOW = 2
+_PP_ADVANCE_MANUAL = 1
+_PP_ADVANCE_TIMINGS = 2
+_PP_STATE_RUNNING = 1
+_PP_STATE_PAUSED = 2
+_PP_STATE_BLACK = 3
+_PP_STATE_WHITE = 4
+_PP_STATE_DONE = 5
+_MSO_FORCE_DISABLE = 3  # msoAutomationSecurityForceDisable
+_MACRO_CAPABLE_SUFFIXES = frozenset({".pptm", ".ppsm", ".potm", ".ppt", ".pps", ".pot"})
+
+
+def _wrap(val: Any, win32_client: Any) -> Any:
+    if hasattr(val, "Invoke") and not hasattr(val, "_oleobj_"):
+        return win32_client.Dispatch(val)
+    return val
+
+
+def _cget(obj: Any, attr: str, pythoncom_mod: Any, win32_client: Any) -> Any:
+    ole = getattr(obj, "_oleobj_", None)
+    if ole is not None:
+        dispid = ole.GetIDsOfNames(0, attr)
+        return _wrap(ole.Invoke(dispid, 0, pythoncom_mod.DISPATCH_PROPERTYGET, 1), win32_client)
+    if hasattr(obj, "Invoke"):
+        dispid = obj.GetIDsOfNames(0, attr)
+        return _wrap(obj.Invoke(dispid, 0, pythoncom_mod.DISPATCH_PROPERTYGET, 1), win32_client)
+    val = getattr(obj, attr)
+    return _wrap(val() if callable(val) else val, win32_client)
+
+
+def _ccall(obj: Any, attr: str, pythoncom_mod: Any, win32_client: Any, *args: Any) -> Any:
+    ole = getattr(obj, "_oleobj_", None)
+    flags = pythoncom_mod.DISPATCH_METHOD | pythoncom_mod.DISPATCH_PROPERTYGET
+    if ole is not None:
+        dispid = ole.GetIDsOfNames(0, attr)
+        return _wrap(ole.Invoke(dispid, 0, flags, 1, *args), win32_client)
+    if hasattr(obj, "Invoke"):
+        dispid = obj.GetIDsOfNames(0, attr)
+        return _wrap(obj.Invoke(dispid, 0, flags, 1, *args), win32_client)
+    return _wrap(getattr(obj, attr)(*args), win32_client)
+
+
+class ComPresentationBackend:
+    """PowerPoint STA COM backend supporting both Mode A (COM_LIVE) and Mode B (COM_STILLS)."""
+
+    def __init__(
+        self,
+        clock: Clock,
+        *,
+        mode: BackendMode = BackendMode.COM_LIVE,
+        honour_timings: bool = False,
+        show_presenter_view: bool = False,
+        verified_capabilities: Optional[Mapping[str, Capability]] = None,
+    ) -> None:
+        if mode not in (BackendMode.COM_LIVE, BackendMode.COM_STILLS):
+            raise ValidationError(
+                "INVALID_COM_MODE",
+                f"ComPresentationBackend requires COM_LIVE or COM_STILLS, got '{mode.value}'.",
+            )
+        if sys.platform != "win32":
+            raise MissingDependencyError(
+                "COM_WINDOWS_ONLY",
+                "PowerPoint COM automation is only available on Windows.",
+            )
+        try:
+            import pythoncom
+            import win32com.client
+        except ImportError as exc:
+            raise MissingDependencyError(
+                "NO_PYWIN32",
+                "pywin32 is required for PowerPoint COM automation.",
+                cause=exc,
+            ) from exc
+
+        self._pythoncom = pythoncom
+        self._win32_client = win32com.client
+        self._clock = clock
+        self._mode = mode
+        self._honour_timings = bool(honour_timings)
+        self._show_presenter_view = bool(show_presenter_view)
+        self._verified_caps = dict(verified_capabilities) if verified_capabilities else None
+        self._waiter = threading.Event()
+
+        # Worker-thread-only COM state (never accessed outside _worker!)
+        self._app: Any = None
+        self._preexisting: bool = False
+        self._pres: Any = None
+        self._ssw: Any = None
+        self._deck_path: Optional[Path] = None
+        self._hwnd: Optional[int] = None
+        self._slide_count: int = 0
+        self._stills_slide: int = 0
+        self._stills_running: bool = False
+        self._stills_end: bool = False
+        self._at_end_or_last_slide: bool = False
+        self._notes_cache: Tuple[Optional[str], ...] = ()
+        self._slide_titles: Tuple[str, ...] = ()
+
+        self._worker = ComWorker(
+            init=self._pythoncom.CoInitialize,
+            uninit=self._pythoncom.CoUninitialize,
+            pump=self._pythoncom.PumpWaitingMessages,
+            clock=clock,
+            name=f"pw-{mode.value}",
+        )
+        self._worker.start()
+
+    @property
+    def mode(self) -> BackendMode:
+        """Return COM_LIVE or COM_STILLS."""
+        return self._mode
+
+    def slide_titles(self) -> Tuple[str, ...]:
+        """Return extracted slide titles in 1-based order."""
+        return self._slide_titles
+
+    def _ensure_app_sta(self) -> Any:
+        if self._app is not None:
+            try:
+                # A real round-trip: a PowerPoint that is shutting down (e.g. after its last
+                # windowless show ended) can still answer cached properties like Version.
+                _ = int(self._app.Presentations.Count)
+                return self._app
+            except Exception:
+                self._app = None
+        try:
+            self._app = self._win32_client.GetActiveObject("PowerPoint.Application")
+            self._preexisting = True
+        except Exception:
+            self._preexisting = False
+            self._app = self._win32_client.DispatchEx("PowerPoint.Application")
+        return self._app
+
+    def _open_hardened_sta(self, app: Any, path: Path) -> Any:
+        """Open ``path`` read-only with macros force-disabled; fail closed for macro decks.
+
+        Runs before *every* Presentations.Open — fresh, pre-existing (GetActiveObject)
+        and reconnected instances alike (R-131). DisplayAlerts and AutomationSecurity
+        are applied independently so a failure of one never skips the other, and the
+        security level is read back. If it cannot be confirmed for a macro-capable
+        format the deck is not opened.
+        """
+        try:
+            app.DisplayAlerts = 1  # ppAlertsNone
+        except Exception as exc:
+            logger.debug("Could not set DisplayAlerts: %s", exc)
+        applied: Optional[int] = None
+        try:
+            app.AutomationSecurity = _MSO_FORCE_DISABLE
+            applied = int(app.AutomationSecurity)
+        except Exception as exc:
+            logger.warning("Could not apply AutomationSecurity: %s", exc)
+        if applied != _MSO_FORCE_DISABLE:
+            if path.suffix.lower() in _MACRO_CAPABLE_SUFFIXES:
+                raise ValidationError(
+                    "MACRO_GUARD_FAILED",
+                    "PowerPoint would not confirm that macros are disabled, so this "
+                    "macro-enabled deck was not opened. Use the static fallback or "
+                    "save a .pptx copy.",
+                    recovery_action="choose_another_file",
+                    detail=f"AutomationSecurity read back as {applied!r}",
+                )
+            logger.warning(
+                "AutomationSecurity read back as %r; opening %s (format cannot hold macros).",
+                applied,
+                path.suffix,
+            )
+        else:
+            logger.info("PowerPoint macro guard applied (AutomationSecurity=%d).", applied)
+        return app.Presentations.Open(str(path), True, False, False)
+
+    def _ensure_pres_sta(self) -> Any:
+        """Re-open deck read-only if PowerPoint disposed windowless Presentation on show exit."""
+        if self._pres is not None:
+            try:
+                _ = self._pres.Slides.Count
+                return self._pres
+            except Exception:
+                self._pres = None
+        if self._deck_path is None:
+            raise ValidationError("NO_DECK_OPEN", "No presentation deck is open.")
+        app = self._ensure_app_sta()
+        try:
+            self._pres = self._open_hardened_sta(app, self._deck_path)
+        except ValidationError:
+            raise
+        except Exception as exc:
+            # PowerPoint quit underneath us (common after the show runs past the last slide):
+            # start a fresh instance once and reopen the deck — with the same macro guard.
+            logger.info("PowerPoint instance went away (%s); reconnecting.", type(exc).__name__)
+            self._app = None
+            self._preexisting = False
+            self._app = self._win32_client.DispatchEx("PowerPoint.Application")
+            self._pres = self._open_hardened_sta(self._app, self._deck_path)
+        return self._pres
+
+    def open_deck(self, path: Path) -> DeckInfo:
+        """Open deck ReadOnly=True, WithWindow=False and extract plain metadata."""
+        target = Path(path).resolve()
+        if not target.is_file():
+            raise ValidationError("DECK_NOT_FOUND", f"Presentation file '{target.name}' was not found.")
+
+        def _op() -> DeckInfo:
+            self._close_deck_sta()
+            app = self._ensure_app_sta()
+            pres = self._open_hardened_sta(app, target)
+            self._pres = pres
+            self._deck_path = target
+
+            count = int(pres.Slides.Count)
+            hidden: list[int] = []
+            media: list[int] = []
+            timed: list[int] = []
+            notes: list[Optional[str]] = []
+            titles: list[str] = []
+
+            for i in range(1, count + 1):
+                sld = pres.Slides(i)
+                try:
+                    if int(sld.SlideShowTransition.Hidden):
+                        hidden.append(i)
+                    if int(sld.SlideShowTransition.AdvanceOnTime):
+                        timed.append(i)
+                except Exception as exc:
+                    logger.debug("Transition inspect failed on slide %d: %s", i, exc)
+
+                s_title = ""
+                has_med = False
+                try:
+                    if int(sld.Shapes.HasTitle):
+                        s_title = str(sld.Shapes.Title.TextFrame.TextRange.Text or "").strip()
+                    for sh_idx in range(1, int(sld.Shapes.Count) + 1):
+                        shp = sld.Shapes(sh_idx)
+                        # msoMedia = 16
+                        if int(getattr(shp, "Type", 0)) == 16:
+                            has_med = True
+                        if not s_title and int(getattr(shp, "HasTextFrame", 0)):
+                            cand = str(shp.TextFrame.TextRange.Text or "").strip()
+                            if cand:
+                                s_title = cand.splitlines()[0].strip()
+                except Exception as exc:
+                    logger.debug("Shape inspect failed on slide %d: %s", i, exc)
+                if has_med:
+                    media.append(i)
+                titles.append(s_title or f"Slide {i}")
+
+                note_text: Optional[str] = None
+                try:
+                    raw_note = str(
+                        sld.NotesPage.Shapes.Placeholders(2).TextFrame.TextRange.Text or ""
+                    ).strip()
+                    if raw_note:
+                        note_text = raw_note
+                except Exception:
+                    note_text = None
+                notes.append(note_text)
+
+            self._slide_count = count
+            self._stills_slide = 1 if count > 0 else 0
+            self._stills_running = False
+            self._stills_end = False
+            self._notes_cache = tuple(notes)
+            self._slide_titles = tuple(titles)
+
+            deck_title = titles[0] if titles and titles[0] else target.stem
+            return DeckInfo(
+                slide_count=count,
+                title=deck_title,
+                hidden_slides=tuple(hidden),
+                slides_with_media=tuple(media),
+                slides_with_timed_advance=tuple(timed),
+                slides_with_interactive_triggers=(),
+            )
+
+        # Cold starts (first launch after boot, Office updates) can take well over 20 s.
+        return self._worker.call(_op, timeout_s=45.0, op="open_deck")
+
+    def start_show(self, *, from_slide: Optional[int], windowed: bool) -> ShowInfo:
+        """Start COM_LIVE show or COM_STILLS session."""
+        if self._mode is BackendMode.COM_STILLS:
+            def _start_stills() -> ShowInfo:
+                if self._slide_count <= 0:
+                    raise ValidationError("EMPTY_DECK", "Presentation deck has no slides.")
+                self._stills_slide = (
+                    1 if from_slide is None else max(1, min(int(from_slide), self._slide_count))
+                )
+                self._stills_running = True
+                self._stills_end = False
+                return ShowInfo(
+                    slide_count=self._slide_count,
+                    window_handle=None,
+                    applied_settings={"mode": "com_stills"},
+                )
+
+            return self._worker.call(_start_stills, timeout_s=10.0, op="start_stills")
+
+        def _start_live() -> ShowInfo:
+            pres = self._ensure_pres_sta()
+            count = int(pres.Slides.Count)
+            if count <= 0:
+                raise ValidationError("EMPTY_DECK", "Presentation deck has no slides.")
+            start_idx = 1 if from_slide is None else max(1, min(int(from_slide), count))
+
+            sss = pres.SlideShowSettings
+            applied: dict[str, str] = {}
+            show_type = _PP_SHOW_WINDOW if windowed else _PP_SHOW_SPEAKER
+            sss.ShowType = show_type
+            applied["ShowType"] = "window" if windowed else "speaker"
+            sss.LoopUntilStopped = False
+            applied["LoopUntilStopped"] = "False"
+            sss.AdvanceMode = _PP_ADVANCE_TIMINGS if self._honour_timings else _PP_ADVANCE_MANUAL
+            applied["AdvanceMode"] = "timings" if self._honour_timings else "manual"
+            try:
+                sss.ShowPresenterView = bool(self._show_presenter_view)
+                applied["ShowPresenterView"] = str(bool(self._show_presenter_view))
+            except Exception as exc:
+                logger.debug("ShowPresenterView not supported: %s", exc)
+
+            before_hwnds = snapshot_visible_hwnds()
+            self._ssw = sss.Run()
+            self._waiter.wait(0.20)
+            self._pythoncom.PumpWaitingMessages()
+
+            if start_idx > 1:
+                view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+                view.GotoSlide(start_idx)
+                self._waiter.wait(0.08)
+
+            hwnd: Optional[int] = None
+            try:
+                hwnd = int(_cget(self._ssw, "HWND", self._pythoncom, self._win32_client))
+            except Exception:
+                deck_name = self._deck_path.name if self._deck_path else ""
+                hwnd = find_slideshow_hwnd(before_hwnds, deck_name=deck_name)
+            self._hwnd = hwnd
+
+            return ShowInfo(
+                slide_count=count,
+                window_handle=hwnd,
+                applied_settings=applied,
+            )
+
+        return self._worker.call(_start_live, timeout_s=15.0, op="start_show")
+
+    def read_state(self) -> NavSnapshot:
+        """Query PowerPoint as the authoritative source of current slide & step position."""
+        if self._mode is BackendMode.COM_STILLS:
+            return NavSnapshot(
+                slide=self._stills_slide,
+                slide_count=self._slide_count,
+                click_index=None,
+                click_count=None,
+                running=self._stills_running,
+                end_of_show=self._stills_end,
+            )
+
+        def _read() -> NavSnapshot:
+            if self._ssw is None:
+                return NavSnapshot(
+                    slide=max(1, self._stills_slide) if self._slide_count else 0,
+                    slide_count=self._slide_count,
+                    click_index=None,
+                    click_count=None,
+                    running=False,
+                    end_of_show=False,
+                )
+            try:
+                view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+                st = int(_cget(view, "State", self._pythoncom, self._win32_client))
+                end_of_show = st == _PP_STATE_DONE
+                pos = (
+                    self._slide_count
+                    if end_of_show
+                    else int(_cget(view, "CurrentShowPosition", self._pythoncom, self._win32_client))
+                )
+                cc: Optional[int] = None
+                ci: Optional[int] = None
+                if not end_of_show:
+                    try:
+                        cc = int(_ccall(view, "GetClickCount", self._pythoncom, self._win32_client))
+                        ci = int(_ccall(view, "GetClickIndex", self._pythoncom, self._win32_client))
+                    except Exception:
+                        cc = None
+                        ci = None
+                return NavSnapshot(
+                    slide=pos,
+                    slide_count=self._slide_count,
+                    click_index=ci,
+                    click_count=cc,
+                    running=True,
+                    end_of_show=end_of_show,
+                )
+            except Exception as exc:
+                self._ssw = None
+                self._hwnd = None
+                if self._at_end_or_last_slide:
+                    self._at_end_or_last_slide = False
+                    return NavSnapshot(
+                        slide=self._slide_count,
+                        slide_count=self._slide_count,
+                        click_index=None,
+                        click_count=None,
+                        running=False,
+                        end_of_show=False,
+                    )
+                raise ComBackendError(
+                    "COM_BACKEND_GONE",
+                    "The PowerPoint slide show was closed.",
+                    recovery_action="restart",
+                    detail=repr(exc),
+                    cause=exc,
+                ) from exc
+
+        return self._worker.call(_read, timeout_s=5.0, op="read_state")
+
+    def next(self) -> None:
+        """Advance one animation build or slide (cleanly handling last-slide show exit)."""
+        if self._mode is BackendMode.COM_STILLS:
+            if self._stills_slide < self._slide_count:
+                self._stills_slide += 1
+                self._stills_end = False
+            elif not self._stills_end:
+                self._stills_end = True
+            else:
+                self._stills_running = False
+                self._stills_end = False
+            return
+
+        def _op() -> None:
+            if self._ssw is None:
+                raise ComBackendError("COM_BACKEND_GONE", "Slide show is not running.", "restart")
+            view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+            try:
+                st = int(_cget(view, "State", self._pythoncom, self._win32_client))
+                pos = int(_cget(view, "CurrentShowPosition", self._pythoncom, self._win32_client))
+                self._at_end_or_last_slide = (st == _PP_STATE_DONE) or (pos >= self._slide_count)
+            except Exception:
+                self._at_end_or_last_slide = False
+            try:
+                view.Next()
+            except Exception:
+                if self._at_end_or_last_slide:
+                    self._ssw = None
+                    self._hwnd = None
+                    return
+                raise
+
+        self._worker.call(_op, timeout_s=5.0, op="next")
+
+    def previous(self) -> None:
+        """Reverse one animation build or slide."""
+        if self._mode is BackendMode.COM_STILLS:
+            if self._stills_end:
+                self._stills_end = False
+                return
+            self._stills_slide = max(1, self._stills_slide - 1)
+            return
+
+        def _op() -> None:
+            if self._ssw is None:
+                raise ComBackendError("COM_BACKEND_GONE", "Slide show is not running.", "restart")
+            view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+            view.Previous()
+
+        self._worker.call(_op, timeout_s=5.0, op="previous")
+
+    def goto(self, slide: int) -> None:
+        """Jump directly to 1-based slide."""
+        if self._slide_count <= 0:
+            return
+        clamped = max(1, min(int(slide), self._slide_count))
+        if self._mode is BackendMode.COM_STILLS:
+            self._stills_slide = clamped
+            self._stills_end = False
+            return
+
+        def _op() -> None:
+            if self._ssw is None:
+                self._stills_slide = clamped
+                return
+            view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+            view.GotoSlide(clamped)
+
+        self._worker.call(_op, timeout_s=5.0, op="goto")
+
+    def goto_click(self, click: int) -> None:
+        """P3-29: jump to build step ``click`` of the current slide (SlideShowView.GotoClick)."""
+        if self._mode is BackendMode.COM_STILLS:
+            raise NotImplementedError("stills mode has no click model")
+
+        def _op() -> None:
+            if self._ssw is None:
+                raise ComBackendError("COM_BACKEND_GONE", "Slide show is not running.", "restart")
+            view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+            view.GotoClick(max(0, int(click)))
+
+        self._worker.call(_op, timeout_s=5.0, op="goto_click")
+
+    def first(self) -> None:
+        """Jump to first slide."""
+        self.goto(1)
+
+    def last(self) -> None:
+        """Jump to last slide."""
+        if self._slide_count > 0:
+            self.goto(self._slide_count)
+
+    def set_blank(self, kind: BlankKind) -> None:
+        """Toggle black/white blank screen on running COM_LIVE show."""
+        if self._mode is BackendMode.COM_STILLS:
+            return
+
+        def _op() -> None:
+            if self._ssw is None:
+                return
+            view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+            target = (
+                _PP_STATE_BLACK
+                if kind is BlankKind.BLACK
+                else _PP_STATE_WHITE
+                if kind is BlankKind.WHITE
+                else _PP_STATE_RUNNING
+            )
+            view.State = target
+
+        self._worker.call(_op, timeout_s=5.0, op="set_blank")
+
+    def end_show(self) -> None:
+        """Exit active slide show while keeping deck ready."""
+        if self._mode is BackendMode.COM_STILLS:
+            self._stills_running = False
+            self._stills_end = False
+            return
+
+        def _op() -> None:
+            if self._ssw is not None:
+                try:
+                    view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+                    view.Exit()
+                except Exception as exc:
+                    logger.debug("SlideShowView.Exit ignored: %s", exc)
+                self._ssw = None
+            self._hwnd = None
+
+        self._worker.call(_op, timeout_s=8.0, op="end_show")
+
+    def _close_deck_sta(self) -> None:
+        if self._ssw is not None:
+            try:
+                view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+                view.Exit()
+            except Exception as exc:
+                logger.debug("Exit on close_deck ignored: %s", exc)
+            self._ssw = None
+        self._hwnd = None
+        if self._pres is not None:
+            try:
+                self._pres.Close()
+            except Exception as exc:
+                logger.debug("Presentation.Close ignored: %s", exc)
+            self._pres = None
+
+    def close_deck(self) -> None:
+        """Close the open presentation without modifying disk files."""
+        def _op() -> None:
+            self._close_deck_sta()
+            self._deck_path = None
+            self._slide_count = 0
+            self._stills_slide = 0
+            self._stills_running = False
+            self._stills_end = False
+            self._notes_cache = ()
+            self._slide_titles = ()
+
+        self._worker.call(_op, timeout_s=10.0, op="close_deck")
+
+    def window_handle(self) -> Optional[int]:
+        """Return live external slideshow HWND if valid."""
+        if self._mode is BackendMode.COM_STILLS or not self._hwnd:
+            return None
+        return self._hwnd if is_hwnd_alive(self._hwnd) else None
+
+    def thumbnail(self, slide: int, width: int, height: int, dest: Path) -> Path:
+        """Export a 1-based slide PNG thumbnail via PowerPoint Slide.Export."""
+        if not (1 <= slide <= self._slide_count):
+            raise ValidationError("INVALID_SLIDE", f"Slide {slide} is out of range.")
+        target = Path(dest)
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        def _op() -> str:
+            pres = self._ensure_pres_sta()
+            pres.Slides(int(slide)).Export(str(target), "PNG", max(64, int(width)), max(36, int(height)))
+            return str(target)
+
+        written = self._worker.call(_op, timeout_s=15.0, op="thumbnail")
+        return Path(written)
+
+    def speaker_notes(self, slide: int) -> Optional[str]:
+        """Return cached speaker notes for 1-based slide."""
+        if not (1 <= slide <= self._slide_count):
+            raise ValidationError("INVALID_SLIDE", f"Slide {slide} is out of range.")
+        return self._notes_cache[slide - 1]
+
+    def capabilities(self) -> Mapping[str, Capability]:
+        """Return capabilities supported by COM_LIVE or COM_STILLS."""
+        if self._mode is BackendMode.COM_STILLS:
+            caps = {
+                cap.value: Capability(
+                    CapabilityStatus.UNSUPPORTED,
+                    "Static slide image mode does not run live animations.",
+                )
+                for cap in CapabilityName
+            }
+            for sup in (
+                CapabilityName.SLIDE_SELECTION,
+                CapabilityName.STATIC_EXPORT,
+                CapabilityName.SLIDE_THUMBNAILS,
+                CapabilityName.SPEAKER_NOTES,
+                CapabilityName.BLANK_SCREEN,
+            ):
+                caps[sup.value] = Capability(CapabilityStatus.SUPPORTED, "")
+            return caps
+
+        if self._verified_caps is not None:
+            return dict(self._verified_caps)
+
+        return {cap.value: Capability(CapabilityStatus.SUPPORTED, "") for cap in CapabilityName}
+
+    def shutdown(self) -> None:
+        """Idempotently close show/deck, quit owned PowerPoint if idle, and stop worker."""
+        if not self._worker.is_stuck:
+            try:
+                def _quit() -> None:
+                    self._close_deck_sta()
+                    if self._app is not None and not self._preexisting:
+                        try:
+                            if int(self._app.Presentations.Count) == 0:
+                                self._app.Quit()
+                        except Exception as exc:
+                            logger.debug("PowerPoint.Quit ignored: %s", exc)
+                    self._app = None
+
+                self._worker.call(_quit, timeout_s=8.0, op="shutdown")
+            except Exception as exc:
+                logger.debug("ComPresentationBackend shutdown call error: %s", exc)
+        self._worker.stop(join_timeout_s=3.0)

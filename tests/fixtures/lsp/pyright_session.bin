@@ -1,0 +1,3 @@
+Content-Length: 536
+
+{"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file:///c%3A/Users/hp/Lectures/sort/src/sort_demo.py", "diagnostics": [{"range": {"start": {"line": 0, "character": 7}, "end": {"line": 0, "character": 12}}, "severity": 1, "source": "Pyright", "rule": "reportMissingImports", "message": "Import \"numpy\" could not be resolved"}, {"range": {"start": {"line": 4, "character": 6}, "end": {"line": 4, "character": 9}}, "severity": 3, "source": "Pyright", "message": "\"\ud83d\ude00 x\" is not accessed"}]}}

@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "replslide"
+version = "1.0.0"
+description = "ReplSlide: an offline Windows desktop app for presentations that involve live coding."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.6.0",
+    "pywin32>=306; sys_platform == 'win32'",
+    "Send2Trash>=1.8.0",
+]
+
+[project.optional-dependencies]
+pptx = ["python-pptx>=0.6.23"]
+# P1-5: offline LaTeX typesetting in the Notes preview (matplotlib mathtext, no GUI backend).
+math = ["matplotlib>=3.5"]
+share = ["segno>=1.6.0"]  # P3-24 Classroom Share QR code
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.4.0",
+    "mypy>=1.10.0",
+    "pyinstaller>=6.0.0",
+]
+
+[project.gui-scripts]
+replslide = "app:main"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+exclude = ["design/prototype", ".venv", "dist", "build"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+exclude = ["design/prototype", "build", "dist"]

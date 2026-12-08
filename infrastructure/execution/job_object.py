@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import os
+import threading
+from typing import Optional
+
+from contracts.errors import MissingDependencyError, ProcessExecutionError
+
+
+def job_objects_available() -> bool:
+    """Return whether Windows Job Object APIs are available."""
+    if os.name != "nt":
+        return False
+
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        return all(
+            hasattr(kernel32, name)
+            for name in (
+                "CreateJobObjectW",
+                "SetInformationJobObject",
+                "AssignProcessToJobObject",
+                "TerminateJobObject",
+                "CloseHandle",
+                "OpenProcess",
+            )
+        )
+    except (ImportError, OSError, AttributeError):
+        return False
+
+def taskkill_tree_argv(pid: int) -> list[str]:
+    """Return a shell-free Windows process-tree termination command."""
+    if pid <= 0:
+        raise ValueError("Process ID must be positive.")
+
+    return [
+        "taskkill",
+        "/T",
+        "/F",
+        "/PID",
+        str(pid),
+    ]
+
+class JobObject:
+    """Manage a Windows Job Object for process-tree lifetime control."""
+
+    def __init__(self, *, kill_on_close: bool = True) -> None:
+        if not job_objects_available():
+            raise MissingDependencyError(
+                "JOB_OBJECTS_UNAVAILABLE",
+                "Windows process-group management is unavailable.",
+                recovery_action="use_alternative_termination",
+            )
+
+        import ctypes
+
+        from ctypes import wintypes
+
+        self._ctypes = ctypes
+        self._wintypes = wintypes
+        self._kernel32 = ctypes.WinDLL(
+            "kernel32",
+            use_last_error=True,
+        )
+
+        class IO_COUNTERS(ctypes.Structure):
+            """Windows job I/O counters."""
+
+            _fields_ = [
+                ("ReadOperationCount", ctypes.c_ulonglong),
+                ("WriteOperationCount", ctypes.c_ulonglong),
+                ("OtherOperationCount", ctypes.c_ulonglong),
+                ("ReadTransferCount", ctypes.c_ulonglong),
+                ("WriteTransferCount", ctypes.c_ulonglong),
+                ("OtherTransferCount", ctypes.c_ulonglong),
+            ]
+
+        class JOBOBJECT_BASIC_LIMIT_INFORMATION(ctypes.Structure):
+            """Basic Windows job limits."""
+
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_longlong),
+                ("PerJobUserTimeLimit", ctypes.c_longlong),
+                ("LimitFlags", wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", wintypes.DWORD),
+                ("SchedulingClass", wintypes.DWORD),
+            ]
+
+        class JOBOBJECT_EXTENDED_LIMIT_INFORMATION(ctypes.Structure):
+            """Extended Windows job limits and accounting information."""
+
+            _fields_ = [
+                (
+                    "BasicLimitInformation",
+                    JOBOBJECT_BASIC_LIMIT_INFORMATION,
+                ),
+                ("IoInfo", IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        self._IO_COUNTERS = IO_COUNTERS
+        self._BASIC_LIMIT_INFORMATION = (
+            JOBOBJECT_BASIC_LIMIT_INFORMATION
+        )
+        self._EXTENDED_LIMIT_INFORMATION = (
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        )
+
+        self._handle: Optional[int] = None
+        self._closed = False
+        # Stop (GUI thread) and process exit (waiter thread) can race on the handle.
+        self._lock = threading.RLock()
+        self._kill_on_close = kill_on_close
+
+        kernel32 = self._kernel32
+        kernel32.CreateJobObjectW.argtypes = [
+            ctypes.c_void_p,
+            wintypes.LPCWSTR,
+        ]
+        kernel32.CreateJobObjectW.restype = wintypes.HANDLE
+
+        kernel32.SetInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        ]
+        kernel32.SetInformationJobObject.restype = wintypes.BOOL
+
+        kernel32.OpenProcess.argtypes = [
+            wintypes.DWORD,
+            wintypes.BOOL,
+            wintypes.DWORD,
+        ]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+
+        kernel32.AssignProcessToJobObject.argtypes = [
+            wintypes.HANDLE,
+            wintypes.HANDLE,
+        ]
+        kernel32.AssignProcessToJobObject.restype = wintypes.BOOL
+
+        kernel32.TerminateJobObject.argtypes = [
+            wintypes.HANDLE,
+            wintypes.UINT,
+        ]
+        kernel32.TerminateJobObject.restype = wintypes.BOOL
+
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        kernel32.QueryInformationJobObject.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+        ]
+        kernel32.QueryInformationJobObject.restype = wintypes.BOOL
+
+        handle = kernel32.CreateJobObjectW(None, None)
+
+        if not handle:
+            self._raise_windows_error(
+                "JOB_CREATE_FAILED",
+                "Couldn't create a process group.",
+            )
+
+        self._handle = handle
+
+        if kill_on_close:
+            self._configure_kill_on_close()
+
+    def _windows_error_detail(self) -> str:
+        """Return the last Windows API error code."""
+        code = self._ctypes.get_last_error()
+        return f"Windows error code: {code}"
+
+    def _raise_windows_error(
+        self,
+        code: str,
+        message: str,
+    ) -> None:
+        """Raise a process-management error with Windows diagnostics."""
+        raise ProcessExecutionError(
+            code,
+            message,
+            recovery_action="restart",
+            detail=self._windows_error_detail(),
+        )
+
+    def _configure_kill_on_close(self) -> None:
+        """Configure automatic process-tree termination when the job closes."""
+        info = self._EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = 0x2000
+
+        success = self._kernel32.SetInformationJobObject(
+            self._handle,
+            9,
+            self._ctypes.byref(info),
+            self._ctypes.sizeof(info),
+        )
+
+        if not success:
+            detail = self._windows_error_detail()
+            self.close()
+
+            raise ProcessExecutionError(
+                "JOB_CONFIGURATION_FAILED",
+                "Couldn't configure automatic process-group termination.",
+                recovery_action="restart",
+                detail=detail,
+            )
+
+    def assign_pid(self, pid: int) -> None:
+        """Attach a process to this Job Object."""
+        if self._closed or self._handle is None:
+            raise ProcessExecutionError(
+                "JOB_ASSIGN_FAILED",
+                "Couldn't attach the program to a process group. "
+                "It will be stopped without its child processes.",
+                recovery_action="restart",
+                detail="The Job Object is closed.",
+            )
+
+        if pid <= 0:
+            raise ProcessExecutionError(
+                "JOB_ASSIGN_FAILED",
+                "Couldn't attach the program to a process group. "
+                "It will be stopped without its child processes.",
+                detail="The process ID must be positive.",
+            )
+
+        process_handle = self._kernel32.OpenProcess(
+            0x0100 | 0x0001,
+            False,
+            pid,
+        )
+
+        if not process_handle:
+            detail = self._windows_error_detail()
+            raise ProcessExecutionError(
+                "JOB_ASSIGN_FAILED",
+                "Couldn't attach the program to a process group. "
+                "It will be stopped without its child processes.",
+                recovery_action="restart",
+                detail=detail,
+            )
+
+        try:
+            success = self._kernel32.AssignProcessToJobObject(
+                self._handle,
+                process_handle,
+            )
+
+            if not success:
+                self._raise_windows_error(
+                    "JOB_ASSIGN_FAILED",
+                    "Couldn't attach the program to a process group. "
+                    "It will be stopped without its child processes.",
+                )
+        finally:
+            self._kernel32.CloseHandle(process_handle)
+
+    def peak_memory_bytes(self) -> Optional[int]:
+        """Peak committed memory of the whole process tree in this job (None if unavailable)."""
+        if self._closed or self._handle is None:
+            return None
+        info = self._EXTENDED_LIMIT_INFORMATION()
+        ok = self._kernel32.QueryInformationJobObject(
+            self._handle,
+            9,  # JobObjectExtendedLimitInformation
+            self._ctypes.byref(info),
+            self._ctypes.sizeof(info),
+            None,
+        )
+        if not ok:
+            return None
+        return int(info.PeakJobMemoryUsed) or None
+
+    def terminate(self, exit_code: int = 1) -> None:
+        """Terminate every process assigned to the job."""
+        with self._lock:
+            if self._closed or self._handle is None:
+                return
+            success = self._kernel32.TerminateJobObject(
+                self._handle,
+                exit_code,
+            )
+
+        if not success:
+            self._raise_windows_error(
+                "JOB_TERMINATE_FAILED",
+                "Couldn't terminate the program's process group.",
+            )
+
+    def close(self) -> None:
+        """Close the job handle, optionally terminating its process tree."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            handle = self._handle
+            self._handle = None
+
+        if handle is not None:
+            success = self._kernel32.CloseHandle(handle)
+
+            if not success:
+                self._raise_windows_error(
+                    "JOB_CLOSE_FAILED",
+                    "Couldn't close the program's process group.",
+                )
+
+    def __enter__(self) -> JobObject:
+        """Return this job object as a context manager."""
+        if self._closed:
+            raise ProcessExecutionError(
+                "JOB_OBJECT_CLOSED",
+                "The process group has already been closed.",
+                recovery_action="restart",
+            )
+        return self
+
+    def __exit__(
+        self,
+        *exc: object,
+    ) -> None:
+        """Close the job object when leaving its context (never masks the original error)."""
+        try:
+            self.close()
+        except ProcessExecutionError:
+            pass

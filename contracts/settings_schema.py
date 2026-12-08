@@ -1,0 +1,117 @@
+"""Settings catalogue (Part C 27). Every setting has a default, a scope and validation rules."""
+from __future__ import annotations
+
+from typing import Any, NamedTuple, Optional, Tuple
+
+from contracts.enums import SettingScope
+
+APP = SettingScope.APP
+PROJECT = SettingScope.PROJECT
+
+
+class SettingSpec(NamedTuple):
+    key: str  # "<category>.<name>"
+    category: str  # General | Appearance | Editor | Presentation | Annotation | Run & Build | Keyboard | Display | Advanced & Privacy
+    label: str
+    default: Any
+    scope: SettingScope
+    kind: str  # bool | int | float | str | enum | str_list | dict | action
+    choices: Optional[Tuple[Any, ...]] = None  # for kind == enum
+    minimum: Optional[float] = None  # for int / float
+    maximum: Optional[float] = None
+
+
+# ---- TABLE (omitted in prompts) ----
+SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
+    # General
+    SettingSpec("general.open_last_project", "General", "Open last project on start", False, APP, "bool"),
+    SettingSpec("general.recent_projects_length", "General", "Recent projects length", 10, APP, "int", minimum=1, maximum=30),
+    SettingSpec("general.check_external_changes", "General", "Check external file changes", True, APP, "bool"),
+    SettingSpec("general.detect_math_tools", "General", "Detect R, LaTeX and Python maths libraries on start", True, APP, "bool"),  # P3-31
+    SettingSpec("general.language", "General", "Language", "en", APP, "enum", choices=("en",)),
+    # Appearance
+    SettingSpec("appearance.theme", "Appearance", "Theme", "system", APP, "enum", choices=("system", "light", "dark")),
+    SettingSpec("appearance.touch_friendly", "Appearance", "Touch-friendly sizing", False, APP, "bool"),
+    SettingSpec("appearance.ui_scale", "Appearance", "UI scale override", "system", APP, "str"),
+    SettingSpec("appearance.projector_preset", "Appearance", "Projector preset (apply/revert)", None, APP, "action"),
+    # Editor
+    SettingSpec("editor.code_font_family", "Editor", "Code font family", "Cascadia Mono", APP, "str"),
+    SettingSpec("editor.code_font_size", "Editor", "Code font size (px)", 16, APP, "int", minimum=10, maximum=40),
+    SettingSpec("editor.console_font_size", "Editor", "Console font size (px)", 14, APP, "int", minimum=10, maximum=40),
+    SettingSpec("editor.tab_width", "Editor", "Tab width", 4, PROJECT, "int", minimum=1, maximum=8),
+    SettingSpec("editor.tab_use_spaces", "Editor", "Insert spaces for Tab", True, PROJECT, "bool"),
+    SettingSpec("editor.auto_close_brackets", "Editor", "Auto-close brackets and quotes", True, APP, "bool"),
+    SettingSpec("editor.show_line_numbers", "Editor", "Show line numbers", True, APP, "bool"),
+    SettingSpec("editor.show_current_line", "Editor", "Highlight current line", True, APP, "bool"),
+    SettingSpec("editor.show_indent_guides", "Editor", "Show indent guides", True, APP, "bool"),
+    SettingSpec("editor.autosave_interval_s", "Editor", "Autosave to file interval (s)", 30, APP, "int", minimum=5, maximum=600),
+    SettingSpec("editor.recovery_debounce_s", "Editor", "Recovery snapshot debounce (s)", 1.5, APP, "float", minimum=0.2, maximum=30),
+    SettingSpec("editor.max_highlight_file_mb", "Editor", "Max file size for full highlighting (MB)", 2, APP, "int", minimum=1, maximum=50),
+    SettingSpec("editor.default_encoding", "Editor", "Default encoding", "utf-8", PROJECT, "str"),
+    SettingSpec("notes.follow_slides", "Editor", "Notes scroll to the '## Slide N' section when the slide changes", True, APP, "bool"),
+    SettingSpec("editor.line_ending", "Editor", "Line ending", "preserve", PROJECT, "enum", choices=("preserve", "lf", "crlf")),
+    SettingSpec("editor.notes_math_typesetting", "Editor", "Typeset LaTeX maths in the Notes preview", True, APP, "bool"),
+    # Presentation
+    SettingSpec("presentation.backend_order", "Presentation", "Backend preference order", "auto", APP, "enum", choices=("auto", "com_live", "com_stills", "libreoffice_pdf", "outline_only")),
+    SettingSpec("presentation.link_or_copy", "Presentation", "Link or copy new decks", "link", APP, "enum", choices=("link", "copy")),
+    SettingSpec("presentation.honour_timings", "Presentation", "Honour slide timings", False, PROJECT, "bool"),
+    SettingSpec("presentation.show_presenter_view", "Presentation", "Show Presenter View", False, APP, "bool"),
+    SettingSpec("presentation.focus_tip_shown", "Presentation", "The 'silence notifications' tip has been shown (untick to see it again)", False, APP, "bool"),  # P4-33
+    SettingSpec("presentation.prevent_sleep", "Presentation", "Prevent sleep while presenting", True, APP, "bool"),
+    SettingSpec("presentation.clicker_mode_default", "Presentation", "Clicker mode default", False, APP, "bool"),
+    SettingSpec("presentation.timer_mode", "Presentation", "Presenter timer mode", "elapsed", PROJECT, "enum", choices=("elapsed", "countdown")),
+    SettingSpec("presentation.timer_target_min", "Presentation", "Presenter timer target length (min)", None, PROJECT, "float", minimum=1, maximum=600),
+    SettingSpec("view.layout_preset", "Appearance", "Workspace layout preset (empty = keep my split)", "", APP, "enum", choices=("", "presentation_focus", "balanced", "slide_heavy", "live_coding", "chalk_talk")),
+    SettingSpec("whiteboard.board_theme", "Appearance", "Whiteboard background (follow app / light / dark)", "auto", APP, "enum", choices=("auto", "light", "dark")),
+    SettingSpec("presentation.stage_display", "Presentation", "Stage display preference", "primary", APP, "str"),
+    SettingSpec("cues.mode", "Presentation", "Lecture cues (Prompt / Auto-Sync / Off)", "prompt", APP, "enum", choices=("prompt", "auto", "off")),
+    # Annotation
+    SettingSpec("annotation.duration_s", "Annotation", "Default display duration (s, 0 = until cleared)", 2.5, APP, "float", minimum=0, maximum=60),
+    SettingSpec("annotation.mark_width_px", "Annotation", "Mark width (px)", 4, APP, "int", minimum=1, maximum=16),
+    SettingSpec("annotation.palette", "Annotation", "Palette", ("red", "green", "yellow"), APP, "str_list"),
+    SettingSpec("annotation.palm_rejection", "Annotation", "Palm rejection", True, APP, "bool"),
+    SettingSpec("annotation.pen_pressure", "Annotation", "Pen pressure changes width", False, APP, "bool"),
+    SettingSpec("annotation.spotlight_radius_pct", "Annotation", "Spotlight radius (% of shorter side)", 14, APP, "int", minimum=5, maximum=35),
+    SettingSpec("annotation.spotlight_dim_pct", "Annotation", "Spotlight dim level (%)", 65, APP, "int", minimum=30, maximum=90),
+    SettingSpec("annotation.spotlight_feather_px", "Annotation", "Spotlight edge feather (px, 0 = hard)", 28, APP, "int", minimum=0, maximum=64),
+    SettingSpec("annotation.spotlight_input_mode", "Annotation", "Spotlight input mode", "mouse_follow", APP, "enum", choices=("mouse_follow", "touch_pen")),
+    SettingSpec("annotation.spotlight_click_mode", "Annotation", "Spotlight click behaviour", "pass_through", APP, "enum", choices=("pass_through", "capture_spotlight")),
+    SettingSpec("annotation.spotlight_linger_s", "Annotation", "Spotlight linger after touch/pen lift (s)", 1.5, APP, "float", minimum=0.0, maximum=10.0),
+    SettingSpec("annotation.spotlight_release_pin_on_slide_change", "Annotation", "Release pinned spotlight when slide changes", True, APP, "bool"),
+    SettingSpec("annotation.spotlight_idle_off_s", "Annotation", "Spotlight auto-off after idle (s, 0 = never)", 0, APP, "int", minimum=0, maximum=600),
+    SettingSpec("annotation.spotlight_ring", "Annotation", "Spotlight halo ring around cutout", False, APP, "bool"),
+    # Run & Build
+    SettingSpec("run.python_interpreter", "Run & Build", "Python interpreter", "auto", PROJECT, "str"),
+    SettingSpec("run.c_compiler", "Run & Build", "C compiler", "auto", PROJECT, "str"),
+    SettingSpec("run.extra_flags", "Run & Build", "Extra compiler flags", "", PROJECT, "str"),
+    SettingSpec("lens.max_steps", "Run & Build", "Execution Lens: most steps to record", 5000, APP, "int", minimum=100, maximum=100000),  # P3-23
+    SettingSpec("lens.max_mb", "Run & Build", "Execution Lens: largest trace (MB)", 20, APP, "int", minimum=1, maximum=200),  # P3-23
+    SettingSpec("run.visualizer", "Run & Build", "Animate @viz output in the Visualizer (and hide those lines from the Terminal)", True, APP, "bool"),
+    SettingSpec("lsp.enabled", "Run & Build", "Use installed language servers (clangd, pyright, pylsp) for extra diagnostics", False, APP, "bool"),  # P3-28
+    SettingSpec("lsp.completions", "Run & Build", "Show language-server completions in a separate list", False, APP, "bool"),  # P3-28
+    SettingSpec("clip.ffmpeg_path", "Clip Studio", "ffmpeg program (auto = find it)", "auto", APP, "str"),  # P4-31
+    SettingSpec("clip.narration", "Clip Studio", "Speak the narration with the Windows voice", True, APP, "bool"),  # P4-31
+    SettingSpec("notes.equation_history", "Notes", "Keep equation history (source ink or picture, edits, final LaTeX)", True, PROJECT, "bool"),  # P4-32
+    SettingSpec("run.timeout_s", "Run & Build", "Run timeout (s)", 30, PROJECT, "int", minimum=1, maximum=3600),
+    SettingSpec("run.save_before_run", "Run & Build", "Save before run", True, APP, "bool"),
+    SettingSpec("run.output_limit_mb", "Run & Build", "Output buffer limit (MB)", 5, APP, "int", minimum=1, maximum=100),
+    SettingSpec("run.output_limit_lines", "Run & Build", "Output buffer limit (lines)", 50000, APP, "int", minimum=1000, maximum=1000000),
+    SettingSpec("run.output_encoding", "Run & Build", "Output encoding", "utf-8", PROJECT, "enum", choices=("utf-8", "oem", "ansi")),
+    # Keyboard
+    SettingSpec("keyboard.overrides", "Keyboard", "Shortcut overrides (command id -> shortcut)", {}, APP, "dict"),
+    # Display
+    SettingSpec("display.stage_on_external", "Display", "Stage on external display when available", True, APP, "bool"),
+    SettingSpec("display.projector_source", "Display", "Projector shows (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "whiteboard", "image", "slides_code", "slides_whiteboard")),
+    SettingSpec("display.projector_on_present", "Display", "Open the projector view when a show starts and a second display is connected", True, APP, "bool"),
+    SettingSpec("display.restore_window_placement", "Display", "Restore window placement", True, APP, "bool"),
+    # Advanced & Privacy
+    SettingSpec("advanced.log_level", "Advanced & Privacy", "Log level", "info", APP, "enum", choices=("debug", "info", "warning", "error")),
+    SettingSpec("advanced.log_retention_files", "Advanced & Privacy", "Log files kept", 5, APP, "int", minimum=1, maximum=20),
+    SettingSpec("advanced.log_max_mb", "Advanced & Privacy", "Log file size (MB)", 2, APP, "int", minimum=1, maximum=20),
+    SettingSpec("advanced.show_first_run_notices_again", "Advanced & Privacy", "Show first-run notices again", None, APP, "action"),
+    SettingSpec("advanced.copy_diagnostic_report", "Advanced & Privacy", "Copy diagnostic report", None, APP, "action"),
+    SettingSpec("advanced.reset_all", "Advanced & Privacy", "Reset all settings", None, APP, "action"),
+    SettingSpec("extensions.disabled_ids", "Advanced & Privacy", "Disabled classroom extensions", (), APP, "str_list"),
+)
+
+SETTINGS_BY_KEY = {s.key: s for s in SETTINGS_TABLE}

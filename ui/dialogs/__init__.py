@@ -1,0 +1,36 @@
+"""Modal and non-modal dialogs for ReplSlide."""
+from __future__ import annotations
+
+from ui.dialogs.extensions_dialog import ExtensionsDialog
+from ui.dialogs.new_project_wizard import NewProjectDialog
+from ui.dialogs.settings_dialog import SettingsDialog
+from ui.dialogs.system_dialogs import (
+    AboutLicensesDialog,
+    BenchmarkDialog,
+    CompareDialog,
+    DiagnosticReportDialog,
+    EnvironmentDetailsDialog,
+    FindInProjectDialog,
+    FirstRunNoticeDialog,
+    HelpShortcutsDialog,
+    RecoveryDialog,
+    SelectToolchainDialog,
+    ToastBanner,
+)
+
+__all__ = [
+    "AboutLicensesDialog",
+    "BenchmarkDialog",
+    "CompareDialog",
+    "DiagnosticReportDialog",
+    "EnvironmentDetailsDialog",
+    "ExtensionsDialog",
+    "FindInProjectDialog",
+    "FirstRunNoticeDialog",
+    "HelpShortcutsDialog",
+    "NewProjectDialog",
+    "RecoveryDialog",
+    "SelectToolchainDialog",
+    "SettingsDialog",
+    "ToastBanner",
+]

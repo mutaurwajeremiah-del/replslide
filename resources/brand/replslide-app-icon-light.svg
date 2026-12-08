@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+<title>ReplSlide application icon, light tile</title>
+<rect x="8" y="8" width="496" height="496" rx="112" fill="#F2F0E9"/>
+<rect x="9.5" y="9.5" width="493" height="493" rx="110.5" fill="none" stroke="#D2D0C9" stroke-width="3"/>
+<g fill="none" stroke-linecap="butt" stroke-linejoin="round">
+  <path d="M112 205 V425" stroke="#85878A" stroke-width="24"/>
+  <path d="M158 112 H286 C356 112 399 153 399 220 C399 288 354 329 286 329 H158 M286 329 L389 430" stroke="#202225" stroke-width="27"/>
+</g></svg>

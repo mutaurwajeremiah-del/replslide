@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+from typing import Callable, Optional
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
+from PySide6.QtWidgets import QApplication
+
+from contracts.errors import ValidationError
+from theme.qss import build_qss, chrome_icon_dir
+from theme.tokens import ThemeTokens
+
+
+def build_palette(tokens: ThemeTokens, mode: str) -> QPalette:
+    """Build the standard Qt palette from the selected token mode."""
+    colors = tokens.colors(mode)
+    palette = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: "bg",
+        QPalette.ColorRole.WindowText: "text",
+        QPalette.ColorRole.Base: "ed-bg",
+        QPalette.ColorRole.AlternateBase: "surface-sunken",
+        QPalette.ColorRole.Text: "text",
+        QPalette.ColorRole.Button: "surface",
+        QPalette.ColorRole.ButtonText: "text",
+        QPalette.ColorRole.Highlight: "accent",
+        QPalette.ColorRole.HighlightedText: "on-accent",
+        QPalette.ColorRole.PlaceholderText: "text-muted",
+        QPalette.ColorRole.ToolTipBase: "surface",
+        QPalette.ColorRole.ToolTipText: "text",
+        QPalette.ColorRole.Link: "accent",
+    }
+    for role, key in roles.items():
+        if key in colors:
+            palette.setColor(role, QColor(colors[key]))
+    return palette
+
+
+def _stylesheet(tokens: ThemeTokens, mode: str, *, touch: bool, include_colors: bool) -> str:
+    colors = tokens.colors(mode)
+    height_name = "toolbar" if touch else "control_height"
+    height = tokens.size(height_name)
+    radius = tokens.radius("control")
+    register_bundled_fonts()
+    ui_family = pick_font(tokens.stack("ui_stack"))
+    try:
+        body_px = max(12, min(16, tokens.font_px("body") + (2 if touch else 0)))
+    except (ValidationError, KeyError, TypeError, ValueError):
+        body_px = 14 + (2 if touch else 0)
+    declarations = [
+        f"QPushButton, QToolButton, QLineEdit {{ min-height: {height}px; }}",
+        f"QMenuBar {{ min-height: {tokens.size('menu_bar')}px; }}",
+        f"QStatusBar {{ min-height: {tokens.size('status_bar')}px; }}",
+        "QStatusBar QToolButton { min-height: 22px; padding: 1px 8px; }",
+    ]
+    if include_colors:
+        sizes = {
+            "control": height,
+            "radius": max(radius, 6),
+            "radius_large": tokens.radius("dialog"),
+            "tab": tokens.size("toolbar") if touch else tokens.size("tab_bar"),
+        }
+        declarations.append(
+            build_qss(
+                colors,
+                sizes,
+                touch=touch,
+                icon_dir=chrome_icon_dir(colors, mode),
+                font_family=ui_family,
+                body_px=body_px,
+            )
+        )
+    return "\n".join(declarations)
+
+
+def build_stylesheet(tokens: ThemeTokens, mode: str, *, touch: bool = False, projector: bool = False) -> str:
+    """Return token-backed QSS for common controls; projector sizing is exposed by tokens.projector()."""
+    del projector
+    return _stylesheet(tokens, mode, touch=touch, include_colors=True)
+
+
+_BUNDLED_FONTS_LOADED = False
+
+
+def register_bundled_fonts() -> list[str]:
+    """Register the OFL fonts shipped in resources/fonts once per process; return new families."""
+    global _BUNDLED_FONTS_LOADED
+    if _BUNDLED_FONTS_LOADED:
+        return []
+    _BUNDLED_FONTS_LOADED = True
+    import sys
+    from pathlib import Path
+
+    roots = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass))
+    roots.append(Path(__file__).resolve().parents[1])
+    families: list[str] = []
+    for root in roots:
+        folder = root / "resources" / "fonts"
+        if not folder.is_dir():
+            continue
+        for path in sorted(folder.iterdir()):
+            if path.suffix.lower() not in {".ttf", ".otf"}:
+                continue
+            font_id = QFontDatabase.addApplicationFont(str(path))
+            if font_id >= 0:
+                families.extend(QFontDatabase.applicationFontFamilies(font_id))
+        break
+    return families
+
+
+def pick_font(families: tuple[str, ...], *, available: Optional[Callable[[], list[str]]] = None) -> str:
+    """Pick the first installed font in a stack, falling back to the stack's final entry."""
+    installed = available() if available is not None else QFontDatabase.families()
+    by_casefold = {name.casefold(): name for name in installed}
+    for family in families:
+        if family.casefold() in by_casefold:
+            return by_casefold[family.casefold()]
+    return families[-1] if families else ""
+
+
+class ThemeManager(QObject):
+    """Apply a token theme to an application and announce its effective mode."""
+
+    theme_changed = Signal(str)
+
+    def __init__(
+        self,
+        app: QApplication,
+        tokens: ThemeTokens,
+        *,
+        high_contrast: Callable[[], bool] = lambda: False,
+        system_dark: Callable[[], bool] = lambda: False,
+    ) -> None:
+        super().__init__()
+        self._app = app
+        self._tokens = tokens
+        self._high_contrast = high_contrast
+        self._system_dark = system_dark
+        self._mode = "light"
+
+    def apply(self, preference: str = "system", *, touch: bool = False, projector: bool = False) -> str:
+        """Apply Fusion, the selected palette, token sizing and the matching UI font."""
+        if preference not in {"system", "light", "dark"}:
+            raise ValueError("preference must be system, light, or dark")
+        self._mode = ("dark" if self._system_dark() else "light") if preference == "system" else preference
+        self._app.setStyle("Fusion")
+        register_bundled_fonts()
+        font = QFont(pick_font(self._tokens.stack("ui_stack")))
+        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+        try:
+            body_px = max(12, min(16, self._tokens.font_px("body") + (2 if touch else 0)))
+        except (ValidationError, KeyError, TypeError, ValueError):
+            body_px = 14 + (2 if touch else 0)
+        font.setPixelSize(body_px)
+        self._app.setFont(font)
+        if self._high_contrast():
+            self._app.setPalette(self._app.style().standardPalette())
+            self._app.setStyleSheet(_stylesheet(self._tokens, self._mode, touch=touch, include_colors=False))
+        else:
+            self._app.setPalette(build_palette(self._tokens, self._mode))
+            self._app.setStyleSheet(build_stylesheet(self._tokens, self._mode, touch=touch, projector=projector))
+        self.theme_changed.emit(self._mode)
+        return self._mode
+
+    @property
+    def mode(self) -> str:
+        """Return the last effective mode."""
+        return self._mode
+
+    def colors(self) -> dict[str, str]:
+        """Return a fresh colour mapping for custom widgets."""
+        return self._tokens.colors(self._mode)
+
+    def annotation_colors(self) -> dict[str, str]:
+        """Return the annotation colour tokens independent of the UI mode."""
+        return {key: str(self._tokens.annotation(key)) for key in ("red", "green", "highlight", "alt_blue", "alt_magenta")}
