@@ -1,0 +1,403 @@
+"""Official AI provider adapters behind a replaceable boundary (network isolated here)."""
+from __future__ import annotations
+
+import json
+import logging
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Optional, Protocol, Tuple, runtime_checkable
+
+from application.ai_studio.consent import ConsentToken
+from contracts.errors import AppError, PermissionDeniedError, TimeoutOrCancelError, ValidationError
+from infrastructure.ai_studio.secrets_store import SecretStore
+
+logger = logging.getLogger(__name__)
+
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+#: Anthropic models that accept server-side refusal fallbacks ("fallbacks": "default").
+_ANTHROPIC_FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"}
+
+
+def _payload_of(content: str) -> Dict[str, Any]:
+    """The reply's JSON object (a ```json fence is accepted), else {"text": content}."""
+    from application.ai_studio.outline import payload_from_text
+
+    data = payload_from_text(content)
+    return data if data else {"text": content}
+
+
+@dataclass(frozen=True)
+class ProviderResult:
+    provider_id: str
+    model_id: str
+    payload: Dict[str, Any]
+    raw_text: str = ""
+    used_network: bool = False
+
+
+@runtime_checkable
+class AIProviderAdapter(Protocol):
+    provider_id: str
+    requires_network: bool
+    destination_host: str
+
+    def health_check(self) -> Tuple[bool, str]:
+        ...
+
+    def generate_structured(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        consent_token: Optional[ConsentToken] = None,
+        timeout_s: float = 30.0,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> ProviderResult:
+        ...
+
+
+class LocalOfflineProvider:
+    """Zero-network deterministic provider used by default for offline ReplSlide operation."""
+
+    provider_id = "local_offline"
+    requires_network = False
+    destination_host = "localhost (offline)"
+
+    def health_check(self) -> Tuple[bool, str]:
+        return True, "Local offline pedagogical engine ready (no internet required)."
+
+    def generate_structured(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        consent_token: Optional[ConsentToken] = None,
+        timeout_s: float = 30.0,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> ProviderResult:
+        if cancelled():
+            raise ValidationError("AI_CANCELLED", "Operation cancelled.")
+        return ProviderResult(
+            provider_id=self.provider_id,
+            model_id="deterministic-pedagogy-v1",
+            payload={"mode": "offline_synthesized", "prompt": user_prompt},
+            raw_text="",
+            used_network=False,
+        )
+
+
+def _post_json(
+    url: str,
+    headers: Dict[str, str],
+    body: Dict[str, Any],
+    *,
+    timeout_s: float,
+    opener: Optional[Callable[..., Any]] = None,
+) -> Dict[str, Any]:
+    parsed = urllib.parse.urlparse(url)
+    if parsed.scheme not in ("https", "http"):
+        raise ValidationError("INVALID_ENDPOINT", f"Unsupported endpoint scheme '{parsed.scheme}'.")
+    if parsed.scheme == "http" and (parsed.hostname or "").lower() not in _LOOPBACK_HOSTS:
+        # Plain http would send the prompt (and any API key) readable on the network.
+        raise ValidationError(
+            "INSECURE_ENDPOINT",
+            f"Refusing to send over plain http to {parsed.hostname}: use https (http is allowed only for this computer, e.g. a local Ollama).",
+        )
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode("utf-8"),
+        headers={"Content-Type": "application/json", **headers},
+        method="POST",
+    )
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(req, timeout=timeout_s) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+        return data
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise AppError("PROVIDER_BAD_RESPONSE", "The provider's reply was not valid JSON.") from exc
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise PermissionDeniedError(
+                "PROVIDER_AUTH_FAILED",
+                f"Provider authentication failed (HTTP {exc.code}). Check your API key in credential storage.",
+            ) from exc
+        if exc.code == 429:
+            raise AppError(
+                "PROVIDER_QUOTA",
+                "Provider rate limit or quota exceeded (HTTP 429). Retry later or switch to local offline mode.",
+            ) from exc
+        raise AppError("PROVIDER_HTTP_ERROR", f"Provider returned HTTP {exc.code}.") from exc
+    except urllib.error.URLError as exc:
+        raise AppError(
+            "PROVIDER_UNREACHABLE",
+            f"Could not reach provider ({exc.reason}). ReplSlide continues to work in local offline mode.",
+        ) from exc
+    except TimeoutError as exc:
+        raise TimeoutOrCancelError("PROVIDER_TIMEOUT", "Provider request timed out.") from exc
+
+
+class OpenAICompatibleProvider:
+    """Official OpenAI-compatible Chat Completions REST adapter."""
+
+    provider_id = "openai_compatible"
+    requires_network = True
+
+    def __init__(
+        self,
+        *,
+        secrets: SecretStore,
+        model_id: str = "gpt-4o-mini",
+        endpoint: str = "https://api.openai.com/v1/chat/completions",
+        secret_key: str = "openai_api_key",
+        opener: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        self._secrets = secrets
+        self._model = model_id or "gpt-4o-mini"
+        self._endpoint = endpoint or "https://api.openai.com/v1/chat/completions"
+        self._secret_key = secret_key
+        self._opener = opener
+        self.destination_host = urllib.parse.urlparse(self._endpoint).netloc or "api.openai.com"
+
+    def health_check(self) -> Tuple[bool, str]:
+        if not self._secrets.get_secret(self._secret_key):
+            return False, f"No API key stored in OS credential store under '{self._secret_key}'."
+        return True, f"Configured for {self.destination_host} ({self._model})."
+
+    def generate_structured(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        consent_token: Optional[ConsentToken] = None,
+        timeout_s: float = 30.0,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> ProviderResult:
+        if cancelled():
+            raise ValidationError("AI_CANCELLED", "Operation cancelled.")
+        if consent_token is None or not consent_token.confirmed_by_user:
+            raise PermissionDeniedError("EXTERNAL_CONSENT_REQUIRED", "External transmission not confirmed.")
+        api_key = self._secrets.get_secret(self._secret_key)
+        if not api_key:
+            raise PermissionDeniedError("MISSING_API_KEY", f"Missing API key '{self._secret_key}' in OS credential store.")
+        data = _post_json(
+            self._endpoint,
+            {"Authorization": f"Bearer {api_key}"},
+            {
+                "model": self._model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": 0.2,
+            },
+            timeout_s=timeout_s,
+            opener=self._opener,
+        )
+        content = ""
+        choices = data.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            content = str((choices[0].get("message") or {}).get("content", ""))
+        payload = _payload_of(content)
+        return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
+
+
+class AnthropicProvider:
+    """Official Anthropic Messages API REST adapter."""
+
+    provider_id = "anthropic"
+    requires_network = True
+
+    def __init__(
+        self,
+        *,
+        secrets: SecretStore,
+        model_id: str = "claude-opus-5-5",
+        endpoint: str = "https://api.anthropic.com/v1/messages",
+        secret_key: str = "anthropic_api_key",
+        opener: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        self._secrets = secrets
+        self._model = model_id or "claude-opus-5-5"
+        self._endpoint = endpoint or "https://api.anthropic.com/v1/messages"
+        self._secret_key = secret_key
+        self._opener = opener
+        self.destination_host = urllib.parse.urlparse(self._endpoint).netloc or "api.anthropic.com"
+
+    def health_check(self) -> Tuple[bool, str]:
+        if not self._secrets.get_secret(self._secret_key):
+            return False, f"No API key stored in OS credential store under '{self._secret_key}'."
+        return True, f"Configured for {self.destination_host} ({self._model})."
+
+    def generate_structured(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        consent_token: Optional[ConsentToken] = None,
+        timeout_s: float = 30.0,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> ProviderResult:
+        if cancelled():
+            raise ValidationError("AI_CANCELLED", "Operation cancelled.")
+        if consent_token is None or not consent_token.confirmed_by_user:
+            raise PermissionDeniedError("EXTERNAL_CONSENT_REQUIRED", "External transmission not confirmed.")
+        api_key = self._secrets.get_secret(self._secret_key)
+        if not api_key:
+            raise PermissionDeniedError("MISSING_API_KEY", f"Missing API key '{self._secret_key}' in OS credential store.")
+        headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+        body: Dict[str, Any] = {
+            "model": self._model,
+            "max_tokens": 16000,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        if self._model in _ANTHROPIC_FALLBACK_MODELS:
+            # A policy decline is re-run on a fallback model inside the same call.
+            headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+            body["fallbacks"] = "default"
+        data = _post_json(self._endpoint, headers, body, timeout_s=timeout_s, opener=self._opener)
+        if data.get("stop_reason") == "refusal":
+            raise AppError("PROVIDER_REFUSED", "The provider declined this request. Rephrase it or use the offline draft.")
+        blocks = data.get("content") or []
+        content = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict) and b.get("type", "text") == "text")
+        payload = _payload_of(content)
+        return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
+
+
+class GeminiProvider:
+    """Official Google Gemini generateContent REST adapter."""
+
+    provider_id = "gemini"
+    requires_network = True
+
+    def __init__(
+        self,
+        *,
+        secrets: SecretStore,
+        model_id: str = "gemini-2.5-flash",
+        endpoint: str = "",
+        secret_key: str = "gemini_api_key",
+        opener: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        self._secrets = secrets
+        self._model = model_id or "gemini-2.5-flash"
+        self._endpoint = endpoint or f"https://generativelanguage.googleapis.com/v1beta/models/{self._model}:generateContent"
+        self._secret_key = secret_key
+        self._opener = opener
+        self.destination_host = urllib.parse.urlparse(self._endpoint).netloc or "generativelanguage.googleapis.com"
+
+    def health_check(self) -> Tuple[bool, str]:
+        if not self._secrets.get_secret(self._secret_key):
+            return False, f"No API key stored in OS credential store under '{self._secret_key}'."
+        return True, f"Configured for {self.destination_host} ({self._model})."
+
+    def generate_structured(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        consent_token: Optional[ConsentToken] = None,
+        timeout_s: float = 30.0,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> ProviderResult:
+        if cancelled():
+            raise ValidationError("AI_CANCELLED", "Operation cancelled.")
+        if consent_token is None or not consent_token.confirmed_by_user:
+            raise PermissionDeniedError("EXTERNAL_CONSENT_REQUIRED", "External transmission not confirmed.")
+        api_key = self._secrets.get_secret(self._secret_key)
+        if not api_key:
+            raise PermissionDeniedError("MISSING_API_KEY", f"Missing API key '{self._secret_key}' in OS credential store.")
+        data = _post_json(
+            self._endpoint,
+            {"x-goog-api-key": api_key},
+            {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"parts": [{"text": user_prompt}]}],
+            },
+            timeout_s=timeout_s,
+            opener=self._opener,
+        )
+        cands = data.get("candidates") or []
+        content = ""
+        if cands and isinstance(cands[0], dict):
+            parts = (cands[0].get("content") or {}).get("parts") or []
+            content = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
+        payload = _payload_of(content)
+        return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
+
+
+class OllamaLocalProvider:
+    """Local Ollama REST adapter (loopback by default)."""
+
+    provider_id = "ollama_local"
+    requires_network = True
+
+    def __init__(
+        self,
+        *,
+        model_id: str = "llama3.1",
+        endpoint: str = "http://127.0.0.1:11434/api/chat",
+        opener: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        self._model = model_id or "llama3.1"
+        self._endpoint = endpoint or "http://127.0.0.1:11434/api/chat"
+        self._opener = opener
+        self.destination_host = urllib.parse.urlparse(self._endpoint).netloc or "127.0.0.1:11434"
+
+    def health_check(self) -> Tuple[bool, str]:
+        return True, f"Configured for local Ollama at {self.destination_host} ({self._model})."
+
+    def generate_structured(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        consent_token: Optional[ConsentToken] = None,
+        timeout_s: float = 30.0,
+        cancelled: Callable[[], bool] = lambda: False,
+    ) -> ProviderResult:
+        if cancelled():
+            raise ValidationError("AI_CANCELLED", "Operation cancelled.")
+        if consent_token is None or not consent_token.confirmed_by_user:
+            raise PermissionDeniedError("EXTERNAL_CONSENT_REQUIRED", "Transmission not confirmed.")
+        data = _post_json(
+            self._endpoint,
+            {},
+            {
+                "model": self._model,
+                "stream": False,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            },
+            timeout_s=timeout_s,
+            opener=self._opener,
+        )
+        content = str((data.get("message") or {}).get("content", ""))
+        return ProviderResult(self.provider_id, self._model, {"text": content}, content, used_network=True)
+
+
+def build_provider_adapter(
+    provider_id: str,
+    *,
+    secrets: SecretStore,
+    model_id: str = "",
+    endpoint: str = "",
+) -> AIProviderAdapter:
+    pid = (provider_id or "local_offline").strip().lower()
+    if pid == "openai_compatible":
+        return OpenAICompatibleProvider(secrets=secrets, model_id=model_id, endpoint=endpoint)
+    if pid == "anthropic":
+        return AnthropicProvider(secrets=secrets, model_id=model_id, endpoint=endpoint)
+    if pid == "gemini":
+        return GeminiProvider(secrets=secrets, model_id=model_id, endpoint=endpoint)
+    if pid == "ollama_local":
+        return OllamaLocalProvider(model_id=model_id, endpoint=endpoint)
+    return LocalOfflineProvider()

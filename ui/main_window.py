@@ -777,6 +777,8 @@ class MainWindow(QMainWindow):
             self,
             whiteboard_ink=lambda: ink_from_whiteboard(board._doc.items),
             open_equation_editor=lambda delim: self._insert_equation(exec_dialog=exec_dialog, display=delim == "$$"),
+            stage5_pipeline=self.controller.math_ink_stage5,  # None in safe mode, when disabled or without NumPy
+            keep_original=bool(self.controller.settings.get("ai_studio.math_ink_keep_original")),
         )
         if exec_dialog and dlg.exec() == MathInkDialog.DialogCode.Accepted:
             self.equation_history_ui.insert(dlg)  # P4-32: insert + provenance record
@@ -1076,6 +1078,8 @@ class MainWindow(QMainWindow):
                 show_completions(self)
             elif cmd_id == "tools.clip_studio":
                 self._open_clip_studio()
+            elif cmd_id == "tools.ai_studio":
+                self._open_ai_studio()
             elif cmd_id == "tools.environment":
                 self._open_environment_dialog()
             elif cmd_id == "tools.preflight":
@@ -2367,6 +2371,31 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dlg.show()
+        return dlg
+
+    def _open_ai_studio(self, *, exec_dialog: bool = False):
+        """Open the integrated 7-workspace ReplSlide AI Studio dialog."""
+        from ui.dialogs.ai_studio_dialog import AIStudioDialog
+
+        dlg = AIStudioDialog(
+            self.controller.ai_studio,
+            initial_settings=self.controller.ai_studio_settings(),
+            output_dir=self.controller.projects.root,
+            on_attach_pptx=(
+                (lambda p: self.controller.attach_presentation_file(p, mode="copy"))
+                if self.controller.projects.root is not None
+                else None
+            ),
+            on_export_whiteboard=self.controller.ai_studio_export_whiteboard,
+            on_start_poll=self.controller.ai_studio_start_poll,
+            on_open_complexity=lambda _spec: self._open_complexity_studio(),
+            on_open_packager=lambda _opts: self._open_lesson_packager(exec_dialog=True),
+            parent=self,
+        )
+        if exec_dialog:
+            dlg.exec()
+        else:
+            dlg.show()
         return dlg
 
     def _open_lesson_packager(self, *, exec_dialog: bool = True) -> Optional[LessonPackagerDialog]:

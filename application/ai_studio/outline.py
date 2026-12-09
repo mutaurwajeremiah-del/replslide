@@ -1,0 +1,199 @@
+"""Provider drafting step for AI Studio: one structured request, validated before use.
+
+The provider is asked for a JSON lesson outline (objectives, misconceptions, poll
+questions, source suggestions). Nothing it returns is trusted: every field is
+type-checked, malformed items are dropped with a validation issue, and source
+suggestions are stored as *unverified* until a person checks them. The prompt is
+built only from the request text and settings, so the consent manifest shown to the
+user describes exactly the bytes that are sent (no file contents, no project data).
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Mapping, Tuple
+
+from domain.ai_studio.models import (
+    IssueSeverity,
+    LearningObjective,
+    LessonPlanSpec,
+    MisconceptionCheck,
+    PollSpec,
+    ResearchSource,
+    StudioRequest,
+    ValidationIssue,
+)
+
+OUTLINE_SCHEMA_VERSION = 1
+
+OUTLINE_SYSTEM_PROMPT = (
+    "You draft lesson outlines for a university teacher. Reply with ONE JSON object and "
+    "nothing else, matching this shape exactly:\n"
+    '{"schema": 1, "objectives": [string, ...], '
+    '"misconceptions": [{"misconception": string, "probe_prompt": string, '
+    '"counterexample": string, "repair_explanation": string}, ...], '
+    '"polls": [{"question": string, "options": [string, ...], "correct_option": string, '
+    '"explanation": string}, ...], '
+    '"sources": [{"title": string, "author_or_institution": string, "year": string, '
+    '"url": string}, ...]}\n'
+    "Rules: 2-4 measurable objectives; 1-3 misconceptions; 1-2 polls with 3-5 options where "
+    "correct_option is one of the options; only list sources you are confident exist, with "
+    "no invented URLs (leave url empty if unsure). Do not include any other keys."
+)
+
+
+def build_outline_user_prompt(request: StudioRequest, topic: str, intent: str) -> str:
+    """The exact user message sent to a provider (shown verbatim in the consent dialog)."""
+    s = request.settings
+    return "\n".join(
+        [
+            f"Teacher request: {request.prompt.strip()}",
+            f"Topic: {topic}",
+            f"Intent: {intent}",
+            f"Audience: {s.audience} (level: {s.learner_band.value})",
+            f"Duration: {int(s.duration_min)} minutes",
+            f"Teaching approach: {s.teaching_mode.value}",
+            f"Language: {s.language}",
+        ]
+    )
+
+
+@dataclass
+class OutlineDraft:
+    objectives: List[str] = field(default_factory=list)
+    misconceptions: List[MisconceptionCheck] = field(default_factory=list)
+    polls: List[PollSpec] = field(default_factory=list)
+    sources: List[ResearchSource] = field(default_factory=list)
+
+    @property
+    def empty(self) -> bool:
+        return not (self.objectives or self.misconceptions or self.polls or self.sources)
+
+
+def payload_from_text(text: str) -> Dict[str, Any]:
+    """The JSON object in a provider reply (tolerates a ```json fence); {} if there is none."""
+    t = text.strip()
+    fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", t, re.DOTALL)
+    if fence:
+        t = fence.group(1)
+    if not t.startswith("{"):
+        start, end = t.find("{"), t.rfind("}")
+        if start < 0 or end <= start:
+            return {}
+        t = t[start : end + 1]
+    try:
+        data = json.loads(t)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _text(v: Any, limit: int = 400) -> str:
+    return " ".join(str(v).split())[:limit] if isinstance(v, (str, int, float)) else ""
+
+
+def parse_outline(payload: Mapping[str, Any]) -> Tuple[OutlineDraft, List[ValidationIssue]]:
+    """Validate a provider payload; keep the well-formed items, report the rest."""
+    issues: List[ValidationIssue] = []
+    draft = OutlineDraft()
+
+    def bad(what: str, why: str) -> None:
+        issues.append(
+            ValidationIssue(
+                code="PROVIDER_OUTLINE_ITEM_DROPPED",
+                message=f"Provider {what} ignored: {why}",
+                severity=IssueSeverity.WARNING,
+                artifact_id="provider_outline",
+            )
+        )
+
+    if not payload:
+        issues.append(
+            ValidationIssue(
+                code="PROVIDER_OUTLINE_INVALID",
+                message="The provider reply was not a JSON outline; the offline draft was kept.",
+                severity=IssueSeverity.WARNING,
+                artifact_id="provider_outline",
+            )
+        )
+        return draft, issues
+    for i, o in enumerate(payload.get("objectives") or []):
+        t = _text(o, 240)
+        if len(t) >= 8:
+            draft.objectives.append(t)
+        else:
+            bad(f"objective {i + 1}", "empty or too short")
+    for i, m in enumerate(payload.get("misconceptions") or []):
+        if not isinstance(m, Mapping) or not _text(m.get("misconception")):
+            bad(f"misconception {i + 1}", "missing 'misconception'")
+            continue
+        draft.misconceptions.append(
+            MisconceptionCheck(
+                id=f"mc_p{i + 1}",
+                misconception=_text(m.get("misconception")),
+                category="conceptual",
+                probe_prompt=_text(m.get("probe_prompt")),
+                counterexample=_text(m.get("counterexample")),
+                repair_explanation=_text(m.get("repair_explanation")),
+            )
+        )
+    for i, p in enumerate(payload.get("polls") or []):
+        if not isinstance(p, Mapping):
+            bad(f"poll {i + 1}", "not an object")
+            continue
+        opts = [_text(x, 120) for x in (p.get("options") or []) if _text(x, 120)]
+        q, correct = _text(p.get("question"), 300), _text(p.get("correct_option"), 120)
+        if not q or not 2 <= len(opts) <= 6:
+            bad(f"poll {i + 1}", "needs a question and 2-6 options")
+            continue
+        if correct and correct not in opts:
+            bad(f"poll {i + 1}", "correct_option is not one of the options")
+            continue
+        draft.polls.append(
+            PollSpec(
+                id=f"poll_p{i + 1}",
+                question=q,
+                kind="predict",
+                options=opts,
+                correct_option=correct,
+                explanation=_text(p.get("explanation")),
+            )
+        )
+    for i, s in enumerate(payload.get("sources") or []):
+        if not isinstance(s, Mapping) or not _text(s.get("title")):
+            bad(f"source {i + 1}", "missing 'title'")
+            continue
+        url = _text(s.get("url"), 300)
+        if url and not re.match(r"^https?://[^\s/]+\.[^\s]+$", url):
+            url = ""
+        draft.sources.append(
+            ResearchSource(
+                id=f"P{i + 1}",
+                title=_text(s.get("title"), 200),
+                author_or_institution=_text(s.get("author_or_institution"), 160),
+                url=url,
+                year_or_date=_text(s.get("year"), 20),
+                source_type="model_suggested",
+                license_note="Suggested by the AI provider: check that it exists before citing.",
+                verified=False,
+                summary="",
+            )
+        )
+    return draft, issues
+
+
+def apply_outline(lesson: LessonPlanSpec, draft: OutlineDraft) -> None:
+    """Replace the offline scaffold's objectives, misconceptions and polls with the draft's."""
+    if draft.objectives:
+        lesson.objectives = [
+            LearningObjective(id=f"obj_{i + 1}", statement=t, evidence_tier="provider_draft")
+            for i, t in enumerate(draft.objectives)
+        ]
+    if draft.misconceptions:
+        lesson.misconceptions = list(draft.misconceptions)
+    if draft.polls:
+        objective = lesson.objectives[0].statement if lesson.objectives else ""
+        for p in draft.polls:
+            p.learning_objective = p.learning_objective or objective
+        lesson.polls = list(draft.polls)
