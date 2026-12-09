@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QStatusBar, QToolButton
 
 from contracts.view_states import EditorViewState
@@ -30,6 +31,10 @@ class ComplexityHints:
         self.button.setObjectName("complexityHint")
         self.button.setAccessibleName("Expected complexity of this file")
         chrome.decorate(self.button, "bar-chart", size=14)
+        # decorate() sees no text yet, so it makes the button icon-only and renames it
+        # "iconButton"; the "O(n²) time · O(1) space" text set later was never drawn.
+        self.button.setObjectName("complexityHint")
+        self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.button.clicked.connect(lambda: window.execute_command("tools.complexity_studio"))
         self.button.hide()
 
@@ -37,7 +42,11 @@ class ComplexityHints:
 
     def _source(self, path: str) -> Optional[str]:
         try:
-            return self._w.controller.buffer_text(path)
+            # buffer_text() returns "" for a file with no open buffer; estimating
+            # that empty text labelled unopened .py files O(1). Fall back to disk.
+            text = self._w.controller.buffer_text(path)
+            if text:
+                return text
         except Exception:
             pass
         root = self._w.controller.projects.root

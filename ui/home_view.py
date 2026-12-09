@@ -224,8 +224,9 @@ class HomeView(QWidget):
         self.recents_list = QListWidget(sidebar)
         self.recents_list.setAccessibleName("Recent projects list")
         self.recents_list.setObjectName("recentsList")
+        # itemActivated already covers double-click and Enter; also connecting
+        # itemDoubleClicked opened the project twice and crashed on the second call.
         self.recents_list.itemActivated.connect(self._open_recent_item)
-        self.recents_list.itemDoubleClicked.connect(self._open_recent_item)
         self.recents_list.installEventFilter(self)
         self.recents_list.setSpacing(2)
         sb.addWidget(self.recents_list, 1)
@@ -517,7 +518,10 @@ class HomeView(QWidget):
             else:
                 row.set_status("optional", missing, self._icons, self._colors)
 
-    def _open_recent_item(self, item: QListWidgetItem) -> None:
+    def _open_recent_item(self, item: Optional[QListWidgetItem]) -> None:
+        # The list is rebuilt once a project opens, so a late signal can carry no item.
+        if item is None:
+            return
         path = item.data(Qt.ItemDataRole.UserRole)
         if isinstance(path, str) and path:
             self.recent_opened.emit(path)
