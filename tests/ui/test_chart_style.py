@@ -12,7 +12,13 @@ from contracts.view_states import BenchmarkRow, BenchmarkViewState
 from domain.polls import PollResults
 from domain.viz import VizFrame
 from theme.tokens import ThemeTokens
-from ui.chart_style import format_compact_n, nice_linear_ticks, nice_log_ticks
+from ui.chart_style import (
+    deoverlap_y,
+    format_compact_n,
+    multi_stop_area_gradient,
+    nice_linear_ticks,
+    nice_log_ticks,
+)
 from ui.dialogs.complexity_studio import MEMORY, ComplexityChart
 from ui.file_colors import PALETTE_END, PALETTE_SIZE, FileColors, palette_gradient_hex
 from ui.polls import _Bars
@@ -73,6 +79,12 @@ def test_nice_ticks_and_compact_formatting() -> None:
     assert format_compact_n(2500) == "2.5k"
     assert format_compact_n(1_000_000) == "1M"
 
+    spread = deoverlap_y([100.0, 102.0, 105.0], min_gap=20.0, lo=10.0, hi=250.0)
+    assert len(spread) == 3
+    assert spread[1] - spread[0] >= 19.5 and spread[2] - spread[1] >= 19.5
+    grad = multi_stop_area_gradient(20.0, 200.0, QColor(86, 180, 233), QColor(43, 108, 176), dark=True, peak_alpha=76)
+    assert len(grad.stops()) == 4
+
 
 def test_all_charts_render_in_light_and_dark_modes(app) -> None:
     tokens = _tokens()
@@ -120,10 +132,12 @@ def test_all_charts_render_in_light_and_dark_modes(app) -> None:
         for metric, log in (("time", False), ("time", True), (MEMORY, False)):
             chart.set_metric(metric)
             chart.set_log_log(log)
+            chart._hover_n_idx = 2
             img = QImage(chart.size(), QImage.Format.Format_ARGB32)
             img.fill(0)
             chart.render(img)
             assert not img.isNull()
+        chart._hover_n_idx = None
 
         viz = VizCanvas()
         viz.set_colors(colors)

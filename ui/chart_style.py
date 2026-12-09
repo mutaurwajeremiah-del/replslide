@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import math
-from typing import Mapping
+from typing import Mapping, Sequence
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (
+    QBrush,
     QColor,
     QLinearGradient,
     QPainter,
@@ -136,6 +137,124 @@ def area_fade_gradient(
     grad.setColorAt(0.5, c_mid)
     grad.setColorAt(1.0, c_bot)
     return grad
+
+
+def multi_stop_area_gradient(
+    top_y: float,
+    bottom_y: float,
+    start: QColor,
+    end: QColor,
+    *,
+    dark: bool,
+    peak_alpha: int,
+) -> QLinearGradient:
+    """Smooth 4-stop vertical gradient fade for modern area fills beneath curves."""
+    span_bot = bottom_y if bottom_y > top_y + 1.0 else top_y + 1.0
+    grad = QLinearGradient(0.0, top_y, 0.0, span_bot)
+    peak = max(0, min(255, int(peak_alpha)))
+    c0 = QColor(end.lighter(108) if dark else end)
+    c1 = QColor(_blend_colors(start, end, 0.5))
+    c2 = QColor(start)
+    c3 = QColor(start)
+    c0.setAlpha(peak)
+    c1.setAlpha(int(round(peak * 0.52)))
+    c2.setAlpha(int(round(peak * 0.16)))
+    c3.setAlpha(0)
+    grad.setColorAt(0.0, c0)
+    grad.setColorAt(0.4, c1)
+    grad.setColorAt(0.78, c2)
+    grad.setColorAt(1.0, c3)
+    return grad
+
+
+def draw_glow_curve(
+    painter: QPainter,
+    path: QPainterPath,
+    rect: QRectF,
+    start: QColor,
+    end: QColor,
+    *,
+    width: float,
+    dark: bool,
+) -> None:
+    """Paint a silky gradient curve with layered ambient glow underneath."""
+    painter.save()
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    grad = QLinearGradient(rect.left(), 0.0, rect.right(), 0.0)
+    grad.setColorAt(0.0, start)
+    grad.setColorAt(0.5, _blend_colors(start, end, 0.5))
+    grad.setColorAt(1.0, end)
+
+    mid = _blend_colors(start, end, 0.55)
+    if dark:
+        aura_outer = QColor(mid)
+        aura_outer.setAlpha(28)
+        painter.setPen(QPen(aura_outer, width * 3.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(path)
+
+        aura_inner = QColor(end)
+        aura_inner.setAlpha(64)
+        painter.setPen(QPen(aura_inner, width * 1.9, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(path)
+    else:
+        aura = QColor(mid)
+        aura.setAlpha(30)
+        painter.setPen(QPen(aura, width * 2.1, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+        painter.drawPath(path)
+
+    painter.setPen(QPen(QBrush(grad), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    painter.drawPath(path)
+    painter.restore()
+
+
+def deoverlap_y(targets: Sequence[float], min_gap: float, lo: float, hi: float) -> list[float]:
+    """Spread Y positions vertically so adjacent right-edge labels never collide."""
+    n = len(targets)
+    if n == 0:
+        return []
+    if n == 1:
+        return [max(lo, min(hi, float(targets[0])))]
+    if hi - lo < min_gap * (n - 1):
+        step = (hi - lo) / max(1, n - 1)
+        order = sorted(range(n), key=lambda i: targets[i])
+        out = [0.0] * n
+        for rank, idx in enumerate(order):
+            out[idx] = lo + rank * step
+        return out
+
+    order = sorted(range(n), key=lambda i: targets[i])
+    ys = [max(lo, min(hi, float(targets[i]))) for i in order]
+    for _ in range(16):
+        moved = False
+        for k in range(1, n):
+            if ys[k] - ys[k - 1] < min_gap:
+                need = (min_gap - (ys[k] - ys[k - 1])) * 0.5
+                ys[k - 1] -= need
+                ys[k] += need
+                moved = True
+        if ys[0] < lo:
+            shift = lo - ys[0]
+            ys[0] = lo
+            for k in range(1, n):
+                if ys[k] < ys[k - 1] + min_gap:
+                    ys[k] = ys[k - 1] + min_gap
+                else:
+                    break
+            moved = True
+        if ys[-1] > hi:
+            ys[-1] = hi
+            for k in range(n - 2, -1, -1):
+                if ys[k] > ys[k + 1] - min_gap:
+                    ys[k] = ys[k + 1] - min_gap
+                else:
+                    break
+            moved = True
+        if not moved:
+            break
+    out = [0.0] * n
+    for rank, idx in enumerate(order):
+        out[idx] = max(lo, min(hi, ys[rank]))
+    return out
 
 
 def paint_chart_card(
@@ -305,24 +424,26 @@ def draw_series_marker(
     halo: QColor,
     *,
     dark: bool,
+    highlight: bool = False,
 ) -> None:
-    """Draw a colorblind-distinct series marker (circle, diamond, square, triangle) with halo."""
+    """Draw a colorblind-distinct series marker (circle, diamond, square, triangle) with double-ring halo."""
     painter.save()
     shape = series_idx % 4
-    if dark:
-        glow = QColor(fill)
-        glow.setAlpha(68)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(glow)
-        painter.drawEllipse(center, radius * 1.75, radius * 1.75)
+    r_eff = radius * (1.28 if highlight else 1.0)
 
-    painter.setPen(QPen(halo, max(1.3, radius * 0.42)))
+    aura = QColor(fill)
+    aura.setAlpha((95 if highlight else 64) if dark else (62 if highlight else 32))
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(aura)
+    painter.drawEllipse(center, r_eff * (2.2 if highlight else 1.75), r_eff * (2.2 if highlight else 1.75))
+
+    painter.setPen(QPen(halo, max(1.4, r_eff * 0.45)))
     painter.setBrush(fill)
 
     if shape == 0:
-        painter.drawEllipse(center, radius, radius)
+        painter.drawEllipse(center, r_eff, r_eff)
     elif shape == 1:
-        d = radius * 1.25
+        d = r_eff * 1.25
         poly = QPolygonF([
             QPointF(center.x(), center.y() - d),
             QPointF(center.x() + d, center.y()),
@@ -331,15 +452,22 @@ def draw_series_marker(
         ])
         painter.drawPolygon(poly)
     elif shape == 2:
-        side = radius * 1.75
+        side = r_eff * 1.75
         rect = QRectF(center.x() - side / 2.0, center.y() - side / 2.0, side, side)
-        painter.drawRoundedRect(rect, radius * 0.45, radius * 0.45)
+        painter.drawRoundedRect(rect, r_eff * 0.45, r_eff * 0.45)
     else:
-        r = radius * 1.25
+        r = r_eff * 1.25
         poly = QPolygonF([
             QPointF(center.x(), center.y() - r * 1.05),
             QPointF(center.x() + r * 0.98, center.y() + r * 0.85),
             QPointF(center.x() - r * 0.98, center.y() + r * 0.85),
         ])
         painter.drawPolygon(poly)
+
+    if highlight:
+        glint = QColor(halo)
+        glint.setAlpha(235)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(glint)
+        painter.drawEllipse(center, max(1.2, r_eff * 0.34), max(1.2, r_eff * 0.34))
     painter.restore()

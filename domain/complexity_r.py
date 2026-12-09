@@ -162,32 +162,41 @@ png_path <- {r_string(png_path)}
 
 if (requireNamespace("ggplot2", quietly = TRUE)) {{
   library(ggplot2)
-  shapes <- setNames(rep(c(16, 18, 15, 17), length.out = length(files)), files)
-  linetypes <- setNames(rep(c("dashed", "dotted", "dotdash", "longdash"), length.out = length(files)), files)
-  curves_inner <- curves
-  curves_inner$lo <- 0.5 * (curves$value + curves$lo)
-  curves_inner$hi <- 0.5 * (curves$value + curves$hi)
-  p <- ggplot(points, aes(n, value, colour = file, shape = file, linetype = file)) +
-    geom_ribbon(data = curves, aes(ymin = lo, ymax = hi, fill = file), alpha = 0.14,
-                colour = NA, na.rm = TRUE) +
-    geom_ribbon(data = curves_inner, aes(ymin = lo, ymax = hi, fill = file), alpha = 0.18,
-                colour = NA, na.rm = TRUE) +
-    geom_line(data = curves, linewidth = 1.0, na.rm = TRUE) +
-    geom_errorbar(aes(ymin = lo, ymax = hi), width = 0, linewidth = 0.65, alpha = 0.85,
-                  linetype = "solid", na.rm = TRUE) +
-    geom_point(size = 4.2, colour = "#FFFFFF", show.legend = FALSE) +
-    geom_point(size = 2.8) +
+  shapes <- setNames(rep(c(21, 23, 22, 24), length.out = length(files)), files)
+  ys_pos <- c(points$value, curves$value, curves$lo)
+  ys_pos <- ys_pos[is.finite(ys_pos) & ys_pos > 0]
+  y_base_gg <- if (log_axes) (if (length(ys_pos)) min(ys_pos) * 0.85 else 1e-3) else 0
+  curves_gg <- if (log_axes) curves[is.finite(curves$value) & curves$value > 0, ] else curves
+  p <- ggplot(points, aes(n, value, colour = file, fill = file, shape = file)) +
+    geom_ribbon(data = curves, aes(ymin = lo, ymax = hi), alpha = 0.14,
+                colour = NA, na.rm = TRUE)
+  for (frac in seq(0.2, 1.0, length.out = 6)) {{
+    slice <- curves_gg
+    slice$ymin <- y_base_gg
+    slice$ymax <- y_base_gg + (slice$value - y_base_gg) * frac
+    p <- p + geom_ribbon(data = slice, aes(ymin = ymin, ymax = ymax, fill = file),
+                         alpha = 0.032, colour = NA, inherit.aes = FALSE,
+                         x = slice$n, na.rm = TRUE)
+  }}
+  p <- p +
+    geom_line(data = curves, linewidth = 3.2, alpha = 0.18, linetype = "solid",
+              show.legend = FALSE, na.rm = TRUE) +
+    geom_line(data = curves, linewidth = 1.35, linetype = "solid", na.rm = TRUE) +
+    geom_errorbar(aes(ymin = lo, ymax = hi), width = 0, linewidth = 0.7, alpha = 0.85,
+                  na.rm = TRUE) +
+    geom_point(size = 3.2, colour = "#FFFFFF", stroke = 1.2) +
     scale_colour_manual(values = colours) +
     scale_fill_manual(values = colours) +
     scale_shape_manual(values = shapes) +
-    scale_linetype_manual(values = linetypes) +
-    labs(x = "N", y = y_label, colour = NULL, fill = NULL, shape = NULL, linetype = NULL,
+    labs(x = if (log_axes) "N (log scale)" else "N", y = y_label,
+         colour = NULL, fill = NULL, shape = NULL,
          title = title, subtitle = subtitle) +
     theme_minimal(base_size = 13) +
     theme(
       plot.background = element_rect(fill = "#FAFBFD", colour = NA),
       panel.background = element_rect(fill = "#FFFFFF", colour = "#DDE3EE"),
-      panel.grid.major = element_line(colour = "#E4E9F2", linetype = "dashed"),
+      panel.grid.major.y = element_line(colour = "#E6ECF4", linewidth = 0.6),
+      panel.grid.major.x = element_blank(),
       panel.grid.minor = element_blank(),
       legend.position = "top",
       legend.justification = "left",
@@ -195,13 +204,43 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {{
       plot.subtitle = element_text(colour = "#556078", size = 10)
     )
   if (log_axes) p <- p + scale_x_log10() + scale_y_log10()
-  ggsave(png_path, p, width = 8, height = 5, dpi = 200)
+  ggsave(png_path, p, width = 8.5, height = 5.2, dpi = 200)
   if (interactive()) print(p)
 }} else {{
+  deoverlap <- function(ys, min_gap, lo, hi) {{
+    n <- length(ys)
+    if (n <= 1) return(pmin(hi, pmax(lo, ys)))
+    ord <- order(ys)
+    v <- pmin(hi, pmax(lo, ys[ord]))
+    if (hi - lo < min_gap * (n - 1)) {{
+      v <- seq(lo, hi, length.out = n)
+    }} else {{
+      for (iter in 1:16) {{
+        for (k in 2:n) {{
+          if (v[k] - v[k - 1] < min_gap) {{
+            d <- (min_gap - (v[k] - v[k - 1])) * 0.5
+            v[k - 1] <- v[k - 1] - d
+            v[k] <- v[k] + d
+          }}
+        }}
+        if (v[1] < lo) {{
+          v[1] <- lo
+          for (k in 2:n) if (v[k] < v[k - 1] + min_gap) v[k] <- v[k - 1] + min_gap
+        }}
+        if (v[n] > hi) {{
+          v[n] <- hi
+          for (k in (n - 1):1) if (v[k] > v[k + 1] - min_gap) v[k] <- v[k + 1] - min_gap
+        }}
+      }}
+    }}
+    out <- numeric(n)
+    out[ord] <- pmin(hi, pmax(lo, v))
+    out
+  }}
   draw <- function() {{
     ys <- c(points$value, points$lo, points$hi, curves$lo, curves$hi)
     ys <- ys[is.finite(ys) & (!log_axes | ys > 0)]
-    old_par <- par(bg = "#FAFBFD", mar = c(4.6, 5.4, 4.4, 1.8), las = 1)
+    old_par <- par(bg = "#FAFBFD", mar = c(4.6, 5.2, 4.6, 10.6), las = 1)
     on.exit(par(old_par), add = TRUE)
     plot(range(points$n), range(ys), type = "n", log = if (log_axes) "xy" else "",
          axes = FALSE, frame.plot = FALSE, xlab = "", ylab = "")
@@ -211,45 +250,91 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {{
     y0 <- if (log_axes) 10^usr[3] else usr[3]
     y1 <- if (log_axes) 10^usr[4] else usr[4]
     rect(x0, y0, x1, y1, col = "#FFFFFF", border = "#DDE3EE", lwd = 1)
-    grid(col = "#E4E9F2", lty = 2, lwd = 0.8)
+    y_ticks <- axTicks(2)
+    abline(h = y_ticks, col = "#E6ECF4", lwd = 0.9)
     axis(1, col = "#758096", col.ticks = "#758096", col.axis = "#556078", cex.axis = 0.92)
-    axis(2, col = "#758096", col.ticks = "#758096", col.axis = "#556078", cex.axis = 0.92)
+    axis(2, at = y_ticks, col = "#758096", col.ticks = "#758096", col.axis = "#556078", cex.axis = 0.92)
     pchs <- rep(c(21, 23, 22, 24), length.out = length(files))
-    ltys <- rep(c(2, 4, 5, 6), length.out = length(files))
+    y_base <- if (log_axes) y0 else max(0, y0)
+    end_x <- numeric(length(files))
+    end_y <- numeric(length(files))
     for (idx in seq_along(files)) {{
       f <- files[[idx]]
       col <- colours[[f]]
       cv <- curves[curves$file == f & is.finite(curves$lo) & is.finite(curves$hi) & is.finite(curves$value), ]
       if (log_axes) cv <- cv[cv$lo > 0 & cv$value > 0, ]
       if (nrow(cv) > 1) {{
-        for (w in c(1.0, 0.65, 0.35)) {{
+        for (w in c(1.0, 0.55)) {{
           lo_b <- cv$value - (cv$value - cv$lo) * w
           hi_b <- cv$value + (cv$hi - cv$value) * w
           polygon(c(cv$n, rev(cv$n)), c(lo_b, rev(hi_b)),
-                  col = grDevices::adjustcolor(col, alpha.f = 0.11), border = NA)
+                  col = grDevices::adjustcolor(col, alpha.f = 0.09), border = NA)
         }}
+        lines(cv$n, cv$lo, col = grDevices::adjustcolor(col, alpha.f = 0.40), lty = 3, lwd = 1.0)
+        lines(cv$n, cv$hi, col = grDevices::adjustcolor(col, alpha.f = 0.40), lty = 3, lwd = 1.0)
       }}
       cl <- curves[curves$file == f & is.finite(curves$value), ]
       if (log_axes) cl <- cl[cl$value > 0, ]
-      if (nrow(cl) > 1) lines(cl$n, cl$value, col = col, lty = ltys[[idx]], lwd = 2.4)
+      if (nrow(cl) > 1) {{
+        # Layered vertical gradient fade beneath the curve.
+        fracs <- seq(0.18, 1.0, length.out = 8)
+        alphas <- seq(0.012, 0.052, length.out = 8)
+        for (s_i in seq_along(fracs)) {{
+          y_top <- if (log_axes) 10^(usr[3] + (log10(pmax(cl$value, y_base)) - usr[3]) * fracs[s_i]) else y_base + (cl$value - y_base) * fracs[s_i]
+          polygon(c(cl$n, rev(cl$n)), c(rep(y_base, nrow(cl)), rev(y_top)),
+                  col = grDevices::adjustcolor(col, alpha.f = alphas[s_i]), border = NA)
+        }}
+        lines(cl$n, cl$value, col = grDevices::adjustcolor(col, alpha.f = 0.13), lty = 1, lwd = 7.5)
+        lines(cl$n, cl$value, col = grDevices::adjustcolor(col, alpha.f = 0.25), lty = 1, lwd = 4.5)
+        lines(cl$n, cl$value, col = col, lty = 1, lwd = 2.9)
+      }}
       pt <- points[points$file == f, ]
       bars <- is.finite(pt$lo) & is.finite(pt$hi) & pt$hi > pt$lo
       # Bars too short to see are skipped by arrows(); its warning about them is noise.
       if (any(bars)) suppressWarnings(arrows(pt$n[bars], pt$lo[bars], pt$n[bars], pt$hi[bars],
                                              angle = 90, code = 3, length = 0.035, lwd = 1.4,
                                              col = grDevices::adjustcolor(col, alpha.f = 0.85)))
-      points(pt$n, pt$value, pch = pchs[[idx]], bg = col, col = "#FFFFFF", lwd = 1.4, cex = 1.35)
+      points(pt$n, pt$value, pch = 19, col = grDevices::adjustcolor(col, alpha.f = 0.22), cex = 2.2)
+      points(pt$n, pt$value, pch = pchs[[idx]], bg = col, col = "#FFFFFF", lwd = 1.6, cex = 1.45)
+      if (nrow(pt) > 0) {{
+        end_x[idx] <- pt$n[nrow(pt)]
+        end_y[idx] <- pt$value[nrow(pt)]
+      }}
     }}
-    mtext(title, side = 3, line = 2.3, adj = 0, cex = 1.22, font = 2, col = "#141824")
-    mtext(subtitle, side = 3, line = 0.9, adj = 0, cex = 0.85, col = "#556078")
+    mtext(title, side = 3, line = 2.5, adj = 0, cex = 1.24, font = 2, col = "#141824")
+    mtext(subtitle, side = 3, line = 1.1, adj = 0, cex = 0.85, col = "#556078")
     mtext(if (log_axes) "N (log scale)" else "N", side = 1, line = 2.7, cex = 1.0, col = "#141824")
-    mtext(y_label, side = 2, line = 3.8, las = 0, cex = 1.0, col = "#141824")
+    mtext(y_label, side = 2, line = 3.7, las = 0, cex = 1.0, col = "#141824")
+
+    # Direct right-margin endpoint callouts (de-overlapped in visual Y space).
+    valid_end <- end_x > 0 & is.finite(end_y) & (!log_axes | end_y > 0)
+    if (any(valid_end)) {{
+      old_xpd <- par(xpd = NA)
+      on.exit(par(old_xpd), add = TRUE)
+      vis_y <- if (log_axes) log10(end_y[valid_end]) else end_y[valid_end]
+      min_g <- (usr[4] - usr[3]) * 0.095
+      adj_vis <- deoverlap(vis_y, min_g, usr[3] + (usr[4] - usr[3]) * 0.05, usr[4] - (usr[4] - usr[3]) * 0.05)
+      lbl_x <- if (log_axes) 10^(usr[2] + (usr[2] - usr[1]) * 0.03) else usr[2] + (usr[2] - usr[1]) * 0.03
+      meas_map <- setNames(fits$measured, fits$file)
+      k_end <- which(valid_end)
+      for (j in seq_along(k_end)) {{
+        idx <- k_end[j]
+        f <- files[[idx]]
+        col <- colours[[f]]
+        ly <- if (log_axes) 10^adj_vis[j] else adj_vis[j]
+        segments(end_x[idx], end_y[idx], lbl_x * 0.995, ly,
+                 col = grDevices::adjustcolor(col, alpha.f = 0.55), lwd = 1.1)
+        tag <- if (!is.na(meas_map[f])) paste0(f, "  ", meas_map[f]) else f
+        points(lbl_x, ly, pch = pchs[[idx]], bg = col, col = "#FFFFFF", lwd = 1.2, cex = 1.15)
+        text(lbl_x, ly, labels = paste0("  ", tag), pos = 4, offset = 0.35, cex = 0.85, font = 2, col = "#141824")
+      }}
+    }}
     legend("topleft", legend = files, col = colours[files], pt.bg = colours[files],
-           pch = pchs, lty = ltys, lwd = 2.0, pt.cex = 1.2,
+           pch = pchs, lty = 1, lwd = 2.4, pt.cex = 1.2,
            bg = grDevices::adjustcolor("#FAFBFD", alpha.f = 0.92),
            box.col = "#DDE3EE", text.col = "#141824", inset = 0.02)
   }}
-  grDevices::png(png_path, width = 1600, height = 1000, res = 200)
+  grDevices::png(png_path, width = 1720, height = 1040, res = 200)
   draw()
   invisible(grDevices::dev.off())
   if (interactive()) draw()
