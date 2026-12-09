@@ -118,3 +118,93 @@ def test_pacing_bar_levels_and_notes(sample) -> None:
     assert view.pacing_level is PacingLevel.RED
     assert view.lbl_remaining.text().startswith("Over by")
     assert not view.btn_cue.isEnabled()  # Cue Engine (P1-1) not on this branch
+
+
+def test_projector_pill_moves_to_the_presenter_view_on_dual_displays(sample) -> None:
+    """The audience never sees the control pill while the lecturer has their own screen."""
+    _boot, win = sample
+    smw = win.stage_mode_window
+    coord = _coordinator(win, [LAPTOP, PROJ], "proj")
+    smw.enter_on_geometry(QRect(1366, 0, 1280, 720))
+    QApplication.processEvents()
+    assert coord.view.isVisible()
+    assert smw.controls_elsewhere and not smw.pill.isVisible()
+
+    # Moving the mouse over the projector must not bring the pill back.
+    smw._wake_controls()
+    QApplication.processEvents()
+    assert not smw.pill.isVisible()
+
+    # Live PowerPoint hosts the pill in a topmost window: that stays hidden as well.
+    smw.set_live_mode(True)
+    QApplication.processEvents()
+    assert not smw.pill.isVisible() and not smw._pill_host.isVisible()
+    smw.set_live_mode(False)
+
+    # The pill's own controls are on the Presenter View.
+    coord.view.btn_annot.click()
+    QApplication.processEvents()
+    assert smw.overlay.armed and coord.view.btn_annot.isChecked()
+    coord.view.btn_annot.click()
+    QApplication.processEvents()
+    assert not smw.overlay.armed and not coord.view.btn_annot.isChecked()
+    assert coord.view.btn_source.menu() is smw.source_menu
+    assert coord.view.btn_source.text() == smw.btn_source.text()
+
+    # Projector unplugged: the pill comes back on the only screen.
+    coord._fake["screens"] = [LAPTOP]
+    coord._fake["stage"] = "laptop"
+    win.display_manager.screens_changed.emit()
+    QApplication.processEvents()
+    assert not coord.view.isVisible()
+    assert not smw.controls_elsewhere and smw.pill.isVisible()
+
+    # Back to two screens, then End Show closes the projector.
+    coord._fake.update(screens=[LAPTOP, PROJ], stage="proj")
+    coord.refresh_placement()
+    QApplication.processEvents()
+    assert smw.controls_elsewhere and not smw.pill.isVisible()
+    coord.view.btn_end.click()
+    QApplication.processEvents()
+    assert not smw.isVisible() and not coord.view.isVisible()
+    assert not smw.controls_elsewhere
+
+
+def test_control_menu_switches_what_the_laptop_controls(sample) -> None:
+    """Whole app / Code only hide the Presenter View; the projector keeps its picture and no pill."""
+    _boot, win = sample
+    smw = win.stage_mode_window
+    coord = _coordinator(win, [LAPTOP, PROJ], "proj")
+    win.presenter = coord  # the app's Ctrl+Alt+V and status button talk to this coordinator
+    smw.enter_on_geometry(QRect(1366, 0, 1280, 720))
+    QApplication.processEvents()
+    assert coord.view.isVisible() and coord.view.btn_control.text() == "Control: Slides"
+    layout_before = smw.projector_layout
+
+    coord.view.control_actions["app"].trigger()
+    QApplication.processEvents()
+    assert coord.mode == "app" and not coord.view.isVisible()
+    assert smw.isVisible() and smw.projector_layout == layout_before
+    assert smw.controls_elsewhere and not smw.pill.isVisible(), "the room still sees no control bar"
+    assert win.btn_presenter_back.isVisible()
+
+    coord.view.control_actions["code"].trigger()
+    QApplication.processEvents()
+    assert coord.mode == "code" and win.code_focus.active and not coord.view.isVisible()
+
+    # A screen change keeps the chosen mode instead of popping the Presenter View back up.
+    win.display_manager.screens_changed.emit()
+    QApplication.processEvents()
+    assert not coord.view.isVisible() and smw.controls_elsewhere
+
+    win.execute_command("view.presenter_view")  # Ctrl+Alt+V
+    QApplication.processEvents()
+    assert coord.mode == "slides" and coord.view.isVisible() and not win.btn_presenter_back.isVisible()
+
+    coord.view.control_actions["app"].trigger()
+    QApplication.processEvents()
+    assert not win.code_focus.active, "Whole app leaves Code Focus"
+    smw.close()
+    QApplication.processEvents()
+    assert coord.mode == "slides" and not win.btn_presenter_back.isVisible()
+    assert coord.view.control_actions["slides"].isChecked()

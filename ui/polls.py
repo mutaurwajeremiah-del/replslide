@@ -6,7 +6,7 @@ from html import escape
 from typing import Optional
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -25,6 +25,14 @@ from application.classroom_share import ShareViewState
 from application.polls import PollViewState
 from domain.polls import KINDS, PollResults
 from ui import chrome
+from ui.chart_style import (
+    gradient_pair,
+    horizontal_bar_gradient,
+    is_dark_surface,
+    rounded_right_bar_path,
+    token_color,
+)
+from ui.file_colors import palette_gradient_hex
 
 
 class StartPollDialog(QDialog):
@@ -74,24 +82,64 @@ class _Bars(QWidget):
         if r is None or not r.revealed or not r.counts:
             return
         colors = chrome.current_colors()
-        acc = QColor(colors.get("accent") or self.palette().color(self.palette().ColorRole.Highlight))
-        fg = QColor(colors.get("text") or self.palette().color(self.palette().ColorRole.Text))
+        acc = token_color(colors, "accent", self.palette().color(self.palette().ColorRole.Highlight))
+        fg = token_color(colors, "text", self.palette().color(self.palette().ColorRole.Text))
+        muted = token_color(colors, "text-muted", fg)
+        surface = token_color(colors, "surface", self.palette().color(self.backgroundRole()))
+        dark = is_dark_surface(colors, surface)
+        track_c = token_color(
+            colors,
+            "chart-track",
+            surface.lighter(130) if dark else surface.darker(108),
+        )
+        track_c.setAlpha(165)
+
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        fm = QFontMetricsF(p.font())
         n = len(r.counts)
-        row_h = max(16.0, min(34.0, self.height() / max(1, n)))
-        label_w = min(220.0, self.width() * 0.4)
+        row_h = max(18.0, min(36.0, self.height() / max(1, n)))
+        label_w = min(220.0, self.width() * 0.38)
+        right_gutter = 84.0
+        track_w = max(20.0, self.width() - label_w - right_gutter)
         top = max(1, max(c for _, c in r.counts))
+        total_votes = sum(c for _, c in r.counts)
+
         for i, (label, count) in enumerate(r.counts):
             y = i * row_h
+            bar_h = max(10.0, row_h - 10.0)
+            bar_y = y + (row_h - bar_h) / 2.0
+            rad = min(5.0, bar_h * 0.4)
+
             p.setPen(fg)
-            p.drawText(QRectF(0, y, label_w - 8, row_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, label)
-            w = (self.width() - label_w - 60) * count / top
+            lbl = fm.elidedText(label, Qt.TextElideMode.ElideRight, max(12.0, label_w - 10.0))
+            p.drawText(QRectF(0, y, label_w - 10.0, row_h), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, lbl)
+
+            track_rect = QRectF(label_w, bar_y, track_w, bar_h)
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(acc)
-            p.drawRoundedRect(QRectF(label_w, y + 4, max(2.0, w), row_h - 8), 3, 3)
-            p.setPen(fg)
-            p.drawText(QRectF(label_w + w + 6, y, 54, row_h), Qt.AlignmentFlag.AlignVCenter, str(count))
+            p.setBrush(track_c)
+            p.drawRoundedRect(track_rect, rad, rad)
+
+            s_hex, e_hex = palette_gradient_hex(i, colors)
+            c_start = QColor(s_hex) if s_hex else acc
+            c_end = QColor(e_hex) if e_hex else c_start
+            if not c_start.isValid():
+                c_start, c_end = gradient_pair(acc, colors)
+
+            w = track_w * count / top
+            if count > 0 and w > 0.5:
+                bar_rect = QRectF(label_w, bar_y, max(4.0, w), bar_h)
+                bar_path = rounded_right_bar_path(bar_rect, min(rad, bar_rect.width() * 0.5))
+                p.setBrush(horizontal_bar_gradient(bar_rect, c_start, c_end, dark=dark))
+                p.drawPath(bar_path)
+                if count == top:
+                    p.setPen(QPen(c_end.lighter(125), 1.2))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawPath(bar_path)
+
+            pct = int(round(100.0 * count / total_votes)) if total_votes > 0 else 0
+            p.setPen(fg if count == top else muted)
+            p.drawText(QRectF(label_w + track_w + 8.0, y, right_gutter - 10.0, row_h), Qt.AlignmentFlag.AlignVCenter, f"{count} ({pct}%)")
         p.end()
 
     def bar_count(self) -> int:

@@ -101,7 +101,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("keyboard.overrides", "Keyboard", "Shortcut overrides (command id -> shortcut)", {}, APP, "dict"),
     # Display
     SettingSpec("display.stage_on_external", "Display", "Stage on external display when available", True, APP, "bool"),
-    SettingSpec("display.projector_source", "Display", "Projector shows (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "whiteboard", "image", "slides_code", "slides_whiteboard")),
+    SettingSpec("display.projector_source", "Display", "Projector shows (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "output", "whiteboard", "image", "slides_code", "slides_whiteboard")),
     SettingSpec("display.projector_on_present", "Display", "Open the projector view when a show starts and a second display is connected", True, APP, "bool"),
     SettingSpec("display.restore_window_placement", "Display", "Restore window placement", True, APP, "bool"),
     # Advanced & Privacy

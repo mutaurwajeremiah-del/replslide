@@ -6,6 +6,7 @@ Pure rules, no Qt: the UI asks which source is active and which regions it needs
   placed exactly over it, so animations and video still play while the app drives the show.
 * ``mirror`` region: a live copy of a workbench surface (code, output, whiteboard, image),
   annotations and Spotlight included, because those are drawn on the surface itself.
+  "Output" alone is redrawn at projector size (program output and the @viz animation).
 
 Speaker notes are never a projector source: they are private to the presenter.
 """
@@ -24,6 +25,7 @@ PROJECTOR_SOURCES: Tuple[str, ...] = (
     "slides",
     "code",
     "code_output",
+    "output",
     "whiteboard",
     "image",
     "slides_code",
@@ -35,6 +37,7 @@ SOURCE_LABELS = {
     "slides": "Slides",
     "code": "Code",
     "code_output": "Code + Output",
+    "output": "Output",
     "whiteboard": "Whiteboard",
     "image": "Image",
     "slides_code": "Slides + Code",
@@ -44,6 +47,7 @@ SOURCE_LABELS = {
 # Mirror surfaces the UI knows how to copy.
 MIRROR_CODE = "code"
 MIRROR_CODE_OUTPUT = "code_output"
+MIRROR_OUTPUT = "output"  # drawn at projector size by its own view, not copied as pixels
 MIRROR_WHITEBOARD = "whiteboard"
 MIRROR_IMAGE = "image"
 
@@ -112,6 +116,7 @@ def resolve_layout(
         "slides": None,
         "code": MIRROR_CODE,
         "code_output": MIRROR_CODE_OUTPUT,
+        "output": MIRROR_OUTPUT,
         "whiteboard": MIRROR_WHITEBOARD,
         "image": MIRROR_IMAGE,
         "slides_code": MIRROR_CODE,

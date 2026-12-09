@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import json
 import logging
 import shutil
@@ -88,6 +89,8 @@ from ui.dialogs.lesson_packager_dialog import LessonPackagerDialog
 from domain.layout_presets import preset as layout_preset, split_sizes
 from ui.layout_presets import build_layout_preset_button
 from ui.code_focus import CodeFocus
+from ui.complexity_hint import ComplexityHints
+from ui.file_colors import FileColors
 from domain.workspace_types import workspace_type
 from ui.dialogs import (
     AboutLicensesDialog,
@@ -237,6 +240,8 @@ class MainWindow(QMainWindow):
         self._find_in_project_dlg: Optional[FindInProjectDialog] = None
         self._deleted_file_backup: Optional[tuple[Path, bytes]] = None
 
+        # One colour per code file, shared by graphs, legends and the projector caption.
+        self.file_colors = FileColors(lambda: [imp.path for imp in self.controller.runnable_project_files()])
         self._build_central_shell()
         self._build_menus()
         self._build_status_bar()
@@ -262,6 +267,11 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.slides_region_hidden.connect(self._park_live_show)
         self.stage_mode_window.source_chosen.connect(self._set_projector_source)
         self.stage_mode_window.mirror.set_provider(self._projector_surfaces)
+        self.bottom_panel.bench_chart.color_for = self.file_colors.color
+        # Projector "Output": the Terminal's lines and the Visualizer's frame, full size.
+        self.stage_mode_window.output_view.set_sources(
+            self.bottom_panel.console.output.document(), self.bottom_panel.visualizer
+        )
         self.stage_mode_window.annotate_toggled.connect(self._toggle_stage_mode_annotation)  # P1-6
         # The overlay re-raises itself above PowerPoint every tick; the F11 pill must stay above it
         # so its buttons remain clickable while Annotate makes the overlay hit-testable.
@@ -594,6 +604,21 @@ class MainWindow(QMainWindow):
         self.btn_toolchain.clicked.connect(lambda: self.execute_command("run.select_toolchain"))
         sb.addPermanentWidget(self.btn_toolchain)
 
+        # Expected Big O of the file in front, read from the code on save.
+        self.complexity_hints = ComplexityHints(self, sb, notify=lambda text: self.toast.show_toast(text))
+        sb.addPermanentWidget(self.complexity_hints.button)
+
+        # While presenting on a second screen from the whole app or Code Focus: one click
+        # back to the Presenter View (Ctrl+Alt+V).
+        self.btn_presenter_back = QToolButton(sb)
+        self.btn_presenter_back.setText("Presenter View")
+        chrome.decorate(self.btn_presenter_back, "presentation", size=14)
+        self.btn_presenter_back.setAccessibleName("Back to the Presenter View")
+        self.btn_presenter_back.setToolTip("Back to the Presenter View (Ctrl+Alt+V)")
+        self.btn_presenter_back.clicked.connect(lambda: self.execute_command("view.presenter_view"))
+        self.btn_presenter_back.hide()
+        sb.addPermanentWidget(self.btn_presenter_back)
+
         self.lbl_slide_status = QLabel("No presentation", sb)
         self.lbl_slide_status.setAccessibleName("Slide status")
         sb.addPermanentWidget(self.lbl_slide_status)
@@ -894,6 +919,8 @@ class MainWindow(QMainWindow):
                 self.apply_layout_preset(cmd_id[len("view.layout_"):])
             elif cmd_id == "view.code_focus":
                 self.code_focus.toggle()
+            elif cmd_id == "view.presenter_view":
+                self.presenter.set_mode("slides")
             elif cmd_id == "view.restore_split":
                 self._restore_split()
             elif cmd_id == "view.stage_mode":
@@ -1130,6 +1157,10 @@ class MainWindow(QMainWindow):
     def _on_editor_state(self, state: EditorViewState) -> None:
         self.workbench.apply_editor_state(state, self.controller.buffer_text)
         self.lbl_caret.setText(f"Ln {state.caret.line}, Col {state.caret.col}")
+        self.complexity_hints.on_editor_state(state)
+        if state.active_path != getattr(self, "_caption_active", None):
+            self._caption_active = state.active_path
+            self._refresh_projector_caption()
         self._refresh_enablement()
 
     def _on_presentation_state(self, state: PresentationViewState) -> None:
@@ -1204,6 +1235,12 @@ class MainWindow(QMainWindow):
         running = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
         self.workbench.set_run_active(running)
         self.bottom_panel.apply_run_state(state)
+        if state.run_id and state.run_id != getattr(self, "_caption_run_id", ""):
+            # A new run: the projector's Output view shows this file's output from now on.
+            self._caption_run_id = state.run_id
+            self._last_run_path = self.controller.tabs.active
+            self.stage_mode_window.output_view.clear_chart()
+            self._refresh_projector_caption()
         self._refresh_enablement()
 
     def _on_problems_state(self, state: ProblemsViewState) -> None:
@@ -1738,6 +1775,55 @@ class MainWindow(QMainWindow):
             has_slides=bool(self.controller.presentation.view_state().deck_name),
         )
         self.stage_mode_window.set_projector_layout(layout, chosen)
+        self._refresh_projector_caption()
+
+    # -- projector caption: which code file the room is looking at ------------
+
+    def _file_chip(self, path: str, extra: str = "") -> str:
+        muted = chrome.current_colors().get("text-muted", "gray")
+        name = html.escape(Path(path).name)
+        tail = f'<span style="color:{muted}">&nbsp;&nbsp;{html.escape(extra)}</span>' if extra else ""
+        return f'<span style="color:{self.file_colors.hex(path)}">&#9679;</span>&nbsp;<b>{name}</b>{tail}'
+
+    def _projector_caption_html(self) -> str:
+        lay = self.stage_mode_window.projector_layout
+        if lay.slides or lay.mirror is None:
+            return ""
+        out = self.stage_mode_window.output_view
+        if lay.mirror == "output" and out.showing_chart and out.chart.result is not None:
+            names = list(out.chart.result.series)
+            what = "peak memory" if out.chart.graph_metric == "memory" else "runtime"
+            # Plain spaces around "vs" and the dash: break points, so a long caption wraps.
+            chips = "&nbsp; vs &nbsp;".join(self._file_chip(n) for n in names)
+            return f"{chips} &nbsp;&mdash; {what} against input size"
+        path = getattr(self, "_last_run_path", None) if lay.mirror == "output" else None
+        path = path or self.controller.tabs.active
+        if not path or Path(path).suffix.lower() in {".md", ".txt", ".json", ".csv", ""}:
+            return ""
+        if lay.mirror in ("whiteboard", "image"):
+            return ""
+        est = self.complexity_hints.cached(path)
+        extra = f"expected {est.time.label} time" if est is not None else ""
+        if lay.mirror == "output":
+            extra = "output" + (f"  ·  {extra}" if extra else "")
+        return self._file_chip(path, extra)
+
+    def _refresh_projector_caption(self) -> None:
+        if hasattr(self, "complexity_hints"):
+            self.stage_mode_window.set_caption(self._projector_caption_html())
+
+    def _on_presenter_control_changed(self, dual: bool, mode: str) -> None:
+        """The Presenter View's Control menu: show the way back while it is out of sight."""
+        self.btn_presenter_back.setVisible(dual and mode != "slides")
+
+    def _show_chart_on_projector(self, chart) -> None:
+        """Complexity Studio: draw its graph full size on the projector (Output view)."""
+        if normalize_source(self.controller.settings.get("display.projector_source")) != "output":
+            self._set_projector_source("output")
+        elif not self.stage_mode_window.isVisible():
+            self._toggle_stage_mode()
+        self.stage_mode_window.output_view.show_chart(chart)
+        self._refresh_projector_caption()
 
     def _refresh_projector_layout_if_open(self, *_args) -> None:
         if self.stage_mode_window.isVisible():
@@ -2275,6 +2361,9 @@ class MainWindow(QMainWindow):
                 spec, on_progress=prog, on_done=done
             ),
             cancel_study=self.controller.cancel_benchmark,
+            color_for=self.file_colors.color,
+            expected_for=self.complexity_hints.estimate_for,
+            show_on_projector=self._show_chart_on_projector,
             parent=self,
         )
         dlg.show()

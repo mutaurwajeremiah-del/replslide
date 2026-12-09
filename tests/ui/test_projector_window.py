@@ -85,3 +85,96 @@ def test_next_view_cycles_and_projector_opens_without_a_deck_choice(tmp_path: Pa
         assert not pw.isVisible()
     finally:
         w.close()
+
+
+def test_projector_output_only_draws_terminal_and_viz_full_size(tmp_path: Path) -> None:
+    from contracts.enums import RunState, StreamTag
+    from contracts.view_states import OutputLine, RunViewState
+
+    w = _boot(tmp_path)
+    pw = w.stage_mode_window
+    try:
+        w.execute_command("projector.show_output")
+        QApplication.processEvents()
+        assert pw.isVisible()
+        assert w.controller.settings.get("display.projector_source") == "output"
+        lay = pw.projector_layout
+        assert not lay.slides and lay.mirror == "output"
+        out = pw.output_view
+        assert out.isVisible() and not pw.mirror.isVisible() and not pw.canvas.isVisible()
+        assert out.width() > 0.9 * pw.width(), "the output fills the projector"
+        assert pw.btn_source.text() == "Shows: Output"
+
+        lines = ["sorting 4 values", "@viz array [4,3,2,1]", "@viz array swap=0,3", "done"]
+        w.bottom_panel.apply_run_state(
+            RunViewState(
+                state=RunState.RUNNING,
+                run_id="r1",
+                output_stream=tuple(OutputLine(i + 1, StreamTag.STDOUT, t) for i, t in enumerate(lines)),
+            )
+        )
+        w.bottom_panel.console._flush_output()
+        out.refresh()
+        shown = [t for t, _c in out.text.lines]
+        assert shown[-2:] == ["sorting 4 values", "done"], shown  # @viz lines go to the animation
+        assert out.showing_viz and out.viz.frame is not None
+        assert list(out.viz.frame.array) == list(w.bottom_panel.visualizer.canvas.frame.array)
+        assert out.viz.height() > out.text.height(), "the animation gets most of the screen"
+        assert out.viz.scale >= 1.0
+        assert not out.grab().isNull()
+
+        # A run without @viz lines: the text fills the projector.
+        w.bottom_panel.visualizer.reset()
+        out.refresh()
+        assert not out.showing_viz and out.text.height() == out.height()
+
+        # Leaving Output hides the view and stops its refresh timer.
+        w.execute_command("projector.show_code")
+        QApplication.processEvents()
+        assert not out.isVisible() and not out._timer.isActive()
+        assert pw.mirror.isVisible() and pw.mirror.surface == "code"
+    finally:
+        w.close()
+
+
+def test_projector_caption_names_the_code_file_and_studio_graph_goes_full_size(tmp_path: Path) -> None:
+    from application.complexity_service import StudySpec, run_study
+    from ui.dialogs.complexity_studio import ComplexityChart
+
+    w = _boot(tmp_path)
+    pw = w.stage_mode_window
+    try:
+        active = w.controller.tabs.active
+        assert active, "the sample opens a code file"
+        w.execute_command("projector.show_code")
+        QApplication.processEvents()
+        assert pw.caption.isVisible()
+        name = Path(active).name
+        assert name in pw.caption.text() and w.file_colors.hex(active).lower() in pw.caption.text().lower()
+
+        w.execute_command("projector.show_slides")
+        QApplication.processEvents()
+        assert not pw.caption.isVisible(), "no caption over slides (it would move the live show)"
+
+        res = run_study(
+            StudySpec(("src/a.c", "src/b.py"), (100, 200, 400, 800)),
+            lambda n, _d: {"src/a.c": (n * n, 1_000_000), "src/b.py": (n * 50, 2_000_000 + n * 100)},
+        )
+        chart = ComplexityChart()
+        chart.color_for = w.file_colors.color
+        chart.set_result(res)
+        w._show_chart_on_projector(chart)
+        QApplication.processEvents()
+        out = pw.output_view
+        assert pw.projector_layout.mirror == "output" and out.showing_chart
+        assert out.chart.geometry() == out.rect() and out.chart.scale >= 1.0
+        assert "a.c" in pw.caption.text() and "b.py" in pw.caption.text() and "runtime" in pw.caption.text()
+        assert not out.grab().isNull()
+
+        # The next program output takes the projector back.
+        w.bottom_panel.console._append_line("hello", __import__("contracts.enums", fromlist=["StreamTag"]).StreamTag.STDOUT)
+        w.bottom_panel.console._flush_output()
+        out.refresh()
+        assert not out.showing_chart
+    finally:
+        w.close()
