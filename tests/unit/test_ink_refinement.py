@@ -1,0 +1,202 @@
+"""Ink Refinement Engine: tidies handwriting (smooth, level, size, align, space) and keeps it handwriting."""
+from __future__ import annotations
+
+import json
+import math
+import random
+
+import pytest
+
+from contracts.errors import ValidationError
+from domain.ink_refinement import (
+    DRAWING_HEIGHT,
+    SIZES,
+    RefineSettings,
+    group_lines,
+    refine_strokes,
+    resample,
+    restored_strokes,
+    smooth_points,
+    tidied_strokes,
+    untidied,
+    _box,
+)
+from domain.whiteboard import CommandStack, ReplaceItems, Stroke, WhiteboardDoc, AddItem
+
+
+def _letter(x: float, base: float, h: float, *, tilt: float = 0.0, jitter: float = 2.0, rnd=None) -> list:
+    """A jittery 'n'-like arch of height h whose bottom sits on ``base`` (+ tilt)."""
+    rnd = rnd or random.Random(0)
+    pts = []
+    for i in range(30):
+        t = i / 29
+        px = x + t * h * 0.8
+        py = base - h * math.sin(t * math.pi) + (px - 50) * tilt + rnd.uniform(-jitter, jitter)
+        pts.append((px, py))
+    return pts
+
+
+def _sloped_line(tilt: float = 0.15, h: float = 60.0, words: int = 3, letters: int = 4):
+    rnd = random.Random(1)
+    strokes, x = [], 50.0
+    for w in range(words):
+        for l in range(letters):
+            strokes.append(Stroke(f"s{w}{l}", _letter(x, 200 + rnd.uniform(-6, 6), h + rnd.uniform(-8, 8), tilt=tilt, rnd=rnd)))
+            x += h * 0.9
+        x += h * 1.2
+    return strokes
+
+
+def _heights(points_by_id, ids):
+    return [max(p[1] for p in points_by_id[i]) - min(p[1] for p in points_by_id[i]) for i in ids]
+
+
+def _bottoms(points_by_id, ids):
+    return [max(p[1] for p in points_by_id[i]) for i in ids]
+
+
+def test_settings_validate_and_coerce() -> None:
+    assert RefineSettings().size_px == 24 and RefineSettings().strength == "balanced"
+    with pytest.raises(ValidationError):
+        RefineSettings(size_px=17)
+    with pytest.raises(ValidationError):
+        RefineSettings(strength="wild")
+    assert RefineSettings.coerce("32", "enhanced") == RefineSettings(32, "enhanced")
+    assert RefineSettings.coerce(None, 5) == RefineSettings()
+
+
+def test_resample_keeps_ends_and_spacing() -> None:
+    pts = resample([(0, 0), (10, 0), (10, 10)], 2.0)
+    assert pts[0] == (0, 0) and pts[-1] == (10, 10)
+    gaps = [math.dist(pts[i], pts[i + 1]) for i in range(len(pts) - 2)]
+    assert all(abs(g - 2.0) < 1e-6 for g in gaps)
+
+
+def test_smoothing_removes_jitter_but_pins_ends_and_corners() -> None:
+    rnd = random.Random(3)
+    jittery = [(x, 100 + rnd.uniform(-3, 3)) for x in range(0, 200, 2)]
+    out = smooth_points(jittery, 2.0)
+    assert out[0] == jittery[0] and out[-1] == jittery[-1]
+    def rough(pts):
+        return sum(abs(pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1)) / max(1, len(pts) - 1)
+    assert rough(resample(out, 2.0)) < rough(jittery) * 0.5
+    v = [(float(i), float(i)) for i in range(50)] + [(50.0 + i, 49.0 - i) for i in range(1, 50)]  # a 'v'
+    sv = smooth_points(v, 3.0)
+    tip = min(sv, key=lambda p: math.dist(p, (49.0, 49.0)))
+    assert math.dist(tip, (49.0, 49.0)) < 1.0  # the corner of the v is kept sharp
+
+
+def test_sloped_line_is_one_line_levelled_and_sized() -> None:
+    strokes = _sloped_line()
+    ids = [s.id for s in strokes]
+    raw = {s.id: s.points for s in strokes}
+    assert max(_bottoms(raw, ids)) - min(_bottoms(raw, ids)) > 90  # it really slopes
+    res = refine_strokes(strokes, RefineSettings(24, "balanced"))
+    assert res.lines == 1 and res.changed == len(strokes)
+    b = _bottoms(res.points, ids)
+    assert max(b) - min(b) < 8  # level
+    assert sorted(_heights(res.points, ids))[len(ids) // 2] == pytest.approx(24, abs=3)  # sized
+
+
+def test_writing_size_choice_is_followed() -> None:
+    strokes = _sloped_line(tilt=0.0)
+    ids = [s.id for s in strokes]
+    for px in SIZES:
+        res = refine_strokes(strokes, RefineSettings(px, "balanced"))
+        med = sorted(_heights(res.points, ids))[len(ids) // 2]
+        assert med == pytest.approx(px, rel=0.15), px
+
+
+def test_strengths_differ_light_keeps_more_of_the_original() -> None:
+    strokes = _sloped_line()
+    ids = [s.id for s in strokes]
+    light = refine_strokes(strokes, RefineSettings(24, "conservative"))
+    strong = refine_strokes(strokes, RefineSettings(24, "enhanced"))
+    light_h = sorted(_heights(light.points, ids))[6]
+    assert 30 < light_h < 50  # half-way from ~60 px to 24 px
+    spread = lambda r: max(_bottoms(r.points, ids)) - min(_bottoms(r.points, ids))
+    assert spread(strong) < spread(light)
+
+
+def test_strong_evens_out_word_gaps() -> None:
+    rnd = random.Random(5)
+    strokes, x = [], 50.0
+    for w, gap in enumerate((40, 90, 70)):  # 90 px: a wide word gap, still the same line
+        for l in range(3):
+            strokes.append(Stroke(f"w{w}{l}", _letter(x, 200, 30, rnd=rnd, jitter=0.5)))
+            x += 26
+        x += gap
+    res = refine_strokes(strokes, RefineSettings(24, "enhanced"))
+    words = [[f"w{w}{l}" for l in range(3)] for w in range(3)]
+    left = [min(p[0] for i in wd for p in res.points[i]) for wd in words]
+    right = [max(p[0] for i in wd for p in res.points[i]) for wd in words]
+    gaps = [left[i + 1] - right[i] for i in range(2)]
+    assert abs(gaps[0] - gaps[1]) < 3.0
+
+
+def test_drawings_and_highlighter_are_not_shrunk() -> None:
+    circle = Stroke("c", [(300 + 140 * math.cos(a / 20), 300 + 140 * math.sin(a / 20)) for a in range(126)])
+    hl = Stroke("h", [(0, 0), (50, 1), (100, 0)], highlighter=True)
+    res = refine_strokes([circle, hl], RefineSettings(16, "enhanced"))
+    assert "h" not in res.points
+    ys = [p[1] for p in res.points["c"]]
+    assert max(ys) - min(ys) > DRAWING_HEIGHT and res.drawings == 1
+
+
+def test_i_dot_follows_its_line() -> None:
+    strokes = _sloped_line(tilt=0.0, words=1)
+    dot = Stroke("dot", [(80.0, 120.0), (81.0, 121.0)])
+    lines = group_lines([_box(s.id, s.points) for s in strokes + [dot]])
+    assert len(lines) == 1 and any(b.sid == "dot" for b in lines[0])
+
+
+def test_two_lines_stay_two_lines() -> None:
+    a = _sloped_line(tilt=0.0, words=1)
+    b = [Stroke("b" + s.id, [(x, y + 150) for x, y in s.points]) for s in a]
+    assert refine_strokes(a + b, RefineSettings()).lines == 2
+
+
+def test_tidy_keeps_original_and_restore_and_undo_are_exact(tmp_path) -> None:
+    strokes = _sloped_line()
+    doc = WhiteboardDoc()
+    stack = CommandStack(doc)
+    for s in strokes:
+        stack.execute(AddItem(s))
+    new = tidied_strokes(untidied(doc.items), RefineSettings(32, "balanced"))
+    stack.execute(ReplaceItems(new))
+    t = doc.get("s00")
+    assert t.original == strokes[0].points and t.points != strokes[0].points
+    assert untidied(doc.items) == []  # nothing left to tidy
+    # saved and loaded: the original survives
+    from domain.whiteboard import load_board, save_board
+    save_board(tmp_path / "b.json", doc)
+    loaded = load_board(tmp_path / "b.json")
+    assert loaded.get("s00").original == [tuple(p) for p in strokes[0].points]
+    assert json.loads((tmp_path / "b.json").read_text())["items"][0]["original"]
+    # restore puts the raw writing back
+    stack.execute(ReplaceItems(restored_strokes(doc.items)))
+    assert doc.get("s00").points == strokes[0].points and doc.get("s00").original is None
+    stack.undo()  # undo the restore
+    assert doc.get("s00").original is not None
+    stack.undo()  # undo the tidy
+    assert doc.get("s00") is strokes[0]
+    assert [i.id for i in doc.items] == [s.id for s in strokes]  # z-order unchanged
+
+
+def test_old_board_files_without_original_still_load() -> None:
+    doc = WhiteboardDoc.from_dict({"version": 1, "items": [{"kind": "stroke", "id": "a", "points": [[0, 0], [1, 1]]}]})
+    assert doc.get("a").original is None and doc.skipped == 0
+    bad = WhiteboardDoc.from_dict({"version": 1, "items": [{"kind": "stroke", "id": "a", "points": [[0, 0]], "original": "x"}]})
+    assert bad.skipped == 1
+
+
+def test_refine_output_is_finite_and_robust_to_degenerate_input() -> None:
+    weird = [
+        Stroke("one", [(5.0, 5.0)]),
+        Stroke("flat", [(0.0, 10.0), (100.0, 10.0)]),
+        Stroke("same", [(3.0, 3.0)] * 10),
+        Stroke("empty", []),
+    ]
+    res = refine_strokes(weird, RefineSettings())
+    for pts in res.points.values():
+        assert pts and all(math.isfinite(x) and math.isfinite(y) for x, y in pts)

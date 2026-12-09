@@ -32,6 +32,9 @@ class Stroke:
     color: str = "#000000"  # token key or hex (data only; the view resolves it)
     width: float = 3.0
     highlighter: bool = False
+    # Ink refinement: the raw points the teacher drew, kept while ``points`` holds the tidied
+    # version so "Restore original writing" can always undo it (None = never tidied).
+    original: "Optional[list[Point]]" = None
 
 
 @dataclass
@@ -93,6 +96,10 @@ def _points(value: object, what: str) -> "list[Point]":
     return [_point(v, what) for v in value]
 
 
+def _points_or_none(value: object, what: str) -> "Optional[list[Point]]":
+    return None if value is None else _points(value, what)
+
+
 def _bool(value: object, what: str) -> bool:
     if not isinstance(value, bool):
         raise _BadItem(f"{what} is not true/false")
@@ -128,6 +135,7 @@ def _item_from_dict(raw: object) -> Item:
             color=_optional(raw, "color", "#000000", _text),
             width=_optional(raw, "width", 3.0, _num),
             highlighter=_optional(raw, "highlighter", False, _bool),
+            original=_optional(raw, "original", None, _points_or_none),
         )
     if kind == "shape":
         shape_kind = _required(raw, "shape_kind", _text)
@@ -155,7 +163,7 @@ def _item_from_dict(raw: object) -> Item:
 
 def _item_to_dict(item: Item) -> "dict[str, Any]":
     if isinstance(item, Stroke):
-        return {
+        out: "dict[str, Any]" = {
             "kind": "stroke",
             "id": item.id,
             "points": [[x, y] for x, y in item.points],
@@ -163,6 +171,9 @@ def _item_to_dict(item: Item) -> "dict[str, Any]":
             "width": item.width,
             "highlighter": item.highlighter,
         }
+        if item.original is not None:  # additive key: older builds ignore it
+            out["original"] = [[x, y] for x, y in item.original]
+        return out
     if isinstance(item, ShapeItem):
         return {
             "kind": "shape",
@@ -299,6 +310,11 @@ class WhiteboardDoc:
         for item_id in ids:
             self._by_id.pop(item_id, None)
 
+    def _swap(self, old: Item, new: Item) -> None:
+        index = next(i for i, it in enumerate(self._items) if it is old)
+        self._items[index] = new
+        self._by_id[new.id] = new
+
     def _replace_all(self, items: "List[Item]") -> None:
         self._items = list(items)
         self._by_id = {i.id: i for i in self._items}
@@ -346,6 +362,35 @@ class RemoveItems:
         # Ascending index order: each insert lands on its original slot because lower slots are already restored.
         for index, item in self._removed:
             doc._insert(min(index, len(doc._items)), item)
+
+
+class ReplaceItems:
+    """Swap items for new versions with the same ids, in place (ink refinement, restore).
+
+    Items whose id is no longer on the board are ignored; undo puts the old objects back."""
+
+    def __init__(self, new_items: Sequence[Item]) -> None:
+        self._new: "List[Item]" = list(new_items)
+        self._old: "List[Item]" = []
+
+    def apply(self, doc: WhiteboardDoc) -> None:
+        self._old = []
+        for item in self._new:
+            old = doc.get(item.id)
+            if old is None:
+                continue
+            self._old.append(old)
+            doc._swap(old, item)
+
+    def revert(self, doc: WhiteboardDoc) -> None:
+        for old in self._old:
+            cur = doc.get(old.id)
+            if cur is not None:
+                doc._swap(cur, old)
+
+    @property
+    def count(self) -> int:
+        return len(self._old)
 
 
 class ClearBoard:

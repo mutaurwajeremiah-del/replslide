@@ -660,6 +660,8 @@ class MainWindow(QMainWindow):
         self.home_view.preflight_requested.connect(lambda: self.execute_command("tools.preflight"))
         self.workbench.notes_view.jump_requested.connect(self.controller.presentation.goto_slide)  # P2-17
         self.workbench.board_theme_changed.connect(lambda t: self.controller.settings.set("whiteboard.board_theme", t))
+        self.workbench.ink_refine_changed.connect(self._save_ink_refine)
+        self.workbench.whiteboard.ink_tidied.connect(self._on_ink_tidied)
         self.home_view.recent_opened.connect(self._open_recent_path)
         self.home_view.recent_removed.connect(self._remove_recent_path)
         self.home_view.reprobe_requested.connect(self._reprobe_machine)
@@ -957,9 +959,12 @@ class MainWindow(QMainWindow):
             elif cmd_id == "help.focus_tip":
                 self.focus_tip.show_now()
             elif cmd_id == "present.next":
-                self.controller.presentation.next_step()
+                # The first "next" after sharing takes the join slide away (move on to the lesson).
+                if not self.share_ui.hide_join_slide():
+                    self.controller.presentation.next_step()
             elif cmd_id == "present.prev":
-                self.controller.presentation.previous_step()
+                if not self.share_ui.hide_join_slide():
+                    self.controller.presentation.previous_step()
             elif cmd_id == "present.first":
                 self.controller.presentation.first_slide()
             elif cmd_id == "present.last":
@@ -1062,6 +1067,8 @@ class MainWindow(QMainWindow):
                 self.share_ui.start()
             elif cmd_id == "share.stop":
                 self.share_ui.stop()
+            elif cmd_id == "share.join_slide":
+                self.share_ui.toggle_join_slide()
             elif cmd_id == "share.poll":
                 self.polls_ui.start()
             elif cmd_id == "share.remote":
@@ -1596,6 +1603,10 @@ class MainWindow(QMainWindow):
         self.home_view.set_colors(colors)
         self.workbench.set_board_palettes(self.tokens.colors("light"), self.tokens.colors("dark"))  # P2-20
         self.workbench.apply_theme(colors, annot_colors, spot_tokens)
+        s = self.controller.settings
+        self.workbench.set_ink_refine(
+            bool(s.get("whiteboard.ink_refine")), s.get("whiteboard.ink_refine_size"), s.get("whiteboard.ink_refine_strength"), emit=False
+        )
         board_pref = str(self.controller.settings.get("whiteboard.board_theme") or "auto")
         if self.workbench.board_theme != board_pref:
             self.workbench.set_board_theme(board_pref)
@@ -1724,6 +1735,26 @@ class MainWindow(QMainWindow):
             "Second display detected — press F11 to open the projector there. "
             "(Windows “Duplicate” mirrors this whole workspace instead.)"
         )
+
+    # -- Whiteboard handwriting cleaner ---------------------------------------------
+
+    def _save_ink_refine(self, enabled: bool, size: int, strength: str) -> None:
+        s = self.controller.settings
+        s.set("whiteboard.ink_refine", bool(enabled))
+        s.set("whiteboard.ink_refine_size", int(size))
+        s.set("whiteboard.ink_refine_strength", str(strength))
+        self.toast.show_toast(f"Auto-tidy handwriting {'on' if enabled else 'off'} · {size} px")
+
+    def _on_ink_tidied(self, count: int, how: str) -> None:
+        if how == "auto":
+            return  # silent while writing
+        if how == "restore":
+            msg = f"Original writing restored ({count} strokes)." if count else "Nothing was tidied."
+        elif how == "preview":
+            msg = f"Preview: {count} strokes tidied. Accept or Cancel on the board toolbar." if count else "Nothing to tidy."
+        else:
+            msg = f"Tidied {count} strokes (Ctrl+Z undoes it)." if count else "Nothing to tidy."
+        self.toast.show_toast(msg)
 
     def _toggle_stage_mode(self) -> None:
         if self.stage_mode_window.isVisible():
@@ -2390,6 +2421,9 @@ class MainWindow(QMainWindow):
             on_start_poll=self.controller.ai_studio_start_poll,
             on_open_complexity=lambda _spec: self._open_complexity_studio(),
             on_open_packager=lambda _opts: self._open_lesson_packager(exec_dialog=True),
+            on_run_command=self.execute_command,
+            show_onboarding=not bool(self.controller.settings.get("ai_studio.onboarded")),
+            on_onboarded=lambda: self.controller.settings.set("ai_studio.onboarded", True),
             parent=self,
         )
         if exec_dialog:

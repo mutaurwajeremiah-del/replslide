@@ -119,6 +119,7 @@ class PresenterWindow(QWidget):
     annotate_requested = Signal()
     end_show_requested = Signal()
     control_mode_requested = Signal(str)  # SLIDES / APP / CODE: what the laptop controls
+    join_slide_requested = Signal()  # Classroom Share: show / hide the QR join slide
 
     def __init__(self, owner: Optional[QWidget] = None) -> None:
         super().__init__(owner, Qt.WindowType.Window)
@@ -174,6 +175,13 @@ class PresenterWindow(QWidget):
         self.btn_source.setAccessibleName("Projector shows")
         self.btn_source.setToolTip("What the projector shows (Ctrl+Alt+P for the next view)")
         self.btn_end = self._big("End Show", "minimize", self.end_show_requested)
+        # Classroom Share: the QR join slide is projected; this takes it off (or back on).
+        self.btn_join = QPushButton("Hide Join Slide", self)
+        self.btn_join.setMinimumHeight(56)
+        self.btn_join.setAccessibleName("Show or hide the class join slide")
+        self.btn_join.setToolTip("Classroom Share: show or hide the QR join slide on the projector (Ctrl+Alt+J)")
+        self.btn_join.clicked.connect(self.join_slide_requested.emit)
+        self.btn_join.hide()  # only while Classroom Share is on
         self.btn_end.setToolTip("Close the projector (Esc)")
         # What this laptop controls. The projector keeps showing what "Projector shows" says.
         self.btn_control = QPushButton("Control: Slides", self)
@@ -205,6 +213,7 @@ class PresenterWindow(QWidget):
                 self.btn_annot,
                 self.btn_cue,
                 self.btn_source,
+                self.btn_join,
                 self.btn_end,
             )
         ):
@@ -313,6 +322,7 @@ class PresenterCoordinator(QObject):
         self.view.annotate_requested.connect(self._toggle_annotation)
         self.view.end_show_requested.connect(window._exit_stage_mode)
         self.view.control_mode_requested.connect(self.set_mode)
+        self.view.join_slide_requested.connect(lambda: window.execute_command("share.join_slide"))
         # One "Projector shows" menu, shared with the projector's pill.
         self.view.btn_source.setMenu(window.stage_mode_window.source_menu)
         self._shown = False  # the projector is on another screen: controls are on the laptop

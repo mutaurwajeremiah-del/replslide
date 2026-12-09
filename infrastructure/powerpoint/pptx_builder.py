@@ -43,6 +43,8 @@ class PptxBuildResult:
     media_slides: Tuple[int, ...]
     chart_count: int
     table_count: int
+    picture_count: int = 0
+    missing_images: Tuple[str, ...] = ()  # slide ids whose image file was missing or not PNG/JPEG
 
 
 def _clean_hex(hex_str: str, default: str = "141824") -> str:
@@ -313,6 +315,53 @@ def _chart_frame_xml(frame_id: int, name: str, rel_id: str, x: int, y: int, cx: 
     )
 
 
+def image_size(data: bytes) -> Optional[Tuple[int, int]]:
+    """(width, height) of a PNG or JPEG from its header, or None for anything else."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        w, h = struct.unpack(">II", data[16:24])
+        return (w, h) if w and h else None
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 < len(data):
+            if data[i] != 0xFF:
+                i += 1
+                continue
+            marker = data[i + 1]
+            if marker in (0xD8, 0x01) or 0xD0 <= marker <= 0xD7:
+                i += 2
+                continue
+            seg = struct.unpack(">H", data[i + 2 : i + 4])[0]
+            if marker in (0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF):
+                h, w = struct.unpack(">HH", data[i + 5 : i + 9])
+                return (w, h) if w and h else None
+            i += 2 + seg
+    return None
+
+
+def _fit_box(img_w: int, img_h: int, x: int, y: int, cx: int, cy: int) -> Tuple[int, int, int, int]:
+    k = min(cx / img_w, cy / img_h)
+    w, h = int(img_w * k), int(img_h * k)
+    return x + (cx - w) // 2, y + (cy - h) // 2, w, h
+
+
+def _picture_xml(pic_id: int, name: str, descr: str, rel_id: str, x: int, y: int, cx: int, cy: int) -> str:
+    """An embedded, editable picture with alt text (descr) for screen readers."""
+    return (
+        "      <p:pic>\n"
+        "        <p:nvPicPr>\n"
+        f'          <p:cNvPr id="{pic_id}" name="{xml_escape(name)}" descr="{xml_escape(descr, {chr(34): "&quot;"})}"/>\n'
+        '          <p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>\n'
+        "          <p:nvPr/>\n"
+        "        </p:nvPicPr>\n"
+        f'        <p:blipFill><a:blip r:embed="{rel_id}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>\n'
+        "        <p:spPr>\n"
+        f'          <a:xfrm><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>\n'
+        '          <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>\n'
+        "        </p:spPr>\n"
+        "      </p:pic>"
+    )
+
+
 def _video_pic_xml(
     pic_id: int,
     name: str,
@@ -418,6 +467,7 @@ def build_pptx_from_deck_spec(
         '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>',
         '  <Default Extension="xml" ContentType="application/xml"/>',
         '  <Default Extension="png" ContentType="image/png"/>',
+        '  <Default Extension="jpeg" ContentType="image/jpeg"/>',
         '  <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>',
         '  <Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>',
         '  <Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>',
@@ -441,6 +491,8 @@ def build_pptx_from_deck_spec(
     chart_counter = 0
     table_counter = 0
     poster_counter = 0
+    picture_counter = 0
+    missing_images: List[str] = []
 
     for idx, slide in enumerate(slides, start=1):
         content_types.append(
@@ -510,7 +562,19 @@ def build_pptx_from_deck_spec(
 
         if slide.layout != "title":
             # Left/Primary bullets
-            has_right = bool(slide.right_bullets or slide.code_blocks or slide.chart or slide.table or slide.media)
+            img_data: Optional[bytes] = None
+            img_dims: Optional[Tuple[int, int]] = None
+            if slide.image is not None and slide.image.path_or_url and not slide.media:
+                ip = Path(slide.image.path_or_url)
+                try:
+                    img_data = ip.read_bytes() if ip.is_file() else None
+                except OSError:
+                    img_data = None
+                img_dims = image_size(img_data) if img_data else None
+                if img_dims is None:
+                    img_data = None
+                    missing_images.append(slide.slide_id)
+            has_right = bool(slide.right_bullets or slide.code_blocks or slide.chart or slide.table or slide.media or img_data)
             if slide.bullets and not slide.shapes:
                 bx = MARGIN_X
                 bw = (CONTENT_W // 2 - 180_000) if has_right else CONTENT_W
@@ -524,6 +588,29 @@ def build_pptx_from_deck_spec(
                 build_count = len(slide.builds) if slide.builds else 0
                 elements.append(_textbox_xml(sp_id, "Body", bx, by, bw, bh, bps, ph_type="body"))
                 sp_id += 1
+
+            # Picture (generated or licensed image): right half beside bullets, else centred
+            if img_data is not None and img_dims is not None:
+                picture_counter += 1
+                ext = "png" if img_data[:4] == b"\x89PNG" else "jpeg"
+                pic_rel = f"rId{next_rid}"
+                next_rid += 1
+                media_files[f"ppt/media/picture_{picture_counter}.{ext}"] = img_data
+                s_rels.append(
+                    f'  <Relationship Id="{pic_rel}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/picture_{picture_counter}.{ext}"/>'
+                )
+                cap_h = 420_000 if slide.image.caption else 0
+                if slide.bullets:
+                    box = (MARGIN_X + CONTENT_W // 2 + 180_000, 1_550_000, CONTENT_W // 2 - 180_000, 4_400_000 - cap_h)
+                else:
+                    box = (MARGIN_X, 1_450_000, CONTENT_W, 4_700_000 - cap_h)
+                px, py, pw, ph = _fit_box(img_dims[0], img_dims[1], *box)
+                elements.append(_picture_xml(sp_id, f"Picture {picture_counter}", slide.image.alt_text, pic_rel, px, py, pw, ph))
+                sp_id += 1
+                if slide.image.caption:
+                    cap = _para_xml(slide.image.caption, font=theme.body_font, size_pt=12, color_hex=theme.muted_hex, align="ctr")
+                    elements.append(_textbox_xml(sp_id, "Picture Credit", box[0], py + ph + 60_000, box[2], cap_h, [cap]))
+                    sp_id += 1
 
             # Right bullets
             if slide.right_bullets:
@@ -801,4 +888,6 @@ def build_pptx_from_deck_spec(
         media_slides=tuple(media_indices),
         chart_count=chart_counter,
         table_count=table_counter,
+        picture_count=picture_counter,
+        missing_images=tuple(missing_images),
     )

@@ -63,6 +63,9 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("presentation.timer_target_min", "Presentation", "Presenter timer target length (min)", None, PROJECT, "float", minimum=1, maximum=600),
     SettingSpec("view.layout_preset", "Appearance", "Workspace layout preset (empty = keep my split)", "", APP, "enum", choices=("", "presentation_focus", "balanced", "slide_heavy", "live_coding", "chalk_talk")),
     SettingSpec("whiteboard.board_theme", "Appearance", "Whiteboard background (follow app / light / dark)", "auto", APP, "enum", choices=("auto", "light", "dark")),
+    SettingSpec("whiteboard.ink_refine", "Appearance", "Whiteboard: auto-tidy handwriting", False, APP, "bool"),
+    SettingSpec("whiteboard.ink_refine_size", "Appearance", "Whiteboard: tidied writing size (px)", 24, APP, "enum", choices=(16, 20, 24, 32, 40)),
+    SettingSpec("whiteboard.ink_refine_strength", "Appearance", "Whiteboard: tidy strength", "balanced", APP, "enum", choices=("conservative", "balanced", "enhanced")),
     SettingSpec("presentation.stage_display", "Presentation", "Stage display preference", "primary", APP, "str"),
     SettingSpec("cues.mode", "Presentation", "Lecture cues (Prompt / Auto-Sync / Off)", "prompt", APP, "enum", choices=("prompt", "auto", "off")),
     # Annotation
@@ -124,6 +127,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("ai_studio.duration_min", "AI Studio", "Default lesson duration (min)", 50, APP, "int", minimum=5, maximum=240),
     SettingSpec("ai_studio.deck_theme", "AI Studio", "Presentation theme", "studio_light", APP, "enum", choices=("studio_light", "slate_clean", "high_contrast", "chalk_dark")),
     SettingSpec("ai_studio.math_ink_stage5_enabled", "AI Studio", "Enable Math Ink Stage 5 offline recogniser & geometry cleanup", True, APP, "bool"),
+    SettingSpec("ai_studio.onboarded", "AI Studio", "AI Studio setup guide already shown", False, APP, "bool"),
     SettingSpec("ai_studio.math_ink_keep_original", "AI Studio", "Math Ink: retain raw handwriting strokes without geometry smoothing", False, APP, "bool"),
 )
 

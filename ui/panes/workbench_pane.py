@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import QPoint, QTimer, Qt, Signal
-from PySide6.QtGui import QColor, QImage, QTextCursor
+from PySide6.QtGui import QActionGroup, QColor, QImage, QTextCursor
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -39,6 +39,10 @@ from contracts.view_states import (
 )
 from domain.extensions import ContributedSnippet
 from domain.language_profile import C_PROFILE, LanguageProfile
+from domain.ink_refinement import SIZES as INK_SIZES
+from domain.ink_refinement import STRENGTH_LABELS as INK_STRENGTH_LABELS
+from domain.ink_refinement import STRENGTHS as INK_STRENGTHS
+from domain.ink_refinement import RefineSettings
 from domain.whiteboard import WhiteboardDoc
 from theme.icons import IconProvider
 from theme.tokens import ThemeTokens
@@ -81,6 +85,7 @@ class WorkbenchPane(QWidget):
     notes_edited = Signal(str)
     slide_link_requested = Signal(int)
     whiteboard_edited = Signal(object)
+    ink_refine_changed = Signal(bool, int, str)  # auto-tidy on, writing size px, strength
     board_theme_changed = Signal(str)  # P2-20
     send_to_stage_requested = Signal(str)  # P3-26: "board" | "image"
     trace_over_requested = Signal(str)  # P3-26: "slide" | "image" | "file" | "remove"
@@ -557,6 +562,99 @@ class WorkbenchPane(QWidget):
 
     # -- Whiteboard Page --------------------------------------------------
 
+    # -- Handwriting cleaner (ink refinement) ------------------------------------
+
+    def _build_ink_tidy(self, bar: QWidget, lay: QHBoxLayout) -> None:
+        """The "Aa" menu: auto-tidy toggle, writing size, strength, tidy / preview / restore."""
+        self.btn_wb_tidy = chrome.tool_button(bar, text="Aa", tip="Tidy handwriting: smoother, level, readable writing", checkable=True)
+        self.btn_wb_tidy.setAccessibleName("Tidy handwriting")
+        self.btn_wb_tidy.setMinimumWidth(30)
+        self.btn_wb_tidy.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_wb_tidy.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
+        menu = QMenu(self.btn_wb_tidy)
+        self.wb_tidy_menu = menu
+        self.act_tidy_auto = menu.addAction("Auto-tidy handwriting")
+        self.act_tidy_auto.setCheckable(True)
+        self.act_tidy_auto.setToolTip("Tidy each word about a second after you stop writing")
+        self.act_tidy_auto.toggled.connect(lambda _on: self._ink_refine_from_menu())
+        size_menu = menu.addMenu("Writing size")
+        self._tidy_size_group = QActionGroup(size_menu)
+        self.act_tidy_sizes: dict[int, object] = {}
+        for px in INK_SIZES:
+            act = size_menu.addAction(f"{px} px")
+            act.setCheckable(True)
+            act.setData(px)
+            self._tidy_size_group.addAction(act)
+            self.act_tidy_sizes[px] = act
+        strength_menu = menu.addMenu("Strength")
+        self._tidy_strength_group = QActionGroup(strength_menu)
+        self.act_tidy_strengths: dict[str, object] = {}
+        for key in INK_STRENGTHS:
+            act = strength_menu.addAction(INK_STRENGTH_LABELS[key])
+            act.setCheckable(True)
+            act.setData(key)
+            self._tidy_strength_group.addAction(act)
+            self.act_tidy_strengths[key] = act
+        self._tidy_size_group.triggered.connect(lambda _a: self._ink_refine_from_menu())
+        self._tidy_strength_group.triggered.connect(lambda _a: self._ink_refine_from_menu())
+        menu.addSeparator()
+        self.act_tidy_now = menu.addAction("Tidy Now", lambda: self.whiteboard.tidy_now())
+        self.act_tidy_preview = menu.addAction("Preview Tidy", lambda: self.whiteboard.preview_tidy())
+        self.act_tidy_restore = menu.addAction("Restore Original Writing", lambda: self.whiteboard.restore_original_writing())
+        menu.aboutToShow.connect(self._sync_tidy_menu)
+        menu.aboutToHide.connect(lambda: self.btn_wb_tidy.setChecked(self.whiteboard.refine_enabled))
+        self.btn_wb_tidy.setMenu(menu)
+        lay.addWidget(self.btn_wb_tidy)
+        # Accept / Cancel for a preview (only visible while one is shown)
+        self.btn_tidy_accept = chrome.tool_button(bar, text="Accept tidy", tip="Keep the tidied writing (Ctrl+Z undoes it)")
+        self.btn_tidy_accept.setAccessibleName("Accept the tidy preview")
+        self.btn_tidy_cancel = chrome.tool_button(bar, text="Cancel", tip="Keep the writing as it was")
+        self.btn_tidy_cancel.setAccessibleName("Cancel the tidy preview")
+        for b in (self.btn_tidy_accept, self.btn_tidy_cancel):
+            b.hide()
+            lay.addWidget(b)
+
+    def _wire_ink_tidy(self) -> None:
+        wb = self.whiteboard
+        self.btn_tidy_accept.clicked.connect(lambda: wb.accept_preview())
+        self.btn_tidy_cancel.clicked.connect(lambda: wb.cancel_preview())
+        wb.preview_changed.connect(self._on_tidy_preview_changed)
+        self.set_ink_refine(False, 24, "balanced", emit=False)
+
+    def _on_tidy_preview_changed(self, active: bool) -> None:
+        self.btn_tidy_accept.setVisible(active)
+        self.btn_tidy_cancel.setVisible(active)
+
+    def _sync_tidy_menu(self) -> None:
+        wb = self.whiteboard
+        self.act_tidy_auto.blockSignals(True)
+        self.act_tidy_auto.setChecked(wb.refine_enabled)
+        self.act_tidy_auto.blockSignals(False)
+        self.act_tidy_sizes[wb.refine_settings.size_px].setChecked(True)
+        self.act_tidy_strengths[wb.refine_settings.strength].setChecked(True)
+        has_ink = any(getattr(i, "points", None) is not None for i in wb._doc.items)
+        self.act_tidy_now.setEnabled(has_ink)
+        self.act_tidy_preview.setEnabled(has_ink and not wb.refine_enabled)
+        self.act_tidy_restore.setEnabled(wb.tidied_count() > 0)
+
+    def _ink_refine_from_menu(self) -> None:
+        size_act = self._tidy_size_group.checkedAction()
+        strength_act = self._tidy_strength_group.checkedAction()
+        size = int(size_act.data()) if size_act is not None else self.whiteboard.refine_settings.size_px
+        strength = str(strength_act.data()) if strength_act is not None else self.whiteboard.refine_settings.strength
+        self.set_ink_refine(self.act_tidy_auto.isChecked(), size, strength)
+
+    def set_ink_refine(self, enabled: bool, size: object, strength: object, *, emit: bool = True) -> None:
+        """Apply the handwriting-cleaner choices (from the menu or from saved settings)."""
+        settings = RefineSettings.coerce(size, strength)
+        self.whiteboard.set_refine(bool(enabled), settings)
+        self.btn_wb_tidy.setChecked(bool(enabled))
+        label = INK_STRENGTH_LABELS[settings.strength]
+        state = "on" if enabled else "off"
+        self.btn_wb_tidy.setToolTip(f"Tidy handwriting (auto-tidy {state}, {settings.size_px} px, {label})")
+        if emit:
+            self.ink_refine_changed.emit(bool(enabled), settings.size_px, settings.strength)
+
     def _build_board_page(self) -> None:
         self.board_page = QWidget(self)
         bl = QVBoxLayout(self.board_page)
@@ -688,6 +786,8 @@ class WorkbenchPane(QWidget):
         self.btn_wb_clear.clicked.connect(self._on_clear_board_clicked)
         wbl.addWidget(self.btn_wb_clear)
 
+        self._build_ink_tidy(wb_bar, wbl)
+
         # P3-26: trace over a picture, and show the board on the Stage as a slide
         self.btn_wb_trace = chrome.tool_button(wb_bar, icon="layers", tip="Trace over a picture…")
         self.btn_wb_trace.setAccessibleName("Trace over a picture")
@@ -727,6 +827,7 @@ class WorkbenchPane(QWidget):
         self.whiteboard = WhiteboardView(WhiteboardDoc(), {}, self.wb_host)
         self.whiteboard.changed.connect(lambda: self.whiteboard_edited.emit(self.whiteboard._doc))
         self.whiteboard.zoom_changed.connect(lambda z: self.btn_wb_zoom_reset.setText(f"{int(round(z * 100))} %"))
+        self._wire_ink_tidy()
         self._board_theme = "auto"  # "auto" follows the app; "light" / "dark" are fixed
         self._board_palettes: dict[str, dict[str, str]] = {}
         wbhl.addWidget(self.whiteboard, 1)

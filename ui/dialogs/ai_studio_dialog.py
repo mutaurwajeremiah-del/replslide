@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from application.ai_studio.builders import build_complexity_study_spec, build_lesson_package_options
 from application.ai_studio.consent import ConsentToken
-from application.ai_studio.service import AIStudioService
+from application.ai_studio.service import API_KEY_NAMES, AIStudioService
 from domain.ai_studio.models import (
     IntentKind,
     LearnerBand,
@@ -39,6 +39,7 @@ from domain.ai_studio.models import (
     TeachingMode,
     WorkspaceStage,
 )
+from ui.dialogs.ai_studio_extras import AIStudioExtrasMixin
 
 
 class _BuildWorker(QObject):
@@ -79,7 +80,7 @@ class _BuildWorker(QObject):
             self.finished.emit(None, str(exc))
 
 
-class AIStudioDialog(QDialog):
+class AIStudioDialog(AIStudioExtrasMixin, QDialog):
     """Integrated 7-workspace AI Studio dialog adhering to ReplSlide tokens and offline-first privacy."""
 
     def __init__(
@@ -94,6 +95,9 @@ class AIStudioDialog(QDialog):
         on_open_complexity: Optional[Callable[[object], None]] = None,
         on_open_packager: Optional[Callable[[object], None]] = None,
         on_store_secret: Optional[Callable[[str, str], None]] = None,
+        on_run_command: Optional[Callable[[str], object]] = None,
+        show_onboarding: bool = False,
+        on_onboarded: Optional[Callable[[], None]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -107,6 +111,8 @@ class AIStudioDialog(QDialog):
         self._on_open_complexity = on_open_complexity
         self._on_open_packager = on_open_packager
         self._on_store_secret = on_store_secret
+        self._on_run_command = on_run_command
+        self._on_onboarded = on_onboarded
         self._settings = initial_settings or StudioSettings()
         self._worker_thread: Optional[QThread] = None
         self._worker: Optional[_BuildWorker] = None
@@ -132,18 +138,25 @@ class AIStudioDialog(QDialog):
         self.btn_cancel_op.setVisible(False)
         self.btn_cancel_op.clicked.connect(self._cancel_build)
         bl.addWidget(self.btn_cancel_op)
+        self.btn_setup_guide = QPushButton("Setup Guide", self.banner)
+        self.btn_setup_guide.setToolTip("How AI Studio works, how to connect AI (or stay offline), and a sample lesson")
+        self.btn_setup_guide.clicked.connect(lambda: self._run_onboarding())
+        bl.addWidget(self.btn_setup_guide)
         root.addWidget(self.banner)
 
         self.tabs = QTabWidget(self)
         root.addWidget(self.tabs, 1)
 
         self._build_tab_create()
+        self._build_tab_bridge()
+        self.tab_bridge = self.tabs.widget(self.tabs.count() - 1)
         self._build_tab_plan()
         self._build_tab_research()
         self._build_tab_build()
         self._build_tab_preview()
         self._build_tab_validate()
         self._build_tab_package()
+        self._build_tab_ask()
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         btns.rejected.connect(self.accept)
@@ -151,6 +164,19 @@ class AIStudioDialog(QDialog):
         root.addWidget(btns)
 
         self._refresh_views()
+        if show_onboarding:
+            from PySide6.QtCore import QTimer
+
+            QTimer.singleShot(0, self._run_onboarding)
+
+    def _run_onboarding(self):
+        """Open the setup guide (window-modal, non-blocking); it counts as seen once closed."""
+        dlg = self.open_onboarding(exec_dialog=False)
+        if self._on_onboarded is not None:
+            dlg.finished.connect(lambda _r: self._on_onboarded())  # shown once; Setup Guide reopens it
+        self.onboarding = dlg
+        dlg.open()
+        return dlg
 
     # -- 1. Create
     def _build_tab_create(self) -> None:
@@ -164,6 +190,8 @@ class AIStudioDialog(QDialog):
         )
         self.prompt_edit.setMaximumHeight(120)
         lay.addWidget(self.prompt_edit)
+        lay.addWidget(QLabel("Your materials (optional): notes, handouts, slides or papers to build from:", w))
+        lay.addWidget(self._build_attach_row(w))
 
         form = QFormLayout()
         self.cmb_intent = QComboBox(w)
@@ -219,6 +247,7 @@ class AIStudioDialog(QDialog):
         self.btn_save_key.clicked.connect(self._save_api_key)
         key_row.addWidget(self.ed_api_key, 1)
         key_row.addWidget(self.btn_save_key)
+        self._build_key_buttons(key_row, w)
         form.addRow("Credential:", key_row)
 
         lay.addLayout(form)
@@ -251,6 +280,7 @@ class AIStudioDialog(QDialog):
         self.txt_research = QPlainTextEdit(w)
         self.txt_research.setReadOnly(True)
         lay.addWidget(self.txt_research, 1)
+        self._build_media_section(lay, w)
         self.tabs.addTab(w, "Research")
 
     # -- 4. Build
@@ -339,12 +369,13 @@ class AIStudioDialog(QDialog):
         )
         intent_val = str(self.cmb_intent.currentData())
         intent = IntentKind.COMPLETE_TEACHING_BUNDLE if intent_val == "auto" else IntentKind(intent_val)
-        return StudioRequest(prompt=self.prompt_edit.toPlainText().strip(), intent=intent, settings=settings)
+        return StudioRequest(
+            prompt=self.prompt_edit.toPlainText().strip(), intent=intent, settings=settings, attached_files=self.attached_paths()
+        )
 
     def _save_api_key(self) -> None:
         pid = str(self.cmb_provider.currentData())
-        key_map = {"openai_compatible": "openai_api_key", "anthropic": "anthropic_api_key", "gemini": "gemini_api_key"}
-        store_key = key_map.get(pid)
+        store_key = API_KEY_NAMES.get(pid)
         if not store_key:
             QMessageBox.information(self, "AI Studio", f"Provider '{pid}' does not require an API key.")
             return
@@ -521,6 +552,8 @@ class AIStudioDialog(QDialog):
         st = self._service.state
         self.txt_plan.setPlainText(json.dumps(st.plan.to_dict(), indent=2) if st.plan else "No plan generated yet.")
         res_obj = {
+            "attached_files": st.extra.get("attachments", []),
+            "pictures_for_slides": st.extra.get("images", []),
             "sources": [s.to_dict() for s in st.sources],
             "video_references": [v.to_dict() for v in st.video_references],
             "claims": [c.to_dict() for c in st.claims],

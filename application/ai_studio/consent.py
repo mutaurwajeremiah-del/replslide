@@ -49,13 +49,18 @@ def build_transmission_manifest(
     system_prompt: str = "",
     user_prompt: Optional[str] = None,
     extra_payload: Optional[Dict[str, Any]] = None,
+    file_names: Optional[List[str]] = None,
+    categories: Optional[List[str]] = None,
 ) -> TransmissionManifest:
     """Describe exactly what one provider request will send; the digest covers those bytes.
 
-    Only the request text and lesson settings are sent. Attached files, project files,
-    code, handwriting and notes are never included, so ``file_names`` stays empty."""
+    By default only the request text and lesson settings are sent. Excerpts of files the
+    teacher attached are included only when ``file_names`` lists them (the preview shows the
+    exact text). Project files, code, handwriting and notes are never included."""
     user = request.prompt if user_prompt is None else user_prompt
-    categories = ["teacher request text", "lesson settings (audience, level, duration, approach, language)"]
+    categories = list(categories) if categories else ["teacher request text", "lesson settings (audience, level, duration, approach, language)"]
+    if file_names:
+        categories.append("excerpts of attached files")
     if extra_payload:
         categories.extend(sorted(str(k) for k in extra_payload.keys()))
     serialized = json.dumps(
@@ -72,7 +77,7 @@ def build_transmission_manifest(
         provider_id=provider_id,
         destination_host=destination_host,
         data_categories=categories,
-        file_names=[],
+        file_names=list(file_names or []),
         total_bytes=len(serialized),
         digest=digest,
         summary=summary,

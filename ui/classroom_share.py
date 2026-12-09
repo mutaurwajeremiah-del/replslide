@@ -23,6 +23,7 @@ from application.classroom_share import ShareViewState
 from domain.classroom_share import ShareOptions
 from ui import chrome
 from ui.classroom_frames import ClassroomFramePump
+from ui.share_join_slide import JoinSlideWindow
 
 LOOPBACK = "127.0.0.1"
 ALL = "0.0.0.0"
@@ -154,6 +155,10 @@ class ShareIndicator(QWidget):
         self.chip.setObjectName("chipLive")
         self.chip.setAccessibleName("Classroom Share details")
         lay.addWidget(self.chip)
+        self.btn_join = QPushButton("Hide Join Slide", self)
+        self.btn_join.setAccessibleName("Show or hide the class join slide on the projector")
+        self.btn_join.setToolTip("The QR code and PIN are projected for the students (Ctrl+Alt+J)")
+        lay.addWidget(self.btn_join)
         self.btn_stop = QPushButton("Stop Sharing", self)
         self.btn_stop.setAccessibleName("Stop Classroom Share")
         lay.addWidget(self.btn_stop)
@@ -164,7 +169,7 @@ class ShareIndicator(QWidget):
         if st.active:
             dev = f" · {st.devices} device{'s' if st.devices != 1 else ''}" if st.devices else ""
             self.chip.setText(f"Sharing · PIN {st.pin}{dev}")
-            self.chip.setToolTip(f"Students open {st.url} and enter the PIN. Click for the QR code.")
+            self.chip.setToolTip(f"Students open {st.url} and enter the PIN. Click for the details on this screen.")
 
 
 class MainWindowShare:
@@ -175,6 +180,9 @@ class MainWindowShare:
         window.statusBar().addPermanentWidget(self.indicator)
         self.indicator.btn_stop.clicked.connect(self.stop)
         self.indicator.chip.clicked.connect(self.show_info)
+        self.indicator.btn_join.clicked.connect(self.toggle_join_slide)
+        self.join = JoinSlideWindow(window)
+        self.join.dismissed.connect(self._sync_join_buttons)
         self.frames = ClassroomFramePump(window)  # live slide / whiteboard images for phones
         self.c.bus.subscribe(ShareViewState, self._apply)
         self.exec_dialogs = True
@@ -183,6 +191,9 @@ class MainWindowShare:
     def _apply(self, st: ShareViewState) -> None:
         self.indicator.apply(st)
         self.frames.set_active(st.active)
+        if not st.active:
+            self.hide_join_slide()
+        self._sync_join_buttons()
         if not st.active and st.error:
             self.w.toast.show_toast(st.error)
 
@@ -198,12 +209,70 @@ class MainWindowShare:
         if not st.active:
             return False
         if show_info:
-            self.show_info()
+            self.show_join_slide()  # on the projector screen, not a big QR on the laptop
         return True
 
     def stop(self) -> None:
         self.c.share.stop()
         self.w.toast.show_toast("Classroom Share stopped. The PIN no longer works.")
+
+    # -- the projected join slide ------------------------------------------------
+
+    @property
+    def join_visible(self) -> bool:
+        return self.join.isVisible()
+
+    def _join_target(self):
+        """Where students look: the open projector, else the screen the projector would use."""
+        stage = self.w.stage_mode_window
+        if stage.isVisible():
+            return stage.geometry(), stage
+        s = self.c.settings
+        geom = self.w.display_manager.select_stage_geometry(
+            preferred_name=str(s.get("presentation.stage_display") or "primary"),
+            stage_on_external=bool(s.get("display.stage_on_external")),
+        )
+        return geom, None
+
+    def show_join_slide(self) -> bool:
+        st = self.c.share.view_state()
+        if not st.active:
+            return False
+        self.join.set_state(st, self.c.share_qr(st.url))
+        self.join.apply_colors(chrome.current_colors())
+        rect, follow = self._join_target()
+        self.join.show_on(rect, follow)
+        own = self.w.screen()
+        if own is not None and not own.geometry().intersects(rect):
+            self.w.activateWindow()  # the projector is elsewhere: keep typing on the laptop
+        self._sync_join_buttons()
+        return True
+
+    def hide_join_slide(self) -> bool:
+        """Take the join slide off the projector. True if it was showing."""
+        was = self.join.isVisible()
+        if was:
+            self.join.hide()
+        self._sync_join_buttons()
+        return was
+
+    def toggle_join_slide(self) -> bool:
+        if self.join.isVisible():
+            self.hide_join_slide()
+            return False
+        if not self.c.share.active:
+            self.w.toast.show_toast("Start Classroom Share first: the join slide shows its QR code.")
+            return False
+        return self.show_join_slide()
+
+    def _sync_join_buttons(self) -> None:
+        active = self.c.share.active
+        text = "Hide Join Slide" if self.join.isVisible() else "Show Join Slide"
+        self.indicator.btn_join.setText(text)
+        view = getattr(getattr(self.w, "presenter", None), "view", None)
+        if view is not None and hasattr(view, "btn_join"):
+            view.btn_join.setText(text)
+            view.btn_join.setVisible(active)
 
     def show_info(self) -> Optional[ShareInfoDialog]:
         st = self.c.share.view_state()

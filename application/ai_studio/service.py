@@ -4,8 +4,11 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
+from application.ai_studio.attachments import AttachmentText, prompt_excerpt, read_attachments
+from application.ai_studio.bridge import BRIDGE_MODEL_ID, BRIDGE_PROVIDER_ID, bridge_prompt
+from application.ai_studio.capabilities import ADVISOR_SYSTEM_PROMPT, AppCapability, catalogue_prompt, parse_advice, recommend
 from application.ai_studio.builders import (
     build_code_artifacts,
     build_deck_spec,
@@ -24,12 +27,13 @@ from application.ai_studio.outline import (
     apply_outline,
     build_outline_user_prompt,
     parse_outline,
+    payload_from_text,
 )
 from application.ai_studio.pedagogy_engine import build_lesson_plan, lint_pedagogy
 from application.ai_studio.research_library import library_sources, videos_from_prompt
 from application.ai_studio.router import _infer_topic_title, classify_intent, plan_from_request
 from core.atomicio import atomic_write_text
-from domain.ai_studio.deck_spec import DeckSpec, validate_deck_spec
+from domain.ai_studio.deck_spec import DeckSpec, ImageSpec, SlideSpec, validate_deck_spec
 from domain.ai_studio.models import (
     ArtifactProvenance,
     ClaimRecord,
@@ -43,6 +47,9 @@ from domain.ai_studio.models import (
     WorkspaceStage,
 )
 from domain.ai_studio.skill_manifest import SkillManifest, SkillRegistry
+from infrastructure.ai_studio import media_search
+from infrastructure.ai_studio.image_gen import generate_image as _generate_image
+from infrastructure.ai_studio.image_gen import image_support
 from infrastructure.ai_studio.provider_http import AIProviderAdapter, build_provider_adapter
 from infrastructure.ai_studio.secrets_store import MemorySecretStore, SecretStore
 from infrastructure.ai_studio.storage import AIStudioStorage
@@ -83,6 +90,12 @@ def default_skill_manifests() -> List[SkillManifest]:
 # A full outline from a large hosted model can take well over the adapters' 30 s default.
 PROVIDER_TIMEOUT_S = 120.0
 
+#: Credential Manager entry for each provider that needs a key.
+API_KEY_NAMES: Dict[str, str] = {"openai_compatible": "openai_api_key", "anthropic": "anthropic_api_key", "gemini": "gemini_api_key"}
+
+TEST_SYSTEM_PROMPT = 'Reply with ONE JSON object and nothing else: {"ok": true, "model": "<your model name>"}'
+TEST_USER_PROMPT = "Connection test from the ReplSlide teaching app. No lesson content is included."
+
 
 class AIStudioService:
     """Coordinates Create -> Plan -> Research -> Build -> Preview -> Validate -> Package."""
@@ -101,6 +114,7 @@ class AIStudioService:
         self._project_root: Optional[Path] = None
         self._storage: Optional[AIStudioStorage] = None
         self._last_qa: Optional[PptxQaReport] = None
+        self._att_cache: Dict[tuple, AttachmentText] = {}
 
     @property
     def last_pptx_qa(self) -> Optional[PptxQaReport]:
@@ -128,12 +142,31 @@ class AIStudioService:
             endpoint=request.settings.endpoint,
         )
 
+    # -- attached files -------------------------------------------------------------
+
+    def attachments(self, request: StudioRequest) -> List[AttachmentText]:
+        """The teacher's attached files, read locally (cached until a file changes)."""
+        out: List[AttachmentText] = []
+        for p in request.attached_files:
+            try:
+                st = Path(p).stat()
+                key = (str(p), st.st_mtime_ns, st.st_size)
+            except OSError:
+                key = (str(p), 0, -1)
+            item = self._att_cache.get(key)
+            if item is None:
+                item = read_attachments([p])[0]
+                self._att_cache[key] = item
+            out.append(item)
+        return out
+
     def outbound_prompts(self, request: StudioRequest) -> tuple[str, str]:
-        """(system, user) for the one provider request; deterministic from the request alone,
-        so the consent given for a manifest matches the bytes that are later sent."""
+        """(system, user) for the one provider request; deterministic from the request (and the
+        attached files' current contents), so the consent given matches the bytes later sent."""
         topic = _infer_topic_title(request.prompt)
         intent = classify_intent(request.prompt).value
-        return OUTLINE_SYSTEM_PROMPT, build_outline_user_prompt(request, topic, intent)
+        excerpt = prompt_excerpt(self.attachments(request))
+        return OUTLINE_SYSTEM_PROMPT, build_outline_user_prompt(request, topic, intent, excerpt)
 
     def prepare_transmission_manifest(self, request: StudioRequest) -> TransmissionManifest:
         provider = self.get_provider(request)
@@ -144,7 +177,161 @@ class AIStudioService:
             destination_host=provider.destination_host,
             system_prompt=system,
             user_prompt=user,
+            file_names=[a.name for a in self.attachments(request) if a.ok],
         )
+
+    def bridge_prompt(self, request: StudioRequest) -> str:
+        """The text the teacher copies into a free chatbot (External Assistant Bridge)."""
+        system, user = self.outbound_prompts(request)
+        return bridge_prompt(system, user)
+
+    # -- one-off consented calls (connection test, Ask AI, images, media search) -------
+
+    def _authorize(self, request: StudioRequest, manifest: TransmissionManifest, token: Optional[ConsentToken]) -> None:
+        self._consent_gate.authorize(manifest, allow_external_transmission=request.settings.allow_external_transmission, token=token)
+
+    def remove_api_key(self, provider_id: str) -> Optional[str]:
+        """Delete the stored key for this provider; returns the entry name removed (None if none)."""
+        name = API_KEY_NAMES.get(provider_id)
+        if name is None or not self._secrets.get_secret(name):
+            return None
+        self._secrets.delete_secret(name)
+        return name
+
+    def has_api_key(self, provider_id: str) -> bool:
+        name = API_KEY_NAMES.get(provider_id)
+        return bool(name and self._secrets.get_secret(name))
+
+    def test_manifest(self, request: StudioRequest) -> TransmissionManifest:
+        provider = self.get_provider(request)
+        return build_transmission_manifest(
+            request, provider_id=provider.provider_id, destination_host=provider.destination_host,
+            system_prompt=TEST_SYSTEM_PROMPT, user_prompt=TEST_USER_PROMPT, categories=["a fixed connection-test message (no lesson content)"],
+        )
+
+    def test_provider(self, request: StudioRequest, *, consent_token: Optional[ConsentToken] = None) -> Dict[str, Any]:
+        """Check a linked key: can it answer (text), follow a JSON format, and draw pictures?"""
+        provider = self.get_provider(request)
+        support = image_support(provider.provider_id, request.settings.endpoint)
+        report: Dict[str, Any] = {
+            "provider_id": provider.provider_id, "destination": provider.destination_host,
+            "text": False, "json": False, "model": "", "message": "",
+            "images": support.supported, "images_note": support.note,
+        }
+        ok, msg = provider.health_check()
+        if not provider.requires_network:
+            report.update(text=ok, json=ok, model="offline", message="Offline mode needs no connection: " + msg)
+            return report
+        if not ok:
+            report["message"] = msg
+            return report
+        self._authorize(request, self.test_manifest(request), consent_token)
+        try:
+            res = provider.generate_structured(system_prompt=TEST_SYSTEM_PROMPT, user_prompt=TEST_USER_PROMPT, consent_token=consent_token, timeout_s=60.0)
+        except Exception as exc:  # report, do not crash the dialog
+            report["message"] = f"The connection test failed: {exc}"
+            return report
+        report["text"] = bool(res.raw_text.strip() or res.payload)
+        report["json"] = res.payload.get("ok") is True
+        report["model"] = str(res.payload.get("model") or res.model_id)
+        report["message"] = "Connected. " + ("It follows the JSON format ReplSlide needs." if report["json"] else "It answered, but not in the strict JSON format: outlines may be rejected.")
+        return report
+
+    def advisor_manifest(self, request: StudioRequest, description: str) -> TransmissionManifest:
+        provider = self.get_provider(request)
+        return build_transmission_manifest(
+            request, provider_id=provider.provider_id, destination_host=provider.destination_host,
+            system_prompt=ADVISOR_SYSTEM_PROMPT, user_prompt=catalogue_prompt(description),
+            categories=["your lesson description", "ReplSlide's feature list"],
+        )
+
+    def ask_ai(self, request: StudioRequest, description: str, *, consent_token: Optional[ConsentToken] = None) -> tuple[List[tuple[AppCapability, str]], str]:
+        """Which app features suit this lesson? ([(feature, why)], who answered)."""
+        text = (description or request.prompt).strip()
+        provider = self.get_provider(request)
+        if not provider.requires_network:
+            return recommend(text), "ReplSlide's built-in advisor (offline)"
+        self._authorize(request, self.advisor_manifest(request, text), consent_token)
+        res = provider.generate_structured(system_prompt=ADVISOR_SYSTEM_PROMPT, user_prompt=catalogue_prompt(text), consent_token=consent_token, timeout_s=PROVIDER_TIMEOUT_S)
+        advice = parse_advice(res.payload)
+        if not advice:  # the model ignored the format: fall back, and say so
+            return recommend(text), f"{res.model_id} gave no usable answer; showing the offline advice"
+        return advice, f"{provider.provider_id} ({res.model_id})"
+
+    # -- pictures: generated or free-licensed ----------------------------------------
+
+    def image_manifest(self, request: StudioRequest, prompt: str) -> TransmissionManifest:
+        support = image_support(request.settings.provider_id, request.settings.endpoint)
+        return build_transmission_manifest(
+            request, provider_id=support.provider_id, destination_host=support.destination_host,
+            user_prompt=" ".join(prompt.split()), categories=["your picture description"],
+        )
+
+    def add_image(self, path: Path, *, title: str, alt_text: str, provenance: str, caption: str = "", source: Optional[ResearchSource] = None) -> None:
+        """Queue a picture for its own slide in the next build (and in the research record)."""
+        imgs = self.state.extra.setdefault("images", [])
+        imgs.append({"path": str(path), "title": title[:80] or "Picture", "alt_text": alt_text[:300], "provenance": provenance, "caption": caption[:200]})
+        if source is not None and all(s.id != source.id for s in self.state.sources):
+            self.state.sources.append(source)
+        self._persist()
+
+    def clear_images(self) -> None:
+        self.state.extra.pop("images", None)
+        self._persist()
+
+    def _assets_dir(self, out_dir: Optional[Path], name: str) -> Path:
+        return Path(out_dir or self._project_root or Path.cwd()) / "assets" / name
+
+    def generate_image(self, request: StudioRequest, prompt: str, *, consent_token: Optional[ConsentToken], output_dir: Optional[Path] = None, opener=None) -> Path:
+        self._authorize(request, self.image_manifest(request, prompt), consent_token)
+        data, model = _generate_image(request.settings.provider_id, prompt, secrets=self._secrets, consent_token=consent_token, endpoint=request.settings.endpoint, opener=opener)
+        folder = self._assets_dir(output_dir, "ai_images")
+        folder.mkdir(parents=True, exist_ok=True)
+        n = len(list(folder.glob("ai_image_*"))) + 1
+        path = folder / f"ai_image_{n}.{'png' if data[:4] == b'\x89PNG' else 'jpg'}"
+        path.write_bytes(data)
+        text = " ".join(prompt.split())
+        self.add_image(
+            path, title=text[:60], alt_text=text,
+            provenance=f"AI-generated by {request.settings.provider_id} ({model}) from the teacher's description",
+            caption=f"AI-generated illustration ({model})",
+        )
+        self.state.provenance.append(
+            ArtifactProvenance(artifact_id=f"ai_image_{n}", artifact_kind="image", request_summary=text[:120], output_path=str(path),
+                               provider_id=request.settings.provider_id, model_id=model, created_utc=self._now())
+        )
+        self._persist()
+        return path
+
+    def media_manifest(self, request: StudioRequest, query: str, kind: str) -> TransmissionManifest:
+        return build_transmission_manifest(
+            request, provider_id="wikimedia_commons", destination_host=media_search.COMMONS_HOST,
+            user_prompt=media_search.search_url(query, kind), categories=["your search words"],
+        )
+
+    def search_media(self, request: StudioRequest, query: str, kind: str = "image", *, consent_token: Optional[ConsentToken], opener=None) -> List["media_search.MediaCandidate"]:
+        self._authorize(request, self.media_manifest(request, query, kind), consent_token)
+        return media_search.search_commons(query, kind, opener=opener)
+
+    def add_media(self, c: "media_search.MediaCandidate", *, output_dir: Optional[Path] = None, opener=None) -> str:
+        """Use a Commons result: a picture goes on a slide, a video becomes a linked video slide."""
+        n = sum(1 for s in self.state.sources if s.id.startswith("commons_")) + 1
+        src = ResearchSource(
+            id=f"commons_{n}", title=c.title, author_or_institution=c.author or "Wikimedia Commons contributor",
+            url=c.page_url, source_type=c.kind, verified=True,
+            license_note=(c.licence + (f" ({c.licence_url})" if c.licence_url else "")) + ("" if c.licence_ok else " - check the licence before use"),
+            summary=c.attribution,
+        )
+        if c.kind == "video":
+            vids = self.state.extra.setdefault("picked_videos", [])
+            vids.append({"title": c.title, "creator": c.author or "Wikimedia Commons", "url": c.page_url, "license_note": src.license_note})
+            if all(s.id != src.id for s in self.state.sources):
+                self.state.sources.append(src)
+            self._persist()
+            return f"Video added: {c.title} (linked from Wikimedia Commons)."
+        path = media_search.download_for_slide(c, self._assets_dir(output_dir, "media"), opener=opener)
+        self.add_image(path, title=c.title, alt_text=c.title, provenance=f"Wikimedia Commons: {c.page_url}", caption=c.attribution, source=src)
+        return f"Picture added: {c.title} ({c.licence or 'licence unknown'})."
 
     def create_plan(self, request: StudioRequest) -> StudioProjectState:
         plan = plan_from_request(request, auto_route=True)
@@ -168,8 +355,37 @@ class AIStudioService:
         plan = self.state.plan
         assert plan is not None
 
-        sources = list(library_sources())
+        atts = self.attachments(request)
+        teacher = [
+            ResearchSource(
+                id=f"teacher_file_{i}",
+                title=a.name,
+                author_or_institution="Teacher-provided material",
+                source_type="teacher_material",
+                verified=True,  # the teacher's own file: authoritative for this lesson
+                license_note="The teacher's own file, read on this computer.",
+                summary="; ".join(a.key_points[:3]),
+            )
+            for i, a in enumerate(atts, start=1)
+            if a.ok
+        ]
+        self.state.extra["attachments"] = [
+            {"name": a.name, "kind": a.kind, "chars": len(a.text), "truncated": a.truncated, "error": a.error, "key_points": a.key_points}
+            for a in atts
+        ]
+        # keep sources added by hand (Commons pictures/videos) across a rebuild
+        picked = [s for s in self.state.sources if s.id.startswith("commons_")]
+        sources = teacher + list(library_sources()) + picked
         videos = videos_from_prompt(request.prompt)
+        for i, v in enumerate(self.state.extra.get("picked_videos", []), start=1):
+            videos.append(
+                VideoReference(
+                    id=f"commons_video_{i}", title=str(v.get("title", "Video")), creator=str(v.get("creator", "")),
+                    url=str(v.get("url", "")), license_note=str(v.get("license_note", "")),
+                    description="Chosen by the teacher from Wikimedia Commons (free licence).",
+                    pedagogical_focus="Teacher-selected demonstration",
+                )
+            )
         # Nothing here is checked against this topic yet, so no claim is marked grounded.
         claims = [
             ClaimRecord(
@@ -192,7 +408,10 @@ class AIStudioService:
         *,
         consent_token: Optional[ConsentToken] = None,
         cancelled: Callable[[], bool] = lambda: False,
+        bridge_reply: Optional[str] = None,
     ) -> StudioProjectState:
+        """Build every artifact. ``bridge_reply`` is a chatbot answer the teacher pasted (External
+        Assistant Bridge): it is validated like a provider reply and nothing is sent anywhere."""
         if cancelled():
             return self.state
         if self.state.request is None:
@@ -209,7 +428,26 @@ class AIStudioService:
         lesson = build_lesson_plan(plan.title, request.settings, plan.objectives)
         outline_issues: List[ValidationIssue] = []
         model_used = "offline-scaffold"
-        if provider.requires_network:
+        drafted_by = provider.provider_id
+        if bridge_reply is not None:
+            payload = payload_from_text(bridge_reply)
+            if not payload:
+                raise ValueError("The pasted reply has no JSON object in it. Paste the chatbot's whole answer (it should start with '{').")
+            drafted_by, model_used = BRIDGE_PROVIDER_ID, BRIDGE_MODEL_ID
+            draft, outline_issues = parse_outline(payload)
+            apply_outline(lesson, draft)
+            known = {s.id for s in self.state.sources}
+            self.state.sources.extend(s for s in draft.sources if s.id not in known)
+            self.state.extra["provider_outline"] = {
+                "provider_id": BRIDGE_PROVIDER_ID,
+                "model_id": BRIDGE_MODEL_ID,
+                "objectives": len(draft.objectives),
+                "misconceptions": len(draft.misconceptions),
+                "polls": len(draft.polls),
+                "sources": len(draft.sources),
+                "issues": [i.to_dict() for i in outline_issues],
+            }
+        elif provider.requires_network:
             manifest = self.prepare_transmission_manifest(request)
             self._consent_gate.authorize(
                 manifest,
@@ -254,7 +492,7 @@ class AIStudioService:
         now = self._now()
 
         if "notes" in mods or "assessment" in mods or "lesson_plan" in mods or "pedagogy" in mods:
-            notes_md = render_lesson_markdown(lesson, self.state.sources)
+            notes_md = render_lesson_markdown(lesson, self.state.sources) + self._materials_markdown()
             notes_path = out_root / "notes" / "ai_studio_lesson.md"
             notes_path.parent.mkdir(parents=True, exist_ok=True)
             atomic_write_text(notes_path, notes_md)
@@ -265,7 +503,7 @@ class AIStudioService:
                     artifact_kind="markdown",
                     request_summary=request.prompt[:120],
                     output_path=str(notes_path),
-                    provider_id=provider.provider_id,
+                    provider_id=drafted_by,
                     model_id=model_used,
                     source_ids=[s.id for s in self.state.sources],
                     created_utc=now,
@@ -304,6 +542,7 @@ class AIStudioService:
                 self.state.video_references,
                 request.settings,
             )
+            self._augment_deck(deck_spec)
             self.state.deck_spec_dict = deck_spec.to_dict()
             pptx_path = out_root / "presentation" / "ai_studio_deck.pptx"
             res = build_pptx_from_deck_spec(deck_spec, pptx_path)
@@ -316,7 +555,7 @@ class AIStudioService:
                     request_summary=request.prompt[:120],
                     spec_path=str(res.deckspec_path),
                     output_path=str(res.pptx_path),
-                    provider_id=provider.provider_id,
+                    provider_id=drafted_by,
                     model_id=model_used,
                     source_ids=[s.id for s in self.state.sources],
                     created_utc=now,
@@ -324,12 +563,63 @@ class AIStudioService:
             )
 
         self.state.built_files = built
+        # generated pictures keep their own provenance records across rebuilds
+        prov.extend(p for p in self.state.provenance if p.artifact_kind == "image")
         self.state.provenance = prov
         self.state.stage = WorkspaceStage.BUILD
         self._outline_issues = outline_issues
         self.validate_all()
         self._persist()
         return self.state
+
+    def _materials_markdown(self) -> str:
+        atts = [a for a in self.state.extra.get("attachments", []) if a.get("key_points")]
+        if not atts:
+            return ""
+        lines = ["", "## From your attached materials", ""]
+        for a in atts:
+            lines.append(f"**{a['name']}**")
+            lines.extend(f"- {p}" for p in a["key_points"])
+            lines.append("")
+        return "\n".join(lines)
+
+    def _augment_deck(self, deck: DeckSpec) -> None:
+        """Teacher material and chosen pictures get their own slides (before the citations)."""
+        pictures: List[SlideSpec] = []
+        atts = [a for a in self.state.extra.get("attachments", []) if a.get("key_points")]
+        if atts:
+            points: List[str] = []
+            for a in atts:
+                points.extend(a["key_points"][: max(2, 6 // len(atts))])
+            deck.slides.insert(
+                min(1, len(deck.slides)),
+                SlideSpec(
+                    slide_id="s_materials",
+                    layout="bullets",
+                    title="From Your Materials",
+                    bullets=points[:6],
+                    speaker_notes="Key points taken from: " + ", ".join(a["name"] for a in atts) + ". Edit freely.",
+                    citations=[f"teacher_file_{i}" for i in range(1, len(atts) + 1)],
+                ),
+            )
+        for i, img in enumerate(self.state.extra.get("images", []), start=1):
+            pictures.append(
+                SlideSpec(
+                    slide_id=f"s_image_{i}",
+                    layout="bullets",
+                    title=str(img.get("title") or "Picture"),
+                    image=ImageSpec(
+                        path_or_url=str(img.get("path", "")),
+                        alt_text=str(img.get("alt_text") or img.get("title") or "Picture"),
+                        provenance=str(img.get("provenance", "")),
+                        caption=str(img.get("caption", "")),
+                    ),
+                    speaker_notes=f"Picture source: {img.get('provenance', '')}",
+                )
+            )
+        if pictures:
+            cit = next((k for k, s in enumerate(deck.slides) if s.layout == "citations"), len(deck.slides))
+            deck.slides[cit:cit] = pictures
 
     def revise_deck_slide_title(self, slide_id: str, new_title: str, output_dir: Optional[Path] = None) -> StudioProjectState:
         """Revise an existing DeckSpec slide and regenerate the editable PPTX + revision snapshot."""
