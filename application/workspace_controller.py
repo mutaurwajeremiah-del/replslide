@@ -44,7 +44,13 @@ from application.powerpoint_diagnosis import (
 from application.equation_history import EquationHistoryService
 from application.formula_import_service import FormulaImportService
 from application.math_ink_service import MathInkService
+from application.math_ink_stage5_service import MathInkStage5Pipeline
+from application.ai_studio.builders import export_diagram_to_whiteboard
+from application.ai_studio.service import AIStudioService
 from application.complexity_service import run_study
+from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode
+from domain.math_ink_stage5 import GeometricMathRecogniser
+from infrastructure.ai_studio.secrets_store import KeyringSecretStore
 from domain.benchmark import records_to_csv
 from application.lesson_packager import PackageOptions, SlideInfo
 from application.session_recorder import RecorderState, SessionRecorder
@@ -494,8 +500,13 @@ class WorkspaceController:
         )
         self.recents.load()
 
-        # P2-9 Math Ink: pluggable recognisers; none ships until a model licence is cleared.
+        # P2-9 Math Ink: pluggable recognisers; Stage 5 offline recogniser when enabled & not in safe mode.
         self.math_ink = MathInkService()
+        self.math_ink_stage5 = MathInkStage5Pipeline()
+        if not self._safe_mode and bool(self.settings.get("ai_studio.math_ink_stage5_enabled")):
+            self.math_ink.register(GeometricMathRecogniser(), first=True)
+        # Integrated AI Studio orchestrator (offline-first, OS credential store for keys)
+        self.ai_studio = AIStudioService(secrets=KeyringSecretStore())
         # P3-27: formula pictures use the same gate (stub recogniser until a model is cleared).
         self.formula_import = FormulaImportService()
         # P4-32: provenance for every inserted equation (.pw/equations/), on by default.
@@ -1245,6 +1256,7 @@ class WorkspaceController:
 
         self.settings.attach_project(self.projects.settings_port())
         self.language_services.set_root(root)
+        self.ai_studio.bind_project(root)
         if self._autosave is not None:
             # Timers of the previous project's autosave would otherwise write the new
             # project's buffers into the old project's files (cross-project overwrite).
@@ -1499,6 +1511,7 @@ class WorkspaceController:
         if self.execution.view_state().state in (RunState.COMPILING, RunState.RUNNING):
             self.execution.stop()
         self.presentation.close_deck()
+        self.ai_studio.bind_project(None)
         self.language_services.set_root(None)
         self.settings.attach_project(None)
         if self._autosave is not None:
@@ -1791,6 +1804,44 @@ class WorkspaceController:
         chosen_mode = mode or str(self.settings.get("presentation.link_or_copy") or "link")
         self.projects.attach_presentation(path, chosen_mode)
         self._load_attached_presentation()
+
+    def ai_studio_settings(self) -> StudioSettings:
+        """Build a StudioSettings snapshot from the current SettingsStore."""
+        try:
+            band = LearnerBand(str(self.settings.get("ai_studio.learner_band") or "novice"))
+        except ValueError:
+            band = LearnerBand.NOVICE
+        try:
+            mode = TeachingMode(str(self.settings.get("ai_studio.teaching_mode") or "intuition_first"))
+        except ValueError:
+            mode = TeachingMode.INTUITION_FIRST
+        return StudioSettings(
+            audience=str(self.settings.get("ai_studio.audience") or "First-year university students"),
+            learner_band=band,
+            teaching_mode=mode,
+            duration_min=int(self.settings.get("ai_studio.duration_min") or 50),
+            design_theme=str(self.settings.get("ai_studio.deck_theme") or "studio_light"),
+            provider_id=str(self.settings.get("ai_studio.provider") or "local_offline"),
+            model_id=str(self.settings.get("ai_studio.model") or ""),
+            endpoint=str(self.settings.get("ai_studio.endpoint") or ""),
+            allow_external_research=bool(self.settings.get("ai_studio.allow_external_research")),
+            allow_external_transmission=bool(self.settings.get("ai_studio.allow_external_transmission")),
+        )
+
+    def ai_studio_export_whiteboard(self, diagram: Any, overwrite_confirmed: bool) -> Path:
+        """Write an AI Studio DiagramSpec to whiteboards/ai_studio_diagram.board.json."""
+        root = self.projects.root
+        if root is None:
+            raise ValidationError("NO_PROJECT_OPEN", "Open a project first.")
+        return export_diagram_to_whiteboard(
+            diagram,
+            root / "whiteboards" / "ai_studio_diagram.board.json",
+            overwrite_confirmed=overwrite_confirmed,
+        )
+
+    def ai_studio_start_poll(self, poll_spec: Any) -> None:
+        """Launch an AI Studio PollSpec on the existing Classroom Share PollService."""
+        self.polls.start(poll_spec.question, kind=poll_spec.kind, options=tuple(poll_spec.options))
 
     def pending_recovery_paths(self) -> list[str]:
         """Return project-relative paths with pending crash recovery snapshots."""

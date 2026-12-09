@@ -20,6 +20,7 @@ from typing import Dict, List, Optional, Set, Tuple
 SKIP_DIRS = {".venv", "venv", "__pycache__", ".git", "node_modules", ".pw", ".build", "build", "dist", ".pytest_cache"}
 QT_PREFIXES = ("PySide6", "PyQt5", "PyQt6", "PySide2", "qtpy")
 NET_MODULES = {"requests", "urllib.request", "urllib3", "http.client", "httpx", "aiohttp", "ftplib", "smtplib", "websocket", "websockets"}
+NET_ALLOWED_FILES = {"provider_http.py"}
 COM_MODULES = {"win32com", "pythoncom", "pywintypes", "win32gui", "win32con", "win32api", "win32process", "win32event", "comtypes"}
 COM_ALLOWED_FILES = {"com_backend.py", "capability_probe.py", "aligned_window.py", "stage_overlay_window.py", "display_manager.py"}
 LAYERS = ("contracts", "core", "domain", "infrastructure", "application", "ui", "theme")
@@ -148,7 +149,8 @@ def check_file(root: Path, path: Path, rep: Report, cache: Dict[Path, Set[str]])
                 if layer in ("contracts", "core", "domain", "infrastructure", "application"):
                     rep.error(relstr, f"line {line}: Qt import `{mod}` is not allowed in `{layer}/`")
             if any(mod == m or mod.startswith(m + ".") for m in NET_MODULES):
-                rep.error(relstr, f"line {line}: network module `{mod}` (the app must work offline, R-130)")
+                if rel.name not in NET_ALLOWED_FILES and not (is_test or is_tool):
+                    rep.error(relstr, f"line {line}: network module `{mod}` (the app must work offline, R-130)")
             if head in COM_MODULES and rel.name not in COM_ALLOWED_FILES and not (is_test or is_tool):
                 rep.error(relstr, f"line {line}: `{mod}` may only be imported in {sorted(COM_ALLOWED_FILES)}")
             if head in LAYERS and layer in ALLOWED_REPO_IMPORTS and not is_test and not is_tool:

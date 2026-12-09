@@ -112,6 +112,19 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("advanced.copy_diagnostic_report", "Advanced & Privacy", "Copy diagnostic report", None, APP, "action"),
     SettingSpec("advanced.reset_all", "Advanced & Privacy", "Reset all settings", None, APP, "action"),
     SettingSpec("extensions.disabled_ids", "Advanced & Privacy", "Disabled classroom extensions", (), APP, "str_list"),
+    # AI Studio
+    SettingSpec("ai_studio.provider", "AI Studio", "AI provider adapter", "local_offline", APP, "enum", choices=("local_offline", "openai_compatible", "anthropic", "gemini", "ollama_local")),
+    SettingSpec("ai_studio.model", "AI Studio", "Provider model ID", "", APP, "str"),
+    SettingSpec("ai_studio.endpoint", "AI Studio", "Custom endpoint URL (optional)", "", APP, "str"),
+    SettingSpec("ai_studio.allow_external_transmission", "AI Studio", "Allow sending content to external AI providers (requires confirmation)", False, APP, "bool"),
+    SettingSpec("ai_studio.allow_external_research", "AI Studio", "Allow external research lookups", False, APP, "bool"),
+    SettingSpec("ai_studio.audience", "AI Studio", "Default target audience", "First-year university students", APP, "str"),
+    SettingSpec("ai_studio.learner_band", "AI Studio", "Default learner level", "novice", APP, "enum", choices=("novice", "intermediate", "advanced")),
+    SettingSpec("ai_studio.teaching_mode", "AI Studio", "Default teaching approach", "intuition_first", APP, "enum", choices=("intuition_first", "formal_first", "worked_example", "socratic", "demonstration", "problem_based", "retrieval", "technical_workshop")),
+    SettingSpec("ai_studio.duration_min", "AI Studio", "Default lesson duration (min)", 50, APP, "int", minimum=5, maximum=240),
+    SettingSpec("ai_studio.deck_theme", "AI Studio", "Presentation theme", "studio_light", APP, "enum", choices=("studio_light", "slate_clean", "high_contrast", "chalk_dark")),
+    SettingSpec("ai_studio.math_ink_stage5_enabled", "AI Studio", "Enable Math Ink Stage 5 offline recogniser & geometry cleanup", True, APP, "bool"),
+    SettingSpec("ai_studio.math_ink_keep_original", "AI Studio", "Math Ink: retain raw handwriting strokes without geometry smoothing", False, APP, "bool"),
 )
 
 SETTINGS_BY_KEY = {s.key: s for s in SETTINGS_TABLE}

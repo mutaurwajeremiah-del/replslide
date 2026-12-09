@@ -1,0 +1,538 @@
+"""ReplSlide AI Studio 7-workspace dialog (Create, Plan, Research, Build, Preview, Validate, Package)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Callable, Optional
+
+from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from application.ai_studio.builders import build_complexity_study_spec, build_lesson_package_options
+from application.ai_studio.consent import ConsentToken
+from application.ai_studio.service import AIStudioService
+from domain.ai_studio.models import (
+    IntentKind,
+    LearnerBand,
+    StudioRequest,
+    StudioSettings,
+    TeachingMode,
+    WorkspaceStage,
+)
+
+
+class _BuildWorker(QObject):
+    finished = Signal(object, str)  # (state_or_none, error_message)
+
+    def __init__(
+        self,
+        service: AIStudioService,
+        request: StudioRequest,
+        output_dir: Optional[Path],
+        consent_token: Optional[ConsentToken],
+    ) -> None:
+        super().__init__()
+        self._service = service
+        self._request = request
+        self._output_dir = output_dir
+        self._consent = consent_token
+        self._cancelled = False
+
+    def cancel(self) -> None:
+        self._cancelled = True
+
+    def run(self) -> None:
+        try:
+            self._service.create_plan(self._request)
+            self._service.gather_research(
+                self._request,
+                consent_token=self._consent,
+                cancelled=lambda: self._cancelled,
+            )
+            state = self._service.build_artifacts(
+                output_dir=self._output_dir,
+                consent_token=self._consent,
+                cancelled=lambda: self._cancelled,
+            )
+            self.finished.emit(state, "")
+        except Exception as exc:
+            self.finished.emit(None, str(exc))
+
+
+class AIStudioDialog(QDialog):
+    """Integrated 7-workspace AI Studio dialog adhering to ReplSlide tokens and offline-first privacy."""
+
+    def __init__(
+        self,
+        service: AIStudioService,
+        *,
+        initial_settings: Optional[StudioSettings] = None,
+        output_dir: Optional[Path] = None,
+        on_attach_pptx: Optional[Callable[[Path], None]] = None,
+        on_export_whiteboard: Optional[Callable[[object, bool], Path]] = None,
+        on_start_poll: Optional[Callable[[object], None]] = None,
+        on_open_complexity: Optional[Callable[[object], None]] = None,
+        on_open_packager: Optional[Callable[[object], None]] = None,
+        on_store_secret: Optional[Callable[[str, str], None]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("ReplSlide AI Studio")
+        self.resize(940, 680)
+        self._service = service
+        self._output_dir = output_dir
+        self._on_attach_pptx = on_attach_pptx
+        self._on_export_whiteboard = on_export_whiteboard
+        self._on_start_poll = on_start_poll
+        self._on_open_complexity = on_open_complexity
+        self._on_open_packager = on_open_packager
+        self._on_store_secret = on_store_secret
+        self._settings = initial_settings or StudioSettings()
+        self._worker_thread: Optional[QThread] = None
+        self._worker: Optional[_BuildWorker] = None
+        self._consent_token: Optional[ConsentToken] = None
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        # Header banner
+        self.banner = QFrame(self)
+        self.banner.setObjectName("bannerInfo")
+        bl = QHBoxLayout(self.banner)
+        self.lbl_status = QLabel("Offline-first AI Studio ready. External providers require explicit confirmation.", self.banner)
+        self.lbl_status.setWordWrap(True)
+        bl.addWidget(self.lbl_status, 1)
+        self.progress = QProgressBar(self.banner)
+        self.progress.setRange(0, 0)
+        self.progress.setVisible(False)
+        self.progress.setFixedWidth(140)
+        bl.addWidget(self.progress)
+        self.btn_cancel_op = QPushButton("Cancel", self.banner)
+        self.btn_cancel_op.setVisible(False)
+        self.btn_cancel_op.clicked.connect(self._cancel_build)
+        bl.addWidget(self.btn_cancel_op)
+        root.addWidget(self.banner)
+
+        self.tabs = QTabWidget(self)
+        root.addWidget(self.tabs, 1)
+
+        self._build_tab_create()
+        self._build_tab_plan()
+        self._build_tab_research()
+        self._build_tab_build()
+        self._build_tab_preview()
+        self._build_tab_validate()
+        self._build_tab_package()
+
+        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        btns.rejected.connect(self.accept)
+        btns.accepted.connect(self.accept)
+        root.addWidget(btns)
+
+        self._refresh_views()
+
+    # -- 1. Create
+    def _build_tab_create(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        lay.addWidget(QLabel("Describe your lecture, presentation, code demo, or teaching bundle:", w))
+        self.prompt_edit = QPlainTextEdit(w)
+        self.prompt_edit.setPlaceholderText(
+            "Example: Prepare a 50-minute introductory lecture on eigenvalues for first-year applied mathematics students. "
+            "Include intuition, formal definitions, worked matrix examples, Python & C++ demos, a poll, speaker notes, and an editable PPTX deck."
+        )
+        self.prompt_edit.setMaximumHeight(120)
+        lay.addWidget(self.prompt_edit)
+
+        form = QFormLayout()
+        self.cmb_intent = QComboBox(w)
+        self.cmb_intent.addItem("Auto-detect from request", "auto")
+        for ik in IntentKind:
+            self.cmb_intent.addItem(ik.value.replace("_", " ").title(), ik.value)
+        form.addRow("Intent:", self.cmb_intent)
+
+        self.ed_audience = QLineEdit(self._settings.audience, w)
+        form.addRow("Audience:", self.ed_audience)
+
+        self.cmb_band = QComboBox(w)
+        for b in LearnerBand:
+            self.cmb_band.addItem(b.value.title(), b.value)
+        self.cmb_band.setCurrentText(self._settings.learner_band.value.title())
+        form.addRow("Learner level:", self.cmb_band)
+
+        self.cmb_mode = QComboBox(w)
+        for tm in TeachingMode:
+            self.cmb_mode.addItem(tm.value.replace("_", " ").title(), tm.value)
+        form.addRow("Teaching mode:", self.cmb_mode)
+
+        self.spn_duration = QSpinBox(w)
+        self.spn_duration.setRange(5, 240)
+        self.spn_duration.setValue(self._settings.duration_min)
+        form.addRow("Duration (min):", self.spn_duration)
+
+        self.cmb_theme = QComboBox(w)
+        for th in ("studio_light", "slate_clean", "high_contrast", "chalk_dark"):
+            self.cmb_theme.addItem(th, th)
+        self.cmb_theme.setCurrentText(self._settings.design_theme)
+        form.addRow("Deck theme:", self.cmb_theme)
+
+        self.cmb_provider = QComboBox(w)
+        for pid in ("local_offline", "openai_compatible", "anthropic", "gemini", "ollama_local"):
+            self.cmb_provider.addItem(pid, pid)
+        self.cmb_provider.setCurrentText(self._settings.provider_id)
+        form.addRow("Provider:", self.cmb_provider)
+
+        self.ed_model = QLineEdit(self._settings.model_id, w)
+        self.ed_model.setPlaceholderText("Optional model ID (empty = provider default)")
+        form.addRow("Model ID:", self.ed_model)
+
+        self.chk_external = QCheckBox("Allow sending prompt/context to external provider (prompts before sending)", w)
+        self.chk_external.setChecked(self._settings.allow_external_transmission)
+        form.addRow("Privacy:", self.chk_external)
+
+        key_row = QHBoxLayout()
+        self.ed_api_key = QLineEdit(w)
+        self.ed_api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.ed_api_key.setPlaceholderText("API key (stored only in OS Credential Manager, never in project files)")
+        self.btn_save_key = QPushButton("Save Key to OS Store", w)
+        self.btn_save_key.clicked.connect(self._save_api_key)
+        key_row.addWidget(self.ed_api_key, 1)
+        key_row.addWidget(self.btn_save_key)
+        form.addRow("Credential:", key_row)
+
+        lay.addLayout(form)
+
+        act_row = QHBoxLayout()
+        self.btn_plan = QPushButton("1. Generate Plan", w)
+        self.btn_plan.clicked.connect(self._generate_plan)
+        self.btn_build_all = QPushButton("2. Research, Build & Validate", w)
+        self.btn_build_all.setObjectName("primaryButton")
+        self.btn_build_all.clicked.connect(self._run_full_build)
+        act_row.addWidget(self.btn_plan)
+        act_row.addWidget(self.btn_build_all)
+        act_row.addStretch(1)
+        lay.addLayout(act_row)
+        self.tabs.addTab(w, "Create")
+
+    # -- 2. Plan
+    def _build_tab_plan(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        self.txt_plan = QPlainTextEdit(w)
+        self.txt_plan.setReadOnly(True)
+        lay.addWidget(self.txt_plan, 1)
+        self.tabs.addTab(w, "Plan")
+
+    # -- 3. Research
+    def _build_tab_research(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        self.txt_research = QPlainTextEdit(w)
+        self.txt_research.setReadOnly(True)
+        lay.addWidget(self.txt_research, 1)
+        self.tabs.addTab(w, "Research")
+
+    # -- 4. Build
+    def _build_tab_build(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        self.list_built = QListWidget(w)
+        lay.addWidget(self.list_built, 1)
+
+        rev_row = QHBoxLayout()
+        self.ed_revise_slide_id = QLineEdit("s1_title", w)
+        self.ed_revise_title = QLineEdit(w)
+        self.ed_revise_title.setPlaceholderText("New title for selected slide_id...")
+        self.btn_revise = QPushButton("Revise Slide & Rebuild PPTX", w)
+        self.btn_revise.clicked.connect(self._revise_slide)
+        rev_row.addWidget(QLabel("Slide ID:", w))
+        rev_row.addWidget(self.ed_revise_slide_id)
+        rev_row.addWidget(self.ed_revise_title, 1)
+        rev_row.addWidget(self.btn_revise)
+        lay.addLayout(rev_row)
+        self.tabs.addTab(w, "Build")
+
+    # -- 5. Preview
+    def _build_tab_preview(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        self.txt_preview = QPlainTextEdit(w)
+        self.txt_preview.setReadOnly(True)
+        lay.addWidget(self.txt_preview, 1)
+
+        row = QHBoxLayout()
+        self.btn_attach_deck = QPushButton("Attach PPTX to Stage", w)
+        self.btn_attach_deck.clicked.connect(self._attach_deck)
+        self.btn_push_board = QPushButton("Export Diagram to Whiteboard", w)
+        self.btn_push_board.clicked.connect(self._push_whiteboard)
+        self.btn_launch_poll = QPushButton("Start Generated Poll", w)
+        self.btn_launch_poll.clicked.connect(self._start_poll)
+        self.btn_open_complex = QPushButton("Benchmark in Complexity Studio", w)
+        self.btn_open_complex.clicked.connect(self._open_complexity)
+        for b in (self.btn_attach_deck, self.btn_push_board, self.btn_launch_poll, self.btn_open_complex):
+            row.addWidget(b)
+        lay.addLayout(row)
+        self.tabs.addTab(w, "Preview")
+
+    # -- 6. Validate
+    def _build_tab_validate(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        self.txt_validate = QPlainTextEdit(w)
+        self.txt_validate.setReadOnly(True)
+        lay.addWidget(self.txt_validate, 1)
+        btn = QPushButton("Re-run Validators & PPTX QA", w)
+        btn.clicked.connect(self._rerun_validate)
+        lay.addWidget(btn)
+        self.tabs.addTab(w, "Validate")
+
+    # -- 7. Package
+    def _build_tab_package(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        self.txt_package = QPlainTextEdit(w)
+        self.txt_package.setReadOnly(True)
+        lay.addWidget(self.txt_package, 1)
+        row = QHBoxLayout()
+        self.btn_open_packager = QPushButton("Open Student Lesson Packager…", w)
+        self.btn_open_packager.clicked.connect(self._open_packager)
+        self.btn_export_spec = QPushButton("Export DeckSpec JSON…", w)
+        self.btn_export_spec.clicked.connect(self._export_deckspec)
+        row.addWidget(self.btn_open_packager)
+        row.addWidget(self.btn_export_spec)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.tabs.addTab(w, "Package")
+
+    # -- Helpers
+    def _collect_request(self) -> StudioRequest:
+        settings = StudioSettings(
+            audience=self.ed_audience.text().strip() or "First-year university students",
+            learner_band=LearnerBand(self.cmb_band.currentData()),
+            teaching_mode=TeachingMode(self.cmb_mode.currentData()),
+            duration_min=int(self.spn_duration.value()),
+            design_theme=str(self.cmb_theme.currentData()),
+            provider_id=str(self.cmb_provider.currentData()),
+            model_id=self.ed_model.text().strip(),
+            allow_external_transmission=self.chk_external.isChecked(),
+        )
+        intent_val = str(self.cmb_intent.currentData())
+        intent = IntentKind.COMPLETE_TEACHING_BUNDLE if intent_val == "auto" else IntentKind(intent_val)
+        return StudioRequest(prompt=self.prompt_edit.toPlainText().strip(), intent=intent, settings=settings)
+
+    def _save_api_key(self) -> None:
+        pid = str(self.cmb_provider.currentData())
+        key_map = {"openai_compatible": "openai_api_key", "anthropic": "anthropic_api_key", "gemini": "gemini_api_key"}
+        store_key = key_map.get(pid)
+        if not store_key:
+            QMessageBox.information(self, "AI Studio", f"Provider '{pid}' does not require an API key.")
+            return
+        secret = self.ed_api_key.text().strip()
+        if not secret:
+            return
+        if self._on_store_secret is not None:
+            self._on_store_secret(store_key, secret)
+        else:
+            self._service._secrets.set_secret(store_key, secret)
+        self.ed_api_key.clear()
+        self.lbl_status.setText(f"API key saved to OS credential store under '{store_key}'.")
+
+    def _generate_plan(self) -> None:
+        req = self._collect_request()
+        if not req.prompt:
+            req.prompt = "Prepare a 50-minute introductory lecture on eigenvalues"
+            self.prompt_edit.setPlainText(req.prompt)
+        self._service.create_plan(req)
+        self._refresh_views()
+        self.tabs.setCurrentIndex(1)
+
+    def _confirm_external_if_needed(self, req: StudioRequest) -> Optional[ConsentToken]:
+        provider = self._service.get_provider(req)
+        if not provider.requires_network:
+            return None
+        if not req.settings.allow_external_transmission:
+            raise PermissionError("External transmission is disabled. Enable it in the Create tab or use local_offline.")
+        manifest = self._service.prepare_transmission_manifest(req)
+        reply = QMessageBox.question(
+            self,
+            "Confirm External AI Transmission",
+            f"{manifest.summary}\n\nDestination: {manifest.destination_host}\nCategories: {', '.join(manifest.data_categories)}\nProceed?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            raise PermissionError("External transmission declined by user.")
+        return ConsentToken(manifest.digest, provider.provider_id, confirmed_by_user=True)
+
+    def _run_full_build(self) -> None:
+        if self._worker_thread is not None:
+            return
+        req = self._collect_request()
+        if not req.prompt:
+            req.prompt = "Prepare a 50-minute introductory lecture on eigenvalues"
+            self.prompt_edit.setPlainText(req.prompt)
+        try:
+            token = self._confirm_external_if_needed(req)
+        except Exception as exc:
+            self.lbl_status.setText(str(exc))
+            return
+
+        self.progress.setVisible(True)
+        self.btn_cancel_op.setVisible(True)
+        self.btn_build_all.setEnabled(False)
+        self.lbl_status.setText("Generating plan, research records, and artifacts...")
+
+        thread = QThread(self)
+        worker = _BuildWorker(self._service, req, self._output_dir, token)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._on_build_finished)
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        self._worker_thread = thread
+        self._worker = worker
+        thread.start()
+
+    def _cancel_build(self) -> None:
+        if self._worker is not None:
+            self._worker.cancel()
+            self.lbl_status.setText("Cancelling build...")
+
+    def _on_build_finished(self, _state, err: str) -> None:
+        self.progress.setVisible(False)
+        self.btn_cancel_op.setVisible(False)
+        self.btn_build_all.setEnabled(True)
+        self._worker_thread = None
+        self._worker = None
+        if err:
+            self.lbl_status.setText(f"Build failed: {err}")
+        else:
+            self.lbl_status.setText("AI Studio artifacts built and validated.")
+            self._service.state.stage = WorkspaceStage.PREVIEW
+        self._refresh_views()
+
+    def _revise_slide(self) -> None:
+        sid = self.ed_revise_slide_id.text().strip()
+        title = self.ed_revise_title.text().strip()
+        if not sid or not title:
+            return
+        try:
+            self._service.revise_deck_slide_title(sid, title, output_dir=self._output_dir)
+            self._refresh_views()
+            self.lbl_status.setText(f"Updated slide '{sid}' and regenerated PPTX.")
+        except Exception as exc:
+            self.lbl_status.setText(f"Revision failed: {exc}")
+
+    def _rerun_validate(self) -> None:
+        self._service.validate_all()
+        self._refresh_views()
+
+    def _attach_deck(self) -> None:
+        pptx_str = self._service.state.built_files.get("pptx")
+        if pptx_str and self._on_attach_pptx is not None:
+            self._on_attach_pptx(Path(pptx_str))
+            self.lbl_status.setText(f"Attached presentation: {Path(pptx_str).name}")
+
+    def _push_whiteboard(self) -> None:
+        if not self._service.state.diagrams or self._on_export_whiteboard is None:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Export Diagram to Whiteboard",
+            "Write the AI Studio diagram to a whiteboard board file in the project? Existing board with the same name will only be overwritten if you confirm.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        out = self._on_export_whiteboard(self._service.state.diagrams[0], True)
+        self.lbl_status.setText(f"Whiteboard diagram written: {out.name}")
+
+    def _start_poll(self) -> None:
+        lp = self._service.state.lesson_plan
+        if lp is None or not lp.polls or self._on_start_poll is None:
+            return
+        try:
+            self._on_start_poll(lp.polls[0])
+            self.lbl_status.setText("Started poll on Classroom Share.")
+        except Exception as exc:
+            self.lbl_status.setText(f"Poll error: {exc}")
+
+    def _open_complexity(self) -> None:
+        spec = build_complexity_study_spec(self._service.state.code_artifacts)
+        if spec is not None and self._on_open_complexity is not None:
+            self._on_open_complexity(spec)
+
+    def _open_packager(self) -> None:
+        lp = self._service.state.lesson_plan
+        if lp is None or self._on_open_packager is None:
+            return
+        from domain.ai_studio.deck_spec import DeckSpec
+
+        dspec = DeckSpec.from_dict(self._service.state.deck_spec_dict) if self._service.state.deck_spec_dict else None
+        pptx_str = self._service.state.built_files.get("pptx")
+        opts = build_lesson_package_options(
+            lesson=lp,
+            deck_spec=dspec,
+            deck_path=Path(pptx_str) if pptx_str else None,
+            code_artifacts=self._service.state.code_artifacts,
+            notes_markdown="",
+        )
+        self._on_open_packager(opts)
+
+    def _export_deckspec(self) -> None:
+        if not self._service.state.deck_spec_dict:
+            return
+        dest, _ = QFileDialog.getSaveFileName(self, "Export DeckSpec JSON", "deckspec.json", "JSON (*.json)")
+        if dest:
+            Path(dest).write_text(json.dumps(self._service.state.deck_spec_dict, indent=2), encoding="utf-8")
+
+    def _refresh_views(self) -> None:
+        st = self._service.state
+        self.txt_plan.setPlainText(json.dumps(st.plan.to_dict(), indent=2) if st.plan else "No plan generated yet.")
+        res_obj = {
+            "sources": [s.to_dict() for s in st.sources],
+            "video_references": [v.to_dict() for v in st.video_references],
+            "claims": [c.to_dict() for c in st.claims],
+        }
+        self.txt_research.setPlainText(json.dumps(res_obj, indent=2))
+        self.list_built.clear()
+        for k, v in st.built_files.items():
+            self.list_built.addItem(f"{k}: {v}")
+        if st.lesson_plan is not None:
+            lines = [f"Lesson: {st.lesson_plan.title}", f"Compression: {st.lesson_plan.structural_compression}", ""]
+            if st.deck_spec_dict:
+                for i, s in enumerate(st.deck_spec_dict.get("slides", []), start=1):
+                    lines.append(f"Slide {i} [{s.get('slide_id')} | {s.get('layout')}]: {s.get('title')} (hidden={s.get('hidden')})")
+            self.txt_preview.setPlainText("\n".join(lines))
+        else:
+            self.txt_preview.setPlainText("Build artifacts to preview slides, code, diagrams, and polls.")
+        self.txt_validate.setPlainText(json.dumps(st.validation.to_dict(), indent=2) if st.validation else "Not validated yet.")
+        self.txt_package.setPlainText(
+            json.dumps(
+                {"built_files": st.built_files, "provenance": [p.to_dict() for p in st.provenance]},
+                indent=2,
+            )
+        )

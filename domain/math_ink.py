@@ -18,6 +18,7 @@ Point = Tuple[float, float]
 @dataclass(frozen=True)
 class InkStroke:
     points: Tuple[Point, ...]
+    timestamps: Tuple[float, ...] = ()
 
     def length(self) -> float:
         return sum(math.dist(a, b) for a, b in zip(self.points, self.points[1:]))
@@ -30,15 +31,24 @@ class Ink:
     strokes: Tuple[InkStroke, ...] = ()
 
     @classmethod
-    def from_points(cls, strokes: Iterable[Sequence[Point]]) -> "Ink":
-        out = tuple(
-            InkStroke(tuple(
-                (fx, fy) for fx, fy in ((float(x), float(y)) for x, y in s)
+    def from_points(
+        cls,
+        strokes: Iterable[Sequence[Point]],
+        timestamps: Optional[Iterable[Sequence[float]]] = None,
+    ) -> "Ink":
+        ts_list = list(timestamps) if timestamps is not None else []
+        out_strokes: list[InkStroke] = []
+        for idx, s in enumerate(strokes):
+            pts = tuple(
+                (fx, fy)
+                for fx, fy in ((float(x), float(y)) for x, y in s)
                 if math.isfinite(fx) and math.isfinite(fy)
-            ))
-            for s in strokes
-        )
-        return cls(tuple(s for s in out if s.points))
+            )
+            if not pts:
+                continue
+            ts_seq = tuple(float(t) for t in ts_list[idx]) if idx < len(ts_list) and len(ts_list[idx]) == len(pts) else ()
+            out_strokes.append(InkStroke(pts, ts_seq))
+        return cls(tuple(out_strokes))
 
     def is_empty(self) -> bool:
         return not self.strokes

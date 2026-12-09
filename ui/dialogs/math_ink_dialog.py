@@ -11,6 +11,7 @@ from typing import Callable, Optional
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QFrame,
@@ -126,6 +127,8 @@ class MathInkDialog(QDialog):
         *,
         whiteboard_ink: Optional[Callable[[], Ink]] = None,
         open_equation_editor: Optional[Callable[[str], None]] = None,
+        stage5_pipeline=None,
+        keep_original: bool = False,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Math Ink: Handwriting to LaTeX")
@@ -133,6 +136,8 @@ class MathInkDialog(QDialog):
         self._service = service
         self._whiteboard_ink = whiteboard_ink
         self._open_editor = open_equation_editor
+        self._stage5 = stage5_pipeline
+        self._raw_ink_backup: Optional[Ink] = None
         self.recognition: Optional[RecognitionResult] = None
         lay = QVBoxLayout(self)
 
@@ -167,6 +172,21 @@ class MathInkDialog(QDialog):
         self.btn_board.clicked.connect(self.use_whiteboard_ink)
         for b in (self.btn_recognise, self.btn_undo, self.btn_clear, self.btn_board):
             tools.addWidget(b)
+        self.chk_keep_original = QCheckBox("Keep original strokes", self)
+        self.chk_keep_original.setChecked(bool(keep_original))
+        self.btn_clean_strokes = QPushButton("Clean Strokes", self)
+        self.btn_clean_strokes.setVisible(self._stage5 is not None)
+        self.btn_clean_strokes.clicked.connect(self.clean_strokes)
+        self.btn_revert_strokes = QPushButton("Revert Raw", self)
+        self.btn_revert_strokes.setVisible(self._stage5 is not None)
+        self.btn_revert_strokes.setEnabled(False)
+        self.btn_revert_strokes.clicked.connect(self.revert_raw_strokes)
+        if self._stage5 is not None:
+            tools.addWidget(self.chk_keep_original)
+            tools.addWidget(self.btn_clean_strokes)
+            tools.addWidget(self.btn_revert_strokes)
+        else:
+            self.chk_keep_original.setVisible(False)
         tools.addStretch(1)
         lay.addLayout(tools)
 
@@ -232,8 +252,30 @@ class MathInkDialog(QDialog):
         self.canvas.set_strokes([[(m + (x - x0) * k, m + (y - y0) * k) for x, y in s.points] for s in ink.strokes])
         return self.canvas.stroke_count
 
+    def clean_strokes(self) -> None:
+        if self._stage5 is None or self.canvas.stroke_count == 0:
+            return
+        raw = self._raw_ink_backup or self.canvas.ink()
+        self._raw_ink_backup = raw
+        res = self._stage5.process(raw, keep_original=self.chk_keep_original.isChecked(), measure_memory=False)
+        if res.geometry.applied:
+            self.canvas.set_strokes([[tuple(p) for p in s.points] for s in res.geometry.corrected_ink.strokes])
+            self.btn_revert_strokes.setEnabled(True)
+            self.lbl_status.setText(f"{res.geometry.reason} (max dev {res.geometry.max_deviation:.3f})")
+        else:
+            self.lbl_status.setText(res.geometry.reason)
+
+    def revert_raw_strokes(self) -> None:
+        if self._raw_ink_backup is None:
+            return
+        self.canvas.set_strokes([[tuple(p) for p in s.points] for s in self._raw_ink_backup.strokes])
+        self.btn_revert_strokes.setEnabled(False)
+        self.lbl_status.setText("Restored raw handwriting strokes.")
+
     def recognise(self) -> RecognitionResult:
-        res = self._service.recognise(self.canvas.ink())
+        ink = self.canvas.ink()
+        self._raw_ink_backup = ink
+        res = self._service.recognise(ink)
         self.recognition = res
         self.candidates.clear()
         if res.error:
