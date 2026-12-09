@@ -25,6 +25,8 @@ The following defects in the baseline were fixed. Each has a test in `tests/unit
 | 9 | Anthropic: a refusal was parsed as lesson content, and the default model was the outdated `claude-3-5-sonnet-latest`. | `PROVIDER_REFUSED` on refusal; only `text` blocks are read; the default model is `claude-opus-5-5`. |
 | 10 | The app imported Stage 5 (NumPy) at start-up, but NumPy is not in `requirements.txt`. | Lazy, guarded import; the app starts without NumPy. |
 | 11 | The provider timeout of 30 s was too short for a full outline from a large hosted model. | 120 s. |
+| 12 | Code and deck provenance left `model_id` empty, and code was attributed to the provider although it always comes from local templates. | Code is `local_offline` / `offline-scaffold`; the deck records the model used. Found by the post-merge smoke test (PR #5). |
+| 13 | The citation slide exceeded the density target (77–108 words against 40–65). | Short "[id] Authors (year)" lines, one "unverified" line, and the compression moved to the speaker notes (PR #5). |
 
 Documentation was written: this folder, with the spec and the research dossier copied in under provenance headers.
 

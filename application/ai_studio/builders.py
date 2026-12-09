@@ -442,10 +442,14 @@ def build_deck_spec(
             )
         )
 
+    # Short "[id] Authors (year)" lines; venue and title stay in the notes so the slide stays light.
     cite_bullets = [
-        f"[{s.id}] {s.author_or_institution} ({s.year_or_date})" + ("" if s.verified else " - unverified")
-        for s in sources[:4]
+        f"[{s.id}] {s.author_or_institution.split(' (')[0]} ({s.year_or_date})" for s in sources[:3]
     ]
+    if len(sources) > 3:
+        cite_bullets.append(f"+{len(sources) - 3} more in the notes")
+    if any(not s.verified for s in sources):
+        cite_bullets.append("Unverified: check before citing")
     if not cite_bullets:
         # Never invent citations: an empty source list is said plainly.
         cite_bullets = ["No sources were gathered for this deck."]
@@ -455,8 +459,11 @@ def build_deck_spec(
             layout="citations",
             title="Sources & Far Transfer",
             bullets=cite_bullets,
-            right_bullets=[lesson.structural_compression, f"Transfer: {lesson.far_transfer_prompt}"],
-            speaker_notes="Close with single-sentence compression and pose the far-transfer prompt.\n\nFull sources:\n" + "\n".join(f"- [{s.id}] {s.title} {s.url}" + ("" if s.verified else " (not independently verified)") for s in sources),
+            # The compression is said aloud from the notes (it is also on the hidden answer-key
+            # slide and in the lesson notes); keeping it off this slide keeps it within the density target.
+            right_bullets=[f"Transfer: {lesson.far_transfer_prompt}"],
+            speaker_notes=f"Close with the one-sentence compression: {lesson.structural_compression}\n"
+            "Then pose the far-transfer prompt.\n\nFull sources:\n" + "\n".join(f"- [{s.id}] {s.title} {s.url}" + ("" if s.verified else " (not independently verified)") for s in sources),
             shareable_notes="References and far-transfer prompt for post-class review.",
         )
     )
