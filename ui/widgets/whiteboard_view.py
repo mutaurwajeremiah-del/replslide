@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Mapping, Optional
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QPixmap, QPointingDevice
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -20,11 +20,13 @@ from PySide6.QtWidgets import (
 
 from contracts.errors import ValidationError
 from domain.annotations import simplify_rdp
+from domain.ink_refinement import RefineSettings, restored_strokes, tidied_strokes, untidied
 from domain.whiteboard import (
     AddItem,
     ClearBoard,
     CommandStack,
     RemoveItems,
+    ReplaceItems,
     ShapeItem,
     Stroke,
     TextItem,
@@ -136,6 +138,12 @@ class WhiteboardView(QGraphicsView):
 
     changed = Signal()
     zoom_changed = Signal(float)
+    #: Ink refinement finished: (strokes tidied, "auto" | "now" | "preview" | "restore").
+    ink_tidied = Signal(int, str)
+    preview_changed = Signal(bool)  # a tidy preview is (no longer) waiting for Accept / Cancel
+
+    #: Pause after the last pen stroke before auto-tidy runs (ms): long enough to finish a word.
+    AUTO_TIDY_DELAY_MS = 900
 
     def __init__(self, doc: WhiteboardDoc, colors: Mapping[str, str], parent=None) -> None:
         super().__init__(parent)
@@ -162,6 +170,17 @@ class WhiteboardView(QGraphicsView):
         self._live: Optional[_LiveStroke] = None
         self.setMouseTracking(True)
         self._graphics: dict[str, QGraphicsItem] = {}
+        self._graphic_src: dict[str, object] = {}  # the item object each graphic was built from
+        # Ink refinement (handwriting cleaner)
+        self._refine_on = False
+        self._refine = RefineSettings()
+        self._refine_pending: set[str] = set()
+        self._refine_timer = QTimer(self)
+        self._refine_timer.setSingleShot(True)
+        self._refine_timer.setInterval(self.AUTO_TIDY_DELAY_MS)
+        self._refine_timer.timeout.connect(self._auto_tidy)
+        self._preview_new: list = []
+        self._preview_items: list[QGraphicsItem] = []
         self._tool = "pen"
         self._pen_color = "text"
         self._pen_width = 3.0
@@ -247,8 +266,125 @@ class WhiteboardView(QGraphicsView):
         self._pen_color = str(color)
         self._pen_width = float(width)
 
+    # -- Ink refinement (handwriting cleaner) ------------------------------------
+
+    @property
+    def refine_enabled(self) -> bool:
+        return self._refine_on
+
+    @property
+    def refine_settings(self) -> RefineSettings:
+        return self._refine
+
+    def set_refine(self, enabled: bool, settings: Optional[RefineSettings] = None) -> None:
+        """Auto-tidy on/off and the writing size / strength used by every tidy."""
+        if settings is not None:
+            self._refine = settings
+        self._refine_on = bool(enabled)
+        if not self._refine_on:
+            self._refine_timer.stop()
+            self._refine_pending.clear()
+
+    def _auto_tidy(self) -> None:
+        ids, self._refine_pending = self._refine_pending, set()
+        if not self._refine_on or not ids or self._points or self.preview_active:
+            return
+        new = tidied_strokes(untidied(self._doc.items, ids), self._refine)
+        if new:
+            self._execute(ReplaceItems(new))
+        self.ink_tidied.emit(len(new), "auto")
+
+    def tidy_now(self) -> int:
+        """Tidy every pen stroke not tidied yet, as one undoable step."""
+        self.cancel_preview()
+        self.commit_pending_text()
+        self._refine_timer.stop()
+        self._refine_pending.clear()
+        new = tidied_strokes(untidied(self._doc.items), self._refine)
+        if new:
+            self._execute(ReplaceItems(new))
+        self.ink_tidied.emit(len(new), "now")
+        return len(new)
+
+    def restore_original_writing(self) -> int:
+        """Put the raw strokes back for everything that was tidied (undoable)."""
+        self.cancel_preview()
+        self._refine_timer.stop()
+        self._refine_pending.clear()
+        new = restored_strokes([i for i in self._doc.items if isinstance(i, Stroke)])
+        if new:
+            self._execute(ReplaceItems(new))
+        self.ink_tidied.emit(len(new), "restore")
+        return len(new)
+
+    def tidied_count(self) -> int:
+        return sum(1 for i in self._doc.items if isinstance(i, Stroke) and i.original is not None)
+
+    @property
+    def preview_active(self) -> bool:
+        return bool(self._preview_new)
+
+    def preview_tidy(self) -> int:
+        """Show what a tidy would do (accent-coloured) over the dimmed raw writing."""
+        self.cancel_preview()
+        self.commit_pending_text()
+        new = tidied_strokes(untidied(self._doc.items), self._refine)
+        if not new:
+            self.ink_tidied.emit(0, "preview")
+            return 0
+        self._preview_new = new
+        accent = self._resolve_color("accent")
+        for s in new:
+            g = self._graphics.get(s.id)
+            if g is not None:
+                g.setOpacity(0.25)
+            ghost = QGraphicsPathItem(_smooth_path(s.points))
+            pen = QPen(accent)
+            pen.setWidthF(s.width)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            ghost.setPen(pen)
+            ghost.setZValue(1e8)
+            self._scene.addItem(ghost)
+            self._preview_items.append(ghost)
+        self.preview_changed.emit(True)
+        self.ink_tidied.emit(len(new), "preview")
+        return len(new)
+
+    def accept_preview(self) -> int:
+        new = self._preview_new
+        self._drop_preview()
+        if new:
+            # the board may have changed since the preview: only strokes still untidied
+            current = {s.id for s in untidied(self._doc.items)}
+            new = [s for s in new if s.id in current]
+            if new:
+                self._execute(ReplaceItems(new))
+        self.ink_tidied.emit(len(new), "now")
+        return len(new)
+
+    def cancel_preview(self) -> None:
+        if self._preview_new or self._preview_items:
+            self._drop_preview()
+
+    def _drop_preview(self) -> None:
+        for ghost in self._preview_items:
+            self._scene.removeItem(ghost)
+        self._preview_items = []
+        for s in self._preview_new:
+            g = self._graphics.get(s.id)
+            if g is not None:
+                g.setOpacity(1.0)
+        had = bool(self._preview_new)
+        self._preview_new = []
+        if had:
+            self.preview_changed.emit(False)
+
     def undo(self) -> bool:
         """Undo the most recent board command and synchronize its graphics."""
+        self.cancel_preview()
+        self._refine_timer.stop()
+        self._refine_pending.clear()
         if not self._commands.undo():
             return False
         self._sync_scene()
@@ -257,6 +393,7 @@ class WhiteboardView(QGraphicsView):
 
     def redo(self) -> bool:
         """Redo the most recently undone board command and synchronize its graphics."""
+        self.cancel_preview()
         if not self._commands.redo():
             return False
         self._sync_scene()
@@ -266,6 +403,9 @@ class WhiteboardView(QGraphicsView):
     def clear_board(self) -> None:
         """Clear all document items as one undoable command."""
         self.commit_pending_text()
+        self.cancel_preview()
+        self._refine_timer.stop()
+        self._refine_pending.clear()
         self._execute(ClearBoard())
 
     def commit_pending_text(self) -> None:
@@ -276,6 +416,9 @@ class WhiteboardView(QGraphicsView):
 
     def load_doc(self, doc: WhiteboardDoc) -> None:
         """Replace the document and reset undo history to the loaded contents."""
+        self.cancel_preview()
+        self._refine_timer.stop()
+        self._refine_pending.clear()
         self._doc = doc
         self._commands = CommandStack(doc)
         self._underlay_img = None  # the pane resolves doc.underlay and calls set_underlay_image
@@ -438,6 +581,7 @@ class WhiteboardView(QGraphicsView):
                 self._scene.removeItem(graphic)
                 replacement = self._make_graphic(item)
                 self._graphics[item.id] = replacement
+                self._graphic_src[item.id] = item
                 self._scene.addItem(replacement)
         self._set_z_order()
         self._grid_tile = None
@@ -511,10 +655,17 @@ class WhiteboardView(QGraphicsView):
         for item_id in list(self._graphics):
             if item_id not in expected:
                 self._scene.removeItem(self._graphics.pop(item_id))
+                self._graphic_src.pop(item_id, None)
         for item in self._doc.items:
-            if item.id not in self._graphics:
+            old = self._graphics.get(item.id)
+            if old is not None and self._graphic_src.get(item.id) is not item:
+                # the item was swapped for a new version (tidy / restore): rebuild its graphic
+                self._scene.removeItem(old)
+                old = None
+            if old is None:
                 graphic = self._make_graphic(item)
                 self._graphics[item.id] = graphic
+                self._graphic_src[item.id] = item
                 self._scene.addItem(graphic)
         self._set_z_order()
         self._fit_scene_rect()
@@ -533,6 +684,10 @@ class WhiteboardView(QGraphicsView):
             super().mousePressEvent(event)
             return
         point = self._scene_point(event)
+        if self._preview_new:
+            self.cancel_preview()  # drawing again means "not that preview"
+        if self._tool in {"pen", "highlighter"}:
+            self._refine_timer.stop()  # still writing: wait for the pause after this stroke
         editor = self._editable
         if editor is not None and editor.sceneBoundingRect().contains(point):
             # Clicking inside the text box being typed moves its caret; it must not
@@ -579,6 +734,9 @@ class WhiteboardView(QGraphicsView):
             self._points = []
             if stroke.points:
                 self._execute(AddItem(stroke))
+                if self._refine_on and not stroke.highlighter:
+                    self._refine_pending.add(stroke.id)
+                    self._refine_timer.start()
             self._end_live()
         elif self._tool == "eraser":
             if self._erase_ids:
