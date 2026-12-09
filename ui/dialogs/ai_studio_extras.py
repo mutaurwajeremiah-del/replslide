@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
 from application.ai_studio.attachments import FILE_DIALOG_FILTER
 from application.ai_studio.bridge import CHATBOTS
 from application.ai_studio.consent import ConsentToken
-from infrastructure.ai_studio.image_gen import image_support
 
 YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query="
 
@@ -360,7 +359,7 @@ class AIStudioExtrasMixin:
     def _sync_image_button(self) -> None:
         if not hasattr(self, "btn_gen_image"):
             return
-        sup = image_support(str(self.cmb_provider.currentData()), "")
+        sup = self._service.image_support(str(self.cmb_provider.currentData()), "")
         self.btn_gen_image.setEnabled(sup.supported)
         self.btn_gen_image.setToolTip(sup.note)
 
@@ -417,7 +416,7 @@ class AIStudioExtrasMixin:
             self.lbl_status.setText("Describe the picture first.")
             return
         req = self._collect_request()
-        sup = image_support(req.settings.provider_id, req.settings.endpoint)
+        sup = self._service.image_support(req.settings.provider_id, req.settings.endpoint)
         if not sup.supported:
             self.lbl_status.setText(sup.note)
             return

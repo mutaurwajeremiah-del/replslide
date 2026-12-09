@@ -63,6 +63,9 @@ excludes = [
     "tensorflow",
     "sphinx",
     "docutils",
+    # AI Studio reads PDFs with pypdf; PyMuPDF is only a dev-machine fallback (large, AGPL).
+    "fitz",
+    "pymupdf",
 ]
 
 a = Analysis(
