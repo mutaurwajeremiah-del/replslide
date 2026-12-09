@@ -959,9 +959,12 @@ class MainWindow(QMainWindow):
             elif cmd_id == "help.focus_tip":
                 self.focus_tip.show_now()
             elif cmd_id == "present.next":
-                self.controller.presentation.next_step()
+                # The first "next" after sharing takes the join slide away (move on to the lesson).
+                if not self.share_ui.hide_join_slide():
+                    self.controller.presentation.next_step()
             elif cmd_id == "present.prev":
-                self.controller.presentation.previous_step()
+                if not self.share_ui.hide_join_slide():
+                    self.controller.presentation.previous_step()
             elif cmd_id == "present.first":
                 self.controller.presentation.first_slide()
             elif cmd_id == "present.last":
@@ -1064,6 +1067,8 @@ class MainWindow(QMainWindow):
                 self.share_ui.start()
             elif cmd_id == "share.stop":
                 self.share_ui.stop()
+            elif cmd_id == "share.join_slide":
+                self.share_ui.toggle_join_slide()
             elif cmd_id == "share.poll":
                 self.polls_ui.start()
             elif cmd_id == "share.remote":

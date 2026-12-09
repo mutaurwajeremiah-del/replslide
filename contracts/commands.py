@@ -337,6 +337,7 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("run.trace", "Trace with Execution Lens", None, "Run", "project open"),  # P3-23
     CommandSpec("share.start", "Start Classroom Share…", None, "Project", "project open"),  # P3-24
     CommandSpec("share.stop", "Stop Classroom Share", None, "App", "always"),  # P3-24
+    CommandSpec("share.join_slide", "Show / Hide Class Join Slide", "Ctrl+Alt+J", "App", "always"),  # QR on the projector
     CommandSpec("share.poll", "Start Poll…", None, "Project", "project open"),  # P3-25
     CommandSpec("share.remote", "Connect Presenter Phone…", None, "Project", "project open"),  # presenter remote
     CommandSpec("share.remote_revoke", "Disconnect Presenter Phone", None, "App", "always"),  # presenter remote
