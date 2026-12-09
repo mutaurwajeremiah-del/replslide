@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, List, Optional, Tuple
 
 from domain.trace_model import Trace, TraceStep, TraceVar
+from infrastructure.execution.python_tracer import lens_workdir
 
 # ---------------------------------------------------------------- MI grammar
 
@@ -253,7 +254,7 @@ class GdbTraceAdapter:
         ok, why = self.available()
         if not ok:
             return Trace(error=why, language="c")
-        with tempfile.TemporaryDirectory(prefix="pw-lens-") as tmp:
+        with lens_workdir() as tmp:
             try:
                 exe = self._compile(os.path.abspath(source), tmp)
             except Exception as exc:

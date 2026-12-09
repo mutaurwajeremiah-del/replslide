@@ -44,6 +44,7 @@ from ui.slide_badges import decorate_item, sorter_signature
 from ui.overlays.annotation_overlay import AnnotationOverlay
 from ui.overlays.annotation_palette import AnnotationPalette
 from ui.overlays.touch_ink import TouchInkWatcher
+from ui.live_show_host import EmbedTarget, LiveShowHost
 
 
 BUILD_MS = 380
@@ -134,7 +135,29 @@ class _StageCanvas(QWidget):
         cl.addWidget(self.card_body)
         cl.addLayout(btn_row)
         layout.addWidget(self.card)
+        # Live PowerPoint is embedded here (a native child), filling the 16:9 slide area.
+        self.show_host = LiveShowHost(self)
         self._refresh_card()
+
+    def is_live_embedded(self) -> bool:
+        return self.show_host.isVisibleTo(self)
+
+    def set_live_embedded(self, on: bool) -> None:
+        """Show the native box for live PowerPoint (only while a live show is aligned here)."""
+        if bool(on) == self.is_live_embedded():
+            return
+        if on:
+            self.show_host.setGeometry(self.slide_viewport_rect())
+            self.show_host.show()
+        else:
+            self.show_host.hide()
+
+    def embed_target(self) -> EmbedTarget:
+        """Native parent + size for the slide show, kept in step with the slide area."""
+        r = self.slide_viewport_rect()
+        if self.show_host.geometry() != r:
+            self.show_host.setGeometry(r)
+        return self.show_host.target()
 
     def set_colors(self, colors: dict[str, str]) -> None:
         for attr, key in (
@@ -308,6 +331,7 @@ class _StageCanvas(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self.show_host.setGeometry(self.slide_viewport_rect())
         self.geometry_changed.emit()
 
     def moveEvent(self, event) -> None:
@@ -570,6 +594,7 @@ class StagePane(QWidget):
         self._icons = icons
         self._state = PresentationViewState()
         self._syncing = False
+        self._live_elsewhere = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -870,6 +895,7 @@ class StagePane(QWidget):
         self.lbl_temp_slide.setText(label)
         self.lbl_temp_slide.show()
         self.btn_close_temp.show()
+        self._emit_alignment()  # the temporary slide covers live PowerPoint
 
     def clear_temp_slide(self) -> None:
         if self.canvas.has_temp_slide:
@@ -877,6 +903,7 @@ class StagePane(QWidget):
             self.lbl_temp_slide.hide()
             self.btn_close_temp.hide()
             self.temp_slide_closed.emit()
+            self._emit_alignment()
 
     @property
     def has_temp_slide(self) -> bool:
@@ -991,7 +1018,8 @@ class StagePane(QWidget):
         if not st.deck_name:
             self.cap_banner.hide()
             return
-        self.cap_banner.show()
+        # Visibility is decided once, at the end: showing it here and hiding it again below
+        # (a dismissed notice) resized the slide area on every poll and shook live PowerPoint.
         self.btn_reload_deck.setVisible(st.deck_changed_on_disk)
         self.btn_cap_fallback.setVisible(
             st.session_state is SessionState.ERROR
@@ -1034,8 +1062,13 @@ class StagePane(QWidget):
         key = {"error": "error", "warning": "warning", "success": "success"}.get(role, "accent")
         if self._icons is not None and colors.get(key):
             self.lbl_cap_icon.setPixmap(self._icons.pixmap(icon_name, colors[key], 16, self.devicePixelRatioF()))
-        if self.lbl_cap.text() == self._cap_dismissed_text and kind != "bannerError" and not st.deck_changed_on_disk:
-            self.cap_banner.hide()
+        dismissed = (
+            self.lbl_cap.text() == self._cap_dismissed_text
+            and kind != "bannerError"
+            and not st.deck_changed_on_disk
+        )
+        if self.cap_banner.isVisibleTo(self) == dismissed:
+            self.cap_banner.setVisible(not dismissed)
         self.cap_banner.style().unpolish(self.cap_banner)
         self.cap_banner.style().polish(self.cap_banner)
         for child in self.cap_banner.findChildren(QLabel):
@@ -1065,15 +1098,33 @@ class StagePane(QWidget):
         self.stage_overlay.setGeometry(self.canvas_host.rect())
         self._emit_alignment()
 
-    def _emit_alignment(self) -> None:
-        if (
+    def live_show_here(self) -> bool:
+        """True while live PowerPoint should be embedded in this pane's slide area."""
+        return (
             self._state.backend_mode is BackendMode.COM_LIVE
             and self._state.session_state is SessionState.RUNNING
             and self._state.window_mode is WindowMode.ALIGNED
-            and self.isVisible()
-        ):
-            rect, dpr = self.canvas.global_slide_rect()
-            self.stage_alignment_changed.emit(rect, dpr)
+            and not self.has_temp_slide
+        )
+
+    def _emit_alignment(self) -> None:
+        live = self.live_show_here()
+        if not live:
+            self.canvas.set_live_embedded(False)
+            return
+        if not self._live_elsewhere:
+            self.canvas.set_live_embedded(True)
+            # The pane's host exists even while the pane is hidden (Lab layout): PowerPoint
+            # stays embedded there, invisible, instead of floating over other windows.
+            self.stage_alignment_changed.emit(self.canvas.embed_target(), float(self.devicePixelRatioF()))
+
+    def set_live_elsewhere(self, on: bool) -> None:
+        """The projector holds live PowerPoint: keep this pane's box empty until it is back."""
+        self._live_elsewhere = bool(on)
+        if on:
+            self.canvas.set_live_embedded(False)
+        else:
+            self._emit_alignment()
 
     def _on_start_or_end_clicked(self) -> None:
         if self._state.session_state is SessionState.RUNNING:

@@ -32,16 +32,24 @@ class ClassroomServer:
         clock: Callable[[], float],
         post_hook: Optional[Callable[[str, dict, str], Tuple[int, dict]]] = None,
         extra_post_routes: frozenset = frozenset(),
+        frames: Optional[Callable[[str], Optional[Tuple[int, bytes]]]] = None,
+        remote: Optional[object] = None,
     ) -> None:
         self.pin = pin
         self._snapshot = snapshot
         self._page = page.encode("utf-8")
         self._clock = clock
+        self._frames = frames  # latest JPEG per shared surface (slide, board)
         self.tokens = TokenRegistry()
         self.auth_limit = RateLimiter(5, 60.0, clock)  # PIN guesses per address per minute
-        self.req_limit = RateLimiter(30, 5.0, clock)  # requests per address per 5 s
+        # Requests per address per 5 s: a phone polls state and fetches a few frames a second.
+        self.req_limit = RateLimiter(60, 5.0, clock)
         self.post_hook = post_hook  # extra POST routes (P3-25 polls) receive (path, body, token)
         self.extra_routes = frozenset(("POST", r) for r in extra_post_routes)
+        # Presenter Remote (its own pairing and token; viewer tokens never reach it).
+        self.remote = remote
+        self.remote_routes = frozenset(remote.routes()) if remote is not None else frozenset()
+        self.extra_routes = self.extra_routes | self.remote_routes
         handler = self._make_handler()
         self._httpd = ThreadingHTTPServer((host, port), handler)
         self._httpd.daemon_threads = True
@@ -82,7 +90,8 @@ class ClassroomServer:
 
             def _send(self, code: int, body: bytes, ctype: str = "application/json") -> None:
                 self.send_response(code)
-                self.send_header("Content-Type", f"{ctype}; charset=utf-8")
+                binary = ctype.startswith("image/")
+                self.send_header("Content-Type", ctype if binary else f"{ctype}; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
@@ -90,7 +99,7 @@ class ClassroomServer:
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Security-Policy",
                                  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                                 "connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'")
+                                 "connect-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'")
                 self.end_headers()
                 if self.command != "HEAD":
                     self.wfile.write(body)
@@ -115,9 +124,23 @@ class ClassroomServer:
             def _token(self) -> Optional[str]:
                 return self.headers.get("X-PW-Token")
 
+            def _remote(self, method: str, route: str, body: Optional[dict]) -> None:
+                query = self.path.split("?", 1)[1] if "?" in self.path else ""
+                try:
+                    code, ctype, payload = server.remote.handle(
+                        method, route, query, self.headers.get("X-PW-Remote"), body,
+                        str(self.headers.get("User-Agent") or "")[:300])
+                except Exception:
+                    _log.warning("presenter remote request failed", exc_info=True)
+                    code, ctype, payload = 500, "application/json", b'{"status":"error"}'
+                self._send(code, payload, ctype)
+
             def do_GET(self):  # noqa: N802
                 route = self._gate("GET")
                 if route is None:
+                    return
+                if ("GET", route) in server.remote_routes:
+                    self._remote("GET", route, None)
                     return
                 if route == "/":
                     self._send(200, server._page, "text/html")
@@ -128,6 +151,15 @@ class ClassroomServer:
                         self._json(401, {"error": "Enter the PIN first."})
                         return
                     self._json(200, server._snapshot())
+                elif route.startswith("/frame/"):
+                    if not server.tokens.valid(self._token()):
+                        self._json(401, {"error": "Enter the PIN first."})
+                        return
+                    got = server._frames(route[len("/frame/"):]) if server._frames is not None else None
+                    if got is None:
+                        self._send(204, b"", "image/jpeg")
+                        return
+                    self._send(200, got[1], "image/jpeg")
 
             def _body(self) -> Optional[dict]:
                 try:
@@ -150,6 +182,12 @@ class ClassroomServer:
                     return
                 body = self._body()
                 if body is None:
+                    return
+                if ("POST", route) in server.remote_routes:
+                    if route == "/remote/pair" and not server.auth_limit.allow(self.client_address[0]):
+                        self._json(429, {"status": "rate_limited", "error": "Too many tries. Wait a minute."})
+                        return
+                    self._remote("POST", route, body)
                     return
                 if route == "/auth":
                     if not server.auth_limit.allow(self.client_address[0]):

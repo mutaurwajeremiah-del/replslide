@@ -336,6 +336,8 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("share.start", "Start Classroom Share…", None, "Project", "project open"),  # P3-24
     CommandSpec("share.stop", "Stop Classroom Share", None, "App", "always"),  # P3-24
     CommandSpec("share.poll", "Start Poll…", None, "Project", "project open"),  # P3-25
+    CommandSpec("share.remote", "Connect Presenter Phone…", None, "Project", "project open"),  # presenter remote
+    CommandSpec("share.remote_revoke", "Disconnect Presenter Phone", None, "App", "always"),  # presenter remote
     CommandSpec("tools.language_services", "Language Services…", None, "App", "always"),  # P3-28
     CommandSpec("edit.lsp_complete", "Language Server Completions…", None, "Editor", "editor focus"),  # P3-28
     CommandSpec("tools.clip_studio", "Lesson-to-Clip Studio…", None, "Project", "project open"),  # P4-31

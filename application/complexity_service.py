@@ -9,7 +9,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Sequence
 
-from domain.complexity import Crossover, FitResult, crossovers, fit_models, make_input, to_csv
+from domain.complexity import (
+    Crossover,
+    FitResult,
+    crossovers,
+    fit_models,
+    make_input,
+    overhead_dominated,
+    to_csv,
+)
 
 #: run_round(n, input_bytes) -> {implementation path: median ns or None}
 RoundRunner = Callable[[int, bytes], dict[str, Optional[int]]]
@@ -64,5 +72,15 @@ def run_study(
             result.fits[p] = fit_models([n for n, _ in pts], [t for _, t in pts])
         else:
             result.notes.append(f"{p}: not enough successful runs to fit a curve")
-    result.crossovers = crossovers(result.sizes, result.series)
+    swamped = [p for p, ts in result.series.items() if overhead_dominated(result.sizes, ts)]
+    for p in swamped:
+        result.notes.append(
+            f"{p}: runtime barely grows with N (start-up and input reading dominate), so its "
+            "fitted curve is not meaningful. Use larger N, or time the algorithm inside the program."
+        )
+    # Crossovers between curves that are mostly fixed cost are noise, not a real overtaking point.
+    result.crossovers = [
+        c for c in crossovers(result.sizes, result.series)
+        if c.faster_before not in swamped and c.faster_after not in swamped
+    ]
     return result

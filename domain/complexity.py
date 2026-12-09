@@ -112,7 +112,10 @@ def fit_models(ns: Sequence[float], ts: Sequence[float]) -> FitResult:
     mean = sum(ys) / len(ys)
     sd = math.sqrt(sum((y - mean) ** 2 for y in ys) / len(ys))
     if mean > 0 and sd / mean < FLAT_CV:
-        return FitResult(ModelFit("1", 0.0, mean * top, 1.0 - sd / mean), tuple(fits))
+        # A flat curve: report the constant model's own fit. R² of a constant is 0 by
+        # definition, so it is not dressed up as a goodness-of-fit (it used to show 1 - CV).
+        flat = next(f for f in fits if f.model == "1")
+        return FitResult(flat, tuple(fits))
     # Pick by relative error; a simpler model wins when it is nearly as good (Occam).
     low = min(f.rel_error for f in fits)
     best = min(
@@ -120,6 +123,26 @@ def fit_models(ns: Sequence[float], ts: Sequence[float]) -> FitResult:
         key=lambda f: MODEL_ORDER[f.model],
     )
     return FitResult(best, tuple(fits))
+
+
+#: N must span at least this factor for the overhead check to mean anything.
+OVERHEAD_SPAN_N = 10.0
+#: ...and if time grows by less than this factor over that span, fixed cost dominates.
+OVERHEAD_MAX_GROWTH = 3.0
+
+
+def overhead_dominated(ns: Sequence[float], ts: Sequence[Optional[float]]) -> bool:
+    """True when per-run fixed cost (process start, reading input) swamps the algorithm.
+
+    Over a 10x (or wider) range of N any algorithm that reads its input grows at least
+    linearly; if the measured time grows less than 3x, the curve is mostly start-up cost and
+    its fitted model (often a spurious O(1)) says nothing about the algorithm."""
+    pts = [(float(n), float(t)) for n, t in zip(ns, ts) if n and n > 0 and t is not None and t > 0]
+    if len(pts) < 3:
+        return False
+    n_lo, n_hi = min(p[0] for p in pts), max(p[0] for p in pts)
+    t_lo, t_hi = min(p[1] for p in pts), max(p[1] for p in pts)
+    return n_hi / n_lo >= OVERHEAD_SPAN_N and t_hi / t_lo < OVERHEAD_MAX_GROWTH
 
 
 def sizes(start: int = 100, stop: int = 10_000, count: int = 8) -> list[int]:

@@ -633,6 +633,30 @@ class CodeEditor(QPlainTextEdit):
         self.setTextCursor(cursor)
         return True
 
+    @staticmethod
+    def _is_file_drop(event) -> bool:
+        md = event.mimeData()
+        return md is not None and md.hasUrls() and any(u.isLocalFile() for u in md.urls())
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        # A file dragged from Explorer must open (handled by the main window), never be pasted
+        # into the code as a file:/// URL and autosaved.
+        if self._is_file_drop(event):
+            event.ignore()
+            return
+        super().dragEnterEvent(event)
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if self._is_file_drop(event):
+            event.ignore()
+            return
+        super().dragMoveEvent(event)
+
+    def canInsertFromMimeData(self, source) -> bool:  # noqa: N802
+        if source is not None and source.hasUrls() and any(u.isLocalFile() for u in source.urls()):
+            return False
+        return super().canInsertFromMimeData(source)
+
     def keyPressEvent(self, event: QKeyEvent) -> None:
         """Apply editing and suggestion rules before handing other keys to Qt."""
         if self._ime_preedit:

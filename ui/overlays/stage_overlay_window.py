@@ -325,6 +325,8 @@ class StageOverlayWindow(QWidget):
             if need_visible and not self.isVisible():
                 self.show()
                 self._last_click_through = None
+                # Windows that must stay above this overlay (the F11 pill host) re-assert after us.
+                self.raised_topmost.emit()
             elif not need_visible and self.isVisible():
                 self.hide()
             self.sync_win32_click_through()

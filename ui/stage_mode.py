@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QRegion
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
@@ -18,12 +18,11 @@ from PySide6.QtWidgets import (
 
 from application.presenter_timer import format_clock, timer_display_seconds
 from application.projector_layout import PROJECTOR_SOURCES, SOURCE_LABELS, ProjectorLayout
-from contracts.enums import TargetPane
+from contracts.enums import BackendMode, SessionState, WindowMode
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import PresentationViewState
 from ui import chrome
-from ui.overlays.annotation_overlay import AnnotationOverlay
-from ui.overlays.stage_overlay_window import raise_topmost
+from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost
 from ui.panes.stage_pane import _StageCanvas
 from ui.projector_mirror import ProjectorMirror
 
@@ -79,11 +78,18 @@ class StageModeWindow(QWidget):
         body.addWidget(self.mirror, 1)
         self._layout = ProjectorLayout(source="slides", slides=True, mirror=None)
 
-        self.overlay = AnnotationOverlay(TargetPane.STAGE, clock, scheduler, {}, self)
+        # Ink and Spotlight live in a top-level tool window that tracks the slide canvas. A
+        # translucent native child (the old design) is drawn 480 px left of its place on a
+        # projector whose screen origin isn't 0: Qt's layered-window flush maps the child's
+        # parent-relative rect as if it were global, and it covered most of the live slide.
+        self._ink_window = StageOverlayWindow(clock, scheduler, {}, self)
+        self._ink_window.setObjectName("stageModeInkWindow")
+        self._ink_window.setAccessibleName("Projector annotation overlay")
+        self._ink_window.raised_topmost.connect(self.lift_above_slideshow)
+        self.overlay = self._ink_window.overlay
         self.overlay.set_content_rect_provider(self._stage_content_rect)
         self.canvas.geometry_changed.connect(self.overlay.update)
         self.canvas.geometry_changed.connect(self._place_overlay)
-        self.overlay.raise_()
 
         # Auto-hiding bottom Presenter Pill
         self.pill = QFrame(self)
@@ -223,10 +229,30 @@ class StageModeWindow(QWidget):
         self._emit_alignment()
 
     def enter_on_geometry(self, screen_rect: QRect) -> None:
+        # The native window can exist before the first show (the live-show host takes its
+        # winId early), and Qt then keeps it on the screen it was created on: setGeometry
+        # alone would full-screen it on the laptop. Move the QWindow to the target screen first.
+        handle = self.windowHandle()
+        target = QGuiApplication.screenAt(screen_rect.center())
+        if handle is not None:
+            if self.isFullScreen():
+                self.showNormal()
+            if target is not None and handle.screen() is not target:
+                handle.setScreen(target)
+            handle.setGeometry(screen_rect)
         self.setGeometry(screen_rect)
         self.showFullScreen()
         self._reposition_pill()
         self._wake_controls()
+        self._emit_alignment()
+        # Re-place the pill, ink window and embedded show once the move has settled.
+        QTimer.singleShot(0, self, self._resync_native_children)
+
+    def _resync_native_children(self) -> None:
+        if not self.isVisible():
+            return
+        self._place_overlay()
+        self._reposition_pill()
         self._emit_alignment()
 
     def apply_theme(self, colors: dict[str, str], annot_colors: dict[str, str], spot_tokens: dict[str, object]) -> None:
@@ -242,24 +268,46 @@ class StageModeWindow(QWidget):
         self._reposition_pill()
         self._emit_alignment()
 
+    def _live_show_running(self) -> bool:
+        st = self.canvas._state
+        return (
+            st.backend_mode is BackendMode.COM_LIVE
+            and st.session_state is SessionState.RUNNING
+            and st.window_mode is WindowMode.ALIGNED
+        )
+
     def _emit_alignment(self) -> None:
         if not self.isVisible():
+            self.canvas.set_live_embedded(False)
             return
         if self._layout.slides:
-            rect, dpr = self.canvas.global_slide_rect()
-            self.alignment_changed.emit(rect, dpr)
+            live = self._live_show_running()
+            self.canvas.set_live_embedded(live)
+            if live:
+                # Live PowerPoint moves into the projector's slide region, filling it.
+                self.alignment_changed.emit(self.canvas.embed_target(), float(self.devicePixelRatioF()))
         else:
+            self.canvas.set_live_embedded(False)
             self.slides_region_hidden.emit()
 
     def _place_overlay(self) -> None:
         """Ink and Spotlight here cover the slide region; mirrored surfaces carry their own."""
-        if self._layout.slides:
-            tl = self.canvas.mapTo(self, QPoint(0, 0))
-            self.overlay.setGeometry(QRect(tl, self.canvas.size()))
-            self.overlay.show()
-            self.overlay.raise_()
+        if self._layout.slides and self.isVisible():
+            self._update_ink_mask()
+            self._ink_window.attach_widget(self.canvas)
+            self.lift_above_slideshow()
         else:
-            self.overlay.hide()
+            self._ink_window.detach()
+
+    def _update_ink_mask(self) -> None:
+        """Outside live mode the pill is our child, under the ink window: keep its area clickable."""
+        if self._live:
+            self._ink_window.clearMask()
+            return
+        canvas_tl = self.canvas.mapTo(self, QPoint(0, 0))
+        hole = QRect(self.pill.mapTo(self, QPoint(0, 0)) - canvas_tl, self.pill.size())
+        full = QRegion(0, 0, max(1, self.canvas.width()), max(1, self.canvas.height()))
+        self._ink_window.setMask(full.subtracted(QRegion(hole)))
 
     def _reposition_pill(self) -> None:
         self.pill.adjustSize()
@@ -271,6 +319,7 @@ class StageModeWindow(QWidget):
             self.pill.move(0, 0)
         else:
             self.pill.move(x, y)
+        self._update_ink_mask()
 
     # -- live PowerPoint (S-03) ------------------------------------------------
 
@@ -358,7 +407,7 @@ class StageModeWindow(QWidget):
 
     def _stage_content_rect(self) -> tuple[float, float, float, float]:
         r = self.canvas.slide_viewport_rect()
-        offset = self.canvas.mapTo(self.overlay, QPoint(0, 0))
+        offset = self.overlay.mapFromGlobal(self.canvas.mapToGlobal(QPoint(0, 0)))
         return (
             float(r.x() + offset.x()),
             float(r.y() + offset.y()),
@@ -405,7 +454,17 @@ class StageModeWindow(QWidget):
         if self._live:
             self._reposition_pill()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self._place_overlay)
+
+    def hideEvent(self, event) -> None:
+        self._ink_window.detach()
+        super().hideEvent(event)
+
     def closeEvent(self, event) -> None:
+        self._ink_window.detach()
+        self.canvas.set_live_embedded(False)
         self._idle_timer.stop()
         self._pill_anim.stop()
         if self._live:

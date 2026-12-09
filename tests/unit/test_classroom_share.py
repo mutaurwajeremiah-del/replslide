@@ -10,6 +10,7 @@ from application.classroom_page import render_page
 from application.classroom_share import ClassroomShareService
 from contracts.testing import FakeClock, FakeScheduler
 from domain.classroom_share import (
+    FrameStore,
     RateLimiter,
     ShareOptions,
     ShareSnapshot,
@@ -162,8 +163,30 @@ def test_pin_guessing_is_rate_limited(server):
 def test_request_flood_is_rate_limited(server):
     srv, _t = server
     c = _Conn(srv)
-    codes = [c.req("GET", "/")[0] for _ in range(32)]
+    codes = [c.req("GET", "/")[0] for _ in range(62)]  # 60 per 5 s: state polls plus frames
     assert 429 in codes
+
+
+def test_frames_need_a_token_and_are_served_as_jpeg(server):
+    srv, _t = server
+    c = _Conn(srv)
+    assert c.req("GET", "/frame/slide")[0] == 401
+    tok = json.loads(c.req("POST", "/auth", {"pin": "246810"})[1])["token"]
+    assert c.req("GET", "/frame/slide", token=tok)[0] == 204  # nothing yet
+    assert c.req("GET", "/frame/../state", token=tok)[0] == 404
+    assert c.req("GET", "/frame/secrets", token=tok)[0] == 404
+
+
+def test_frame_store_versions_and_limits():
+    fs = FrameStore()
+    assert fs.put("slide", b"\xff\xd8a") == 1 and fs.put("slide", b"\xff\xd8b") == 2
+    assert fs.get("slide") == (2, b"\xff\xd8b") and fs.versions() == {"slide": 2}
+    with pytest.raises(ValueError):
+        fs.put("../etc", b"x")
+    with pytest.raises(ValueError):
+        fs.put("board", b"")
+    fs.clear()
+    assert fs.get("slide") is None
 
 
 # ---------------------------------------------------------------- service: start, refresh, auto-stop

@@ -110,6 +110,7 @@ from ui import chrome
 from ui.home_view import HomeView
 from ui.overlays.annotation_overlay import AnnotationOverlay
 from ui.overlays.stage_overlay_window import StageOverlayWindow, set_window_topmost
+from ui.live_show_host import EmbedTarget
 from ui.studio_art import apply_windows_titlebar_theme
 from ui.panes.bottom_panel import BottomPanel
 from ui.panes.stage_pane import StagePane
@@ -276,6 +277,9 @@ class MainWindow(QMainWindow):
         from ui.polls import MainWindowPolls
 
         self.polls_ui = MainWindowPolls(self)  # P3-25 polls on the Stage
+        from ui.presenter_remote_ui import MainWindowRemote
+
+        self.remote_ui = MainWindowRemote(self)  # presenter phone remote (pairing + approve/revoke)
         from ui.board_to_slide import BoardToSlide
 
         self.board_to_slide = BoardToSlide(self)  # P3-26 send to Stage + trace-over underlay
@@ -694,6 +698,13 @@ class MainWindow(QMainWindow):
         self.stage.timer_toggle_requested.connect(lambda: self.execute_command("present.timer_toggle"))
         self.stage.reload_deck_requested.connect(self.controller.presentation.reload_deck)
         self.stage.retry_requested.connect(self._retry_powerpoint)
+        # The projector has its own slide canvas: its card buttons must act like the Stage pane's.
+        proj_canvas = self.stage_mode_window.canvas
+        proj_canvas.retry_requested.connect(self._retry_powerpoint)
+        proj_canvas.attach_requested.connect(lambda: self.execute_command("file.attach_presentation"))
+        proj_canvas.static_fallback_requested.connect(
+            lambda: self.controller.switch_presentation_mode(BackendMode.OUTLINE_ONLY)
+        )
         self.stage.mode_switch_requested.connect(self.controller.switch_presentation_mode)
         self.stage.com_fallback_requested.connect(self.controller.fallback_from_com_error)
         self.stage.stage_mode_requested.connect(lambda: self.execute_command("view.stage_mode"))
@@ -1024,6 +1035,10 @@ class MainWindow(QMainWindow):
                 self.share_ui.stop()
             elif cmd_id == "share.poll":
                 self.polls_ui.start()
+            elif cmd_id == "share.remote":
+                self.remote_ui.open()
+            elif cmd_id == "share.remote_revoke":
+                self.remote_ui.revoke()
             elif cmd_id == "tools.language_services":
                 from ui.language_services_ui import LanguageServicesDialog
 
@@ -1127,6 +1142,10 @@ class MainWindow(QMainWindow):
             self._refresh_projector_layout_if_open()
         self._projector_had_deck = has_deck
         if running and not was_running:
+            # Starting a slide show means "look at the slides": Follow me must project them,
+            # not whatever editor had focus before Present was pressed.
+            self._focus_zone = FocusZone.STAGE
+            self._refresh_projector_layout_if_open()
             QTimer.singleShot(0, self._open_projector_for_show)
         self.btn_present.setEnabled(self.stage.btn_start_end.isEnabled())
         self.btn_present.setText("End Show" if running else "Present")
@@ -1276,6 +1295,11 @@ class MainWindow(QMainWindow):
 
         fw = QApplication.focusWidget()
         text_focused = isinstance(fw, (QLineEdit, QPlainTextEdit, QTextEdit))
+        # Keys pressed in the Presenter View or on the projector drive the show: their
+        # read-only notes are not a text field, and the editor's zone must not claim them.
+        in_show_window = self._is_show_window_widget(fw)
+        if in_show_window and text_focused and getattr(fw, "isReadOnly", lambda: False)():
+            text_focused = False
 
         # Let CodeEditor handle its own Tab / Shift+Tab / Enter / AutoClose / Ctrl+/ / Ctrl+M directly
         if fw is self.workbench.editor and chord.key == "Tab" and not chord.modifiers:
@@ -1292,7 +1316,7 @@ class MainWindow(QMainWindow):
         pres_vs = self.controller.presentation.view_state()
 
         ctx = RoutingContext(
-            zone=self._detect_focus_zone(fw),
+            zone=FocusZone.STAGE if in_show_window else self._detect_focus_zone(fw),
             # The projector only owns the keys while it is the active window; on a second
             # display the presenter keeps typing code on the laptop with it open.
             stage_mode=self._projector_window_active(),
@@ -1341,6 +1365,16 @@ class MainWindow(QMainWindow):
             return False
 
         return self.execute_command(cmd_id)
+
+    def _is_show_window_widget(self, fw: Optional[QWidget]) -> bool:
+        """True for widgets in the Presenter View or the projector window (not the main window)."""
+        if fw is None:
+            return False
+        win = fw.window()
+        if win is self:
+            return False
+        view = getattr(getattr(self, "presenter", None), "view", None)
+        return win is self.stage_mode_window or (view is not None and win is view)
 
     def _detect_focus_zone(self, fw: Optional[QWidget]) -> FocusZone:
         if fw is not None:
@@ -1731,12 +1765,10 @@ class MainWindow(QMainWindow):
         self._on_stage_alignment(rect_obj, dpr)
 
     def _on_projector_alignment(self, rect_obj: object, dpr: float) -> None:
+        # Live PowerPoint is embedded in the projector's slide region (a child window there),
+        # so it expands to fill it and needs no topmost pinning; the pane's box stays empty.
+        self.stage.set_live_elsewhere(True)
         self._on_stage_alignment(rect_obj, dpr)
-        hwnd = self.controller.presentation.window_handle()
-        if hwnd:
-            # The full-screen projector would cover a normal window: PowerPoint stays in the
-            # topmost band while it is placed there, and the pill is lifted above it again.
-            QTimer.singleShot(60, lambda h=int(hwnd): self._pin_show_on_projector(h))
 
     def _pin_show_on_projector(self, hwnd: int) -> None:
         if not self._projector_has_slides():
@@ -1757,20 +1789,14 @@ class MainWindow(QMainWindow):
         """The projector shows code or a board: put live PowerPoint back in the Stage pane,
         or off screen when the pane is hidden, so it never covers the mirrored surface."""
         self._unpin_show()
-        st = self.controller.presentation.view_state()
-        if st.backend_mode is not BackendMode.COM_LIVE or st.session_state is not SessionState.RUNNING:
-            return
-        if self.stage.isVisible():
-            rect, dpr = self.stage.canvas.global_slide_rect()
-            self._on_stage_alignment(rect, dpr)
-        else:
-            self._on_stage_alignment((-32000, -32000, 1280, 720), 1.0)
+        # Back into the Stage pane's box (invisible there while the pane itself is hidden).
+        self.stage.set_live_elsewhere(False)
 
     def _exit_stage_mode(self) -> None:
         if self.stage_mode_window.isVisible():
             self._unpin_show()
             self.stage_mode_window.close()
-            self.stage._emit_alignment()
+            self.stage.set_live_elsewhere(False)
 
     def _zoom_focused(self, direction: int) -> None:
         fw = QApplication.focusWidget()
@@ -2500,7 +2526,9 @@ class MainWindow(QMainWindow):
         self.controller._load_attached_presentation()
 
     def _on_stage_alignment(self, rect_obj: object, dpr: float) -> None:
-        if isinstance(rect_obj, tuple) and len(rect_obj) == 4:
+        if isinstance(rect_obj, EmbedTarget):
+            self.controller.request_stage_embed(rect_obj.hwnd, rect_obj.width, rect_obj.height)
+        elif isinstance(rect_obj, tuple) and len(rect_obj) == 4:
             self.controller.request_stage_alignment(rect_obj, float(dpr))
 
     def _on_screens_changed(self) -> None:
@@ -2725,6 +2753,9 @@ class MainWindow(QMainWindow):
             except (RuntimeError, TypeError):
                 pass
         self._unpin_show()
+        # Hand an embedded slide show back to the desktop first: destroying our native
+        # windows would otherwise destroy PowerPoint's window along with them.
+        self.controller.presentation.release_external_window()
         self.external_stage_overlay.close()
         self.stage_mode_window.close()
         self.controller.shutdown()

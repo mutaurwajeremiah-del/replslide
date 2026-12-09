@@ -11,7 +11,7 @@ import threading
 from dataclasses import dataclass, replace
 from typing import Callable, Optional
 
-from domain.classroom_share import ShareOptions, ShareSnapshot, new_pin
+from domain.classroom_share import SURFACES, FrameStore, ShareOptions, ShareSnapshot, new_pin
 
 _log = logging.getLogger(__name__)
 DEFAULT_PORT = 8765
@@ -60,6 +60,28 @@ class ClassroomShareService:
         self.extra_snapshot: Callable[[], dict] = lambda: {}  # P3-25 adds poll state here
         self.post_hook = None
         self.extra_post_routes: frozenset = frozenset()
+        # Images of what is presented (the Stage with ink, the whiteboard), set by the UI.
+        self.frames = FrameStore()
+        self.remote = None  # PresenterRemoteService, when the app offers one
+        self._view = ""
+        self._second = ""
+
+    # ------------------------------------------------------------------ presenting
+    def set_presenting(self, view: str, second: str = "") -> None:
+        """What the lecturer shows now (UI thread). Unknown surfaces are dropped."""
+        view = view if view in SURFACES else ""
+        second = second if second in SURFACES and second != view else ""
+        self._view, self._second = view, second
+
+    @property
+    def presenting(self) -> tuple:
+        return (self._view, self._second)
+
+    def put_frame(self, name: str, jpeg: bytes) -> int:
+        return self.frames.put(name, jpeg)
+
+    def _frame(self, name: str):
+        return self.frames.get(name)
 
     # ------------------------------------------------------------------ state
     def view_state(self) -> ShareViewState:
@@ -88,7 +110,8 @@ class ClassroomShareService:
         for p in range(port, port + PORT_TRIES):
             try:
                 srv = self._factory(host, p, pin, self.snapshot_dict, self._page(), clock=self._clock,
-                                    post_hook=self.post_hook, extra_post_routes=self.extra_post_routes)
+                                    post_hook=self.post_hook, extra_post_routes=self.extra_post_routes,
+                                    frames=self._frame, remote=self.remote)
                 break
             except OSError as exc:
                 last_err = exc
@@ -125,6 +148,12 @@ class ClassroomShareService:
                 _log.warning("classroom share stop failed", exc_info=True)
         with self._lock:
             self._snap_dict = {}
+        self.frames.clear()
+        if self.remote is not None:
+            try:
+                self.remote.revoke()  # Stop Sharing always disconnects the presenter phone
+            except Exception:
+                _log.warning("presenter remote revoke failed", exc_info=True)
         if self._state.active or reason:
             self._state = ShareViewState(error=reason)
             self._publish(self._state)
@@ -137,6 +166,8 @@ class ClassroomShareService:
         except Exception:
             _log.warning("classroom share snapshot failed", exc_info=True)
             return False
+        snap = replace(snap, view=snap.view or self._view, second=snap.second or self._second,
+                       frames=self.frames.versions())
         changed = replace(snap, version=0) != replace(self._snap, version=0)
         if changed:
             snap = replace(snap, version=self._snap.version + 1)
