@@ -29,6 +29,7 @@ class ShareOptions:
     slide: bool = True
     notes: bool = False  # off by default: only sections marked <!-- share --> are ever sent
     benchmarks: bool = True
+    board: bool = True  # the whiteboard / image while the lecturer shows it
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,12 @@ class ShareSnapshot:
     equations: Tuple[str, ...] = ()
     benchmarks: Tuple[Tuple[str, str, str], ...] = ()  # (implementation, input size, median)
     extra: dict = field(default_factory=dict)  # room for P3-25 polls (no student data)
+    # What the lecturer is presenting right now. ``view`` is the main surface ("slides",
+    # "code", "whiteboard", "image" or ""), ``second`` one shown beside it ("" when none).
+    view: str = ""
+    second: str = ""
+    code_line: int = 0  # 1-based caret line in the shared code, 0 when unknown
+    frames: dict = field(default_factory=dict)  # frame name -> version (images under /frame/<name>)
 
     def to_public_dict(self) -> dict:
         d = asdict(self)
@@ -158,7 +165,49 @@ class RateLimiter:
             self._hits.clear()
 
 
-ROUTES = {("GET", "/"), ("GET", "/state"), ("POST", "/auth"), ("GET", "/favicon.ico")}
+FRAME_NAMES = ("slide", "board")
+MAX_FRAME_BYTES = 2_000_000
+SURFACES = frozenset({"", "slides", "code", "whiteboard", "image"})
+
+
+class FrameStore:
+    """Latest JPEG of each shared surface ("slide": the Stage with ink; "board": the
+    whiteboard or image). Written on the UI thread, read on server threads."""
+
+    def __init__(self) -> None:
+        self._frames: Dict[str, Tuple[int, bytes]] = {}
+        self._lock = threading.Lock()
+
+    def put(self, name: str, data: bytes) -> int:
+        if name not in FRAME_NAMES:
+            raise ValueError(f"unknown frame {name!r}")
+        if not data or len(data) > MAX_FRAME_BYTES:
+            raise ValueError("frame is empty or too large")
+        with self._lock:
+            version = self._frames.get(name, (0, b""))[0] + 1
+            self._frames[name] = (version, bytes(data))
+        return version
+
+    def get(self, name: str) -> Optional[Tuple[int, bytes]]:
+        with self._lock:
+            return self._frames.get(name)
+
+    def drop(self, name: str) -> None:
+        with self._lock:
+            self._frames.pop(name, None)
+
+    def versions(self) -> Dict[str, int]:
+        with self._lock:
+            return {k: v[0] for k, v in self._frames.items()}
+
+    def clear(self) -> None:
+        with self._lock:
+            self._frames.clear()
+
+
+ROUTES = {("GET", "/"), ("GET", "/state"), ("POST", "/auth"), ("GET", "/favicon.ico")} | {
+    ("GET", f"/frame/{name}") for name in FRAME_NAMES
+}
 
 
 def route_for(method: str, raw_path: str, extra: frozenset = frozenset()) -> Optional[str]:

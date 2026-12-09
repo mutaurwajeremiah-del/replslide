@@ -210,6 +210,9 @@ class ConsoleView(QWidget):
             cursor.insertText(self._pending_text, self._stream_format(StreamTag.STDOUT))
         if follow_tail:
             scrollbar.setValue(scrollbar.maximum())
+            # The document lays out lazily, so the maximum read here can be stale; scroll again
+            # once layout has caught up, or the console stops following after the first lines.
+            QTimer.singleShot(0, scrollbar, lambda sb=scrollbar: sb.setValue(sb.maximum()))
         else:
             scrollbar.setValue(min(old_value, scrollbar.maximum()))
 

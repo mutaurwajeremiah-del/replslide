@@ -706,6 +706,23 @@ class WorkspaceController:
         )
         self.bus.subscribe(PresentationViewState, self._observe_cue_position)
 
+        # Presenter Remote: the lecturer's phone as a paired, approved controller. It rides
+        # on the Classroom Share server and is revoked whenever sharing stops.
+        from application.presenter_remote import PresenterRemoteService
+        from application.presenter_remote_page import render_remote_page
+
+        self.remote = PresenterRemoteService(
+            clock=self._clock.monotonic,
+            gui_dispatch=self._gui_dispatch,
+            presentation=self.presentation,
+            page=render_remote_page,
+            publish=self.bus.publish,
+            share_url=lambda: self.share.view_state().url,
+            share_active=lambda: self.share.active,
+        )
+        self.share.remote = self.remote
+        self.bus.subscribe(PresentationViewState, self.remote.on_presentation)
+
     @property
     def paths(self) -> WorkspacePaths:
         return self._paths
@@ -840,7 +857,8 @@ class WorkspaceController:
         title = st.slides[st.slide_index - 1].title if 1 <= st.slide_index <= len(st.slides) else ""
         key = self.tabs.active or ""
         code = ""
-        if opts.code and key in self._buffers:
+        # Code goes out only while the lecturer is actually showing it (main or second view).
+        if opts.code and key in self._buffers and "code" in self.share.presenting:
             code = self._buffers[key].text[:MAX_CODE_CHARS]
         notes = ""
         if opts.notes and self.projects.root is not None:
@@ -863,6 +881,7 @@ class WorkspaceController:
             notes=notes,
             equations=equations_in(notes),
             benchmarks=bench,
+            code_line=int(getattr(self._caret, "line", 0) or 0) if code else 0,
         )
 
     # -- Optional language services (P3-28) -----------------------------------
@@ -2379,8 +2398,19 @@ class WorkspaceController:
         self._pending_stage_target = (logical_rect, max(1.0, float(dpr)))
         self._align_throttle.request()
 
+    def request_stage_embed(self, parent_hwnd: int, width: int, height: int) -> None:
+        """Place the live slide show inside a pane's native host (physical pixels, 0,0 origin).
+
+        Same ~30 Hz coalescing as alignment; the latest request (pane or projector) wins."""
+        self._pending_stage_target = ("embed", int(parent_hwnd), int(width), int(height))
+        self._align_throttle.request()
+
     def _apply_pending_stage_align(self) -> None:
         if self._pending_stage_target is None:
+            return
+        if self._pending_stage_target[0] == "embed":
+            _tag, parent, w, h = self._pending_stage_target
+            self.presentation.embed_external_window(parent, 0, 0, w, h)
             return
         (lx, ly, lw, lh), dpr = self._pending_stage_target
         phys = aligned_target_rect(GeoRect(lx, ly, max(1, lw), max(1, lh)), dpr)
@@ -2433,6 +2463,11 @@ class WorkspaceController:
                 logger.warning("Benchmark worker did not stop within 5 s of shutdown.")
         self._persist_last_slide()
         self.presentation.shutdown()
+        if self._autosave is not None:
+            # Like close_project: a snapshot timer firing after the project closed raised
+            # "No project is currently open" into the crash dialog.
+            self._autosave.dispose()
+            self._autosave = None
         self.projects.close()
 
     # -- internal callbacks -----------------------------------------------

@@ -35,7 +35,13 @@ from domain.presentation_state import (
     classify_navigation,
     step_moves,
 )
-from infrastructure.powerpoint.aligned_window import place_aligned_window
+from infrastructure.powerpoint.aligned_window import (
+    capture_window_image,
+    child_window_matches,
+    embed_child_window,
+    place_aligned_window,
+    release_child_window,
+)
 from infrastructure.powerpoint.backend import DeckInfo, PresentationBackend
 from infrastructure.powerpoint.static_backend import extract_pptx_slides_stdlib
 
@@ -93,6 +99,8 @@ class PresentationService:
         self._deck_changed: bool = False
         self._poll_handle: Optional[TimerHandle] = None
         self._last_notified_slide: int = 0
+        self._last_embed: Optional[Tuple[int, int, int, int, int, int]] = None
+        self._embed_retries: int = 0
 
     @property
     def backend(self) -> Optional[PresentationBackend]:
@@ -224,7 +232,23 @@ class PresentationService:
             else:
                 self._window_mode = WindowMode.IN_PANE_STILLS
 
-            self._snap = self._backend.read_state()
+            try:
+                self._snap = self._backend.read_state()
+            except ComBackendError as busy:
+                if busy.info.code != "COM_BUSY":
+                    raise
+                # PowerPoint is still settling (the show was just re-parented): assume the
+                # requested start position; the next poll reads the real one.
+                logger.info("PowerPoint busy right after starting the show; polling again.")
+                count = self._snap.slide_count if self._snap is not None else 0
+                self._snap = NavSnapshot(
+                    slide=start_slide or 1,
+                    slide_count=show_info.slide_count or count,
+                    click_index=None,
+                    click_count=None,
+                    running=True,
+                    end_of_show=False,
+                )
             self._blank = BlankKind.NONE
             self._no_response = False
             if self._prevent_sleep:
@@ -511,6 +535,81 @@ class PresentationService:
             return False
         return place_aligned_window(hwnd, x, y, width, height)
 
+    def embed_external_window(
+        self, parent_hwnd: int, x: int, y: int, width: int, height: int
+    ) -> bool:
+        """Show the live slide show inside a ReplSlide pane (``parent_hwnd``) as a child window.
+
+        Identical requests are skipped: the Stage re-announces its box on every state update,
+        and re-placing the window each time is part of what made it flicker."""
+        hwnd = self.window_handle()
+        if not hwnd or self._window_mode is not WindowMode.ALIGNED:
+            self._last_embed = None
+            return False
+        key = (int(hwnd), int(parent_hwnd), int(x), int(y), max(1, int(width)), max(1, int(height)))
+        if key == self._last_embed:
+            # Skip only while the window really is still there (PowerPoint can move itself
+            # back after an embed). Give up re-checking after a few corrections that did not
+            # stick, so a window that cannot take the exact size does not flicker.
+            if self._embed_retries >= 3 or child_window_matches(*key):
+                return True
+            self._embed_retries += 1
+        else:
+            self._embed_retries = 0
+        ok = embed_child_window(hwnd, parent_hwnd, x, y, width, height)
+        self._last_embed = key if ok else None
+        return ok
+
+    def preview_path(self, slide: int) -> Optional[str]:
+        """A 640x360 PNG of 1-based ``slide`` for previews, exported on first use and cached.
+
+        Reuses the sorter thumbnails; decks past the eagerly exported first 24 get theirs here.
+        Call on the UI thread only (it may go through the backend's COM worker)."""
+        if not (1 <= slide <= len(self._slides)):
+            return None
+        cur = self._slides[slide - 1]
+        if cur.thumbnail_path and Path(cur.thumbnail_path).is_file():
+            return cur.thumbnail_path
+        if (
+            self._backend is None
+            or self._cache_dir is None
+            or self._deck_path is None
+            or not self._supports(CapabilityName.SLIDE_THUMBNAILS)
+        ):
+            return None
+        deck_key = hashlib.sha256(str(self._deck_path.resolve()).encode("utf-8")).hexdigest()[:12]
+        dest = self._cache_dir / "thumbs" / deck_key / f"slide_{slide:03d}.png"
+        try:
+            if not dest.is_file():
+                self._backend.thumbnail(slide, 640, 360, dest)
+        except Exception as exc:
+            logger.debug("Preview export skipped for slide %d: %s", slide, exc)
+            return None
+        if not dest.is_file():
+            return None
+        mutable = list(self._slides)
+        mutable[slide - 1] = replace(cur, thumbnail_path=str(dest))
+        self._slides = tuple(mutable)
+        return str(dest)
+
+    def release_external_window(self) -> None:
+        """Hand an embedded slide show back to the desktop (before ReplSlide windows close)."""
+        hwnd = self.window_handle()
+        if not hwnd:
+            # A show that ended outside ReplSlide leaves PowerPoint's frame in our host.
+            parked = getattr(self._backend, "parked_window_handle", None)
+            hwnd = parked() if callable(parked) else None
+        self._last_embed = None
+        if isinstance(hwnd, int) and hwnd:
+            release_child_window(hwnd)
+
+    def capture_live_frame(self) -> Optional[Tuple[int, int, bytes]]:
+        """(width, height, BGRA) of exactly what the live slide show shows, builds included."""
+        hwnd = self.window_handle()
+        if not hwnd or self._window_mode is not WindowMode.ALIGNED:
+            return None
+        return capture_window_image(hwnd)
+
     def reconcile_tick(self) -> None:
         """Poll backend state while RUNNING and check external deck modifications."""
         try:
@@ -525,6 +624,8 @@ class PresentationService:
             return
         try:
             latest = self._backend.read_state()
+            if self._no_response:
+                self._no_response = False  # PowerPoint answered again
             if not latest.running:
                 self._stop_runtime_resources()
                 self._machine.fire(SessionEvent.END_SHOW)
@@ -745,6 +846,13 @@ class PresentationService:
         self._keep_awake.release()
 
     def _handle_backend_loss(self, exc: ComBackendError) -> None:
+        if exc.info.code == "COM_BUSY":
+            # "Call rejected / retry later" means PowerPoint is busy, not gone: keep the show.
+            logger.info("PowerPoint busy (%s); keeping the show.", exc.info.detail)
+            if not self._no_response:
+                self._no_response = True
+                self._publish()
+            return
         self._stop_runtime_resources()
         self._machine.fire(SessionEvent.FAULT, error=exc.info)
         self._publish()

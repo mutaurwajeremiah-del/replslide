@@ -3,9 +3,11 @@ interpreter as a child process (never in the app), inside a kill-on-close Job Ob
 Windows, with a wall-clock timeout and a Stop event."""
 from __future__ import annotations
 
+import contextlib
 import logging
 
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -17,6 +19,26 @@ from domain.trace_model import Trace, parse_trace_lines
 
 _log = logging.getLogger(__name__)
 BOOTSTRAP = Path(__file__).resolve().parents[2] / "resources" / "lens" / "py_trace_bootstrap.py"
+
+
+@contextlib.contextmanager
+def lens_workdir():
+    """A temp folder for one trace that never turns a finished trace into an error.
+
+    On Windows the traced program's .exe can stay locked for a moment after gdb or the
+    child exits; TemporaryDirectory would then raise "[WinError 5] Access is denied" from
+    its cleanup and replace the result. Retry briefly, then leave the folder to the OS."""
+    tmp = tempfile.mkdtemp(prefix="pw-lens-")
+    try:
+        yield tmp
+    finally:
+        for _ in range(20):
+            shutil.rmtree(tmp, ignore_errors=True)
+            if not os.path.exists(tmp):
+                break
+            time.sleep(0.1)
+        else:
+            logging.getLogger(__name__).debug("Could not remove trace folder %s", tmp)
 
 
 def run_child(argv, *, cwd: str, stop: Optional[threading.Event], timeout_s: float,
@@ -97,7 +119,7 @@ class PythonTraceAdapter:
         ok, why = self.available()
         if not ok:
             return Trace(error=why, language="python")
-        with tempfile.TemporaryDirectory(prefix="pw-lens-") as tmp:
+        with lens_workdir() as tmp:
             out = os.path.join(tmp, "trace.jsonl")
             code, stdout, stderr = run_child(
                 [self.interpreter, "-X", "utf8", str(BOOTSTRAP), out, str(max_steps), str(max_bytes), source],

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 from application.classroom_share import ShareViewState
 from domain.classroom_share import ShareOptions
 from ui import chrome
+from ui.classroom_frames import ClassroomFramePump
 
 LOOPBACK = "127.0.0.1"
 ALL = "0.0.0.0"
@@ -78,11 +79,13 @@ class StartShareDialog(QDialog):
         self.net.addItem("All networks on this PC (not recommended)", ALL)
         lay.addWidget(self.net)
         lay.addWidget(QLabel("What students see:", self))
-        self.chk_slide = QCheckBox("Slide number and title", self)
-        self.chk_code = QCheckBox("The code in the active editor tab", self)
+        self.chk_slide = QCheckBox("The slides as shown on the Stage (with your ink), number and title", self)
+        self.chk_code = QCheckBox("The code in the active editor tab, while you show it", self)
+        self.chk_board = QCheckBox("The whiteboard or image, while you show it", self)
         self.chk_bench = QCheckBox("Benchmark results", self)
         self.chk_notes = QCheckBox("Notes sections marked <!-- share --> … <!-- /share --> (and their equations)", self)
-        for cb, on in ((self.chk_slide, True), (self.chk_code, True), (self.chk_bench, True), (self.chk_notes, False)):
+        for cb, on in ((self.chk_slide, True), (self.chk_code, True), (self.chk_board, True), (self.chk_bench, True),
+                      (self.chk_notes, False)):
             cb.setChecked(on)
             lay.addWidget(cb)
         fw = QLabel("Windows may ask whether to allow ReplSlide on private networks. "
@@ -104,7 +107,8 @@ class StartShareDialog(QDialog):
 
     def options(self) -> ShareOptions:
         return ShareOptions(code=self.chk_code.isChecked(), slide=self.chk_slide.isChecked(),
-                            notes=self.chk_notes.isChecked(), benchmarks=self.chk_bench.isChecked())
+                            notes=self.chk_notes.isChecked(), benchmarks=self.chk_bench.isChecked(),
+                            board=self.chk_board.isChecked())
 
 
 class ShareInfoDialog(QDialog):
@@ -171,18 +175,21 @@ class MainWindowShare:
         window.statusBar().addPermanentWidget(self.indicator)
         self.indicator.btn_stop.clicked.connect(self.stop)
         self.indicator.chip.clicked.connect(self.show_info)
+        self.frames = ClassroomFramePump(window)  # live slide / whiteboard images for phones
         self.c.bus.subscribe(ShareViewState, self._apply)
         self.exec_dialogs = True
         self.choose: Callable[[StartShareDialog], bool] = lambda d: d.exec() == QDialog.DialogCode.Accepted
 
     def _apply(self, st: ShareViewState) -> None:
         self.indicator.apply(st)
+        self.frames.set_active(st.active)
         if not st.active and st.error:
             self.w.toast.show_toast(st.error)
 
-    def start(self) -> bool:
+    def start(self, show_info: bool = True) -> bool:
         if self.c.share.active:
-            self.show_info()
+            if show_info:
+                self.show_info()
             return True
         dlg = StartShareDialog(self.c.share_addresses(), self.w)
         if not self.choose(dlg):
@@ -190,7 +197,8 @@ class MainWindowShare:
         st = self.c.share.start(dlg.host(), dlg.options())
         if not st.active:
             return False
-        self.show_info()
+        if show_info:
+            self.show_info()
         return True
 
     def stop(self) -> None:

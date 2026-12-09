@@ -13,11 +13,11 @@ from contracts.view_states import Capability
 from domain.presentation_state import NavSnapshot
 from infrastructure.powerpoint.aligned_window import (
     find_slideshow_hwnd,
-    is_hwnd_alive,
+    is_hwnd_valid,
     snapshot_visible_hwnds,
 )
 from infrastructure.powerpoint.backend import DeckInfo, ShowInfo
-from infrastructure.powerpoint.com_worker import ComWorker
+from infrastructure.powerpoint.com_worker import BUSY_HRESULTS, ComWorker, hresult_of
 
 logger = logging.getLogger(__name__)
 
@@ -112,11 +112,19 @@ class ComPresentationBackend:
         self._ssw: Any = None
         self._deck_path: Optional[Path] = None
         self._hwnd: Optional[int] = None
+        # PowerPoint reuses one frame window for every show of a deck. After a show ends outside
+        # ReplSlide the frame stays parked in our (hidden) host, and the next show's
+        # SlideShowWindow.HWND answers "Member not found": remember the frame across shows.
+        self._frame_hwnd: Optional[int] = None
         self._slide_count: int = 0
         self._stills_slide: int = 0
         self._stills_running: bool = False
         self._stills_end: bool = False
         self._at_end_or_last_slide: bool = False
+        self._last_pos: int = 1
+        # Jump to the start slide, running on the COM worker after Run() returned (see start_show).
+        self._pending_start: Optional[int] = None
+        self._positioning: Any = None  # Future of that jump while it runs
         self._notes_cache: Tuple[Optional[str], ...] = ()
         self._slide_titles: Tuple[str, ...] = ()
 
@@ -339,24 +347,44 @@ class ComPresentationBackend:
                 applied["ShowPresenterView"] = str(bool(self._show_presenter_view))
             except Exception as exc:
                 logger.debug("ShowPresenterView not supported: %s", exc)
+            try:
+                # A windowed show otherwise draws PowerPoint's own scrollbar inside the Stage box.
+                sss.ShowScrollbar = 0
+                applied["ShowScrollbar"] = "False"
+            except Exception as exc:
+                logger.debug("ShowScrollbar not supported: %s", exc)
 
             before_hwnds = snapshot_visible_hwnds()
             self._ssw = sss.Run()
             self._waiter.wait(0.20)
             self._pythoncom.PumpWaitingMessages()
 
-            if start_idx > 1:
-                view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
-                view.GotoSlide(start_idx)
-                self._waiter.wait(0.08)
+            # Jumping to the start slide here (GotoSlide right after Run) blocked for 6-15 s
+            # while the UI thread waited for this call, ending in "PowerPoint isn't responding".
+            # The jump is queued after Run() returns instead (start_show below).
+            self._pending_start = start_idx if start_idx > 1 else None
 
             hwnd: Optional[int] = None
-            try:
-                hwnd = int(_cget(self._ssw, "HWND", self._pythoncom, self._win32_client))
-            except Exception:
+            # PowerPoint rejects calls for about a second after Run(). Without the handle the
+            # show is treated as a separate window and never embedded, and the window search
+            # below finds nothing when PowerPoint reuses a frame from an earlier show.
+            for _ in range(40):
+                try:
+                    hwnd = int(_cget(self._ssw, "HWND", self._pythoncom, self._win32_client))
+                    break
+                except Exception as exc:
+                    if hresult_of(exc) not in BUSY_HRESULTS:
+                        break
+                    self._waiter.wait(0.1)
+                    self._pythoncom.PumpWaitingMessages()
+            if not hwnd and is_hwnd_valid(self._frame_hwnd):
+                hwnd = self._frame_hwnd
+            if not hwnd:
                 deck_name = self._deck_path.name if self._deck_path else ""
                 hwnd = find_slideshow_hwnd(before_hwnds, deck_name=deck_name)
             self._hwnd = hwnd
+            if hwnd:
+                self._frame_hwnd = hwnd
 
             return ShowInfo(
                 slide_count=count,
@@ -364,7 +392,41 @@ class ComPresentationBackend:
                 applied_settings=applied,
             )
 
-        return self._worker.call(_start_live, timeout_s=15.0, op="start_show")
+        info = self._worker.call(_start_live, timeout_s=15.0, op="start_show")
+        if self._pending_start:
+            target = self._pending_start
+            self._pending_start = None
+
+            def _goto_start() -> None:
+                if self._ssw is None:
+                    return
+                for _ in range(100):  # PowerPoint rejects calls for about a second after Run()
+                    try:
+                        view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
+                        view.GotoSlide(target)
+                        self._last_pos = target
+                        return
+                    except Exception as exc:
+                        if hresult_of(exc) not in BUSY_HRESULTS:
+                            raise
+                        self._waiter.wait(0.1)
+                        self._pythoncom.PumpWaitingMessages()
+
+            # Not awaited: the UI thread stays free while PowerPoint finishes opening the show.
+            self._positioning = self._worker.submit(_goto_start, op="start_goto")
+        return info
+
+    def _check_positioning(self) -> None:
+        """While the queued jump to the start slide runs, report busy instead of queueing behind it."""
+        fut = self._positioning
+        if fut is None:
+            return
+        if not fut.done():
+            raise ComBackendError("COM_BUSY", "PowerPoint is still opening the slide show.", recovery_action="retry")
+        self._positioning = None
+        exc = fut.exception()
+        if exc is not None:
+            logger.info("Jump to the start slide failed: %s", exc)
 
     def read_state(self) -> NavSnapshot:
         """Query PowerPoint as the authoritative source of current slide & step position."""
@@ -406,6 +468,12 @@ class ComPresentationBackend:
                     except Exception:
                         cc = None
                         ci = None
+                if end_of_show:
+                    pass  # also reported for a moment while the show closes: not a real position
+                elif pos <= 0:
+                    pos = self._last_pos  # PowerPoint reports 0 for a moment during transitions
+                else:
+                    self._last_pos = pos
                 return NavSnapshot(
                     slide=pos,
                     slide_count=self._slide_count,
@@ -415,26 +483,34 @@ class ComPresentationBackend:
                     end_of_show=end_of_show,
                 )
             except Exception as exc:
+                if hresult_of(exc) in BUSY_HRESULTS:
+                    # PowerPoint is busy (re-parenting, resizing, a dialog): the show is still
+                    # there. Keep the handles and let the caller try again on the next poll.
+                    raise ComBackendError(
+                        "COM_BUSY",
+                        "PowerPoint is busy.",
+                        recovery_action="retry",
+                        detail=repr(exc),
+                        cause=exc,
+                    ) from exc
+                # The show window is gone (Esc in PowerPoint, End Show, or PowerPoint closed):
+                # report a stopped show, not a fault. The next start reopens the deck if needed.
                 self._ssw = None
                 self._hwnd = None
-                if self._at_end_or_last_slide:
-                    self._at_end_or_last_slide = False
-                    return NavSnapshot(
-                        slide=self._slide_count,
-                        slide_count=self._slide_count,
-                        click_index=None,
-                        click_count=None,
-                        running=False,
-                        end_of_show=False,
-                    )
-                raise ComBackendError(
-                    "COM_BACKEND_GONE",
-                    "The PowerPoint slide show was closed.",
-                    recovery_action="restart",
-                    detail=repr(exc),
-                    cause=exc,
-                ) from exc
+                at_end = self._at_end_or_last_slide
+                self._at_end_or_last_slide = False
+                last = self._slide_count if at_end else max(1, min(self._last_pos, self._slide_count or 1))
+                logger.info("Slide show ended outside ReplSlide (%s).", type(exc).__name__)
+                return NavSnapshot(
+                    slide=last if self._slide_count else 0,
+                    slide_count=self._slide_count,
+                    click_index=None,
+                    click_count=None,
+                    running=False,
+                    end_of_show=False,
+                )
 
+        self._check_positioning()
         return self._worker.call(_read, timeout_s=5.0, op="read_state")
 
     def next(self) -> None:
@@ -469,6 +545,7 @@ class ComPresentationBackend:
                     return
                 raise
 
+        self._check_positioning()
         self._worker.call(_op, timeout_s=5.0, op="next")
 
     def previous(self) -> None:
@@ -486,6 +563,7 @@ class ComPresentationBackend:
             view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
             view.Previous()
 
+        self._check_positioning()
         self._worker.call(_op, timeout_s=5.0, op="previous")
 
     def goto(self, slide: int) -> None:
@@ -505,6 +583,7 @@ class ComPresentationBackend:
             view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
             view.GotoSlide(clamped)
 
+        self._check_positioning()
         self._worker.call(_op, timeout_s=5.0, op="goto")
 
     def goto_click(self, click: int) -> None:
@@ -518,6 +597,7 @@ class ComPresentationBackend:
             view = _cget(self._ssw, "View", self._pythoncom, self._win32_client)
             view.GotoClick(max(0, int(click)))
 
+        self._check_positioning()
         self._worker.call(_op, timeout_s=5.0, op="goto_click")
 
     def first(self) -> None:
@@ -547,6 +627,7 @@ class ComPresentationBackend:
             )
             view.State = target
 
+        self._check_positioning()
         self._worker.call(_op, timeout_s=5.0, op="set_blank")
 
     def end_show(self) -> None:
@@ -577,6 +658,7 @@ class ComPresentationBackend:
                 logger.debug("Exit on close_deck ignored: %s", exc)
             self._ssw = None
         self._hwnd = None
+        self._frame_hwnd = None
         if self._pres is not None:
             try:
                 self._pres.Close()
@@ -602,7 +684,12 @@ class ComPresentationBackend:
         """Return live external slideshow HWND if valid."""
         if self._mode is BackendMode.COM_STILLS or not self._hwnd:
             return None
-        return self._hwnd if is_hwnd_alive(self._hwnd) else None
+        # An embedded show is invisible while its host pane is hidden, yet still alive.
+        return self._hwnd if is_hwnd_valid(self._hwnd) else None
+
+    def parked_window_handle(self) -> Optional[int]:
+        """The show frame of an earlier show, possibly still parked in a ReplSlide window."""
+        return self._frame_hwnd if is_hwnd_valid(self._frame_hwnd) else None
 
     def thumbnail(self, slide: int, width: int, height: int, dest: Path) -> Path:
         """Export a 1-based slide PNG thumbnail via PowerPoint Slide.Export."""

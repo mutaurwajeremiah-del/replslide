@@ -52,6 +52,9 @@ def test_share_flow_and_auto_stop(tmp_path: Path) -> None:
         info = ui.show_info()
         assert st.pin[:3] in info.lbl_pin.text() and info.lbl_url.text() == st.url
         info.close()
+        # Code goes to phones only while the lecturer shows it (the frame pump reports this).
+        c.share.set_presenting("code")
+        c.share.refresh()
         host, port = c.share._server.address
         status, body = _get(host, port, "POST", "/auth", {"pin": st.pin})
         tok = json.loads(body)["token"]
