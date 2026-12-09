@@ -127,6 +127,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("ai_studio.duration_min", "AI Studio", "Default lesson duration (min)", 50, APP, "int", minimum=5, maximum=240),
     SettingSpec("ai_studio.deck_theme", "AI Studio", "Presentation theme", "studio_light", APP, "enum", choices=("studio_light", "slate_clean", "high_contrast", "chalk_dark")),
     SettingSpec("ai_studio.math_ink_stage5_enabled", "AI Studio", "Enable Math Ink Stage 5 offline recogniser & geometry cleanup", True, APP, "bool"),
+    SettingSpec("ai_studio.onboarded", "AI Studio", "AI Studio setup guide already shown", False, APP, "bool"),
     SettingSpec("ai_studio.math_ink_keep_original", "AI Studio", "Math Ink: retain raw handwriting strokes without geometry smoothing", False, APP, "bool"),
 )
 

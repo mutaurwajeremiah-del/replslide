@@ -60,4 +60,28 @@ Open a project with code files (the "Algorithm Lab" acceptance project works).
 
 ## E. AI Studio additions (new, this wave)
 
-Filled in as each piece lands; see the "AI Studio" section of the PR description.
+None of these needs Spacedesk; they need the laptop and, for E4-E7, an internet connection and
+the teacher's own key or account. Every online step must show the consent box with the exact
+text first; nothing may be sent if you press No.
+
+- [ ] **E1. Setup guide on first open.** Tools > AI Studio: the 4-step Setup Guide appears once;
+      it does not appear on the next open; the *Setup Guide* button reopens it.
+- [ ] **E2. Attach files.** Attach a real Word handout, a PowerPoint and a PDF. Each shows its
+      character count (a scanned PDF shows "not usable"). Build offline: the deck has a
+      "From Your Materials" slide after the title and the lesson notes list the key points.
+- [ ] **E3. Free account bridge.** Free Account tab > Copy Prompt > Open ChatGPT (and Claude,
+      Gemini): the chatbot opens in the browser. Paste, send, copy the whole reply back, Build:
+      the deck uses the chatbot's objectives and polls. A reply with no JSON gives a plain error.
+- [ ] **E4. Test Connection** with a real key (OpenAI, Anthropic, Gemini): the status line says
+      Text / JSON / Pictures. A wrong key gives a plain error, not a crash.
+- [ ] **E5. Remove Key** deletes the key: Windows Credential Manager no longer lists it.
+- [ ] **E6. Wikimedia Commons search** (Research tab): pictures come back with licence and author;
+      "Add Selected" puts the picture on its own slide with a credit line; a video adds a linked
+      video reference. *Never called for real yet: the request shape is from the API docs only.*
+- [ ] **E7. Generate Picture with AI** (OpenAI or Gemini key): the picture is saved under
+      `assets/ai_images` and appears on a slide at the next build. Anthropic / Ollama /
+      offline keep the button disabled with a reason. *Never called for real yet.*
+- [ ] **E8. Ask AI** tab: offline advice lists real features; *Open Selected Feature* opens it
+      (for example Complexity Studio). With an online provider, consent first, then the AI's picks.
+- [ ] **E9. Open the built deck in PowerPoint** (close any running PowerPoint first): the
+      pictures show, their alt text is set, and the credit caption is readable.

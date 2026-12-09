@@ -44,9 +44,29 @@ Documentation was written: this folder, with the spec and the research dossier c
 | §12.2 | Runtime comparison with a complexity discussion. | The demo runs the comparison. At the demo's sizes (N = 200–2000), process start-up dominates, and the report says the fitted curve is not meaningful. | An honest report was preferred over a fit that looks better than the data allows. |
 | §4.5 | Visual render check. | Available but skipped by default (no renderer passed). | Needs LibreOffice or PowerPoint. |
 
+## Additions (wave 2, branch `feature/ink-refinement`)
+
+The remaining gaps from the original chat design were built. Each is local-first, and every
+network call passes the same consent gate (the teacher sees the exact text and destination).
+
+| Addition | Where | Notes |
+|---|---|---|
+| Attached teaching files (txt/md/py/…, Word, PowerPoint, PDF) | `application/ai_studio/attachments.py` | Read locally with the standard library (PDF via `pypdf` or PyMuPDF when present). Excerpts are capped (3,000 characters per file, 8,000 in all) and included in the outline prompt; the manifest names the files. Teacher files become verified `teacher_material` sources and a "From Your Materials" slide. |
+| Pictures in the deck | `infrastructure/powerpoint/pptx_builder.py` | PNG/JPEG embedded with alt text and a 12 pt credit caption; missing files are reported, not fatal. |
+| Free-licensed media search | `infrastructure/ai_studio/media_search.py` | Wikimedia Commons API only (licence, author, credit from `extmetadata`); a generic User-Agent with no personal details. Non-free licences are flagged and need a second confirmation. YouTube is a browser link only: no API, no scraping. |
+| AI picture generation | `infrastructure/ai_studio/image_gen.py` | OpenAI `gpt-image-1` (`/v1/images/generations`) and Gemini Imagen (`:predict`). Anthropic, Ollama and offline report that they cannot draw. Saved under `assets/ai_images` with provenance. |
+| External Assistant Bridge (free account) | `application/ai_studio/bridge.py`, Free Account tab | Copy prompt → paste into ChatGPT / Claude / Gemini in the browser → paste the reply back. The reply is validated exactly like a provider reply; provenance is `external_assistant_bridge` / `pasted-chatbot-reply`. Nothing is sent by the app. |
+| Key test and removal | `AIStudioService.test_provider`, `remove_api_key` | A fixed test message (no lesson content), after consent; reports text, JSON compliance and picture support. |
+| Feature advisor ("Ask AI") | `application/ai_studio/capabilities.py`, Ask AI tab | A catalogue of 18 real features, each tied to an existing command id (checked by a test). Offline keyword advice, or the provider chooses from the catalogue; unknown ids are dropped. *Open Selected Feature* runs the command. |
+| Setup guide | `ui/dialogs/ai_studio_onboarding.py` | Shown once (`ai_studio.onboarded`), reopened by *Setup Guide*. Every choice is written into the visible form. |
+
+Not built in this wave: the 12 AI Studio skills (the skill manifests stay contract-only; that is the next phase), and a general web-search API for research.
+
 ## Not verified
 
 - No provider has been called for real: that needs the user's API key and consent. All provider paths are tested with a fake HTTP opener.
+- The same holds for the wave-2 network calls: Wikimedia Commons search and download, OpenAI and Gemini image generation, and the connection test. Their request and reply shapes follow the public API documentation and are tested only against fakes. See section E of `docs/LIVE_CHECKS_PENDING.md`.
+- The free-account bridge has not been tried with a real chatbot reply; replies wrapped in prose or a code block are handled in tests.
 - The generated `.pptx` has not been opened in PowerPoint (builds, hidden slide, linked video), because PowerPoint is single-instance on the user's machine. The stdlib QA passes.
 - Math Ink on real handwriting, and pen input on the classroom display.
 - The AI Studio dialog was exercised offscreen only, with no on-screen walkthrough.

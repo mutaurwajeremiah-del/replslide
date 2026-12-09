@@ -2421,6 +2421,9 @@ class MainWindow(QMainWindow):
             on_start_poll=self.controller.ai_studio_start_poll,
             on_open_complexity=lambda _spec: self._open_complexity_studio(),
             on_open_packager=lambda _opts: self._open_lesson_packager(exec_dialog=True),
+            on_run_command=self.execute_command,
+            show_onboarding=not bool(self.controller.settings.get("ai_studio.onboarded")),
+            on_onboarded=lambda: self.controller.settings.set("ai_studio.onboarded", True),
             parent=self,
         )
         if exec_dialog:

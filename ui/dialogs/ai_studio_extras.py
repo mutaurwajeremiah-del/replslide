@@ -1,0 +1,442 @@
+"""AI Studio additions: attached files, key test/remove, the free-account bridge, "Ask AI" feature
+advice, free-licensed media search and AI pictures. Mixed into :class:`AIStudioDialog`.
+
+Every network action shows the consent box with the exact text first, then runs off the UI
+thread so the window never freezes.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Callable, List, Optional
+
+from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from application.ai_studio.attachments import FILE_DIALOG_FILTER
+from application.ai_studio.bridge import CHATBOTS
+from application.ai_studio.consent import ConsentToken
+from infrastructure.ai_studio.image_gen import image_support
+
+YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query="
+
+
+class _CallWorker(QObject):
+    finished = Signal(object, str)  # (result, error)
+
+    def __init__(self, fn: Callable[[], Any]) -> None:
+        super().__init__()
+        self._fn = fn
+
+    def run(self) -> None:
+        try:
+            self.finished.emit(self._fn(), "")
+        except Exception as exc:  # shown in the status line
+            self.finished.emit(None, str(exc) or type(exc).__name__)
+
+
+class AIStudioExtrasMixin:
+    """Needs from the dialog: _service, _collect_request, _consent_box, lbl_status, tabs, _output_dir."""
+
+    # -- running things off the UI thread -------------------------------------------
+
+    run_sync = False  # tests: run calls inline (no thread)
+
+    def _run_async(self, label: str, fn: Callable[[], Any], done: Callable[[Any, str], None]) -> None:
+        self.lbl_status.setText(label)
+        if self.run_sync:
+            try:
+                done(fn(), "")
+            except Exception as exc:
+                done(None, str(exc) or type(exc).__name__)
+            return
+        thread = QThread(self)
+        worker = _CallWorker(fn)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(done)
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        self._threads = [t for t in getattr(self, "_threads", []) if t is not None]
+        self._threads.append(thread)
+        thread.start()
+
+    def _consent_for(self, manifest, provider_id: str) -> Optional[ConsentToken]:
+        """Ask before sending; None when the teacher says no (or sending is off)."""
+        if not self.chk_external.isChecked():
+            self.lbl_status.setText("Sending to online services is off: tick 'Allow sending...' in the Create tab first.")
+            return None
+        if self._consent_box(manifest).exec() != QMessageBox.StandardButton.Yes:
+            self.lbl_status.setText("Nothing was sent.")
+            return None
+        return ConsentToken(manifest.digest, provider_id, confirmed_by_user=True)
+
+    # -- attached files (Create tab) ------------------------------------------------
+
+    def _build_attach_row(self, parent: QWidget) -> QWidget:
+        box = QWidget(parent)
+        lay = QHBoxLayout(box)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.list_attach = QListWidget(box)
+        self.list_attach.setMaximumHeight(72)
+        self.list_attach.setAccessibleName("Attached teaching files")
+        self.list_attach.setToolTip("Your notes, handouts, slides or papers: read on this computer. Excerpts are sent to an online AI only after you confirm.")
+        lay.addWidget(self.list_attach, 1)
+        col = QVBoxLayout()
+        self.btn_attach_files = QPushButton("Attach Files…", box)
+        self.btn_attach_files.clicked.connect(self._attach_files)
+        self.btn_remove_attach = QPushButton("Remove", box)
+        self.btn_remove_attach.clicked.connect(self._remove_attachment)
+        col.addWidget(self.btn_attach_files)
+        col.addWidget(self.btn_remove_attach)
+        lay.addLayout(col)
+        return box
+
+    def attached_paths(self) -> List[str]:
+        return [str(self.list_attach.item(i).data(Qt.ItemDataRole.UserRole)) for i in range(self.list_attach.count())]
+
+    def add_attachments(self, paths: List[str]) -> None:
+        from application.ai_studio.attachments import read_attachment
+
+        have = set(self.attached_paths())
+        for p in paths:
+            if p in have:
+                continue
+            have.add(p)
+            a = read_attachment(p)
+            label = f"{a.name}  ·  {len(a.text):,} characters" if a.ok else f"{a.name}  ·  not usable: {a.error}"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, p)
+            self.list_attach.addItem(item)
+        self.lbl_status.setText(f"{self.list_attach.count()} file(s) attached. They are read on this computer.")
+
+    def _attach_files(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, "Attach teaching materials", "", FILE_DIALOG_FILTER)
+        if paths:
+            self.add_attachments(paths)
+
+    def _remove_attachment(self) -> None:
+        row = self.list_attach.currentRow()
+        if row >= 0:
+            self.list_attach.takeItem(row)
+
+    # -- key test / remove ------------------------------------------------------------
+
+    def _build_key_buttons(self, row: QHBoxLayout, parent: QWidget) -> None:
+        self.btn_test_key = QPushButton("Test Connection", parent)
+        self.btn_test_key.setToolTip("Checks the key works, follows ReplSlide's JSON format, and whether it can draw pictures")
+        self.btn_test_key.clicked.connect(self._test_connection)
+        self.btn_remove_key = QPushButton("Remove Key", parent)
+        self.btn_remove_key.setToolTip("Delete this provider's key from Windows Credential Manager")
+        self.btn_remove_key.clicked.connect(self._remove_key)
+        row.addWidget(self.btn_test_key)
+        row.addWidget(self.btn_remove_key)
+
+    def _remove_key(self) -> None:
+        pid = str(self.cmb_provider.currentData())
+        name = self._service.remove_api_key(pid)
+        self.lbl_status.setText(f"Key '{name}' removed from Windows Credential Manager." if name else f"No key is stored for {pid}.")
+
+    def _test_connection(self) -> None:
+        req = self._collect_request()
+        provider = self._service.get_provider(req)
+        token = None
+        if provider.requires_network:
+            ok, msg = provider.health_check()
+            if not ok:
+                self.lbl_status.setText(msg)
+                return
+            token = self._consent_for(self._service.test_manifest(req), provider.provider_id)
+            if token is None:
+                return
+        self._run_async("Testing the connection...", lambda: self._service.test_provider(req, consent_token=token), self._on_tested)
+
+    def _on_tested(self, report, err: str) -> None:
+        if err or report is None:
+            self.lbl_status.setText(f"Test failed: {err}")
+            return
+        mark = lambda b: "yes" if b else "no"  # noqa: E731
+        self.last_test_report = report
+        self.lbl_status.setText(
+            f"{report['message']}  Text: {mark(report['text'])} · JSON: {mark(report['json'])} · "
+            f"Pictures: {mark(report['images'])} ({report['images_note']})"
+        )
+        self._sync_image_button()
+
+    # -- Free account (External Assistant Bridge) ---------------------------------------
+
+    def _build_tab_bridge(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        intro = QLabel(
+            "No API key? Use your free ChatGPT, Claude or Gemini account. 1) Copy the prompt. "
+            "2) Open the chatbot, paste, send. 3) Copy its whole reply, paste it below, and build. "
+            "ReplSlide never signs in or reads your browser: only what you paste is used.",
+            w,
+        )
+        intro.setWordWrap(True)
+        lay.addWidget(intro)
+        row = QHBoxLayout()
+        self.btn_copy_bridge = QPushButton("1. Copy Prompt", w)
+        self.btn_copy_bridge.clicked.connect(self._copy_bridge_prompt)
+        row.addWidget(self.btn_copy_bridge)
+        self.bridge_buttons: dict = {}
+        for name, url in CHATBOTS.items():
+            b = QPushButton(f"2. Open {name}", w)
+            b.clicked.connect(lambda _c=False, u=url: QDesktopServices.openUrl(QUrl(u)))
+            row.addWidget(b)
+            self.bridge_buttons[name] = b
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.txt_bridge_prompt = QPlainTextEdit(w)
+        self.txt_bridge_prompt.setReadOnly(True)
+        self.txt_bridge_prompt.setPlaceholderText("The prompt appears here when you copy it (this is exactly what you will paste).")
+        self.txt_bridge_prompt.setMaximumHeight(150)
+        lay.addWidget(self.txt_bridge_prompt)
+        lay.addWidget(QLabel("3. Paste the chatbot's reply:", w))
+        self.txt_bridge_reply = QPlainTextEdit(w)
+        self.txt_bridge_reply.setPlaceholderText('{"schema": 1, "objectives": [...], ...}')
+        lay.addWidget(self.txt_bridge_reply, 1)
+        self.btn_bridge_build = QPushButton("4. Build From Pasted Reply", w)
+        self.btn_bridge_build.setObjectName("primaryButton")
+        self.btn_bridge_build.clicked.connect(self._build_from_bridge)
+        lay.addWidget(self.btn_bridge_build)
+        self.tabs.addTab(w, "Free Account")
+
+    def _copy_bridge_prompt(self) -> None:
+        req = self._collect_request()
+        if not req.prompt:
+            self.lbl_status.setText("Describe your lecture in the Create tab first.")
+            return
+        text = self._service.bridge_prompt(req)
+        self.txt_bridge_prompt.setPlainText(text)
+        QGuiApplication.clipboard().setText(text)
+        self.lbl_status.setText("Prompt copied. Paste it into the chatbot, then paste its reply below.")
+
+    def _build_from_bridge(self) -> None:
+        reply = self.txt_bridge_reply.toPlainText().strip()
+        if not reply:
+            self.lbl_status.setText("Paste the chatbot's reply first.")
+            return
+        req = self._collect_request()
+        if not req.prompt:
+            self.lbl_status.setText("Describe your lecture in the Create tab first.")
+            return
+        svc = self._service
+        out = self._output_dir
+
+        def job():
+            svc.create_plan(req)
+            svc.gather_research(req)
+            return svc.build_artifacts(output_dir=out, bridge_reply=reply)
+
+        self._run_async("Building from the pasted reply (nothing is sent anywhere)...", job, self._on_bridge_built)
+
+    def _on_bridge_built(self, _state, err: str) -> None:
+        if err:
+            self.lbl_status.setText(f"Could not use the pasted reply: {err}")
+            return
+        self.lbl_status.setText("Built from your chatbot's reply (checked like any AI reply).")
+        self._refresh_views()
+
+    # -- Ask AI: which features suit this lesson ---------------------------------------------
+
+    def _build_tab_ask(self) -> None:
+        w = QWidget(self)
+        lay = QVBoxLayout(w)
+        lay.addWidget(QLabel("Describe the lesson (empty = the request in the Create tab). Which ReplSlide features should you use?", w))
+        self.ed_ask = QPlainTextEdit(w)
+        self.ed_ask.setMaximumHeight(90)
+        lay.addWidget(self.ed_ask)
+        row = QHBoxLayout()
+        self.btn_ask = QPushButton("Suggest Features", w)
+        self.btn_ask.setToolTip("Offline advice from ReplSlide's feature list; with an online provider, the AI chooses from the same list")
+        self.btn_ask.clicked.connect(self._ask_ai)
+        self.btn_open_feature = QPushButton("Open Selected Feature", w)
+        self.btn_open_feature.clicked.connect(self._open_feature)
+        row.addWidget(self.btn_ask)
+        row.addWidget(self.btn_open_feature)
+        row.addStretch(1)
+        lay.addLayout(row)
+        self.list_advice = QListWidget(w)
+        self.list_advice.setWordWrap(True)
+        self.list_advice.itemDoubleClicked.connect(lambda _i: self._open_feature())
+        lay.addWidget(self.list_advice, 1)
+        self.lbl_advice_by = QLabel("", w)
+        self.lbl_advice_by.setObjectName("captionLabel")
+        lay.addWidget(self.lbl_advice_by)
+        self.tabs.addTab(w, "Ask AI")
+
+    def _ask_ai(self) -> None:
+        req = self._collect_request()
+        text = self.ed_ask.toPlainText().strip() or req.prompt
+        if not text:
+            self.lbl_status.setText("Describe the lesson first.")
+            return
+        provider = self._service.get_provider(req)
+        token = None
+        if provider.requires_network:
+            token = self._consent_for(self._service.advisor_manifest(req, text), provider.provider_id)
+            if token is None:
+                return
+        self._run_async("Choosing features...", lambda: self._service.ask_ai(req, text, consent_token=token), self._on_advice)
+
+    def _on_advice(self, result, err: str) -> None:
+        if err or result is None:
+            self.lbl_status.setText(f"Ask AI failed: {err}")
+            return
+        advice, who = result
+        self.list_advice.clear()
+        for cap, why in advice:
+            item = QListWidgetItem(f"{cap.name}: {why}")
+            item.setData(Qt.ItemDataRole.UserRole, cap.command_id)
+            item.setToolTip(cap.summary)
+            self.list_advice.addItem(item)
+        self.lbl_advice_by.setText(f"Answered by {who}. Only features ReplSlide really has are listed.")
+        self.lbl_status.setText(f"{len(advice)} feature(s) suggested.")
+
+    def _open_feature(self) -> None:
+        item = self.list_advice.currentItem()
+        cb = getattr(self, "_on_run_command", None)
+        if item is None or cb is None:
+            return
+        cb(str(item.data(Qt.ItemDataRole.UserRole)))
+
+    # -- Research tab: free-licensed media and AI pictures ----------------------------------
+
+    def _build_media_section(self, lay: QVBoxLayout, w: QWidget) -> None:
+        row = QHBoxLayout()
+        self.ed_media_query = QLineEdit(w)
+        self.ed_media_query.setPlaceholderText("Search free-licensed pictures or videos, e.g. 'eigenvector transformation'")
+        self.cmb_media_kind = QComboBox(w)
+        self.cmb_media_kind.addItem("Pictures", "image")
+        self.cmb_media_kind.addItem("Videos", "video")
+        self.btn_media_search = QPushButton("Search Wikimedia Commons", w)
+        self.btn_media_search.clicked.connect(self._search_media)
+        self.btn_youtube = QPushButton("YouTube in Browser", w)
+        self.btn_youtube.setToolTip("Opens a YouTube search; paste a link you choose into your request to cite it")
+        self.btn_youtube.clicked.connect(self._open_youtube)
+        row.addWidget(self.ed_media_query, 1)
+        row.addWidget(self.cmb_media_kind)
+        row.addWidget(self.btn_media_search)
+        row.addWidget(self.btn_youtube)
+        lay.addLayout(row)
+        self.list_media = QListWidget(w)
+        self.list_media.setMaximumHeight(140)
+        self.list_media.setAccessibleName("Media search results with licences")
+        lay.addWidget(self.list_media)
+        row2 = QHBoxLayout()
+        self.btn_media_add = QPushButton("Add Selected to Lesson", w)
+        self.btn_media_add.clicked.connect(self._add_media)
+        row2.addWidget(self.btn_media_add)
+        row2.addStretch(1)
+        lay.addLayout(row2)
+        row3 = QHBoxLayout()
+        self.ed_image_prompt = QLineEdit(w)
+        self.ed_image_prompt.setPlaceholderText("Describe a picture for a slide, e.g. 'a matrix stretching a grid, arrows showing eigenvectors'")
+        self.btn_gen_image = QPushButton("Generate Picture with AI", w)
+        self.btn_gen_image.clicked.connect(self._generate_image)
+        row3.addWidget(self.ed_image_prompt, 1)
+        row3.addWidget(self.btn_gen_image)
+        lay.addLayout(row3)
+        self._media_results: list = []
+        self.cmb_provider.currentIndexChanged.connect(lambda _i: self._sync_image_button())
+        self._sync_image_button()
+
+    def _sync_image_button(self) -> None:
+        if not hasattr(self, "btn_gen_image"):
+            return
+        sup = image_support(str(self.cmb_provider.currentData()), "")
+        self.btn_gen_image.setEnabled(sup.supported)
+        self.btn_gen_image.setToolTip(sup.note)
+
+    def _open_youtube(self) -> None:
+        from urllib.parse import quote_plus
+
+        q = self.ed_media_query.text().strip() or self.prompt_edit.toPlainText().strip()[:80]
+        QDesktopServices.openUrl(QUrl(YOUTUBE_SEARCH + quote_plus(q)))
+
+    def _search_media(self) -> None:
+        q = self.ed_media_query.text().strip()
+        if not q:
+            self.lbl_status.setText("Type what to search for.")
+            return
+        req = self._collect_request()
+        kind = str(self.cmb_media_kind.currentData())
+        token = self._consent_for(self._service.media_manifest(req, q, kind), "wikimedia_commons")
+        if token is None:
+            return
+        self._run_async("Searching Wikimedia Commons...", lambda: self._service.search_media(req, q, kind, consent_token=token, opener=getattr(self, "media_opener", None)), self._on_media)
+
+    def _on_media(self, results, err: str) -> None:
+        if err or results is None:
+            self.lbl_status.setText(f"Search failed: {err}")
+            return
+        self._media_results = list(results)
+        self.list_media.clear()
+        for c in self._media_results:
+            flag = "" if c.licence_ok else "  [check licence]"
+            item = QListWidgetItem(f"{c.title}  ·  {c.licence or 'licence unknown'}  ·  {c.author or 'unknown author'}{flag}")
+            item.setToolTip(c.page_url)
+            self.list_media.addItem(item)
+        self.lbl_status.setText(f"{len(results)} result(s). Each keeps its licence and author for the credit line.")
+
+    def _add_media(self) -> None:
+        row = self.list_media.currentRow()
+        if row < 0 or row >= len(self._media_results):
+            return
+        c = self._media_results[row]
+        if not c.licence_ok:
+            ok = QMessageBox.question(self, "Licence", f"'{c.licence or 'Unknown licence'}' may not allow use in your slides. Use it anyway?")
+            if ok != QMessageBox.StandardButton.Yes:
+                return
+        svc, out = self._service, self._output_dir
+        self._run_async("Adding...", lambda: svc.add_media(c, output_dir=out, opener=getattr(self, "media_opener", None)), self._on_media_added)
+
+    def _on_media_added(self, msg, err: str) -> None:
+        self.lbl_status.setText(f"Could not add it: {err}" if err else f"{msg} It goes into the deck at the next build.")
+        self._refresh_views()
+
+    def _generate_image(self) -> None:
+        text = self.ed_image_prompt.text().strip()
+        if not text:
+            self.lbl_status.setText("Describe the picture first.")
+            return
+        req = self._collect_request()
+        sup = image_support(req.settings.provider_id, req.settings.endpoint)
+        if not sup.supported:
+            self.lbl_status.setText(sup.note)
+            return
+        token = self._consent_for(self._service.image_manifest(req, text), sup.provider_id)
+        if token is None:
+            return
+        svc, out = self._service, self._output_dir
+        self._run_async("Drawing the picture (this can take a minute)...", lambda: svc.generate_image(req, text, consent_token=token, output_dir=out, opener=getattr(self, "image_opener", None)), self._on_image)
+
+    def _on_image(self, path, err: str) -> None:
+        self.lbl_status.setText(f"Picture failed: {err}" if err else f"Picture saved: {Path(path).name}. It goes into the deck at the next build.")
+        self._refresh_views()
+
+    # -- onboarding -----------------------------------------------------------------------------
+
+    def open_onboarding(self, *, exec_dialog: bool = True):
+        from ui.dialogs.ai_studio_onboarding import AIStudioOnboarding
+
+        dlg = AIStudioOnboarding(self)
+        if exec_dialog:
+            dlg.exec()
+        return dlg

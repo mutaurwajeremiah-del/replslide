@@ -29,9 +29,8 @@ def test_ai_studio_dialog_tabs_plan_build_revise_and_consent(tmp_path: Path, mon
     dlg = AIStudioDialog(svc, output_dir=tmp_path)
     try:
         dlg.show()
-        assert dlg.tabs.count() == 7
-        tab_names = [dlg.tabs.tabText(i) for i in range(7)]
-        assert tab_names == ["Create", "Plan", "Research", "Build", "Preview", "Validate", "Package"]
+        tab_names = [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())]
+        assert tab_names == ["Create", "Free Account", "Plan", "Research", "Build", "Preview", "Validate", "Package", "Ask AI"]
 
         dlg.prompt_edit.setPlainText("Prepare a 45-minute lecture on binary search with Python demo and poll")
         dlg._generate_plan()
@@ -84,8 +83,21 @@ def test_main_window_opens_ai_studio_command(tmp_path: Path) -> None:
         w.show()
         assert "tools.ai_studio" in w._actions
         dlg = w._open_ai_studio(exec_dialog=False)
-        assert dlg.tabs.count() == 7
+        assert dlg.tabs.count() == 9
+        # first open: the setup guide is queued; closing it marks AI Studio as onboarded
+        from PySide6.QtWidgets import QApplication
+
+        QApplication.processEvents()
+        guide = getattr(dlg, "onboarding", None)
+        assert guide is not None and guide.isVisible()
+        guide.reject()
+        QApplication.processEvents()
+        assert w.controller.settings.get("ai_studio.onboarded") is True
         dlg.close()
+        dlg2 = w._open_ai_studio(exec_dialog=False)
+        QApplication.processEvents()
+        assert getattr(dlg2, "onboarding", None) is None  # not shown again
+        dlg2.close()
     finally:
         w._confirm_unsaved_before_close = lambda *_a, **_k: True
         w.close()

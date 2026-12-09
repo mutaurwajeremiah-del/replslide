@@ -4,8 +4,9 @@ The provider is asked for a JSON lesson outline (objectives, misconceptions, pol
 questions, source suggestions). Nothing it returns is trusted: every field is
 type-checked, malformed items are dropped with a validation issue, and source
 suggestions are stored as *unverified* until a person checks them. The prompt is
-built only from the request text and settings, so the consent manifest shown to the
-user describes exactly the bytes that are sent (no file contents, no project data).
+built only from the request text, settings and (when the teacher attached files) short
+excerpts of those files, so the consent manifest shown to the user describes exactly the
+bytes that are sent (no project data).
 """
 from __future__ import annotations
 
@@ -43,10 +44,10 @@ OUTLINE_SYSTEM_PROMPT = (
 )
 
 
-def build_outline_user_prompt(request: StudioRequest, topic: str, intent: str) -> str:
+def build_outline_user_prompt(request: StudioRequest, topic: str, intent: str, attachments: str = "") -> str:
     """The exact user message sent to a provider (shown verbatim in the consent dialog)."""
     s = request.settings
-    return "\n".join(
+    lines = (
         [
             f"Teacher request: {request.prompt.strip()}",
             f"Topic: {topic}",
@@ -57,6 +58,9 @@ def build_outline_user_prompt(request: StudioRequest, topic: str, intent: str) -
             f"Language: {s.language}",
         ]
     )
+    if attachments:
+        lines.append(attachments)
+    return "\n".join(lines)
 
 
 @dataclass

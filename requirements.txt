@@ -3,3 +3,4 @@ pywin32>=306; sys_platform == "win32"
 Send2Trash>=1.8.0
 matplotlib>=3.5  # P1-5 offline LaTeX typesetting in Notes (optional; falls back to code spans)
 segno>=1.6.0  # P3-24 Classroom Share QR code (BSD-3-Clause), optional at runtime
+pypdf>=4.0  # AI Studio: read attached PDF handouts (BSD-3-Clause), optional at runtime
