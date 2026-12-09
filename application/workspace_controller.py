@@ -2193,16 +2193,17 @@ class WorkspaceController:
         if not chosen:
             raise ValidationError("NEED_ONE_IMPLEMENTATION", "Select at least one runnable source file.")
         self._bench_cancel = False
+        runs_per_size = max(1, int(getattr(spec, "repetitions", 0) or repetitions))
 
         def _round(n: int, data: bytes) -> dict:
             bspec = BenchmarkSpec(
                 implementations=tuple(i.path for i in chosen),
-                input_size=n, repetitions=repetitions, warmups=warmups,
+                input_size=n, repetitions=runs_per_size, warmups=warmups,
             )
             records = self.benchmarks.run(bspec, chosen, data)
             by_id = {i.id: i.path for i in chosen}
             return {
-                by_id.get(r.implementation_id, r.implementation_id): (r.median_ns, r.peak_memory_bytes)
+                by_id.get(r.implementation_id, r.implementation_id): (r.median_ns, r.peak_memory_bytes, r.raw_ns)
                 for r in records
             }
 

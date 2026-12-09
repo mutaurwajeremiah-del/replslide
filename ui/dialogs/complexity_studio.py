@@ -1,6 +1,11 @@
 """Empirical Complexity Studio (P2-10): runtime or peak memory against N, on linear or
 log-log axes, with best-fit curves, R², crossover points and CSV export.
 
+Each size is timed several times: the point is the median, the error bar the middle half of
+the runs, and the shaded band around each dashed curve is its 95% confidence band. The
+model is chosen by AICc support, not R², and the table says when two models can't be told
+apart. "Export R script" writes a ggplot2 (or plain R) script of the same graph.
+
 Every file keeps its own colour (the same one the projector caption uses), and the table
 sets the Big O read from the code next to the one measured, so a class can see whether
 the theory holds. "Show on Projector" draws the chart full size on the projector.
@@ -39,6 +44,7 @@ from contracts.errors import AppError
 from core.atomicio import atomic_write_text
 from domain.complexity import INPUT_KINDS, sizes
 from domain.complexity_estimate import Estimate
+from domain.complexity_r import r_script
 from ui import chrome
 
 _log = logging.getLogger(__name__)
@@ -92,7 +98,8 @@ class ComplexityChart(QWidget):
         self.result = result
         if result is not None:
             parts = [
-                f"{Path(name).name}: {result.fits[name].label}, R² {result.fits[name].best.r2:.3f}"
+                f"{Path(name).name}: {result.fits[name].verdict}, R² {result.fits[name].best.r2:.3f}, "
+                f"{result.fits[name].support_of(result.fits[name].best.model):.0%} support"
                 for name in result.series if name in result.fits
             ]
             self.setAccessibleDescription("; ".join(parts))
@@ -140,6 +147,8 @@ class ComplexityChart(QWidget):
         ts = [t for s in series.values() for t in s if t]
         if not ns or not ts:
             return None
+        if self.graph_metric == TIME and r is not None:
+            ts += [q[1] for sp in r.spread.values() for q in sp if q]
         if self.log_log:
             fx, fy = math.log10, math.log10
         else:
@@ -199,9 +208,55 @@ class ComplexityChart(QWidget):
             "peak mem" if self.graph_metric == MEMORY else "time",
         )
         legend: list[tuple[QColor, str]] = []
+        lo_n, hi_n = min(r.sizes), max(r.sizes)
+        steps = 48
+
+        def curve_ns():
+            for k in range(steps + 1):
+                yield lo_n * (hi_n / lo_n) ** (k / steps) if lo_n > 0 else lo_n + (hi_n - lo_n) * k / steps
+
+        p.save()
+        p.setClipRect(plot.adjusted(0, -2 * s, 2 * s, 0))
+        # 95% bands first, so points and curves are drawn over every file's band.
+        for i, name in enumerate(series):
+            fit = fits.get(name)
+            if fit is None:
+                continue
+            upper, lower = [], []
+            for n in curve_ns():
+                iv = fit.best.interval(n)
+                if iv is None:
+                    continue
+                mid = max(fit.best.predict(n), 1e-9)
+                lo_v = iv[0] if iv[0] > 0 else mid / 50.0
+                upper.append(to_px(n, max(iv[1], 1e-9)))
+                lower.append(to_px(n, max(lo_v, 1e-9)))
+            if len(upper) > 1:
+                band = QPainterPath(upper[0])
+                for pt in upper[1:]:
+                    band.lineTo(pt)
+                for pt in reversed(lower):
+                    band.lineTo(pt)
+                band.closeSubpath()
+                fill = QColor(self.series_color(i, name))
+                fill.setAlpha(46)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(fill)
+                p.drawPath(band)
         for i, (name, ts) in enumerate(series.items()):
             color = self.series_color(i, name)
             pts = [to_px(n, t) for n, t in zip(r.sizes, ts) if t]
+            if self.graph_metric == TIME:
+                # Error bars: the middle half (25th to 75th percentile) of the runs at each N.
+                p.setPen(QPen(color, 1.5 * s))
+                cap = 4 * s
+                for n, q in zip(r.sizes, r.spread.get(name, [])):
+                    if not q or q[1] <= q[0] or q[0] <= 0:
+                        continue
+                    top_pt, bot_pt = to_px(n, q[1]), to_px(n, q[0])
+                    p.drawLine(top_pt, bot_pt)
+                    p.drawLine(QPointF(top_pt.x() - cap, top_pt.y()), QPointF(top_pt.x() + cap, top_pt.y()))
+                    p.drawLine(QPointF(bot_pt.x() - cap, bot_pt.y()), QPointF(bot_pt.x() + cap, bot_pt.y()))
             p.setPen(QPen(color, 2 * s))
             p.setBrush(color)
             for pt in pts:
@@ -213,11 +268,8 @@ class ComplexityChart(QWidget):
                 p.setPen(pen)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 path = QPainterPath()
-                lo, hi = min(r.sizes), max(r.sizes)
-                steps = 48
                 first = True
-                for k in range(steps + 1):
-                    n = lo * (hi / lo) ** (k / steps) if lo > 0 else lo + (hi - lo) * k / steps
+                for n in curve_ns():
                     t = fit.best.predict(n)
                     if t <= 0 and self.log_log:
                         continue
@@ -229,6 +281,15 @@ class ComplexityChart(QWidget):
                         path.lineTo(pt)
                 p.drawPath(path)
             legend.append((color, self._legend_text(name)))
+        p.restore()
+        has_bars = self.graph_metric == TIME and any(q for sp in r.spread.values() for q in sp)
+        key = ("bars: middle half of the runs  ·  " if has_bars else "") + "shaded: 95% band of the fit"
+        p.setPen(QPen(muted, 1))
+        p.drawText(
+            QRectF(plot.left(), plot.bottom() + 4 * s, plot.width(), line_h),
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+            key,
+        )
         # Legend: a colour swatch, the file name, measured and expected Big O.
         y = plot.top() + 4 * s
         for color, label in legend:
@@ -255,13 +316,13 @@ class ComplexityChart(QWidget):
             if r is not None and name in r.memory_flat:
                 label += "  flat (runtime's own memory)"
             elif r is not None and name in r.memory_fits:
-                label += f"  measured {r.memory_fits[name].label}"
+                label += f"  measured {r.memory_fits[name].verdict}"
             if est is not None:
                 label += f"  · expected {est.space.label} extra"
             return label
         fit = r.fits.get(name) if r is not None else None
         if fit is not None:
-            label += f"  measured {fit.label}  R²={fit.best.r2:.3f}"
+            label += f"  measured {fit.verdict}  R²={fit.best.r2:.3f}"
         if est is not None:
             label += f"  · expected {est.time.label}"
             mark = match_mark(est.model_name(), fit.best.model if fit else None)
@@ -319,12 +380,19 @@ class ComplexityStudioDialog(QDialog):
         self.spin_count = QSpinBox(self)
         self.spin_count.setRange(3, 30)
         self.spin_count.setValue(8)
+        self.spin_runs = QSpinBox(self)
+        self.spin_runs.setRange(2, 20)
+        self.spin_runs.setValue(5)
+        self.spin_runs.setToolTip(
+            "Each size is timed this many times: the point is the median, the error bar the middle half"
+        )
         self.combo_input = QComboBox(self)
         for key, label in INPUT_KINDS.items():
             self.combo_input.addItem(label, key)
         form.addRow("N from", self.spin_from)
         form.addRow("N to", self.spin_to)
         form.addRow("Sizes", self.spin_count)
+        form.addRow("Runs per size", self.spin_runs)
         form.addRow("Input (stdin)", self.combo_input)
         top.addLayout(form, 1)
         lay.addLayout(top)
@@ -352,9 +420,16 @@ class ComplexityStudioDialog(QDialog):
         self.btn_csv.setObjectName("ghostButton")
         self.btn_csv.setEnabled(False)
         self.btn_csv.clicked.connect(self._export_csv)
+        self.btn_r = QPushButton("Export R script…", self)
+        self.btn_r.setObjectName("ghostButton")
+        self.btn_r.setToolTip("Save this graph as an R script (ggplot2 when installed, plain R otherwise)")
+        self.btn_r.setEnabled(False)
+        self.btn_r.clicked.connect(self._export_r)
         self.progress = QProgressBar(self)
         self.progress.setTextVisible(False)
-        for w in (self.btn_run, self.btn_cancel, self.combo_metric, self.chk_log, self.btn_projector, self.btn_csv):
+        for w in (
+            self.btn_run, self.btn_cancel, self.combo_metric, self.chk_log, self.btn_projector, self.btn_csv, self.btn_r,
+        ):
             row.addWidget(w)
         row.addWidget(self.progress, 1)
         lay.addLayout(row)
@@ -364,9 +439,12 @@ class ComplexityStudioDialog(QDialog):
         self.chart.expected_for = self._expected_for
         self.chart.set_colors(chrome.current_colors())
         lay.addWidget(self.chart, 3)
-        self.table = QTableWidget(0, 7, self)
+        self.table = QTableWidget(0, 8, self)
         self.table.setHorizontalHeaderLabels(
-            ["File", "Measured time", "R²", "Expected time (code)", "", "Measured memory", "Expected extra space"]
+            ["File", "Measured time", "R²", "Sure", "Expected time (code)", "", "Measured memory", "Expected extra space"]
+        )
+        self.table.horizontalHeaderItem(3).setToolTip(
+            "How strongly the runs support the measured curve over the other shapes (AICc weight)"
         )
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -384,7 +462,7 @@ class ComplexityStudioDialog(QDialog):
             if self.impl_list.item(i).checkState() == Qt.CheckState.Checked
         )
         ns = sizes(self.spin_from.value(), self.spin_to.value(), self.spin_count.value())
-        return StudySpec(chosen, tuple(ns), str(self.combo_input.currentData()))
+        return StudySpec(chosen, tuple(ns), str(self.combo_input.currentData()), repetitions=self.spin_runs.value())
 
     def run(self) -> None:
         spec = self.spec()
@@ -424,6 +502,7 @@ class ComplexityStudioDialog(QDialog):
             self.lbl_cross.setText("The study failed. See the log for details.")
             return
         self.btn_csv.setEnabled(bool(result.sizes))
+        self.btn_r.setEnabled(bool(result.sizes))
         self.btn_projector.setEnabled(bool(result.sizes))
         self.table.setRowCount(len(result.series))
         for r, name in enumerate(result.series):
@@ -433,26 +512,39 @@ class ComplexityStudioDialog(QDialog):
             if name in result.memory_flat:
                 mem = "flat"
             else:
-                mem = mem_fit.label if mem_fit else "—"
+                mem = mem_fit.verdict if mem_fit else "—"
+            expected = est.model_name() if est else None
+            mark = match_mark(expected, fit.best.model if fit else None)
+            runner = fit.runner_up if fit is not None else None
+            if mark == "≠" and fit is not None and not fit.decisive and runner and runner.model == expected:
+                mark = "≈"
+            sure = ""
+            if fit is not None:
+                sure = f"{fit.support_of(fit.best.model):.0%}"
+                if not fit.decisive and runner is not None:
+                    sure += f" (vs {fit.support_of(runner.model):.0%})"
             cells = [
                 name,
-                fit.label if fit else "—",
+                fit.verdict if fit else "—",
                 f"{fit.best.r2:.4f}" if fit else "—",
+                sure or "—",
                 est.time.label if est else "—",
-                match_mark(est.model_name() if est else None, fit.best.model if fit else None),
+                mark,
                 mem,
                 est.space.label if est else "—",
             ]
+            tips = {
+                "✓": "The measured curve matches the Big O read from the code",
+                "≈": "The code's Big O is one of the two curves these runs can't tell apart",
+                "≠": "The measured curve differs from the code's Big O: start-up cost, small N, "
+                "or the input (already sorted?) can hide the growth",
+            }
             for c, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 if c == 0 and self._color_for is not None:
                     item.setForeground(self._color_for(name))
-                if c == 4 and text:
-                    item.setToolTip(
-                        "The measured curve matches the Big O read from the code" if text == "✓"
-                        else "The measured curve differs from the code's Big O: start-up cost, small N, "
-                        "or the input (already sorted?) can hide the growth"
-                    )
+                if c == 5 and text in tips:
+                    item.setToolTip(tips[text])
                 self.table.setItem(r, c, item)
         msgs = [f"{Path(c.faster_after).name} overtakes {Path(c.faster_before).name} at N ≈ {c.n:,.0f}" for c in result.crossovers]
         msgs += result.notes
@@ -467,6 +559,42 @@ class ComplexityStudioDialog(QDialog):
 
     def csv_text(self) -> str:
         return self.study_result.csv() if self.study_result else ""
+
+    def r_script_text(self, png_path: str = "complexity.png") -> str:
+        """The R script for the graph as shown (runtime or memory, linear or log-log)."""
+        r = self.study_result
+        if r is None:
+            return ""
+        memory = self.chart.graph_metric == MEMORY
+        colors = {}
+        if self._color_for is not None:
+            colors = {name: self._color_for(name).name() for name in r.series}
+        return r_script(
+            r.sizes,
+            r.memory if memory else r.series,
+            r.memory_fits if memory else r.fits,
+            spread=None if memory else r.spread,
+            colors=colors,
+            memory=memory,
+            log_log=self.chk_log.isChecked(),
+            png_path=png_path,
+        )
+
+    def _export_r(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Export R Script", "complexity.R", "R script (*.R)")
+        if not path:
+            return
+        target = Path(path)
+        if target.suffix.lower() != ".r":
+            target = target.with_suffix(".R")
+        png = target.with_suffix(".png").as_posix()
+        try:
+            atomic_write_text(target, self.r_script_text(png))
+        except (AppError, OSError) as exc:
+            msg = exc.info.safe_message if isinstance(exc, AppError) else str(exc)
+            self.lbl_cross.setText(f"Could not save the R script: {msg}")
+            return
+        self.lbl_cross.setText(f"Saved {target.name}. Run it in R or RStudio; it draws the graph and saves {Path(png).name}.")
 
     def _export_csv(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Export Complexity CSV", "complexity.csv", "CSV (*.csv)")
