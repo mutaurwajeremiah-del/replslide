@@ -16,6 +16,7 @@ from PySide6.QtGui import QColor
 # reads on white.
 PALETTE_SIZE = 8
 PALETTE: tuple[str, ...] = tuple(f"file-{i}" for i in range(1, PALETTE_SIZE + 1))
+PALETTE_END: tuple[str, ...] = tuple(f"file-{i}-end" for i in range(1, PALETTE_SIZE + 1))
 
 
 def palette_hex(index: int, colors: Optional[Mapping[str, str]] = None) -> str:
@@ -25,6 +26,18 @@ def palette_hex(index: int, colors: Optional[Mapping[str, str]] = None) -> str:
 
         colors = chrome.current_colors()
     return colors.get(PALETTE[index % PALETTE_SIZE]) or colors.get("accent", "")
+
+
+def palette_gradient_hex(index: int, colors: Optional[Mapping[str, str]] = None) -> tuple[str, str]:
+    """Return ``(start_hex, end_hex)`` for palette slot ``index``."""
+    if colors is None:
+        from ui import chrome
+
+        colors = chrome.current_colors()
+    slot = index % PALETTE_SIZE
+    start = colors.get(PALETTE[slot]) or colors.get("accent", "")
+    end = colors.get(PALETTE_END[slot]) or start
+    return start, end
 
 
 def _key(path: str) -> str:
@@ -66,3 +79,16 @@ class FileColors:
 
     def color(self, path: Optional[str]) -> QColor:
         return QColor(self.hex(path))
+
+    def gradient_hex(self, path: Optional[str]) -> tuple[str, str]:
+        if not path:
+            return palette_gradient_hex(0)
+        try:
+            files = list(self._files())
+        except Exception:
+            files = []
+        return palette_gradient_hex(color_index(path, files))
+
+    def gradient(self, path: Optional[str]) -> tuple[QColor, QColor]:
+        start, end = self.gradient_hex(path)
+        return QColor(start), QColor(end)

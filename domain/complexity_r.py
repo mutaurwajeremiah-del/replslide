@@ -152,24 +152,48 @@ print(fits)
 colours <- c({palette})
 files <- unique(points$file)
 missing <- setdiff(files, names(colours))
-if (length(missing)) colours[missing] <- grDevices::hcl.colors(length(missing), "Dark 3")
+okabe_ito <- c("#1F78B4", "#B86E00", "#007A5A", "#A8457F", "#C24E00", "#0B4F8A", "#8C7A00", "#4D8A00")
+if (length(missing)) colours[missing] <- rep(okabe_ito, length.out = length(missing))
 y_label <- {r_string(unit)}
 title <- {r_string(title)}
+subtitle <- "Points: median  \u00b7  bars: middle half of runs  \u00b7  shaded: 95% confidence band"
 log_axes <- {"TRUE" if log_log else "FALSE"}
 png_path <- {r_string(png_path)}
 
 if (requireNamespace("ggplot2", quietly = TRUE)) {{
   library(ggplot2)
-  p <- ggplot(points, aes(n, value, colour = file)) +
-    geom_ribbon(data = curves, aes(ymin = lo, ymax = hi, fill = file), alpha = 0.15,
+  shapes <- setNames(rep(c(16, 18, 15, 17), length.out = length(files)), files)
+  linetypes <- setNames(rep(c("dashed", "dotted", "dotdash", "longdash"), length.out = length(files)), files)
+  curves_inner <- curves
+  curves_inner$lo <- 0.5 * (curves$value + curves$lo)
+  curves_inner$hi <- 0.5 * (curves$value + curves$hi)
+  p <- ggplot(points, aes(n, value, colour = file, shape = file, linetype = file)) +
+    geom_ribbon(data = curves, aes(ymin = lo, ymax = hi, fill = file), alpha = 0.14,
                 colour = NA, na.rm = TRUE) +
-    geom_line(data = curves, linetype = "dashed", na.rm = TRUE) +
-    geom_errorbar(aes(ymin = lo, ymax = hi), width = 0, na.rm = TRUE) +
-    geom_point(size = 2.5) +
+    geom_ribbon(data = curves_inner, aes(ymin = lo, ymax = hi, fill = file), alpha = 0.18,
+                colour = NA, na.rm = TRUE) +
+    geom_line(data = curves, linewidth = 1.0, na.rm = TRUE) +
+    geom_errorbar(aes(ymin = lo, ymax = hi), width = 0, linewidth = 0.65, alpha = 0.85,
+                  linetype = "solid", na.rm = TRUE) +
+    geom_point(size = 4.2, colour = "#FFFFFF", show.legend = FALSE) +
+    geom_point(size = 2.8) +
     scale_colour_manual(values = colours) +
     scale_fill_manual(values = colours) +
-    labs(x = "N", y = y_label, colour = NULL, fill = NULL, title = title) +
-    theme_minimal(base_size = 13)
+    scale_shape_manual(values = shapes) +
+    scale_linetype_manual(values = linetypes) +
+    labs(x = "N", y = y_label, colour = NULL, fill = NULL, shape = NULL, linetype = NULL,
+         title = title, subtitle = subtitle) +
+    theme_minimal(base_size = 13) +
+    theme(
+      plot.background = element_rect(fill = "#FAFBFD", colour = NA),
+      panel.background = element_rect(fill = "#FFFFFF", colour = "#DDE3EE"),
+      panel.grid.major = element_line(colour = "#E4E9F2", linetype = "dashed"),
+      panel.grid.minor = element_blank(),
+      legend.position = "top",
+      legend.justification = "left",
+      plot.title = element_text(face = "bold", colour = "#141824"),
+      plot.subtitle = element_text(colour = "#556078", size = 10)
+    )
   if (log_axes) p <- p + scale_x_log10() + scale_y_log10()
   ggsave(png_path, p, width = 8, height = 5, dpi = 200)
   if (interactive()) print(p)
@@ -177,24 +201,53 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {{
   draw <- function() {{
     ys <- c(points$value, points$lo, points$hi, curves$lo, curves$hi)
     ys <- ys[is.finite(ys) & (!log_axes | ys > 0)]
+    old_par <- par(bg = "#FAFBFD", mar = c(4.6, 5.4, 4.4, 1.8), las = 1)
+    on.exit(par(old_par), add = TRUE)
     plot(range(points$n), range(ys), type = "n", log = if (log_axes) "xy" else "",
-         xlab = "N", ylab = y_label, main = title)
-    for (f in files) {{
+         axes = FALSE, frame.plot = FALSE, xlab = "", ylab = "")
+    usr <- par("usr")
+    x0 <- if (log_axes) 10^usr[1] else usr[1]
+    x1 <- if (log_axes) 10^usr[2] else usr[2]
+    y0 <- if (log_axes) 10^usr[3] else usr[3]
+    y1 <- if (log_axes) 10^usr[4] else usr[4]
+    rect(x0, y0, x1, y1, col = "#FFFFFF", border = "#DDE3EE", lwd = 1)
+    grid(col = "#E4E9F2", lty = 2, lwd = 0.8)
+    axis(1, col = "#758096", col.ticks = "#758096", col.axis = "#556078", cex.axis = 0.92)
+    axis(2, col = "#758096", col.ticks = "#758096", col.axis = "#556078", cex.axis = 0.92)
+    pchs <- rep(c(21, 23, 22, 24), length.out = length(files))
+    ltys <- rep(c(2, 4, 5, 6), length.out = length(files))
+    for (idx in seq_along(files)) {{
+      f <- files[[idx]]
       col <- colours[[f]]
-      cv <- curves[curves$file == f & is.finite(curves$lo) & is.finite(curves$hi), ]
-      if (log_axes) cv <- cv[cv$lo > 0, ]
-      if (nrow(cv) > 1) polygon(c(cv$n, rev(cv$n)), c(cv$lo, rev(cv$hi)),
-                                col = grDevices::adjustcolor(col, alpha.f = 0.15), border = NA)
-      cl <- curves[curves$file == f, ]
-      lines(cl$n, cl$value, col = col, lty = 2, lwd = 2)
+      cv <- curves[curves$file == f & is.finite(curves$lo) & is.finite(curves$hi) & is.finite(curves$value), ]
+      if (log_axes) cv <- cv[cv$lo > 0 & cv$value > 0, ]
+      if (nrow(cv) > 1) {{
+        for (w in c(1.0, 0.65, 0.35)) {{
+          lo_b <- cv$value - (cv$value - cv$lo) * w
+          hi_b <- cv$value + (cv$hi - cv$value) * w
+          polygon(c(cv$n, rev(cv$n)), c(lo_b, rev(hi_b)),
+                  col = grDevices::adjustcolor(col, alpha.f = 0.11), border = NA)
+        }}
+      }}
+      cl <- curves[curves$file == f & is.finite(curves$value), ]
+      if (log_axes) cl <- cl[cl$value > 0, ]
+      if (nrow(cl) > 1) lines(cl$n, cl$value, col = col, lty = ltys[[idx]], lwd = 2.4)
       pt <- points[points$file == f, ]
       bars <- is.finite(pt$lo) & is.finite(pt$hi) & pt$hi > pt$lo
       # Bars too short to see are skipped by arrows(); its warning about them is noise.
       if (any(bars)) suppressWarnings(arrows(pt$n[bars], pt$lo[bars], pt$n[bars], pt$hi[bars],
-                                             angle = 90, code = 3, length = 0.03, col = col))
-      points(pt$n, pt$value, pch = 19, col = col)
+                                             angle = 90, code = 3, length = 0.035, lwd = 1.4,
+                                             col = grDevices::adjustcolor(col, alpha.f = 0.85)))
+      points(pt$n, pt$value, pch = pchs[[idx]], bg = col, col = "#FFFFFF", lwd = 1.4, cex = 1.35)
     }}
-    legend("topleft", legend = files, col = colours[files], pch = 19, lty = 2, bty = "n")
+    mtext(title, side = 3, line = 2.3, adj = 0, cex = 1.22, font = 2, col = "#141824")
+    mtext(subtitle, side = 3, line = 0.9, adj = 0, cex = 0.85, col = "#556078")
+    mtext(if (log_axes) "N (log scale)" else "N", side = 1, line = 2.7, cex = 1.0, col = "#141824")
+    mtext(y_label, side = 2, line = 3.8, las = 0, cex = 1.0, col = "#141824")
+    legend("topleft", legend = files, col = colours[files], pt.bg = colours[files],
+           pch = pchs, lty = ltys, lwd = 2.0, pt.cex = 1.2,
+           bg = grDevices::adjustcolor("#FAFBFD", alpha.f = 0.92),
+           box.col = "#DDE3EE", text.col = "#141824", inset = 0.02)
   }}
   grDevices::png(png_path, width = 1600, height = 1000, res = 200)
   draw()

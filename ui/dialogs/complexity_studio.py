@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional, Sequence
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
@@ -46,6 +46,18 @@ from domain.complexity import INPUT_KINDS, sizes
 from domain.complexity_estimate import Estimate
 from domain.complexity_r import r_script
 from ui import chrome
+from ui.chart_style import (
+    SERIES_DASH_PATTERNS,
+    area_fade_gradient,
+    draw_series_marker,
+    format_compact_n,
+    gradient_pair,
+    is_dark_surface,
+    nice_linear_ticks,
+    nice_log_ticks,
+    paint_chart_card,
+    token_color,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -174,22 +186,69 @@ class ComplexityChart(QWidget):
             p.setFont(font)
         fm = QFontMetricsF(p.font())
         line_h = fm.height() + 2 * s
-        muted = QColor(self._colors.get("text-muted", "")) if self._colors.get("text-muted") else self.palette().color(self.foregroundRole())
-        text_c = QColor(self._colors.get("text", "")) if self._colors.get("text") else self.palette().color(self.foregroundRole())
-        left = fm.horizontalAdvance("999 ms") + 14 * s
-        plot = QRectF(left, 12 * s, max(10, self.width() - left - 16 * s), max(10, self.height() - 12 * s - line_h * 2))
-        p.setPen(QPen(muted, 1))
-        p.drawLine(plot.bottomLeft(), plot.bottomRight())
-        p.drawLine(plot.bottomLeft(), plot.topLeft())
+
+        card_bg = paint_chart_card(
+            p,
+            QRectF(self.rect()),
+            self._colors,
+            self.palette().color(self.backgroundRole()),
+            radius=12.0 * s,
+        )
+        dark = is_dark_surface(self._colors, card_bg)
+        fg_fallback = self.palette().color(self.foregroundRole())
+        muted = token_color(self._colors, "text-muted", fg_fallback)
+        text_c = token_color(self._colors, "text", fg_fallback)
+        axis_c = token_color(self._colors, "border-strong", muted)
+        grid_c = token_color(self._colors, "chart-grid", muted)
+        if not self._colors.get("chart-grid"):
+            grid_c.setAlpha(45)
+        legend_bg = token_color(self._colors, "chart-legend-bg", card_bg)
+        legend_bg.setAlpha(228)
+        legend_border = token_color(self._colors, "border", muted)
+
         axes = self._axes()
+        if axes is not None:
+            fx, fy, x0, x1, y0, y1 = axes
+            y_lo_v = 10.0 ** y0 if self.log_log else y0
+            y_hi_v = 10.0 ** y1 if self.log_log else y1
+            y_ticks = nice_log_ticks(y_lo_v, y_hi_v) if self.log_log else nice_linear_ticks(y_lo_v, y_hi_v, target=5)
+            tick_w = max((fm.horizontalAdvance(self._fmt(v)) for v in y_ticks), default=fm.horizontalAdvance("999 ms"))
+        else:
+            y_ticks = []
+            tick_w = fm.horizontalAdvance("999 ms")
+
+        left = max(fm.horizontalAdvance("99 ms") + 16 * s, tick_w + 22 * s)
+        top_pad = line_h + 10 * s
+        right_pad = 18 * s
+        bottom_pad = line_h * 2.1 + 10 * s
+        plot = QRectF(
+            left,
+            top_pad,
+            max(10.0, self.width() - left - right_pad),
+            max(10.0, self.height() - top_pad - bottom_pad),
+        )
+
+        # Header row: metric title on the left, legend/band key on the right.
+        y_unit = "Peak memory" if self.graph_metric == MEMORY else "Runtime"
+        header_font = p.font()
+        header_font.setWeight(header_font.Weight.DemiBold)
+        p.setFont(header_font)
+        p.setPen(text_c)
+        p.drawText(QRectF(14 * s, 5 * s, left + 100 * s, line_h), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, y_unit)
+        header_font.setWeight(header_font.Weight.Normal)
+        p.setFont(header_font)
+
         if axes is None or self.result is None:
+            p.setPen(QPen(axis_c, 1.2 * s))
+            p.drawLine(plot.bottomLeft(), plot.bottomRight())
+            p.drawLine(plot.bottomLeft(), plot.topLeft())
             msg = "Run the study to see runtime against N"
             if self.result is not None and self.graph_metric == MEMORY:
                 msg = "No memory measurements for this run"
+            p.setPen(muted)
             p.drawText(plot, Qt.AlignmentFlag.AlignCenter, msg)
             p.end()
             return
-        fx, fy, x0, x1, y0, y1 = axes
 
         def to_px(n: float, t: float) -> QPointF:
             x = plot.left() + (fx(n) - x0) / (x1 - x0) * plot.width()
@@ -198,16 +257,64 @@ class ComplexityChart(QWidget):
 
         r = self.result
         series, fits = self._data()
-        axis = "N (log scale)" if self.log_log else "N"
-        p.drawText(QRectF(plot.left(), plot.bottom() + 4 * s, plot.width(), line_h), Qt.AlignmentFlag.AlignCenter, axis)
-        top_v = 10 ** y1 if self.log_log else y1
-        p.drawText(QRectF(0, plot.top(), left - 6 * s, line_h), Qt.AlignmentFlag.AlignRight, self._fmt(top_v))
+        x_lo_v = 10.0 ** x0 if self.log_log else x0
+        x_hi_v = 10.0 ** x1 if self.log_log else x1
+        x_ticks = nice_log_ticks(x_lo_v, x_hi_v) if self.log_log else nice_linear_ticks(x_lo_v, x_hi_v, target=6)
+
+        has_bars = self.graph_metric == TIME and any(q for sp in r.spread.values() for q in sp)
+        key = ("bars: middle half of runs  ·  " if has_bars else "") + "shaded: 95% confidence band"
+        p.setPen(muted)
+        key_text = fm.elidedText(key, Qt.TextElideMode.ElideLeft, max(40.0, self.width() - left - 100 * s))
+        p.drawText(QRectF(left + 70 * s, 5 * s, max(40.0, self.width() - left - 84 * s), line_h), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, key_text)
+
+        # Horizontal gridlines & Y ticks.
+        grid_pen = QPen(grid_c, 1.0 * s, Qt.PenStyle.DashLine)
+        for yv in y_ticks:
+            py = plot.bottom() - (fy(yv) - y0) / (y1 - y0) * plot.height()
+            if plot.top() - 2 <= py <= plot.bottom() + 2:
+                if py < plot.bottom() - 2 * s:
+                    p.setPen(grid_pen)
+                    p.drawLine(QPointF(plot.left(), py), QPointF(plot.right(), py))
+                p.setPen(muted)
+                p.drawText(
+                    QRectF(4 * s, py - line_h / 2.0, left - 12 * s, line_h),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                    self._fmt(yv),
+                )
+
+        # Vertical gridlines & X ticks (skip overlapping tick labels).
+        last_x_right = -1e9
+        for xv in x_ticks:
+            px = plot.left() + (fx(xv) - x0) / (x1 - x0) * plot.width()
+            if plot.left() - 2 <= px <= plot.right() + 2:
+                if px > plot.left() + 2 * s:
+                    p.setPen(grid_pen)
+                    p.drawLine(QPointF(px, plot.top()), QPointF(px, plot.bottom()))
+                lbl = format_compact_n(xv)
+                tw = fm.horizontalAdvance(lbl) + 8 * s
+                if px - tw / 2.0 >= last_x_right + 4 * s:
+                    p.setPen(muted)
+                    p.drawText(
+                        QRectF(px - tw / 2.0, plot.bottom() + 3 * s, tw, line_h),
+                        Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
+                        lbl,
+                    )
+                    last_x_right = px + tw / 2.0
+
+        # Open L-shaped axes.
+        p.setPen(QPen(axis_c, 1.3 * s))
+        p.drawLine(plot.bottomLeft(), plot.bottomRight())
+        p.drawLine(plot.bottomLeft(), plot.topLeft())
+
+        axis_label = "N (log scale)" if self.log_log else "N"
+        p.setPen(text_c)
         p.drawText(
-            QRectF(0, plot.bottom() - line_h, left - 6 * s, line_h),
-            Qt.AlignmentFlag.AlignRight,
-            "peak mem" if self.graph_metric == MEMORY else "time",
+            QRectF(plot.left(), plot.bottom() + line_h + 2 * s, plot.width(), line_h),
+            Qt.AlignmentFlag.AlignCenter,
+            axis_label,
         )
-        legend: list[tuple[QColor, str]] = []
+
+        legend: list[tuple[int, QColor, QColor, str]] = []
         lo_n, hi_n = min(r.sizes), max(r.sizes)
         steps = 48
 
@@ -217,20 +324,54 @@ class ComplexityChart(QWidget):
 
         p.save()
         p.setClipRect(plot.adjusted(0, -2 * s, 2 * s, 0))
-        # 95% bands first, so points and curves are drawn over every file's band.
+
+        # Crossover vertical guides (drawn behind bands, curves, and legend).
+        crossover_xs: list[tuple[float, float]] = []
+        if self.graph_metric == TIME:
+            cross_pen = QPen(axis_c, 1.1 * s, Qt.PenStyle.DotLine)
+            for c in r.crossovers:
+                if min(r.sizes) <= c.n <= max(r.sizes):
+                    cx = plot.left() + (fx(c.n) - x0) / (x1 - x0) * plot.width()
+                    p.setPen(cross_pen)
+                    p.drawLine(QPointF(cx, plot.top()), QPointF(cx, plot.bottom()))
+                    crossover_xs.append((cx, c.n))
+
+        # Pass 1: 95% gradient confidence bands and subtle area glow under each fitted curve.
         for i, name in enumerate(series):
             fit = fits.get(name)
             if fit is None:
                 continue
-            upper, lower = [], []
+            c_start, c_end = gradient_pair(self.series_color(i, name), self._colors)
+            upper, lower, curve_pts = [], [], []
             for n in curve_ns():
+                t_mid = fit.best.predict(n)
+                if not (t_mid <= 0 and self.log_log):
+                    curve_pts.append(to_px(n, max(t_mid, 1e-9)))
                 iv = fit.best.interval(n)
                 if iv is None:
                     continue
-                mid = max(fit.best.predict(n), 1e-9)
+                mid = max(t_mid, 1e-9)
                 lo_v = iv[0] if iv[0] > 0 else mid / 50.0
                 upper.append(to_px(n, max(iv[1], 1e-9)))
                 lower.append(to_px(n, max(lo_v, 1e-9)))
+            if len(curve_pts) > 1:
+                area = QPainterPath(QPointF(curve_pts[0].x(), plot.bottom()))
+                for pt in curve_pts:
+                    area.lineTo(pt)
+                area.lineTo(QPointF(curve_pts[-1].x(), plot.bottom()))
+                area.closeSubpath()
+                min_cy = min(pt.y() for pt in curve_pts)
+                area_grad = area_fade_gradient(
+                    min_cy,
+                    plot.bottom(),
+                    c_start,
+                    dark=dark,
+                    top_alpha=24 if dark else 16,
+                    bottom_alpha=2,
+                )
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(area_grad)
+                p.drawPath(area)
             if len(upper) > 1:
                 band = QPainterPath(upper[0])
                 for pt in upper[1:]:
@@ -238,18 +379,30 @@ class ComplexityChart(QWidget):
                 for pt in reversed(lower):
                     band.lineTo(pt)
                 band.closeSubpath()
-                fill = QColor(self.series_color(i, name))
-                fill.setAlpha(46)
+                min_by = min(pt.y() for pt in upper)
+                max_by = max(pt.y() for pt in lower)
+                band_grad = area_fade_gradient(
+                    min_by,
+                    max(min_by + 1.0, max_by),
+                    c_end,
+                    dark=dark,
+                    top_alpha=60 if dark else 48,
+                    bottom_alpha=18 if dark else 14,
+                )
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(fill)
+                p.setBrush(band_grad)
                 p.drawPath(band)
+
+        # Pass 2: error bars, gradient fitted curves, and colorblind-distinct markers.
         for i, (name, ts) in enumerate(series.items()):
-            color = self.series_color(i, name)
+            c_start, c_end = gradient_pair(self.series_color(i, name), self._colors)
             pts = [to_px(n, t) for n, t in zip(r.sizes, ts) if t]
             if self.graph_metric == TIME:
-                # Error bars: the middle half (25th to 75th percentile) of the runs at each N.
-                p.setPen(QPen(color, 1.5 * s))
-                cap = 4 * s
+                bar_c = QColor(c_start)
+                bar_c.setAlpha(205)
+                bar_pen = QPen(bar_c, 1.6 * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+                p.setPen(bar_pen)
+                cap = 4.0 * s
                 for n, q in zip(r.sizes, r.spread.get(name, [])):
                     if not q or q[1] <= q[0] or q[0] <= 0:
                         continue
@@ -257,16 +410,9 @@ class ComplexityChart(QWidget):
                     p.drawLine(top_pt, bot_pt)
                     p.drawLine(QPointF(top_pt.x() - cap, top_pt.y()), QPointF(top_pt.x() + cap, top_pt.y()))
                     p.drawLine(QPointF(bot_pt.x() - cap, bot_pt.y()), QPointF(bot_pt.x() + cap, bot_pt.y()))
-            p.setPen(QPen(color, 2 * s))
-            p.setBrush(color)
-            for pt in pts:
-                p.drawEllipse(pt, 3.5 * s, 3.5 * s)
+
             fit = fits.get(name)
             if fit is not None:
-                pen = QPen(color, 1.5 * s)
-                pen.setStyle(Qt.PenStyle.DashLine)
-                p.setPen(pen)
-                p.setBrush(Qt.BrushStyle.NoBrush)
                 path = QPainterPath()
                 first = True
                 for n in curve_ns():
@@ -279,33 +425,91 @@ class ComplexityChart(QWidget):
                         first = False
                     else:
                         path.lineTo(pt)
+                line_grad = QLinearGradient(plot.left(), 0.0, plot.right(), 0.0)
+                line_grad.setColorAt(0.0, c_start)
+                line_grad.setColorAt(1.0, c_end)
+                if dark:
+                    glow_c = QColor(c_end)
+                    glow_c.setAlpha(44)
+                    p.setPen(QPen(glow_c, 4.4 * s, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                    p.setBrush(Qt.BrushStyle.NoBrush)
+                    p.drawPath(path)
+                pen = QPen(QBrush(line_grad), 2.1 * s, Qt.PenStyle.CustomDashLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+                pen.setDashPattern(list(SERIES_DASH_PATTERNS[i % len(SERIES_DASH_PATTERNS)]))
+                p.setPen(pen)
+                p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(path)
-            legend.append((color, self._legend_text(name)))
+
+            marker_fill = c_end if dark else c_start
+            for pt in pts:
+                draw_series_marker(p, pt, 4.0 * s, i, marker_fill, card_bg, dark=dark)
+            legend.append((i, c_start, c_end, self._legend_text(name)))
+
+        # Crossover pill badges along bottom edge of plot with collision avoidance.
+        if crossover_xs:
+            badge_right = -1e9
+            for cx, cn in sorted(crossover_xs, key=lambda item: item[0]):
+                tag = f"N≈{format_compact_n(cn)}"
+                bw = fm.horizontalAdvance(tag) + 12 * s
+                bh = line_h
+                bx = max(plot.left() + 4 * s, min(plot.right() - bw - 4 * s, cx - bw / 2.0))
+                by = plot.bottom() - bh - 6 * s
+                if bx <= badge_right + 4 * s:
+                    continue
+                brect = QRectF(bx, by, bw, bh)
+                p.setPen(QPen(legend_border, 1.0))
+                p.setBrush(legend_bg)
+                p.drawRoundedRect(brect, bh / 2.0, bh / 2.0)
+                p.setPen(muted)
+                p.drawText(brect, Qt.AlignmentFlag.AlignCenter, tag)
+                badge_right = brect.right()
+
         p.restore()
-        has_bars = self.graph_metric == TIME and any(q for sp in r.spread.values() for q in sp)
-        key = ("bars: middle half of the runs  ·  " if has_bars else "") + "shaded: 95% band of the fit"
-        p.setPen(QPen(muted, 1))
-        p.drawText(
-            QRectF(plot.left(), plot.bottom() + 4 * s, plot.width(), line_h),
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-            key,
-        )
-        # Legend: a colour swatch, the file name, measured and expected Big O.
-        y = plot.top() + 4 * s
-        for color, label in legend:
-            sw = QRectF(plot.left() + 10 * s, y + (line_h - 10 * s) / 2, 10 * s, 10 * s)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(color)
-            p.drawRoundedRect(sw, 2 * s, 2 * s)
-            p.setPen(QPen(text_c, 1))
-            p.drawText(QRectF(sw.right() + 6 * s, y, plot.width() - 30 * s, line_h), Qt.AlignmentFlag.AlignVCenter, label)
-            y += line_h
-        if self.graph_metric == TIME:
-            p.setPen(QPen(muted, 1, Qt.PenStyle.DotLine))
-            for c in r.crossovers:
-                if min(r.sizes) <= c.n <= max(r.sizes):
-                    x = to_px(c.n, max(1e-9, min(t for ss in r.series.values() for t in ss if t))).x()
-                    p.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()))
+
+        # Frosted legend card in top-left of plot (drawn above curves and crossover lines).
+        if legend:
+            pad_x = 10 * s
+            pad_y = 6 * s
+            swatch_w = 20 * s
+            gap = 8 * s
+            max_text_w = max(fm.horizontalAdvance(label) for _, _, _, label in legend)
+            card_w = min(plot.width() - 16 * s, pad_x * 2 + swatch_w + gap + max_text_w + 4 * s)
+            card_h = min(plot.height() - 16 * s, pad_y * 2 + len(legend) * line_h)
+            card_rect = QRectF(plot.left() + 8 * s, plot.top() + 8 * s, max(40.0, card_w), max(line_h, card_h))
+            p.setPen(QPen(legend_border, 1.0))
+            p.setBrush(legend_bg)
+            p.drawRoundedRect(card_rect, 8 * s, 8 * s)
+
+            p.save()
+            p.setClipRect(card_rect.adjusted(2 * s, 2 * s, -2 * s, -2 * s))
+            y = card_rect.top() + pad_y
+            text_avail = max(20.0, card_rect.width() - pad_x * 2 - swatch_w - gap)
+            for idx, c_start, c_end, label in legend:
+                sw = QRectF(card_rect.left() + pad_x, y + (line_h - 6 * s) / 2.0, swatch_w, 6 * s)
+                sw_grad = QLinearGradient(sw.left(), sw.top(), sw.right(), sw.top())
+                sw_grad.setColorAt(0.0, c_start)
+                sw_grad.setColorAt(1.0, c_end)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(sw_grad)
+                p.drawRoundedRect(sw, 3 * s, 3 * s)
+                draw_series_marker(
+                    p,
+                    sw.center(),
+                    3.2 * s,
+                    idx,
+                    c_end if dark else c_start,
+                    legend_bg,
+                    dark=False,
+                )
+                p.setPen(text_c)
+                elided = fm.elidedText(label, Qt.TextElideMode.ElideRight, text_avail)
+                p.drawText(
+                    QRectF(sw.right() + gap, y, text_avail, line_h),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    elided,
+                )
+                y += line_h
+            p.restore()
         p.end()
 
     def _legend_text(self, name: str) -> str:
