@@ -100,6 +100,9 @@ class FitResult:
     fits: tuple[ModelFit, ...]  # in MODELS order
     support: tuple[tuple[str, float], ...] = ()  # Akaike weight per model, in MODELS order
     flat: bool = False  # chosen as O(1) because the curve hardly varies
+    # The neighbouring model the verdict flips to when one size is left out: the choice
+    # hinges on a single point, so the result is reported as a tie with it.
+    fragile_with: Optional[str] = None
 
     @property
     def label(self) -> str:
@@ -108,8 +111,18 @@ class FitResult:
     def support_of(self, model: str) -> float:
         return dict(self.support).get(model, 0.0)
 
+    def as_flat(self) -> "FitResult":
+        """The same fits, reported as a flat curve (O(1)): used when start-up cost swamps
+        the growth, so no growing model's fit means anything."""
+        const = next((f for f in self.fits if f.model == "1"), self.best)
+        return FitResult(const, self.fits, self.support, flat=True)
+
     @property
     def runner_up(self) -> Optional[ModelFit]:
+        if self.fragile_with is not None:
+            partner = next((f for f in self.fits if f.model == self.fragile_with), None)
+            if partner is not None:
+                return partner
         others = [f for f in self.fits if f.model != self.best.model and math.isfinite(f.aicc)]
         return min(others, key=lambda f: f.aicc) if others else None
 
@@ -118,6 +131,8 @@ class FitResult:
         """False when another model fits about as well: these sizes can't tell them apart."""
         if self.flat:
             return True
+        if self.fragile_with is not None:
+            return False
         other = self.runner_up
         return other is None or other.aicc >= self.best.aicc + AICC_TIE
 
@@ -192,13 +207,42 @@ def _r2(ys: Sequence[float], preds: Sequence[float]) -> float:
     return max(0.0, 1.0 - ss_res / ss_tot)
 
 
+#: Leave-one-out needs this many sizes: with fewer, dropping one leaves too little to fit.
+STABILITY_MIN_POINTS = 5
+
+
 def fit_models(ns: Sequence[float], ts: Sequence[float]) -> FitResult:
-    """Fit every model; needs at least 3 points with N > 0."""
+    """Fit every model; needs at least 3 points with N > 0.
+
+    A decisive verdict must also survive leaving out any one size. When start-up jitter
+    hides the growth at small N, the choice can hinge on a single point (a quadratic sort
+    read as "O(n³)"); then the neighbouring model it flips to is reported alongside it."""
     pts = [(float(n), float(t)) for n, t in zip(ns, ts) if n > 0 and t is not None and math.isfinite(t)]
     if len(pts) < 3:
         raise ValueError("At least three (N, time) points are needed to fit a complexity model.")
     xs_n = [p[0] for p in pts]
     raw = [p[1] for p in pts]
+    result = _fit_once(xs_n, raw)
+    if result.flat or not result.decisive or len(pts) < STABILITY_MIN_POINTS:
+        return result
+    flips: dict[str, int] = {}
+    for i in range(len(pts)):
+        sub = _fit_once(xs_n[:i] + xs_n[i + 1:], raw[:i] + raw[i + 1:])
+        m = sub.best.model
+        if not sub.flat and m != result.best.model and abs(MODEL_ORDER[m] - MODEL_ORDER[result.best.model]) == 1:
+            flips[m] = flips.get(m, 0) + 1
+    if not flips:
+        return result
+    by_name = {f.model: f for f in result.fits}
+    partner = max(flips, key=lambda m: (flips[m], -by_name[m].aicc if m in by_name else -math.inf))
+    if partner not in by_name:
+        return result
+    # Occam, as for an AICc tie: report the simpler of the two first.
+    simple, other = sorted((result.best.model, partner), key=lambda m: MODEL_ORDER[m])
+    return FitResult(by_name[simple], result.fits, result.support, fragile_with=other)
+
+
+def _fit_once(xs_n: Sequence[float], raw: Sequence[float]) -> FitResult:
     top = max(abs(y) for y in raw)
     if top <= 0:  # every timing is zero: flat, and exactly predicted
         flat = ModelFit("1", 0.0, 0.0, 1.0, 0.0)

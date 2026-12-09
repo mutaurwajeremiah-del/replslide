@@ -95,11 +95,23 @@ def run_study(
             result.memory[p].append(float(peak) if peak else None)
             result.spread[p].append(quartiles(runs) if v is not None else None)
     on_progress(len(result.sizes), len(ns), 0)
+    # Curves that are mostly start-up cost: no growing model's fit says anything about them.
+    swamped = [p for p, ts in result.series.items() if overhead_dominated(result.sizes, ts)]
     for p, ts in result.series.items():
         pts = [(n, t) for n, t in zip(result.sizes, ts) if t is not None]
         if len(pts) >= 3:
             fit = result.fits[p] = fit_models([n for n, _ in pts], [t for _, t in pts])
-            if not fit.decisive and fit.runner_up is not None:
+            if p in swamped:
+                # Reported flat, with the "barely grows" note below and no tie note: a tie
+                # between O(1) and O(n³) on a start-up-bound curve is noise, not a finding.
+                result.fits[p] = fit.as_flat()
+            elif fit.fragile_with is not None and fit.runner_up is not None:
+                result.notes.append(
+                    f"{p}: {fit.verdict}: leaving out a single size flips the verdict, so these "
+                    "sizes can't tell them apart (start-up time hides the growth at small N). "
+                    "Widen the N range or add runs per size."
+                )
+            elif not fit.decisive and fit.runner_up is not None:
                 result.notes.append(
                     f"{p}: {fit.verdict} fit about equally well here "
                     f"({fit.support_of(fit.best.model):.0%} / {fit.support_of(fit.runner_up.model):.0%} support), "
@@ -116,7 +128,6 @@ def run_study(
             result.memory_flat.add(p)
         else:
             result.memory_fits[p] = fit_models([n for n, _ in pts], [m for _, m in pts])
-    swamped = [p for p, ts in result.series.items() if overhead_dominated(result.sizes, ts)]
     for p in swamped:
         result.notes.append(
             f"{p}: runtime barely grows with N (start-up and input reading dominate), so its "

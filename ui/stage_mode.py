@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QPushButton,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -67,6 +68,11 @@ class StageModeWindow(QWidget):
         self.caption.setObjectName("projectorCaption")
         self.caption.setTextFormat(Qt.TextFormat.RichText)
         self.caption.setAccessibleName("Code file shown")
+        # Wrap instead of widening: a long caption ("a vs b vs c ... runtime against input
+        # size") used to set the window's minimum width and push it past the projector screen.
+        self.caption.setWordWrap(True)
+        self.caption.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.caption.setMinimumWidth(0)
         self.caption.hide()
         root.addWidget(self.caption)
         self._caption_html = ""

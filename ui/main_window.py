@@ -1793,8 +1793,9 @@ class MainWindow(QMainWindow):
         if lay.mirror == "output" and out.showing_chart and out.chart.result is not None:
             names = list(out.chart.result.series)
             what = "peak memory" if out.chart.graph_metric == "memory" else "runtime"
-            chips = "&nbsp;&nbsp;vs&nbsp;&nbsp;".join(self._file_chip(n) for n in names)
-            return f"{chips}&nbsp;&nbsp;&mdash;&nbsp;{what} against input size"
+            # Plain spaces around "vs" and the dash: break points, so a long caption wraps.
+            chips = "&nbsp; vs &nbsp;".join(self._file_chip(n) for n in names)
+            return f"{chips} &nbsp;&mdash; {what} against input size"
         path = getattr(self, "_last_run_path", None) if lay.mirror == "output" else None
         path = path or self.controller.tabs.active
         if not path or Path(path).suffix.lower() in {".md", ".txt", ".json", ".csv", ""}:

@@ -399,6 +399,13 @@ def nice_log_ticks(lo: float, hi: float) -> list[float]:
     return ticks
 
 
+def sig3(v: float) -> str:
+    """Three significant figures without scientific notation: 1000 -> "1000", not "1e+03"
+    (an axis label like "1e+03 ms" reads badly and is wide enough to be clipped)."""
+    text = f"{v:.3g}"
+    return f"{v:.0f}" if "e" in text else text
+
+
 def format_compact_n(n: float) -> str:
     """Format an input size N compactly (e.g. ``100``, ``2.5k``, ``1M``)."""
     if not math.isfinite(n):
@@ -406,10 +413,12 @@ def format_compact_n(n: float) -> str:
     an = abs(n)
     if an >= 1_000_000:
         val = n / 1_000_000.0
-        return f"{val:.3g}M"
+        return f"{sig3(val)}M"
     if an >= 1_000:
         val = n / 1_000.0
-        return f"{val:.3g}k"
+        if abs(val) >= 999.5:  # rounds to 1000k: say 1M instead
+            return f"{sig3(n / 1_000_000.0)}M"
+        return f"{sig3(val)}k"
     if abs(n - round(n)) < 1e-6:
         return f"{int(round(n))}"
     return f"{n:.3g}"

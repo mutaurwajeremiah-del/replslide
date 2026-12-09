@@ -81,6 +81,20 @@ class ConsoleView(QWidget):
         self.input.returnPressed.connect(self._submit_input)
         self.send_button.clicked.connect(self._submit_input)
         self.input.installEventFilter(self)
+        # Keep following the tail when the view itself gets shorter: the "finished" line
+        # appearing under the output (or a smaller Compact layout) grows the scroll range,
+        # and the program's last printed line used to slip out of sight below the fold.
+        self._at_tail = True
+        bar = self.output.verticalScrollBar()
+        bar.valueChanged.connect(self._track_tail)
+        bar.rangeChanged.connect(self._keep_tail)
+
+    def _track_tail(self, value: int) -> None:
+        self._at_tail = value >= self.output.verticalScrollBar().maximum()
+
+    def _keep_tail(self, _lo: int, hi: int) -> None:
+        if self._at_tail:
+            self.output.verticalScrollBar().setValue(hi)
 
     def apply_run_state(self, state: RunViewState) -> None:
         """Queue only unseen output lines and refresh live prompt and run controls."""

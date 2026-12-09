@@ -269,6 +269,17 @@ class PresenterWindow(QWidget):
             self.pacing_bar.update()
 
 
+def fit_client_rect(target: QRect, frame: QRect, client: QRect) -> QRect:
+    """Client geometry that puts the whole framed window (title bar and borders) inside
+    ``target``. ``frame``/``client`` are the window's current frame and client rectangles;
+    before the window has a frame they coincide and the target is used as it is."""
+    left = max(0, client.x() - frame.x())
+    top = max(0, client.y() - frame.y())
+    right = max(0, frame.right() - client.right())
+    bottom = max(0, frame.bottom() - client.bottom())
+    return target.adjusted(left, top, -right, -bottom)
+
+
 def qt_screens() -> list[ScreenInfo]:
     primary = QGuiApplication.primaryScreen()
     out = []
@@ -306,6 +317,7 @@ class PresenterCoordinator(QObject):
         self.view.btn_source.setMenu(window.stage_mode_window.source_menu)
         self._shown = False  # the projector is on another screen: controls are on the laptop
         self.mode = SLIDES
+        self._target: Optional[QRect] = None  # the laptop's free area the view should fill
         window.stage_mode_window.installEventFilter(self)
         window.display_manager.screens_changed.connect(self.refresh_placement)
         window.controller.bus.subscribe(PresentationViewState, self._on_state)
@@ -361,6 +373,10 @@ class PresenterCoordinator(QObject):
         if show_view:
             if not self.view.isVisible():
                 self.view.show()
+                # Shown again after "Whole app": Windows keeps the title bar on screen by
+                # pushing the window down, which clipped the bottom button row. Fit the
+                # framed window (now that its frame is known) into the free area instead.
+                self._place_view()
         else:
             self.view.hide()
             self._tick.stop()
@@ -398,7 +414,8 @@ class PresenterCoordinator(QObject):
             self._set_shown(False)  # single display or projector unplugged: pill on the projector
             return
         x, y, w, h = target.geometry
-        self.view.setGeometry(QRect(x, y, w, h))
+        self._target = QRect(x, y, w, h)
+        self._place_view()
         if self.mode != SLIDES:
             self._set_shown(True)  # controls stay on the laptop; this view stays out of the way
             return
@@ -410,6 +427,14 @@ class PresenterCoordinator(QObject):
             self.view.next._shown = None
             self._on_state(self._w.controller.presentation.view_state())
         self._tick.start()
+
+    def _place_view(self) -> None:
+        if self._target is None:
+            return
+        view = self.view
+        rect = fit_client_rect(self._target, view.frameGeometry(), view.geometry()) if view.isVisible() else self._target
+        if view.geometry() != rect:
+            view.setGeometry(rect)
 
     def _on_state(self, st: PresentationViewState) -> None:
         if not self.view.isVisible() and not self._w.stage_mode_window.isVisible():

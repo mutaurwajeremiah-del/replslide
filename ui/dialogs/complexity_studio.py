@@ -58,6 +58,7 @@ from ui.chart_style import (
     nice_linear_ticks,
     nice_log_ticks,
     paint_chart_card,
+    sig3,
     token_color,
 )
 
@@ -71,13 +72,15 @@ MEMORY = "memory"
 
 def _fmt_ms(ns: float) -> str:
     ms = ns / 1e6
-    return f"{ms:.3g} ms" if ms >= 0.01 else f"{ns / 1e3:.3g} µs"
+    if ms >= 999.5:  # one second or more: "1.5 s", never "1.5e+03 ms"
+        return f"{sig3(ms / 1e3)} s"
+    return f"{sig3(ms)} ms" if ms >= 0.01 else f"{sig3(ns / 1e3)} µs"
 
 
 def _fmt_bytes(b: float) -> str:
     for unit, size in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
         if b >= size:
-            return f"{b / size:.3g} {unit}"
+            return f"{sig3(b / size)} {unit}"
     return f"{b:.0f} B"
 
 
