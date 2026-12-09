@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from application.presenter_timer import format_clock, timer_display_seconds
-from application.projector_layout import PROJECTOR_SOURCES, SOURCE_LABELS, ProjectorLayout
+from application.projector_layout import MIRROR_OUTPUT, PROJECTOR_SOURCES, SOURCE_LABELS, ProjectorLayout
 from contracts.enums import BackendMode, SessionState, WindowMode
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import PresentationViewState
@@ -25,6 +25,7 @@ from ui import chrome
 from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost
 from ui.panes.stage_pane import _StageCanvas
 from ui.projector_mirror import ProjectorMirror
+from ui.projector_output import ProjectorOutputView
 
 
 class StageModeWindow(QWidget):
@@ -60,6 +61,16 @@ class StageModeWindow(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
+        # Which code file the room is looking at, in that file's colour (code and output
+        # views only: with slides on screen it would push the live show out of place).
+        self.caption = QLabel(self)
+        self.caption.setObjectName("projectorCaption")
+        self.caption.setTextFormat(Qt.TextFormat.RichText)
+        self.caption.setAccessibleName("Code file shown")
+        self.caption.hide()
+        root.addWidget(self.caption)
+        self._caption_html = ""
+
         self.body = QWidget(self)
         self.body.setObjectName("projectorBody")
         body = QHBoxLayout(self.body)
@@ -76,6 +87,12 @@ class StageModeWindow(QWidget):
         self.mirror.setMouseTracking(True)
         self.mirror.hide()
         body.addWidget(self.mirror, 1)
+
+        # "Output": program output and the @viz animation, drawn at projector size.
+        self.output_view = ProjectorOutputView(self.body)
+        self.output_view.setMouseTracking(True)
+        self.output_view.hide()
+        body.addWidget(self.output_view, 1)
         self._layout = ProjectorLayout(source="slides", slides=True, mirror=None)
 
         # Ink and Spotlight live in a top-level tool window that tracks the slide canvas. A
@@ -183,6 +200,9 @@ class StageModeWindow(QWidget):
         # P1-6 (S-03): in live PowerPoint mode the slideshow HWND covers this window, so the
         # pill moves into its own frameless, topmost, non-activating tool window.
         self._live = False
+        # While the Presenter View is open on the lecturer's own screen it carries these
+        # controls, so the audience never sees the pill.
+        self._controls_elsewhere = False
         self._pill_host = QWidget(
             self,
             Qt.WindowType.Tool
@@ -203,6 +223,9 @@ class StageModeWindow(QWidget):
         self.installEventFilter(self)
         self.canvas.installEventFilter(self)
         self.mirror.installEventFilter(self)
+        self.output_view.installEventFilter(self)
+        self.output_view.text.installEventFilter(self)
+        self.output_view.viz.installEventFilter(self)
 
     # -- projector layout ---------------------------------------------------
 
@@ -223,10 +246,25 @@ class StageModeWindow(QWidget):
             return
         self._layout = layout
         self.canvas.setVisible(layout.slides)
-        self.mirror.setVisible(layout.mirror is not None)
-        self.mirror.set_surface(layout.mirror)
+        drawn_here = layout.mirror == MIRROR_OUTPUT
+        self.output_view.setVisible(drawn_here)
+        self.mirror.setVisible(layout.mirror is not None and not drawn_here)
+        self.mirror.set_surface(None if drawn_here else layout.mirror)
+        self._sync_caption()
         self._place_overlay()
         self._emit_alignment()
+
+    def set_caption(self, html: str) -> None:
+        """Rich-text caption over code and output views ('' hides it)."""
+        self._caption_html = html or ""
+        self._sync_caption()
+
+    def _sync_caption(self) -> None:
+        show = bool(self._caption_html) and not self._layout.slides and self._layout.mirror is not None
+        if show:
+            self.caption.setText(self._caption_html)
+        if show != (not self.caption.isHidden()):
+            self.caption.setVisible(show)
 
     def enter_on_geometry(self, screen_rect: QRect) -> None:
         # The native window can exist before the first show (the live-show host takes its
@@ -258,6 +296,9 @@ class StageModeWindow(QWidget):
     def apply_theme(self, colors: dict[str, str], annot_colors: dict[str, str], spot_tokens: dict[str, object]) -> None:
         self.canvas.set_colors(colors)
         self.mirror.set_colors(colors.get("stage-letterbox", "black"), colors.get("border", "darkgray"))
+        self.output_view.set_colors(colors)
+        self._caption_colors = (colors.get("surface", "black"), colors.get("text", "white"))
+        self._style_caption()
         self.overlay.set_colors(annot_colors)
         self.overlay.set_spotlight_tokens(spot_tokens)
 
@@ -301,7 +342,7 @@ class StageModeWindow(QWidget):
 
     def _update_ink_mask(self) -> None:
         """Outside live mode the pill is our child, under the ink window: keep its area clickable."""
-        if self._live:
+        if self._live or self._controls_elsewhere:
             self._ink_window.clearMask()
             return
         canvas_tl = self.canvas.mapTo(self, QPoint(0, 0))
@@ -327,6 +368,26 @@ class StageModeWindow(QWidget):
     def live_mode(self) -> bool:
         return self._live
 
+    @property
+    def controls_elsewhere(self) -> bool:
+        return self._controls_elsewhere
+
+    def set_controls_elsewhere(self, on: bool) -> None:
+        """Hide the pill from the projector while the Presenter View carries its controls."""
+        on = bool(on)
+        if on == self._controls_elsewhere:
+            return
+        self._controls_elsewhere = on
+        if on:
+            self._pill_anim.stop()
+            self._fading_out = False
+            self.pill.hide()
+            self._pill_host.hide()
+            self._update_ink_mask()
+        elif self.isVisible():
+            self._wake_controls()
+            self._update_ink_mask()
+
     def set_live_mode(self, live: bool) -> None:
         """Host the pill in a topmost tool window while PowerPoint's slideshow covers us."""
         live = bool(live)
@@ -342,12 +403,12 @@ class StageModeWindow(QWidget):
         self._live = live
         visible = self.pill.isVisible()
         self.pill.setParent(self._pill_host if live else self)
-        if live and self.isVisible():
+        if live and self.isVisible() and not self._controls_elsewhere:
             self._pill_host.show()
         elif not live:
             self._pill_host.hide()
         self._reposition_pill()
-        if visible or self.isVisible():
+        if (visible or self.isVisible()) and not self._controls_elsewhere:
             self.pill.show()
             self.pill.raise_()
         self.lift_above_slideshow()
@@ -383,6 +444,9 @@ class StageModeWindow(QWidget):
 
     def _wake_controls(self) -> None:
         self.unsetCursor()
+        if self._controls_elsewhere:
+            self._idle_timer.start()  # still hide the cursor again after a while
+            return
         self._fading_out = False
         if not self.pill.isVisible():
             self._pill_opacity.setOpacity(0.0)
@@ -395,6 +459,10 @@ class StageModeWindow(QWidget):
         self._idle_timer.start()
 
     def _on_idle_timeout(self) -> None:
+        if self._controls_elsewhere:
+            if not self.overlay.spotlight_machine.active and not self.overlay.armed:
+                self.setCursor(Qt.CursorShape.BlankCursor)
+            return
         if self._live:
             # PowerPoint's window swallows mouse moves, so a hidden pill could never be
             # woken again: in live mode it stays up (it is small and bottom-centred).
@@ -415,8 +483,17 @@ class StageModeWindow(QWidget):
             float(max(1, r.height())),
         )
 
+    def _style_caption(self) -> None:
+        bg, fg = getattr(self, "_caption_colors", ("black", "white"))
+        px = max(16, self.height() // 30)
+        self.caption.setStyleSheet(
+            f"QLabel#projectorCaption {{ background: {bg}; color: {fg}; font-size: {px}px;"
+            f" padding: {px // 3}px {px}px; }}"
+        )
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._style_caption()
         self.body.layout().activate()
         self._place_overlay()
         self._reposition_pill()

@@ -57,3 +57,10 @@ def test_next_source_cycles_and_bad_values_become_follow() -> None:
     assert seen[-1] == FOLLOW and set(seen) == set(PROJECTOR_SOURCES)
     assert normalize_source("nonsense") == FOLLOW
     assert normalize_source(None) == FOLLOW
+
+
+def test_output_only_has_no_slides_and_its_own_surface() -> None:
+    lay = _layout("output")
+    assert lay.source == "output" and not lay.slides and lay.mirror == "output"
+    assert _layout("output", has_slides=False).mirror == "output"
+    assert next_source("code_output") == "output"

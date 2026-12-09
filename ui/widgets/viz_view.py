@@ -19,6 +19,7 @@ class VizCanvas(QWidget):
         self.setMinimumHeight(120)
         self.frame: Optional[VizFrame] = None
         self._colors: dict[str, str] = {}
+        self.scale = 1.0  # text and spacing grow with it (the projector's Output view)
 
     def set_colors(self, colors: Mapping[str, str]) -> None:
         self._colors = dict(colors)
@@ -40,6 +41,11 @@ class VizCanvas(QWidget):
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        s = max(1.0, float(self.scale))
+        if s > 1.0:
+            font = p.font()
+            font.setPixelSize(int(12 * s))
+            p.setFont(font)
         f = self.frame
         muted = self._c("text-muted")
         if f is None:
@@ -47,11 +53,11 @@ class VizCanvas(QWidget):
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Print lines such as  @viz array [5,2,9,1]  to animate them here")
             p.end()
             return
-        stack_w = 90 if f.stack else 0
-        area = QRectF(12, 22, max(10, self.width() - 24 - stack_w), max(10, self.height() - 56))
+        stack_w = 90 * s if f.stack else 0
+        area = QRectF(12 * s, 22 * s, max(10, self.width() - 24 * s - stack_w), max(10, self.height() - 56 * s))
         if f.label:
             p.setPen(self._c("text"))
-            p.drawText(QRectF(12, 2, self.width() - 24, 18), Qt.AlignmentFlag.AlignLeft, f.label)
+            p.drawText(QRectF(12 * s, 2 * s, self.width() - 24 * s, 18 * s), Qt.AlignmentFlag.AlignLeft, f.label)
         if f.array:
             n = len(f.array)
             hi = max(1.0, max(abs(float(v)) for v in f.array))
@@ -70,26 +76,30 @@ class VizCanvas(QWidget):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(self._c(key))
                 p.drawRoundedRect(QRectF(x, area.bottom() - h, bar_w, h), 3, 3)
-                if slot >= 18:
+                if slot >= 18 * s:
                     p.setPen(self._c("text"))
-                    p.drawText(QRectF(x - 4, area.bottom() - h - 16, bar_w + 8, 14), Qt.AlignmentFlag.AlignCenter, f"{v:g}")
+                    p.drawText(
+                        QRectF(x - 4 * s, area.bottom() - h - 16 * s, bar_w + 8 * s, 14 * s),
+                        Qt.AlignmentFlag.AlignCenter,
+                        f"{v:g}",
+                    )
             p.setPen(self._c("text"))
             for name, idx in f.pointers:
                 if 0 <= idx < n:
                     cx = area.left() + idx * slot + slot / 2
-                    p.drawText(QRectF(cx - 30, area.bottom() + 4, 60, 16), Qt.AlignmentFlag.AlignCenter, f"↑{name}")
+                    p.drawText(QRectF(cx - 30 * s, area.bottom() + 4 * s, 60 * s, 16 * s), Qt.AlignmentFlag.AlignCenter, f"↑{name}")
         if f.stack:
             p.setPen(QPen(muted, 1))
-            box_h = min(22.0, (self.height() - 30) / max(1, len(f.stack)))
-            x = self.width() - stack_w + 8
+            box_h = min(22.0 * s, (self.height() - 30 * s) / max(1, len(f.stack)))
+            x = self.width() - stack_w + 8 * s
             for k, v in enumerate(f.stack):
-                y = self.height() - 12 - (k + 1) * box_h
+                y = self.height() - 12 * s - (k + 1) * box_h
                 p.setBrush(self._c("surface-sunken") if k < len(f.stack) - 1 else self._c("accent"))
-                p.drawRect(QRectF(x, y, stack_w - 20, box_h - 2))
+                p.drawRect(QRectF(x, y, stack_w - 20 * s, box_h - 2))
                 p.setPen(self._c("text"))
-                p.drawText(QRectF(x, y, stack_w - 20, box_h - 2), Qt.AlignmentFlag.AlignCenter, f"{v:g}")
+                p.drawText(QRectF(x, y, stack_w - 20 * s, box_h - 2), Qt.AlignmentFlag.AlignCenter, f"{v:g}")
                 p.setPen(QPen(muted, 1))
-            p.drawText(QRectF(x, 2, stack_w - 20, 16), Qt.AlignmentFlag.AlignCenter, "stack")
+            p.drawText(QRectF(x, 2 * s, stack_w - 20 * s, 16 * s), Qt.AlignmentFlag.AlignCenter, "stack")
         p.end()
 
 

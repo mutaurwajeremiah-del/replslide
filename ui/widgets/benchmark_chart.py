@@ -35,6 +35,8 @@ class BenchmarkChart(QWidget):
         self._colors: dict[str, str] = {}
         self._layout_rows: list[dict[str, object]] = []
         self.setMinimumHeight(100)
+        # Each file's own colour (shared with the Complexity Studio and projector caption).
+        self.color_for = None
 
     def update_state(self, state: BenchmarkViewState) -> None:
         """Replace benchmark data and refresh the screen-reader description."""
@@ -125,7 +127,12 @@ class BenchmarkChart(QWidget):
             bar_y = y + (row_height - bar_height) / 2.0
             painter.setPen(text)
             painter.drawText(QRectF(0.0, y, baseline - 8.0, row_height), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, row.implementation_id)
-            painter.fillRect(QRectF(baseline, bar_y, float(entry["bar_width"]), bar_height), accent)
+            bar_color = accent
+            if self.color_for is not None:
+                own = self.color_for(row.implementation_id)
+                if own.isValid():
+                    bar_color = own
+            painter.fillRect(QRectF(baseline, bar_y, float(entry["bar_width"]), bar_height), bar_color)
             painter.setPen(QPen(text if text.isValid() else accent, 1.0))
             painter.drawLine(QPointF(float(entry["x_min"]), y + row_height / 2.0), QPointF(float(entry["x_max"]), y + row_height / 2.0))
             painter.drawLine(QPointF(float(entry["x_min"]), y + row_height / 2.0 - 4.0), QPointF(float(entry["x_min"]), y + row_height / 2.0 + 4.0))

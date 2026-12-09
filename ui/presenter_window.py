@@ -14,9 +14,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPalette, QPixmap
+from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
+    QMenu,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -98,12 +99,26 @@ class _Peek(QFrame):
             )
 
 
+SLIDES = "slides"  # this Presenter View: notes, timer and the slide controls
+APP = "app"  # the whole app on the laptop: code, Run, Benchmark, Polls, with the slide preview
+CODE = "code"  # full-screen code on the laptop (Code Focus): no terminal or preview
+
+CONTROL_LABELS = {
+    SLIDES: "Slides (Presenter View)",
+    APP: "Whole app (code, run, polls…)",
+    CODE: "Code only (full screen)",
+}
+
+
 class PresenterWindow(QWidget):
     prev_requested = Signal()
     next_requested = Signal()
     blank_requested = Signal()
     spotlight_requested = Signal()
     apply_cue_requested = Signal()
+    annotate_requested = Signal()
+    end_show_requested = Signal()
+    control_mode_requested = Signal(str)  # SLIDES / APP / CODE: what the laptop controls
 
     def __init__(self, owner: Optional[QWidget] = None) -> None:
         super().__init__(owner, Qt.WindowType.Window)
@@ -150,7 +165,49 @@ class PresenterWindow(QWidget):
         self.btn_blank = self._big("Blank", "square-filled", self.blank_requested)
         self.btn_spot = self._big("Spotlight", "spotlight", self.spotlight_requested)
         self.btn_cue = self._big("Apply Cue", "check", self.apply_cue_requested)
-        for col, b in enumerate((self.btn_prev, self.btn_next, self.btn_blank, self.btn_spot, self.btn_cue)):
+        # The projector's own control pill is hidden while this window is open, so its
+        # remaining controls live here, on the lecturer's screen.
+        self.btn_annot = self._big("Annotate", "highlighter", self.annotate_requested)
+        self.btn_annot.setCheckable(True)
+        self.btn_source = QPushButton("Shows: Slides", self)
+        self.btn_source.setMinimumHeight(56)
+        self.btn_source.setAccessibleName("Projector shows")
+        self.btn_source.setToolTip("What the projector shows (Ctrl+Alt+P for the next view)")
+        self.btn_end = self._big("End Show", "minimize", self.end_show_requested)
+        self.btn_end.setToolTip("Close the projector (Esc)")
+        # What this laptop controls. The projector keeps showing what "Projector shows" says.
+        self.btn_control = QPushButton("Control: Slides", self)
+        self.btn_control.setMinimumHeight(56)
+        self.btn_control.setAccessibleName("What you control")
+        self.btn_control.setToolTip(
+            "Switch what your screen controls; the students keep seeing the projector view.\n"
+            "Back to this view from the app: Ctrl+Alt+V or the Presenter View button."
+        )
+        self.control_menu = QMenu(self.btn_control)
+        group = QActionGroup(self.control_menu)
+        group.setExclusive(True)
+        self.control_actions: dict[str, QAction] = {}
+        for key, label in CONTROL_LABELS.items():
+            act = self.control_menu.addAction(label)
+            act.setCheckable(True)
+            group.addAction(act)
+            act.triggered.connect(lambda _c=False, k=key: self.control_mode_requested.emit(k))
+            self.control_actions[key] = act
+        self.control_actions[SLIDES].setChecked(True)
+        self.btn_control.setMenu(self.control_menu)
+        for col, b in enumerate(
+            (
+                self.btn_control,
+                self.btn_prev,
+                self.btn_next,
+                self.btn_blank,
+                self.btn_spot,
+                self.btn_annot,
+                self.btn_cue,
+                self.btn_source,
+                self.btn_end,
+            )
+        ):
             grid.addWidget(b, 0, col)
         root.addLayout(grid)
         self.pacing_level = PacingLevel.NONE
@@ -242,6 +299,13 @@ class PresenterCoordinator(QObject):
         self.view.blank_requested.connect(self._toggle_blank)
         self.view.spotlight_requested.connect(lambda: window.execute_command("annot.spotlight_toggle"))
         self.view.apply_cue_requested.connect(lambda: window.execute_command("cue.apply"))
+        self.view.annotate_requested.connect(self._toggle_annotation)
+        self.view.end_show_requested.connect(window._exit_stage_mode)
+        self.view.control_mode_requested.connect(self.set_mode)
+        # One "Projector shows" menu, shared with the projector's pill.
+        self.view.btn_source.setMenu(window.stage_mode_window.source_menu)
+        self._shown = False  # the projector is on another screen: controls are on the laptop
+        self.mode = SLIDES
         window.stage_mode_window.installEventFilter(self)
         window.display_manager.screens_changed.connect(self.refresh_placement)
         window.controller.bus.subscribe(PresentationViewState, self._on_state)
@@ -256,6 +320,61 @@ class PresenterCoordinator(QObject):
         # set_blank toggles when given the active kind: unblank White with White, not Black.
         pres.set_blank(current if current is not BlankKind.NONE else BlankKind.BLACK)
 
+    def _toggle_annotation(self) -> None:
+        self._w._toggle_stage_mode_annotation()
+        self._sync_pill_controls()
+
+    def _sync_pill_controls(self) -> None:
+        smw = self._w.stage_mode_window
+        self.view.btn_annot.setChecked(smw.btn_annot.isChecked())
+        self.view.btn_source.setText(smw.btn_source.text())
+
+    @property
+    def dual(self) -> bool:
+        """The projector is on another screen, so the laptop holds every control."""
+        return self._shown
+
+    def set_mode(self, mode: str) -> None:
+        """Choose what the laptop controls; the projector's picture does not change."""
+        mode = mode if mode in CONTROL_LABELS else SLIDES
+        self.mode = mode
+        act = self.view.control_actions.get(mode)
+        if act is not None and not act.isChecked():
+            act.setChecked(True)
+        w = self._w
+        if mode != SLIDES:
+            if mode == CODE:
+                w.code_focus.enter()
+            elif w.code_focus.active:
+                w.code_focus.exit()
+        self.refresh_placement()
+        if mode != SLIDES and self._shown:
+            w.raise_()
+            w.activateWindow()
+        elif mode == SLIDES and self.view.isVisible():
+            self.view.raise_()
+            self.view.activateWindow()
+
+    def _set_shown(self, shown: bool) -> None:
+        """Show or hide this window; while the projector is elsewhere it shows no pill."""
+        show_view = shown and self.mode == SLIDES
+        if show_view:
+            if not self.view.isVisible():
+                self.view.show()
+        else:
+            self.view.hide()
+            self._tick.stop()
+        if shown != self._shown:
+            self._shown = shown
+            self._w.stage_mode_window.set_controls_elsewhere(shown)
+        if not shown:
+            self.mode = SLIDES  # the next show opens on the Presenter View again
+            self.view.control_actions[SLIDES].setChecked(True)
+        self.view.btn_control.setText("Control: " + CONTROL_LABELS[self.mode].split(" (")[0])
+        hook = getattr(self._w, "_on_presenter_control_changed", None)
+        if callable(hook):
+            hook(self._shown, self.mode)
+
     def _qt_stage_screen(self) -> Optional[str]:
         smw = self._w.stage_mode_window
         scr = smw.screen() if smw.isVisible() else None
@@ -266,25 +385,26 @@ class PresenterCoordinator(QObject):
             if event.type() == QEvent.Type.Show:
                 self.refresh_placement()
             elif event.type() in (QEvent.Type.Hide, QEvent.Type.Close):
-                self.view.hide()
-                self._tick.stop()
+                self._set_shown(False)
         return False
 
     def refresh_placement(self) -> None:
         """Show on the laptop screen while Stage Mode is on another one; hide otherwise."""
         if not self._w.stage_mode_window.isVisible():
-            self.view.hide()
+            self._set_shown(False)
             return
         target = choose_presenter_screen(list(self._screens()), self._stage_screen())
         if target is None:
-            self.view.hide()  # single display or projector unplugged: Stage Mode as today
-            self._tick.stop()
+            self._set_shown(False)  # single display or projector unplugged: pill on the projector
             return
         x, y, w, h = target.geometry
         self.view.setGeometry(QRect(x, y, w, h))
+        if self.mode != SLIDES:
+            self._set_shown(True)  # controls stay on the laptop; this view stays out of the way
+            return
         self._on_state(self._w.controller.presentation.view_state())
         if not self.view.isVisible():
-            self.view.show()
+            self._set_shown(True)
             # Peeks are scaled to the label size, which is only known once the window is laid out.
             self.view.current._shown = None
             self.view.next._shown = None
@@ -299,3 +419,4 @@ class PresenterCoordinator(QObject):
         except Exception:
             notes = ""
         self.view.apply_state(st, notes, cue_available="cue.apply" in COMMAND_BY_ID)
+        self._sync_pill_controls()

@@ -7,7 +7,7 @@ service's own), collects medians, then fits complexity models per implementation
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Callable, Optional, Sequence
+from typing import Callable, Optional, Sequence, Union
 
 from domain.complexity import (
     Crossover,
@@ -19,8 +19,14 @@ from domain.complexity import (
     to_csv,
 )
 
-#: run_round(n, input_bytes) -> {implementation path: median ns or None}
-RoundRunner = Callable[[int, bytes], dict[str, Optional[int]]]
+#: run_round(n, input_bytes) -> {implementation path: median ns or None}, or
+#: {path: (median ns or None, peak memory bytes or None)} when memory was measured too.
+RoundValue = Union[Optional[int], tuple[Optional[int], Optional[int]]]
+RoundRunner = Callable[[int, bytes], dict[str, RoundValue]]
+
+#: Peak memory that changes by less than this factor over the whole range is the language
+#: runtime's own footprint (an interpreter, the C library), not the algorithm's.
+MEMORY_FLAT_RATIO = 1.25
 
 
 @dataclass(frozen=True)
@@ -39,6 +45,11 @@ class StudyResult:
     crossovers: list[Crossover] = field(default_factory=list)
     cancelled: bool = False
     notes: list[str] = field(default_factory=list)
+    # Peak memory (bytes) per size, and its fit; a file whose memory hardly changes is in
+    # memory_flat instead of memory_fits.
+    memory: dict[str, list[Optional[float]]] = field(default_factory=dict)
+    memory_fits: dict[str, FitResult] = field(default_factory=dict)
+    memory_flat: set[str] = field(default_factory=set)
 
     def csv(self) -> str:
         return to_csv(self.sizes, self.series, self.fits)
@@ -54,7 +65,11 @@ def run_study(
     if len(spec.implementations) < 1:
         raise ValueError("Pick at least one implementation.")
     ns = sorted(set(int(n) for n in spec.sizes if int(n) > 0))
-    result = StudyResult(sizes=[], series={p: [] for p in spec.implementations})
+    result = StudyResult(
+        sizes=[],
+        series={p: [] for p in spec.implementations},
+        memory={p: [] for p in spec.implementations},
+    )
     for i, n in enumerate(ns):
         if cancelled():
             result.cancelled = True
@@ -64,7 +79,11 @@ def run_study(
         result.sizes.append(n)
         for p in spec.implementations:
             v = medians.get(p)
+            peak = None
+            if isinstance(v, tuple):
+                v, peak = v
             result.series[p].append(float(v) if v is not None else None)
+            result.memory[p].append(float(peak) if peak else None)
     on_progress(len(result.sizes), len(ns), 0)
     for p, ts in result.series.items():
         pts = [(n, t) for n, t in zip(result.sizes, ts) if t is not None]
@@ -72,6 +91,15 @@ def run_study(
             result.fits[p] = fit_models([n for n, _ in pts], [t for _, t in pts])
         else:
             result.notes.append(f"{p}: not enough successful runs to fit a curve")
+    for p, ms in result.memory.items():
+        pts = [(n, m) for n, m in zip(result.sizes, ms) if m]
+        if len(pts) < 3:
+            continue
+        lo, hi = min(m for _n, m in pts), max(m for _n, m in pts)
+        if hi < lo * MEMORY_FLAT_RATIO:
+            result.memory_flat.add(p)
+        else:
+            result.memory_fits[p] = fit_models([n for n, _ in pts], [m for _, m in pts])
     swamped = [p for p, ts in result.series.items() if overhead_dominated(result.sizes, ts)]
     for p in swamped:
         result.notes.append(

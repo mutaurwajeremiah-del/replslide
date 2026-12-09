@@ -2201,7 +2201,10 @@ class WorkspaceController:
             )
             records = self.benchmarks.run(bspec, chosen, data)
             by_id = {i.id: i.path for i in chosen}
-            return {by_id.get(r.implementation_id, r.implementation_id): r.median_ns for r in records}
+            return {
+                by_id.get(r.implementation_id, r.implementation_id): (r.median_ns, r.peak_memory_bytes)
+                for r in records
+            }
 
         def _worker() -> None:
             result = None
