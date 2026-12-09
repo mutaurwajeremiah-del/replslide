@@ -47,9 +47,18 @@ def test_ai_studio_dialog_tabs_plan_build_revise_and_consent(tmp_path: Path, mon
 
         # Decline confirmation modal when external transmission is enabled
         dlg.chk_external.setChecked(True)
-        monkeypatch.setattr(QMessageBox, "question", lambda *_a, **_k: QMessageBox.StandardButton.No)
+        shown = []
+
+        def _decline(box):
+            shown.append((box.text(), box.detailedText()))
+            return QMessageBox.StandardButton.No
+
+        monkeypatch.setattr(QMessageBox, "exec", _decline)
         dlg._run_full_build()
         assert "declined" in dlg.lbl_status.text().lower()
+        # The consent prompt carries the exact outbound message, not just a summary.
+        assert shown and "No files are sent" in shown[0][0]
+        assert "binary search" in shown[0][1].lower()
 
         # Offline local build synchronously via worker/service check + revise
         idx_local = dlg.cmb_provider.findData("local_offline")

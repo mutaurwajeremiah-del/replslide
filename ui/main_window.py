@@ -777,7 +777,7 @@ class MainWindow(QMainWindow):
             self,
             whiteboard_ink=lambda: ink_from_whiteboard(board._doc.items),
             open_equation_editor=lambda delim: self._insert_equation(exec_dialog=exec_dialog, display=delim == "$$"),
-            stage5_pipeline=None if self.controller._safe_mode else self.controller.math_ink_stage5,
+            stage5_pipeline=self.controller.math_ink_stage5,  # None in safe mode, when disabled or without NumPy
             keep_original=bool(self.controller.settings.get("ai_studio.math_ink_keep_original")),
         )
         if exec_dialog and dlg.exec() == MathInkDialog.DialogCode.Accepted:

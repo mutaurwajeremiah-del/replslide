@@ -374,16 +374,24 @@ class AIStudioDialog(QDialog):
         if not req.settings.allow_external_transmission:
             raise PermissionError("External transmission is disabled. Enable it in the Create tab or use local_offline.")
         manifest = self._service.prepare_transmission_manifest(req)
-        reply = QMessageBox.question(
-            self,
-            "Confirm External AI Transmission",
-            f"{manifest.summary}\n\nDestination: {manifest.destination_host}\nCategories: {', '.join(manifest.data_categories)}\nProceed?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if self._consent_box(manifest).exec() != QMessageBox.StandardButton.Yes:
             raise PermissionError("External transmission declined by user.")
         return ConsentToken(manifest.digest, provider.provider_id, confirmed_by_user=True)
+
+    def _consent_box(self, manifest) -> QMessageBox:
+        """The consent prompt. 'Show Details' holds the exact text that would be sent."""
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle("Confirm External AI Transmission")
+        box.setText(
+            f"{manifest.summary}\n\nDestination: {manifest.destination_host}\n"
+            f"Categories: {', '.join(manifest.data_categories)}\n"
+            "No files are sent. Use Show Details to read the exact message.\nProceed?"
+        )
+        box.setDetailedText(manifest.preview or "(nothing beyond the categories listed)")
+        box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        return box
 
     def _run_full_build(self) -> None:
         if self._worker_thread is not None:

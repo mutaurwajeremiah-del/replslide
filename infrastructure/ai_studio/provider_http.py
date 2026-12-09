@@ -15,6 +15,18 @@ from infrastructure.ai_studio.secrets_store import SecretStore
 
 logger = logging.getLogger(__name__)
 
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+#: Anthropic models that accept server-side refusal fallbacks ("fallbacks": "default").
+_ANTHROPIC_FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"}
+
+
+def _payload_of(content: str) -> Dict[str, Any]:
+    """The reply's JSON object (a ```json fence is accepted), else {"text": content}."""
+    from application.ai_studio.outline import payload_from_text
+
+    data = payload_from_text(content)
+    return data if data else {"text": content}
+
 
 @dataclass(frozen=True)
 class ProviderResult:
@@ -87,6 +99,12 @@ def _post_json(
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("https", "http"):
         raise ValidationError("INVALID_ENDPOINT", f"Unsupported endpoint scheme '{parsed.scheme}'.")
+    if parsed.scheme == "http" and (parsed.hostname or "").lower() not in _LOOPBACK_HOSTS:
+        # Plain http would send the prompt (and any API key) readable on the network.
+        raise ValidationError(
+            "INSECURE_ENDPOINT",
+            f"Refusing to send over plain http to {parsed.hostname}: use https (http is allowed only for this computer, e.g. a local Ollama).",
+        )
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode("utf-8"),
@@ -97,7 +115,12 @@ def _post_json(
     try:
         with open_fn(req, timeout=timeout_s) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
-        return json.loads(raw)
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("not a JSON object")
+        return data
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise AppError("PROVIDER_BAD_RESPONSE", "The provider's reply was not valid JSON.") from exc
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
             raise PermissionDeniedError(
@@ -180,11 +203,7 @@ class OpenAICompatibleProvider:
         choices = data.get("choices") or []
         if choices and isinstance(choices[0], dict):
             content = str((choices[0].get("message") or {}).get("content", ""))
-        payload: Dict[str, Any] = {}
-        try:
-            payload = json.loads(content) if content.strip().startswith("{") else {"text": content}
-        except json.JSONDecodeError:
-            payload = {"text": content}
+        payload = _payload_of(content)
         return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
 
 
@@ -198,13 +217,13 @@ class AnthropicProvider:
         self,
         *,
         secrets: SecretStore,
-        model_id: str = "claude-3-5-sonnet-latest",
+        model_id: str = "claude-opus-5-5",
         endpoint: str = "https://api.anthropic.com/v1/messages",
         secret_key: str = "anthropic_api_key",
         opener: Optional[Callable[..., Any]] = None,
     ) -> None:
         self._secrets = secrets
-        self._model = model_id or "claude-3-5-sonnet-latest"
+        self._model = model_id or "claude-opus-5-5"
         self._endpoint = endpoint or "https://api.anthropic.com/v1/messages"
         self._secret_key = secret_key
         self._opener = opener
@@ -231,25 +250,23 @@ class AnthropicProvider:
         api_key = self._secrets.get_secret(self._secret_key)
         if not api_key:
             raise PermissionDeniedError("MISSING_API_KEY", f"Missing API key '{self._secret_key}' in OS credential store.")
-        data = _post_json(
-            self._endpoint,
-            {"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-            {
-                "model": self._model,
-                "max_tokens": 2048,
-                "system": system_prompt,
-                "messages": [{"role": "user", "content": user_prompt}],
-            },
-            timeout_s=timeout_s,
-            opener=self._opener,
-        )
+        headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+        body: Dict[str, Any] = {
+            "model": self._model,
+            "max_tokens": 16000,
+            "system": system_prompt,
+            "messages": [{"role": "user", "content": user_prompt}],
+        }
+        if self._model in _ANTHROPIC_FALLBACK_MODELS:
+            # A policy decline is re-run on a fallback model inside the same call.
+            headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+            body["fallbacks"] = "default"
+        data = _post_json(self._endpoint, headers, body, timeout_s=timeout_s, opener=self._opener)
+        if data.get("stop_reason") == "refusal":
+            raise AppError("PROVIDER_REFUSED", "The provider declined this request. Rephrase it or use the offline draft.")
         blocks = data.get("content") or []
-        content = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict))
-        payload: Dict[str, Any] = {}
-        try:
-            payload = json.loads(content) if content.strip().startswith("{") else {"text": content}
-        except json.JSONDecodeError:
-            payload = {"text": content}
+        content = "".join(str(b.get("text", "")) for b in blocks if isinstance(b, dict) and b.get("type", "text") == "text")
+        payload = _payload_of(content)
         return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
 
 
@@ -311,11 +328,7 @@ class GeminiProvider:
         if cands and isinstance(cands[0], dict):
             parts = (cands[0].get("content") or {}).get("parts") or []
             content = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
-        payload: Dict[str, Any] = {}
-        try:
-            payload = json.loads(content) if content.strip().startswith("{") else {"text": content}
-        except json.JSONDecodeError:
-            payload = {"text": content}
+        payload = _payload_of(content)
         return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
 
 

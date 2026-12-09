@@ -41,9 +41,14 @@ def build_code_artifacts(topic: str) -> List[CodeArtifactSpec]:
             '"""Power iteration demo for dominant eigenvalue of a symmetric matrix."""\n'
             "import math\n"
             "import sys\n\n"
-            "def power_iteration(n: int, steps: int = 25) -> tuple[float, list[float]]:\n"
-            "    # Tridiagonal symmetric stencil A: 2 on diag, -1 on off-diag\n"
-            "    v = [1.0 / math.sqrt(n)] * n\n"
+            "def power_iteration(n: int, steps: int = 400) -> tuple[float, list[float]]:\n"
+            "    # Tridiagonal symmetric stencil A: 2 on diag, -1 on off-diag.\n"
+            "    # Its eigenvalues are 2 - 2cos(k*pi/(n+1)); the largest is 2 + 2cos(pi/(n+1)).\n"
+            "    # Start from a NON-symmetric vector: the uniform vector is orthogonal to the\n"
+            "    # dominant eigenvector (for even n) and would converge to the wrong eigenvalue.\n"
+            "    v = [float(i + 1) for i in range(n)]\n"
+            "    s = math.sqrt(sum(x * x for x in v))\n"
+            "    v = [x / s for x in v]\n"
             "    lam = 0.0\n"
             "    for _ in range(steps):\n"
             "        w = [2.0 * v[i] - (v[i - 1] if i > 0 else 0.0) - (v[i + 1] if i + 1 < n else 0.0) for i in range(n)]\n"
@@ -65,9 +70,14 @@ def build_code_artifacts(topic: str) -> List[CodeArtifactSpec]:
             "int main() {\n"
             "    int n = 8;\n"
             "    if (!(std::cin >> n) || n <= 0) n = 8;\n"
-            "    std::vector<double> v(n, 1.0 / std::sqrt(static_cast<double>(n))), w(n, 0.0);\n"
+            "    // Non-symmetric start vector: the uniform one is orthogonal to the dominant eigenvector.\n"
+            "    std::vector<double> v(n), w(n, 0.0);\n"
+            "    double s = 0.0;\n"
+            "    for (int i = 0; i < n; ++i) { v[i] = i + 1.0; s += v[i] * v[i]; }\n"
+            "    s = std::sqrt(s);\n"
+            "    for (int i = 0; i < n; ++i) v[i] /= s;\n"
             "    double lam = 0.0;\n"
-            "    for (int step = 0; step < 25; ++step) {\n"
+            "    for (int step = 0; step < 400; ++step) {\n"
             "        double norm2 = 0.0;\n"
             "        for (int i = 0; i < n; ++i) {\n"
             "            w[i] = 2.0 * v[i] - (i > 0 ? v[i - 1] : 0.0) - (i + 1 < n ? v[i + 1] : 0.0);\n"
@@ -87,10 +97,11 @@ def build_code_artifacts(topic: str) -> List[CodeArtifactSpec]:
             "}\n"
         )
         py_test = (
+            "import math\n\n"
             "from power_iteration import power_iteration\n\n"
-            "def test_power_iteration_dominant_bound():\n"
-            "    lam, _ = power_iteration(8, steps=40)\n"
-            "    assert 3.5 < lam < 4.0\n"
+            "def test_power_iteration_matches_the_exact_dominant_eigenvalue():\n"
+            "    lam, _ = power_iteration(8)\n"
+            "    assert abs(lam - (2 + 2 * math.cos(math.pi / 9))) < 1e-6  # 3.879385...\n"
         )
         return [
             CodeArtifactSpec(
@@ -103,10 +114,11 @@ def build_code_artifacts(topic: str) -> List[CodeArtifactSpec]:
                 learning_objective="Connect A*v = lambda*v iteration to runtime/memory scaling.",
                 source_code=py_code,
                 io_contract="Reads integer N on stdin (default 8); prints dominant eigenvalue to 6 decimals.",
-                example_io="Input: 8 -> Output: ~3.879385",
-                validation_cases=[{"input": "8", "expected_range": "(3.5, 4.0)"}],
+                example_io="Input: 8 -> Output: 3.879385",
+                validation_cases=[{"input": "8", "expected_output": "3.879385"}],
                 design_explanation="Matrix-free stencil avoids O(n^2) dense matrix storage, using O(n) memory.",
-                known_limitations="Converges slowly when |lambda_2 / lambda_1| is close to 1.",
+                known_limitations="Fixed 400 iterations: exact to 6 decimals for N <= 16; for larger N the gap "
+                "|lambda_2 / lambda_1| approaches 1 and the printed value is an under-estimate (N=32: off by ~5e-4).",
                 test_file_rel_path="tests/test_power_iteration.py",
                 test_source_code=py_test,
             ),
@@ -120,10 +132,10 @@ def build_code_artifacts(topic: str) -> List[CodeArtifactSpec]:
                 learning_objective="Compare interpreted Python loop overhead against compiled C++ vector arithmetic.",
                 source_code=cpp_code,
                 io_contract="Reads integer N on stdin (default 8); prints dominant eigenvalue to 6 decimals.",
-                example_io="Input: 8 -> Output: ~3.879385",
-                validation_cases=[{"input": "8", "expected_range": "(3.5, 4.0)"}],
+                example_io="Input: 8 -> Output: 3.879385",
+                validation_cases=[{"input": "8", "expected_output": "3.879385"}],
                 design_explanation="Reuses two preallocated std::vector<double> buffers to avoid per-step heap allocations.",
-                known_limitations="Fixed 25 iterations for predictable benchmark workload.",
+                known_limitations="Fixed 400 iterations for a predictable benchmark workload; same accuracy limits as the Python version.",
             ),
         ]
 
@@ -400,49 +412,43 @@ def build_deck_spec(
     )
 
     # Video reference slide (Spec §4.6 & §8.3)
-    vid = videos[0] if videos else VideoReference(
-        id="vid_1",
-        title="Visualizing Linear Transformations & Invariants",
-        creator="3Blue1Brown",
-        url="https://www.youtube.com/watch?v=kYB8IZa5AuE",
-        start_time="00:45",
-        end_time="02:15",
-        published_date="2016-08-07",
-        description="External timestamped clip illustrating basis transformation against a static grid.",
-        is_external_link=True,
-        requires_internet=True,
-        pedagogical_focus="Watch which vectors stay on their original span.",
-    )
-    slides.append(
-        SlideSpec(
-            slide_id="s8_media",
-            layout="media",
-            title=f"Visual Reference: {vid.title}",
-            bullets=[
-                f"Creator: {vid.creator}",
-                f"Clip window: {vid.start_time}–{vid.end_time or 'end'}",
-                f"Pre-watch prompt: {vid.pedagogical_focus or 'Track what remains invariant.'}",
-            ],
-            media=VideoSlideSpec(
-                title=vid.title,
-                creator=vid.creator,
-                url=vid.url,
-                local_path=vid.local_asset_path,
-                start_time=vid.start_time,
-                end_time=vid.end_time,
-                is_external_link=vid.is_external_link,
-                requires_internet=vid.requires_internet,
-                playback_note="External link (not embedded video); requires internet access to stream.",
-                offline_fallback_summary="Offline fallback: use Whiteboard diagram on Slide 3.",
-            ),
-            speaker_notes="Frame a prediction question before playing the 90-second clip; never play >2 minutes passively.",
-            shareable_notes=f"Reference video ({vid.url}) [{vid.start_time}–{vid.end_time}].",
+    # Only a video the teacher linked is used. Offline, nothing can check a clip's
+    # title or timestamps, so no video is suggested and no media slide is made up.
+    for vid in videos[:1]:
+        slides.append(
+            SlideSpec(
+                slide_id="s8_media",
+                layout="media",
+                title=f"Visual Reference: {vid.title}",
+                bullets=[
+                    f"Creator: {vid.creator or 'not checked offline'}",
+                    f"Clip window: {vid.start_time}–{vid.end_time or 'end'}",
+                    f"Pre-watch prompt: {vid.pedagogical_focus or 'Track what remains invariant.'}",
+                ],
+                media=VideoSlideSpec(
+                    title=vid.title,
+                    creator=vid.creator,
+                    url=vid.url,
+                    local_path=vid.local_asset_path,
+                    start_time=vid.start_time,
+                    end_time=vid.end_time,
+                    is_external_link=vid.is_external_link,
+                    requires_internet=vid.requires_internet,
+                    playback_note="External link (not embedded video); requires internet access to stream.",
+                    offline_fallback_summary="Offline fallback: use Whiteboard diagram on Slide 3.",
+                ),
+                speaker_notes="Frame a prediction question before playing the clip; keep passive viewing under about two minutes.",
+                shareable_notes=f"Reference video ({vid.url}) [{vid.start_time}–{vid.end_time}].",
+            )
         )
-    )
 
-    cite_bullets = [f"[{s.id}] {s.author_or_institution} ({s.year_or_date})" for s in sources[:4]]
+    cite_bullets = [
+        f"[{s.id}] {s.author_or_institution} ({s.year_or_date})" + ("" if s.verified else " - unverified")
+        for s in sources[:4]
+    ]
     if not cite_bullets:
-        cite_bullets = ["[R1] Sweller (1988)", "[R10] Crouch & Mazur (2001)", "[R28] Schwartz & Bransford (1998)"]
+        # Never invent citations: an empty source list is said plainly.
+        cite_bullets = ["No sources were gathered for this deck."]
     slides.append(
         SlideSpec(
             slide_id="s9_citations",
@@ -450,7 +456,7 @@ def build_deck_spec(
             title="Sources & Far Transfer",
             bullets=cite_bullets,
             right_bullets=[lesson.structural_compression, f"Transfer: {lesson.far_transfer_prompt}"],
-            speaker_notes="Close with single-sentence compression and pose the far-transfer prompt.\n\nFull sources:\n" + "\n".join(f"- [{s.id}] {s.title} {s.url}" for s in sources),
+            speaker_notes="Close with single-sentence compression and pose the far-transfer prompt.\n\nFull sources:\n" + "\n".join(f"- [{s.id}] {s.title} {s.url}" + ("" if s.verified else " (not independently verified)") for s in sources),
             shareable_notes="References and far-transfer prompt for post-class review.",
         )
     )
@@ -506,7 +512,8 @@ def render_lesson_markdown(lesson: LessonPlanSpec, sources: List[ResearchSource]
     if sources:
         lines.extend(["## References & Attribution", ""])
         for s in sources:
-            lines.append(f"- [{s.id}] {s.title} ({s.author_or_institution}, {s.year_or_date}) {s.url} — {s.license_note}".strip())
+            flag = "" if s.verified else " _(not independently verified: check before citing)_"
+            lines.append(f"- [{s.id}] {s.title} ({s.author_or_institution}, {s.year_or_date}) {s.url} — {s.license_note}".strip() + flag)
     lines.extend(["", "## Closing Structural Compression", "", lesson.structural_compression, "", "## Far-Transfer Prompt", "", lesson.far_transfer_prompt, ""])
     return "\n".join(lines)
 

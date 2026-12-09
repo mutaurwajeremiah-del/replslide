@@ -13,7 +13,12 @@ from domain.ai_studio.models import (
     StudioRequest,
 )
 
-_DURATION_RE = re.compile(r"\b(\d{1,3})\s*(?:min|minute|minutes)\b", re.IGNORECASE)
+_DURATION_RE = re.compile(r"\b(\d{1,3})\s*-?\s*(?:min|mins|minute|minutes)\b", re.IGNORECASE)
+
+
+def _has(p: str, *phrases: str) -> bool:
+    """Whole-word / whole-phrase match: "code" must not fire on "decode", "vote" on "devote"."""
+    return any(re.search(r"(?<![\w+])" + re.escape(ph) + r"(?![\w+])", p) for ph in phrases)
 
 
 def classify_intent(prompt: str, *, explicit_intent: IntentKind | None = None) -> IntentKind:
@@ -21,25 +26,25 @@ def classify_intent(prompt: str, *, explicit_intent: IntentKind | None = None) -
     if explicit_intent is not None:
         return explicit_intent
     p = prompt.lower().strip()
-    if any(k in p for k in ("revise ", "edit existing", "update slide", "fix slide", "refactor ")):
+    if _has(p, "revise", "edit the existing", "edit existing", "update slide", "update the slide", "fix slide", "fix the slide", "rewrite slide"):
         return IntentKind.REVISE_EXISTING_ARTIFACT
-    has_deck = any(k in p for k in ("deck", "powerpoint", "pptx", "slides", "presentation", "lecture"))
-    has_lesson = any(k in p for k in ("lesson plan", "speaker notes", "worked example", "misconception"))
-    has_code = any(k in p for k in ("python", "c++", "code", "demo", "benchmark", "algorithm"))
-    has_poll = any(k in p for k in ("poll", "conceptest", "vote"))
-    if has_deck and (has_lesson or has_code or has_poll or "bundle" in p):
+    has_deck = _has(p, "deck", "powerpoint", "pptx", "slides", "presentation", "lecture")
+    has_lesson = _has(p, "lesson plan", "speaker notes", "worked example", "worked examples", "misconception", "misconceptions")
+    has_code = _has(p, "python", "c++", "cpp", "code", "live coding", "benchmark", "algorithm", "algorithms", "program")
+    has_poll = _has(p, "poll", "polls", "conceptest", "vote")
+    if has_deck and (has_lesson or has_code or has_poll or _has(p, "bundle")):
         return IntentKind.COMPLETE_TEACHING_BUNDLE
-    if "interactive lesson" in p:
+    if _has(p, "interactive lesson", "interactive session"):
         return IntentKind.INTERACTIVE_LESSON
-    if "video" in p or "youtube" in p or "timestamp" in p:
+    if _has(p, "video", "videos", "youtube", "timestamp", "timestamps"):
         return IntentKind.VIDEO_REFERENCE
-    if "research" in p or "sources" in p or "citations" in p:
+    if _has(p, "research", "sources", "citations", "literature"):
         return IntentKind.RESEARCH
     if has_poll and not has_deck:
         return IntentKind.POLL
-    if any(k in p for k in ("quiz", "assessment", "parsons", "rubric", "practice exercise")):
+    if _has(p, "quiz", "assessment", "parsons", "rubric", "practice exercise", "practice exercises", "exam questions"):
         return IntentKind.ASSESSMENT
-    if any(k in p for k in ("diagram", "whiteboard", "flowchart", "visual explanation")):
+    if _has(p, "diagram", "whiteboard", "flowchart", "visual explanation"):
         return IntentKind.DIAGRAM
     if has_code and not has_deck and not has_lesson:
         return IntentKind.CODE_EXAMPLE
@@ -52,8 +57,8 @@ def classify_intent(prompt: str, *, explicit_intent: IntentKind | None = None) -
 
 def _modules_for_intent(intent: IntentKind, prompt: str) -> Tuple[str, ...]:
     p = prompt.lower()
-    wants_video = any(k in p for k in ("video", "youtube", "clip"))
-    wants_research = any(k in p for k in ("research", "cite", "citation", "source"))
+    wants_video = _has(p, "video", "videos", "youtube", "clip")
+    wants_research = _has(p, "research", "cite", "citation", "citations", "source", "sources", "references")
     if intent == IntentKind.CONCEPT_EXPLANATION:
         return ("pedagogy", "notes")
     if intent == IntentKind.CODE_EXAMPLE:
@@ -120,7 +125,7 @@ def identify_missing_info(request: StudioRequest) -> List[MissingInfoQuestion]:
             MissingInfoQuestion(
                 key="topic",
                 question="What core topic or concept should this teaching artifact cover?",
-                default_value="Eigenvalues and Eigenvectors",
+                default_value="",
                 required=True,
             )
         )
@@ -143,16 +148,25 @@ def identify_missing_info(request: StudioRequest) -> List[MissingInfoQuestion]:
     return questions
 
 
+_TOPIC_RE = re.compile(
+    r"\b(?:on|about|of|explaining|explain|teach|teaching|introduce|introducing|covering)\s+"
+    r"(?:the\s+|an?\s+|how\s+(?:to\s+)?)?(?P<topic>[^.;,:\n]+)",
+    re.IGNORECASE,
+)
+# What ends a topic phrase: "eigenvalues for first-year students" -> "eigenvalues".
+_TOPIC_STOP = re.compile(r"\s+(?:for|to|with|using|that|which|including|in\s+\d)\b.*$", re.IGNORECASE)
+
+
 def _infer_topic_title(prompt: str) -> str:
     cleaned = " ".join(prompt.strip().split())
     if not cleaned:
         return "Untitled Technical Lesson"
-    m = re.search(r"(?:lecture|lesson|presentation|explain|teach|demo|on|about)\s+(?:on|about)?\s*([^.;,\n]+)", cleaned, re.IGNORECASE)
-    if m:
-        candidate = m.group(1).strip()
+    for m in _TOPIC_RE.finditer(cleaned):
+        candidate = _TOPIC_STOP.sub("", m.group("topic")).strip(" -")
         if 3 <= len(candidate) <= 72:
             return candidate[0].upper() + candidate[1:]
-    return cleaned[:72]
+    first = re.split(r"[.;\n]", cleaned)[0]
+    return first[:72]
 
 
 def plan_from_request(request: StudioRequest, *, auto_route: bool = True) -> StudioPlan:

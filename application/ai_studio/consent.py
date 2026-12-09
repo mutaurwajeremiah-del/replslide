@@ -19,6 +19,7 @@ class TransmissionManifest:
     total_bytes: int
     digest: str
     summary: str
+    preview: str = ""  # the exact user message that will be sent (shown before consent)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -29,6 +30,7 @@ class TransmissionManifest:
             "total_bytes": self.total_bytes,
             "digest": self.digest,
             "summary": self.summary,
+            "preview": self.preview,
         }
 
 
@@ -44,16 +46,20 @@ def build_transmission_manifest(
     *,
     provider_id: str,
     destination_host: str,
+    system_prompt: str = "",
+    user_prompt: Optional[str] = None,
     extra_payload: Optional[Dict[str, Any]] = None,
 ) -> TransmissionManifest:
-    categories = ["prompt", "teaching_settings"]
-    if request.attached_files:
-        categories.append("attached_file_paths_or_snippets")
+    """Describe exactly what one provider request will send; the digest covers those bytes.
+
+    Only the request text and lesson settings are sent. Attached files, project files,
+    code, handwriting and notes are never included, so ``file_names`` stays empty."""
+    user = request.prompt if user_prompt is None else user_prompt
+    categories = ["teacher request text", "lesson settings (audience, level, duration, approach, language)"]
     if extra_payload:
         categories.extend(sorted(str(k) for k in extra_payload.keys()))
-
     serialized = json.dumps(
-        {"prompt": request.prompt, "attached": request.attached_files, "extra": extra_payload or {}},
+        {"system": system_prompt, "user": user, "extra": extra_payload or {}},
         sort_keys=True,
         ensure_ascii=False,
     ).encode("utf-8")
@@ -66,10 +72,11 @@ def build_transmission_manifest(
         provider_id=provider_id,
         destination_host=destination_host,
         data_categories=categories,
-        file_names=list(request.attached_files),
+        file_names=[],
         total_bytes=len(serialized),
         digest=digest,
         summary=summary,
+        preview=user,
     )
 
 

@@ -44,13 +44,11 @@ from application.powerpoint_diagnosis import (
 from application.equation_history import EquationHistoryService
 from application.formula_import_service import FormulaImportService
 from application.math_ink_service import MathInkService
-from application.math_ink_stage5_service import MathInkStage5Pipeline
 from application.ai_studio.builders import export_diagram_to_whiteboard
 from application.ai_studio.service import AIStudioService
 from application.complexity_service import run_study
 from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode
-from domain.math_ink_stage5 import GeometricMathRecogniser
-from infrastructure.ai_studio.secrets_store import KeyringSecretStore
+from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
 from application.lesson_packager import PackageOptions, SlideInfo
 from application.session_recorder import RecorderState, SessionRecorder
@@ -502,11 +500,20 @@ class WorkspaceController:
 
         # P2-9 Math Ink: pluggable recognisers; Stage 5 offline recogniser when enabled & not in safe mode.
         self.math_ink = MathInkService()
-        self.math_ink_stage5 = MathInkStage5Pipeline()
+        # Stage 5 needs NumPy (shipped with matplotlib, not a hard requirement): without it
+        # Math Ink keeps working on the earlier stages instead of the app failing to start.
+        self.math_ink_stage5 = None
         if not self._safe_mode and bool(self.settings.get("ai_studio.math_ink_stage5_enabled")):
-            self.math_ink.register(GeometricMathRecogniser(), first=True)
+            try:
+                from application.math_ink_stage5_service import MathInkStage5Pipeline
+                from domain.math_ink_stage5 import GeometricMathRecogniser
+            except ImportError as exc:
+                logger.warning("Math Ink Stage 5 unavailable (%s); using the earlier stages only.", exc)
+            else:
+                self.math_ink_stage5 = MathInkStage5Pipeline()
+                self.math_ink.register(GeometricMathRecogniser(), first=True)
         # Integrated AI Studio orchestrator (offline-first, OS credential store for keys)
-        self.ai_studio = AIStudioService(secrets=KeyringSecretStore())
+        self.ai_studio = AIStudioService(secrets=default_secret_store())
         # P3-27: formula pictures use the same gate (stub recogniser until a model is cleared).
         self.formula_import = FormulaImportService()
         # P4-32: provenance for every inserted equation (.pw/equations/), on by default.

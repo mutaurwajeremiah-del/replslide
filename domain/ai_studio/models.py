@@ -56,6 +56,11 @@ class IssueSeverity(str, Enum):
     INFO = "info"
 
 
+def _is_list(value: Any) -> bool:
+    """A JSON array. A bare string is a Sequence too, but must not be split into characters."""
+    return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+
+
 def _split_extra(raw: Mapping[str, Any], known: set[str]) -> Dict[str, Any]:
     return {k: v for k, v in raw.items() if k not in known}
 
@@ -289,7 +294,7 @@ class StudioRequest:
             intent = IntentKind.COMPLETE_TEACHING_BUNDLE
         settings_raw = raw.get("settings")
         settings = StudioSettings.from_dict(settings_raw) if isinstance(settings_raw, Mapping) else StudioSettings()
-        attached = [str(x) for x in raw.get("attached_files", [])] if isinstance(raw.get("attached_files"), Sequence) else []
+        attached = [str(x) for x in raw.get("attached_files", [])] if _is_list(raw.get("attached_files")) else []
         return cls(
             prompt=str(raw.get("prompt", "")),
             intent=intent,
@@ -443,7 +448,7 @@ class VideoReference:
 class ClaimRecord:
     claim: str
     source_ids: List[str] = field(default_factory=list)
-    status: str = "grounded"  # grounded | unverified | inferred
+    status: str = "unverified"  # grounded (checked against a cited source) | unverified | inferred
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -456,8 +461,8 @@ class ClaimRecord:
         known = {"claim", "source_ids", "status"}
         return cls(
             claim=str(raw.get("claim", "")),
-            source_ids=[str(x) for x in raw.get("source_ids", [])] if isinstance(raw.get("source_ids"), Sequence) else [],
-            status=str(raw.get("status", "grounded")),
+            source_ids=[str(x) for x in raw.get("source_ids", [])] if _is_list(raw.get("source_ids")) else [],
+            status=str(raw.get("status", "unverified")),
             extra=_split_extra(raw, known),
         )
 
@@ -488,7 +493,7 @@ class LearningObjective:
         return cls(
             id=str(raw.get("id", "")),
             statement=str(raw.get("statement", "")),
-            prerequisites=[str(x) for x in raw.get("prerequisites", [])] if isinstance(raw.get("prerequisites"), Sequence) else [],
+            prerequisites=[str(x) for x in raw.get("prerequisites", [])] if _is_list(raw.get("prerequisites")) else [],
             evidence_tier=str(raw.get("evidence_tier", "level_2_trace")),
             extra=_split_extra(raw, known),
         )
@@ -548,9 +553,9 @@ class LessonSegment:
             title=str(raw.get("title", "")),
             duration_min=max(1, int(raw.get("duration_min", 5))),
             view_mode=str(raw.get("view_mode", "slides")),
-            modalities=[str(x) for x in raw.get("modalities", [])] if isinstance(raw.get("modalities"), Sequence) else [],
-            objective_ids=[str(x) for x in raw.get("objective_ids", [])] if isinstance(raw.get("objective_ids"), Sequence) else [],
-            instructor_moves=[str(x) for x in raw.get("instructor_moves", [])] if isinstance(raw.get("instructor_moves"), Sequence) else [],
+            modalities=[str(x) for x in raw.get("modalities", [])] if _is_list(raw.get("modalities")) else [],
+            objective_ids=[str(x) for x in raw.get("objective_ids", [])] if _is_list(raw.get("objective_ids")) else [],
+            instructor_moves=[str(x) for x in raw.get("instructor_moves", [])] if _is_list(raw.get("instructor_moves")) else [],
             exit_gate=str(raw.get("exit_gate", "")),
             prediction_prompt=str(raw.get("prediction_prompt", "")),
             scaffold_note=str(raw.get("scaffold_note", "")),
@@ -592,8 +597,8 @@ class WorkedExample:
             id=str(raw.get("id", "")),
             title=str(raw.get("title", "")),
             tier=str(raw.get("tier", "tier_2")),
-            subgoals=[str(x) for x in raw.get("subgoals", [])] if isinstance(raw.get("subgoals"), Sequence) else [],
-            steps=[str(x) for x in raw.get("steps", [])] if isinstance(raw.get("steps"), Sequence) else [],
+            subgoals=[str(x) for x in raw.get("subgoals", [])] if _is_list(raw.get("subgoals")) else [],
+            steps=[str(x) for x in raw.get("steps", [])] if _is_list(raw.get("steps")) else [],
             contrasting_case=str(raw.get("contrasting_case", "")),
             self_explanation_prompt=str(raw.get("self_explanation_prompt", "")),
             extra=_split_extra(raw, known),
@@ -674,7 +679,7 @@ class FormativeQuestion:
             rung=max(1, min(5, int(raw.get("rung", 1)))),
             kind=str(raw.get("kind", "predict_trace")),
             prompt=str(raw.get("prompt", "")),
-            starter_or_blocks=[str(x) for x in raw.get("starter_or_blocks", [])] if isinstance(raw.get("starter_or_blocks"), Sequence) else [],
+            starter_or_blocks=[str(x) for x in raw.get("starter_or_blocks", [])] if _is_list(raw.get("starter_or_blocks")) else [],
             answer=str(raw.get("answer", "")),
             explanation=str(raw.get("explanation", "")),
             rubric=str(raw.get("rubric", "")),
@@ -729,7 +734,7 @@ class PollSpec:
             id=str(raw.get("id", "")),
             question=str(raw.get("question", "")),
             kind=str(raw.get("kind", "predict")),
-            options=[str(x) for x in raw.get("options", [])] if isinstance(raw.get("options"), Sequence) else [],
+            options=[str(x) for x in raw.get("options", [])] if _is_list(raw.get("options")) else [],
             distractor_tags={str(k): str(v) for k, v in raw.get("distractor_tags", {}).items()} if isinstance(raw.get("distractor_tags"), Mapping) else {},
             correct_option=str(raw.get("correct_option", "")),
             learning_objective=str(raw.get("learning_objective", "")),
@@ -825,7 +830,7 @@ class LessonPlanSpec:
             teaching_mode=mode,
             duration_min=max(5, int(raw.get("duration_min", 50))),
             objectives=[LearningObjective.from_dict(x) for x in raw.get("objectives", []) if isinstance(x, Mapping)],
-            prerequisites=[str(x) for x in raw.get("prerequisites", [])] if isinstance(raw.get("prerequisites"), Sequence) else [],
+            prerequisites=[str(x) for x in raw.get("prerequisites", [])] if _is_list(raw.get("prerequisites")) else [],
             segments=[LessonSegment.from_dict(x) for x in raw.get("segments", []) if isinstance(x, Mapping)],
             tier_explanations={str(k): str(v) for k, v in raw.get("tier_explanations", {}).items()} if isinstance(raw.get("tier_explanations"), Mapping) else {},
             worked_examples=[WorkedExample.from_dict(x) for x in raw.get("worked_examples", []) if isinstance(x, Mapping)],
@@ -913,7 +918,7 @@ class CodeArtifactSpec:
             purpose=str(raw.get("purpose", "")),
             learning_objective=str(raw.get("learning_objective", "")),
             source_code=str(raw.get("source_code", "")),
-            dependencies=[str(x) for x in raw.get("dependencies", [])] if isinstance(raw.get("dependencies"), Sequence) else [],
+            dependencies=[str(x) for x in raw.get("dependencies", [])] if _is_list(raw.get("dependencies")) else [],
             io_contract=str(raw.get("io_contract", "")),
             example_io=str(raw.get("example_io", "")),
             validation_cases=[dict(c) for c in raw.get("validation_cases", []) if isinstance(c, Mapping)],
@@ -1022,7 +1027,7 @@ class DiagramSpec:
             caption=str(raw.get("caption", "")),
             nodes=nodes,
             edges=edges,
-            equations=[str(x) for x in raw.get("equations", [])] if isinstance(raw.get("equations"), Sequence) else [],
+            equations=[str(x) for x in raw.get("equations", [])] if _is_list(raw.get("equations")) else [],
             extra=_split_extra(raw, known),
         )
 
@@ -1088,8 +1093,8 @@ class ArtifactProvenance:
             output_path=str(raw.get("output_path", "")),
             provider_id=str(raw.get("provider_id", "local_offline")),
             model_id=str(raw.get("model_id", "")),
-            source_ids=[str(x) for x in raw.get("source_ids", [])] if isinstance(raw.get("source_ids"), Sequence) else [],
-            third_party_attributions=[str(x) for x in raw.get("third_party_attributions", [])] if isinstance(raw.get("third_party_attributions"), Sequence) else [],
+            source_ids=[str(x) for x in raw.get("source_ids", [])] if _is_list(raw.get("source_ids")) else [],
+            third_party_attributions=[str(x) for x in raw.get("third_party_attributions", [])] if _is_list(raw.get("third_party_attributions")) else [],
             created_utc=str(raw.get("created_utc", "")),
             revision=max(1, int(raw.get("revision", 1))),
             validation=ValidationReport.from_dict(val_raw) if isinstance(val_raw, Mapping) else None,

@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
-from domain.ai_studio.models import IssueSeverity, ValidationIssue
+from domain.ai_studio.models import IssueSeverity, ValidationIssue, _is_list
 
 DECK_SPEC_SCHEMA_VERSION = 1
 
@@ -461,20 +461,20 @@ class SlideSpec:
             layout=str(raw.get("layout", "bullets")),
             title=str(raw.get("title", "")),
             subtitle=str(raw.get("subtitle", "")),
-            bullets=[str(b) for b in raw.get("bullets", [])] if isinstance(raw.get("bullets"), Sequence) else [],
-            right_bullets=[str(b) for b in raw.get("right_bullets", [])] if isinstance(raw.get("right_bullets"), Sequence) else [],
+            bullets=[str(b) for b in raw.get("bullets", [])] if _is_list(raw.get("bullets")) else [],
+            right_bullets=[str(b) for b in raw.get("right_bullets", [])] if _is_list(raw.get("right_bullets")) else [],
             code_blocks=code_blocks,
             table=table,
             chart=chart,
             shapes=shapes,
-            equations=[str(e) for e in raw.get("equations", [])] if isinstance(raw.get("equations"), Sequence) else [],
+            equations=[str(e) for e in raw.get("equations", [])] if _is_list(raw.get("equations")) else [],
             image=image,
             media=media,
             speaker_notes=str(raw.get("speaker_notes", "")),
             shareable_notes=str(raw.get("shareable_notes", "")),
-            builds=[str(b) for b in raw.get("builds", [])] if isinstance(raw.get("builds"), Sequence) else [],
+            builds=[str(b) for b in raw.get("builds", [])] if _is_list(raw.get("builds")) else [],
             hidden=bool(raw.get("hidden", False)),
-            citations=[str(c) for c in raw.get("citations", [])] if isinstance(raw.get("citations"), Sequence) else [],
+            citations=[str(c) for c in raw.get("citations", [])] if _is_list(raw.get("citations")) else [],
             presenter_cues=cues,
             extra=_split_extra(raw, known),
         )

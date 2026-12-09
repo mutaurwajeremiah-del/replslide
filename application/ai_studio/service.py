@@ -19,8 +19,15 @@ from application.ai_studio.consent import (
     TransmissionManifest,
     build_transmission_manifest,
 )
+from application.ai_studio.outline import (
+    OUTLINE_SYSTEM_PROMPT,
+    apply_outline,
+    build_outline_user_prompt,
+    parse_outline,
+)
 from application.ai_studio.pedagogy_engine import build_lesson_plan, lint_pedagogy
-from application.ai_studio.router import plan_from_request
+from application.ai_studio.research_library import library_sources, videos_from_prompt
+from application.ai_studio.router import _infer_topic_title, classify_intent, plan_from_request
 from core.atomicio import atomic_write_text
 from domain.ai_studio.deck_spec import DeckSpec, validate_deck_spec
 from domain.ai_studio.models import (
@@ -61,16 +68,20 @@ def default_skill_manifests() -> List[SkillManifest]:
             id=sid,
             name=name,
             version="1.0.0",
-            description=f"Contract placeholder for future {name} modular skill.",
+            description=f"Contract only: {name} is a future modular skill; no skill content ships yet.",
             activation_triggers=triggers,
             inputs=["StudioRequest"],
             outputs=["ArtifactSpec"],
             license="MIT",
-            source="replslide/docs/ai-studio/MASTER_SPEC.md",
+            source="docs/ai-studio/REPLSLIDE_AI_STUDIO_MASTER_BUILD_SPEC.md",
             attribution="ReplSlide AI Studio",
         )
         for sid, name, triggers in families
     ]
+
+
+# A full outline from a large hosted model can take well over the adapters' 30 s default.
+PROVIDER_TIMEOUT_S = 120.0
 
 
 class AIStudioService:
@@ -117,12 +128,22 @@ class AIStudioService:
             endpoint=request.settings.endpoint,
         )
 
+    def outbound_prompts(self, request: StudioRequest) -> tuple[str, str]:
+        """(system, user) for the one provider request; deterministic from the request alone,
+        so the consent given for a manifest matches the bytes that are later sent."""
+        topic = _infer_topic_title(request.prompt)
+        intent = classify_intent(request.prompt).value
+        return OUTLINE_SYSTEM_PROMPT, build_outline_user_prompt(request, topic, intent)
+
     def prepare_transmission_manifest(self, request: StudioRequest) -> TransmissionManifest:
         provider = self.get_provider(request)
+        system, user = self.outbound_prompts(request)
         return build_transmission_manifest(
             request,
             provider_id=provider.provider_id,
             destination_host=provider.destination_host,
+            system_prompt=system,
+            user_prompt=user,
         )
 
     def create_plan(self, request: StudioRequest) -> StudioProjectState:
@@ -147,73 +168,17 @@ class AIStudioService:
         plan = self.state.plan
         assert plan is not None
 
-        topic = plan.title
-        # Offline verified pedagogy & reference sources
-        sources = [
-            ResearchSource(
-                id="R10",
-                title="Peer Instruction: Ten years of experience and results",
-                author_or_institution="Crouch & Mazur (Harvard Univ.)",
-                url="https://doi.org/10.1119/1.1374249",
-                year_or_date="2001",
-                source_type="peer_reviewed_paper",
-                license_note="Metadata & principles only",
-                verified=True,
-                summary="30%-70% poll branching heuristic and mandatory post-poll debrief.",
-            ),
-            ResearchSource(
-                id="R28",
-                title="A time for telling",
-                author_or_institution="Schwartz & Bransford",
-                url="https://doi.org/10.1207/s1532690xci1604_4",
-                year_or_date="1998",
-                source_type="peer_reviewed_paper",
-                license_note="Metadata & principles only",
-                verified=True,
-                summary="Contrasting cases create differentiated schemas before formal explanation.",
-            ),
-        ]
-        videos: List[VideoReference] = []
-        if "video_reference" in plan.selected_modules or "eigen" in topic.lower() or "linear" in topic.lower():
-            videos.append(
-                VideoReference(
-                    id="V8",
-                    title="Linear transformations and matrices (Essence of linear algebra)",
-                    creator="Grant Sanderson / 3Blue1Brown",
-                    url="https://www.youtube.com/watch?v=kYB8IZa5AuE",
-                    start_time="00:45",
-                    end_time="02:15",
-                    published_date="2016-08-07",
-                    description="Static reference grid and basis vector tracking.",
-                    is_external_link=True,
-                    requires_internet=True,
-                    license_note="Standard YouTube License (link only, not redistributed)",
-                    pedagogical_focus="Observe which directions stay on their span.",
-                )
-            )
+        sources = list(library_sources())
+        videos = videos_from_prompt(request.prompt)
+        # Nothing here is checked against this topic yet, so no claim is marked grounded.
         claims = [
             ClaimRecord(
-                claim=f"Lesson for {topic} sequences contrasting cases before formalization and enforces prediction before execution.",
-                source_ids=["R10", "R28"],
-                status="grounded",
+                claim=f"The lesson sequence for {plan.title} (prediction before execution, contrasting cases "
+                "before formalisation) follows the cited teaching-method literature.",
+                source_ids=[s.id for s in sources],
+                status="unverified",
             )
         ]
-
-        provider = self.get_provider(request)
-        if provider.requires_network:
-            manifest = self.prepare_transmission_manifest(request)
-            self._consent_gate.authorize(
-                manifest,
-                allow_external_transmission=request.settings.allow_external_transmission,
-                token=consent_token,
-            )
-            provider.generate_structured(
-                system_prompt="Return JSON research notes for technical teaching.",
-                user_prompt=request.prompt,
-                consent_token=consent_token,
-                cancelled=cancelled,
-            )
-
         self.state.sources = sources
         self.state.video_references = videos
         self.state.claims = claims
@@ -239,6 +204,11 @@ class AIStudioService:
         assert plan is not None
 
         provider = self.get_provider(request)
+        out_root = Path(output_dir) if output_dir is not None else (self._project_root or Path.cwd())
+        mods = set(plan.selected_modules)
+        lesson = build_lesson_plan(plan.title, request.settings, plan.objectives)
+        outline_issues: List[ValidationIssue] = []
+        model_used = "offline-scaffold"
         if provider.requires_network:
             manifest = self.prepare_transmission_manifest(request)
             self._consent_gate.authorize(
@@ -246,10 +216,32 @@ class AIStudioService:
                 allow_external_transmission=request.settings.allow_external_transmission,
                 token=consent_token,
             )
-
-        out_root = Path(output_dir) if output_dir is not None else (self._project_root or Path.cwd())
-        mods = set(plan.selected_modules)
-        lesson = build_lesson_plan(plan.title, request.settings, plan.objectives)
+            system, user = self.outbound_prompts(request)
+            result = provider.generate_structured(
+                system_prompt=system,
+                user_prompt=user,
+                consent_token=consent_token,
+                cancelled=cancelled,
+                timeout_s=PROVIDER_TIMEOUT_S,
+            )
+            if cancelled():
+                return self.state
+            model_used = result.model_id
+            draft, outline_issues = parse_outline(result.payload if "text" not in result.payload else {})
+            apply_outline(lesson, draft)
+            known = {s.id for s in self.state.sources}
+            self.state.sources.extend(s for s in draft.sources if s.id not in known)
+            self.state.extra["provider_outline"] = {
+                "provider_id": result.provider_id,
+                "model_id": result.model_id,
+                "objectives": len(draft.objectives),
+                "misconceptions": len(draft.misconceptions),
+                "polls": len(draft.polls),
+                "sources": len(draft.sources),
+                "issues": [i.to_dict() for i in outline_issues],
+            }
+        else:
+            self.state.extra.pop("provider_outline", None)
         code_arts = build_code_artifacts(plan.title) if "code" in mods else []
         diagram = build_diagram_spec(plan.title) if ("diagram" in mods or "deck" in mods) else None
 
@@ -274,7 +266,7 @@ class AIStudioService:
                     request_summary=request.prompt[:120],
                     output_path=str(notes_path),
                     provider_id=provider.provider_id,
-                    model_id=request.settings.model_id or "local_offline",
+                    model_id=model_used,
                     source_ids=[s.id for s in self.state.sources],
                     created_utc=now,
                 )
@@ -331,6 +323,7 @@ class AIStudioService:
         self.state.built_files = built
         self.state.provenance = prov
         self.state.stage = WorkspaceStage.BUILD
+        self._outline_issues = outline_issues
         self.validate_all()
         self._persist()
         return self.state
@@ -364,7 +357,21 @@ class AIStudioService:
         return self.state
 
     def validate_all(self) -> ValidationReport:
-        issues: List[ValidationIssue] = []
+        issues: List[ValidationIssue] = list(getattr(self, "_outline_issues", []))
+        unverified = [s.id for s in self.state.sources if not s.verified]
+        if unverified:
+            issues.append(
+                ValidationIssue(
+                    code="SOURCES_UNVERIFIED",
+                    message=(
+                        f"{len(unverified)} source(s) are not independently verified ({', '.join(unverified[:6])}"
+                        + (", ..." if len(unverified) > 6 else "")
+                        + "). Check them before citing; they are marked in the notes and citation slide."
+                    ),
+                    severity=IssueSeverity.INFO,
+                    artifact_id="research",
+                )
+            )
         if self.state.lesson_plan is not None:
             issues.extend(lint_pedagogy(self.state.lesson_plan))
         spec: Optional[DeckSpec] = None

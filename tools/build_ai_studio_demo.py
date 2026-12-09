@@ -67,7 +67,8 @@ def build_demo(target_dir: Path) -> dict:
             "Prepare a 50-minute introductory lecture on eigenvalues for first-year applied "
             "mathematics students. Include intuition, formal definitions, worked matrix examples, "
             "a short live Python and C++ demonstration, a misconception check, a poll, speaker notes, "
-            "and an editable PowerPoint deck."
+            "and an editable PowerPoint deck. Show this clip in class: "
+            "https://www.youtube.com/watch?v=PFDu9oVAE-g&t=60"
         ),
         intent=IntentKind.COMPLETE_TEACHING_BUNDLE,
         settings=StudioSettings(
