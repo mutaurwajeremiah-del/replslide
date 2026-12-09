@@ -20,7 +20,7 @@ $env:QT_QPA_PLATFORM = "offscreen"
 
 ## Full suite
 
-**1240 passed, 5 skipped, 0 failed** (478 s). The skips are platform- or privilege-gated, for example "Off-Windows behaviour only" and "Symlink creation requires elevated privileges".
+**1241 passed, 5 skipped, 0 failed** (460 s, after PR #5; PR #4 alone: 1240 passed). The skips are platform- or privilege-gated, for example "Off-Windows behaviour only" and "Symlink creation requires elevated privileges".
 
 ## Capability results (spec §12.3)
 

@@ -282,7 +282,9 @@ class AIStudioService:
                     artifact_kind="source_code",
                     request_summary=request.prompt[:120],
                     output_path=str(written_code.get("code_py", "")),
-                    provider_id=provider.provider_id,
+                    # Code always comes from the built-in templates, never from the provider.
+                    provider_id="local_offline",
+                    model_id="offline-scaffold",
                     created_utc=now,
                 )
             )
@@ -315,6 +317,7 @@ class AIStudioService:
                     spec_path=str(res.deckspec_path),
                     output_path=str(res.pptx_path),
                     provider_id=provider.provider_id,
+                    model_id=model_used,
                     source_ids=[s.id for s in self.state.sources],
                     created_utc=now,
                 )

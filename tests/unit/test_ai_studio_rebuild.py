@@ -109,7 +109,9 @@ def test_unverified_sources_are_flagged_in_notes_slides_and_validation(tmp_path:
     notes = Path(st.built_files["lesson_notes"]).read_text(encoding="utf-8")
     assert notes.count("not independently verified") == len(st.sources)
     cites = next(s for s in st.deck_spec_dict["slides"] if s["slide_id"] == "s9_citations")
-    assert all(b.endswith("- unverified") for b in cites["bullets"])
+    assert cites["bullets"][-1] == "Unverified: check before citing"
+    report = svc.validate_all()
+    assert not any(i.code == "SLIDE_DENSITY_HIGH" and i.artifact_id == "s9_citations" for i in report.issues)
     report = svc.validate_all()
     assert any(i.code == "SOURCES_UNVERIFIED" and i.severity.value == "info" for i in report.issues)
 
@@ -127,6 +129,16 @@ def test_no_media_slide_is_made_up_without_a_teacher_link(tmp_path: Path) -> Non
     linked = deck("Lecture on eigenvalues with slides, show https://youtu.be/PFDu9oVAE-g", tmp_path / "b")
     media = [s["media"] for s in linked if s.get("media")]
     assert [m["url"] for m in media] == ["https://youtu.be/PFDu9oVAE-g"]
+
+
+def test_every_offline_artifact_names_its_origin_in_provenance(tmp_path: Path) -> None:
+    svc = AIStudioService(secrets=MemorySecretStore())
+    req = StudioRequest("Lecture on binary search with a Python demo and slides", settings=StudioSettings())
+    svc.create_plan(req)
+    svc.gather_research(req)
+    st = svc.build_artifacts(tmp_path)
+    assert st.provenance
+    assert {(p.provider_id, p.model_id) for p in st.provenance} == {("local_offline", "offline-scaffold")}
 
 
 # -- provider output is used, validated, and consented --------------------------------
