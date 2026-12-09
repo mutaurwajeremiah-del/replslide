@@ -20,7 +20,8 @@ from typing import Dict, List, Optional, Set, Tuple
 SKIP_DIRS = {".venv", "venv", "__pycache__", ".git", "node_modules", ".pw", ".build", "build", "dist", ".pytest_cache"}
 QT_PREFIXES = ("PySide6", "PyQt5", "PyQt6", "PySide2", "qtpy")
 NET_MODULES = {"requests", "urllib.request", "urllib3", "http.client", "httpx", "aiohttp", "ftplib", "smtplib", "websocket", "websockets"}
-NET_ALLOWED_FILES = {"provider_http.py"}
+# Every network call goes through the AI Studio consent gate (exact text shown first).
+NET_ALLOWED_FILES = {"provider_http.py", "image_gen.py", "media_search.py"}
 COM_MODULES = {"win32com", "pythoncom", "pywintypes", "win32gui", "win32con", "win32api", "win32process", "win32event", "comtypes"}
 COM_ALLOWED_FILES = {"com_backend.py", "capability_probe.py", "aligned_window.py", "stage_overlay_window.py", "display_manager.py"}
 LAYERS = ("contracts", "core", "domain", "infrastructure", "application", "ui", "theme")

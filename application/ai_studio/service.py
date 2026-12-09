@@ -260,6 +260,10 @@ class AIStudioService:
 
     # -- pictures: generated or free-licensed ----------------------------------------
 
+    def image_support(self, provider_id: str, endpoint: str = ""):
+        """Can this provider draw pictures? (for the UI, which may not import infrastructure/)"""
+        return image_support(provider_id, endpoint)
+
     def image_manifest(self, request: StudioRequest, prompt: str) -> TransmissionManifest:
         support = image_support(request.settings.provider_id, request.settings.endpoint)
         return build_transmission_manifest(
