@@ -207,7 +207,7 @@ class AIStudioOnboarding(QDialog):
             s._save_api_key()
             self.ed_key.clear()
         if key == "bridge":
-            s.tabs.setCurrentIndex(s.tabs.indexOf(s.tab_bridge))
+            s.show_tab("Free Account")
 
     def apply_style(self) -> None:
         s = self.studio

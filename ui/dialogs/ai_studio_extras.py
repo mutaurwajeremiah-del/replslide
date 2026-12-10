@@ -51,6 +51,17 @@ CLOUDFLARE_HELP = (
 )
 
 
+
+def _narrow_combo(box: QComboBox, chars: int = 18) -> None:
+    """Size a dropdown to a fixed width, not its longest choice: long service names otherwise
+    made the Research tab wider than the window. The full name shows in the open list and tooltip."""
+    box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    box.setMinimumContentsLength(chars)
+    box.view().setMinimumWidth(box.view().sizeHintForColumn(0) + 24)
+    box.setToolTip(box.currentText())
+    box.currentTextChanged.connect(box.setToolTip)
+
+
 class PictureKeysDialog(QDialog):
     """Save the picture services' keys to Windows Credential Manager. A saved key is never shown
     back: the boxes stay empty and say 'saved'; typing in a box replaces that key."""
@@ -402,6 +413,7 @@ class AIStudioExtrasMixin:
         for key, label in SOURCE_SERVICES.items():
             self.cmb_source_service.addItem(label, key)
         self.cmb_source_service.setAccessibleName("Where to search for sources")
+        _narrow_combo(self.cmb_source_service)
         self.btn_source_search = QPushButton("Find Sources", w)
         self.btn_source_search.clicked.connect(self._search_sources)
         row.addWidget(self.ed_source_query, 1)
@@ -487,7 +499,6 @@ class AIStudioExtrasMixin:
         row.addWidget(self.ed_media_query, 1)
         row.addWidget(self.cmb_media_kind)
         row.addWidget(self.btn_media_search)
-        row.addWidget(self.btn_youtube)
         lay.addLayout(row)
         self.list_media = QListWidget(w)
         self.list_media.setMaximumHeight(140)
@@ -497,6 +508,7 @@ class AIStudioExtrasMixin:
         self.btn_media_add = QPushButton("Add Selected to Lesson", w)
         self.btn_media_add.clicked.connect(self._add_media)
         row2.addWidget(self.btn_media_add)
+        row2.addWidget(self.btn_youtube)
         row2.addStretch(1)
         lay.addLayout(row2)
         row_svc = QHBoxLayout()
@@ -505,11 +517,13 @@ class AIStudioExtrasMixin:
             self.cmb_image_service.addItem(PICTURE_LABELS.get(pid, pid), pid)
         self.cmb_image_service.setCurrentIndex(max(0, self.cmb_image_service.findData(self._settings.image_provider)))
         self.cmb_image_service.setAccessibleName("Picture service")
+        _narrow_combo(self.cmb_image_service)
         self.cmb_image_fallback = QComboBox(w)
         for pid in IMAGE_FALLBACKS:
             self.cmb_image_fallback.addItem(PICTURE_LABELS.get(pid, pid), pid)
         self.cmb_image_fallback.setCurrentIndex(max(0, self.cmb_image_fallback.findData(self._settings.image_fallback)))
         self.cmb_image_fallback.setAccessibleName("If the picture service fails, try")
+        _narrow_combo(self.cmb_image_fallback)
         self.btn_picture_keys = QPushButton("Picture Keys...", w)
         self.btn_picture_keys.setToolTip("Save a Cloudflare account ID and token, or a Pollinations key (kept in Windows Credential Manager)")
         self.btn_picture_keys.clicked.connect(self._open_picture_keys)

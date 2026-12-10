@@ -220,3 +220,47 @@ def test_flat_underline_still_moves_with_its_writing() -> None:
     under = Stroke("u", [(40.0 + i * 4.0, 206.0) for i in range(60)])  # 236 px long, flat
     res = refine_strokes(strokes + [under], RefineSettings(24, "balanced"))
     assert res.drawings == 0 and "u" in res.points
+
+
+# The word "HIT" exactly as drawn on the board in a live run (pen strokes, board pixels).
+_HIT = {
+    "H1": [(98.0, 154.0), (98.0, 167.0), (97.0, 170.0), (97.0, 178.0), (96.0, 181.0), (94.0, 205.0)],
+    "H2": [(128.0, 150.0), (129.0, 164.0), (130.0, 167.0), (130.0, 185.0), (131.0, 188.0), (132.0, 202.0)],
+    "Hbar": [(96.0, 181.0), (107.0, 178.0), (112.0, 178.0), (125.0, 174.0), (130.0, 174.0)],
+    "I": [(150.0, 148.0), (150.0, 166.0), (151.0, 169.0), (151.0, 180.0), (152.0, 183.0), (152.0, 194.0), (153.0, 201.0)],
+    "Tbar": [(169.0, 148.0), (177.0, 146.0), (185.0, 146.0), (204.0, 142.0), (210.0, 142.0)],
+    "Tstem": [(190.0, 146.0), (190.0, 160.0), (191.0, 163.0), (194.0, 198.0)],
+}
+
+
+@pytest.mark.parametrize("size", SIZES)
+@pytest.mark.parametrize("strength", ["conservative", "balanced", "enhanced"])
+def test_crossbars_stay_with_their_letters(size: int, strength: str) -> None:
+    """Live run C4: the T's crossbar sat just above the letters, became a "line" of its own and
+    was blown up to writing height (5x longer), while the rest of the word shrank."""
+    strokes = [Stroke(k, list(v)) for k, v in _HIT.items()]
+    res = refine_strokes(strokes, RefineSettings(size, strength))
+    assert res.lines == 1
+    pts = res.points
+
+    def box(k):
+        xs = [p[0] for p in pts[k]]
+        ys = [p[1] for p in pts[k]]
+        return min(xs), min(ys), max(xs), max(ys)
+
+    stem, bar = box("Tstem"), box("Tbar")
+    stem_h = stem[3] - stem[1]
+    # the bar keeps its proportion to the stem (drawn 41 wide over a 52 tall stem)
+    assert 0.5 < (bar[2] - bar[0]) / stem_h < 1.1
+    # and still crosses the top of the stem
+    assert bar[0] - 2 <= (stem[0] + stem[2]) / 2 <= bar[2] + 2
+    assert abs(bar[3] - stem[1]) < 0.35 * stem_h
+    hbar, h1, h2 = box("Hbar"), box("H1"), box("H2")
+    assert h1[1] < (hbar[1] + hbar[3]) / 2 < h1[3] and hbar[0] < h2[2]
+
+
+def test_a_lone_dash_is_not_blown_up_to_writing_size() -> None:
+    dash = Stroke("d", [(300.0 + i * 2.0, 300.0 + (i % 2)) for i in range(20)])  # 38 x 1
+    res = refine_strokes([dash], RefineSettings(40, "enhanced"))
+    xs = [p[0] for p in res.points.get("d", dash.points)]
+    assert max(xs) - min(xs) < 45

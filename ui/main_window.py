@@ -1753,7 +1753,7 @@ class MainWindow(QMainWindow):
         if how == "restore":
             msg = f"Original writing restored ({count} strokes)." if count else "Nothing was tidied."
         elif how == "preview":
-            msg = f"Preview: {count} strokes tidied. Accept or Cancel on the board toolbar." if count else "Nothing to tidy."
+            msg = f"Preview: {count} strokes tidied. Accept or Cancel just above the board." if count else "Nothing to tidy."
         else:
             msg = f"Tidied {count} strokes (Ctrl+Z undoes it)." if count else "Nothing to tidy."
         self.toast.show_toast(msg)

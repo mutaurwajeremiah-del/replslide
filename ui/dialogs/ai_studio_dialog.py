@@ -494,6 +494,14 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
             self.tabs.insertTab(i, area, text)
         self.tabs.setCurrentIndex(0)
 
+    def show_tab(self, name: str) -> bool:
+        """Switch to the tab with this label. By name, never by number: tabs get added over time."""
+        for i in range(self.tabs.count()):
+            if self.tabs.tabText(i).replace("&&", "&") == name:
+                self.tabs.setCurrentIndex(i)
+                return True
+        return False
+
     def fit_to_screen(self) -> None:
         """Keep the whole window, title bar to Close button, inside the screen it opens on."""
         screen = self.screen() or QGuiApplication.primaryScreen()
@@ -602,7 +610,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
             self.prompt_edit.setPlainText(req.prompt)
         self._service.create_plan(req)
         self._refresh_views()
-        self.tabs.setCurrentIndex(1)
+        self.show_tab("Plan")
 
     def _confirm_external_if_needed(self, req: StudioRequest) -> Optional[ConsentToken]:
         provider = self._service.get_provider(req)
