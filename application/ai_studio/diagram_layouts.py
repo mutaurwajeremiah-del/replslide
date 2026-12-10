@@ -19,6 +19,8 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 from domain.ai_studio.deck_spec import ShapeSpec
 from domain.ai_studio.models import DiagramEdge, DiagramNode, DiagramSpec
 
+from application.ai_studio.topics import scaling_profile, structure_example
+
 #: forms this module can draw (anything else falls back to a process flow)
 FORMS = (
     "process flow",
@@ -96,12 +98,14 @@ def _labels(form: str, topic: str, steps: Sequence[str], ideas: Sequence[str], c
     if form == "concept map":
         return [topic_s] + (_clean(ideas, 6) or ["Definition", "Example", "Non-example", "Where it is used"]), extra
     if form == "structure diagram":
-        return ["3", "7", "9", "12", "15", "21"], {"caption": "Index 0 to 5, sorted", "pointer": "mid"}
+        cells, more = structure_example(topic)
+        return cells, more
     if form == "geometric construction":
         eig = "eigen" in topic.lower()
         return (["v", "A v = λ v"] if eig else ["v", "T(v)"]), {"axes": ("x", "y")}
     if form == "graph (line chart)":
-        return ["O(n)", "O(n²)"], {"axes": ("input size n", "time")}
+        prof = scaling_profile(topic)
+        return (list(prof["curves"]) if prof else ["Slower growth", "Faster growth"]), {"axes": ("input size n", "time")}
     # visual metaphor: the analogy, with where it breaks stated
     return ["Familiar idea", "Where it matches", "Where it breaks", topic_s], extra
 
@@ -311,11 +315,15 @@ def _geometric(labels: Sequence[str], extra: dict) -> List[ShapeSpec]:
 
 
 def _graph(labels: Sequence[str], extra: dict) -> List[ShapeSpec]:
+    # labels[0] is the slower-growing curve, labels[1] the faster one. The faster curve is the slower one
+    # plus a t² term, so it sits above it everywhere and the two never cross (n² is never below n log n).
     out = _axes(extra)
-    out.append(_line(0.12, 0.85, 0.86, 0.55, arrow=False))  # linear
-    pts = [(0.12 + 0.74 * t, 0.85 - 0.58 * t * t) for t in (0.0, 0.35, 0.6, 0.8, 1.0)]  # quadratic
-    for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
-        out.append(_line(x1, y1, x2, y2, arrow=False))
+    ts = (0.0, 0.25, 0.5, 0.75, 1.0)
+    slow = [(0.12 + 0.74 * t, 0.85 - 0.28 * t) for t in ts]
+    fast = [(0.12 + 0.74 * t, 0.85 - 0.28 * t - 0.30 * t * t) for t in ts]
+    for curve in (slow, fast):
+        for (x1, y1), (x2, y2) in zip(curve, curve[1:]):
+            out.append(_line(x1, y1, x2, y2, arrow=False))
     out.append(ShapeSpec("rect", labels[0], "label", 0.80, 0.50, 0.12, 0.06))
     if len(labels) > 1:
         out.append(ShapeSpec("rect", labels[1], "label", 0.74, 0.22, 0.14, 0.06))

@@ -131,7 +131,7 @@ class WorkbenchPane(QWidget):
         self._tab_paths: list[str] = []
         self._tab_labels: list[str] = []
         self._loaded_epoch = -1
-        self._large_file_chars = 2 * 1024 * 1024
+        self._large_file_chars = 256 * 1024
         self._syncing_tabs = False
         self._loading_buffer = False
         self._loaded_text: str = ""

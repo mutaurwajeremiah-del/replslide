@@ -283,6 +283,64 @@ def test_bridge_prompt_and_build_from_pasted_reply(tmp_path: Path) -> None:
         svc.build_artifacts(tmp_path / "o2", bridge_reply="I can't help with that")
 
 
+# What ChatGPT's Copy button put on the clipboard in the live round-trip (2026-12-10), shortened:
+# indents as &#x20;, a Markdown line break (backslash) after every line, and "https\://".
+CHATGPT_COPIED_REPLY = (
+    '{\\\n'
+    '&#x20; "schema": 1,\\\n'
+    '&#x20; "objectives": [\\\n'
+    '&#x20;   "4\u201310 min | Trace both algorithms on [5, 2, 9, 1, 7]. Check: predict the array after one pass.",\\\n'
+    '&#x20;   "Explain why Bubble Sort is O(n\u00b2) and Quick Sort O(n log n) on average."\\\n'
+    '&#x20; ],\\\n'
+    '&#x20; "misconceptions": [],\\\n'
+    '&#x20; "polls": [\\\n'
+    '&#x20;   {\\\n'
+    '&#x20;     "question": "Quick Sort on [1, 2, 3, 4, 5] with the last element as pivot: what is the time?",\\\n'
+    '&#x20;     "options": ["O(n)", "O(n log n)", "O(n\u00b2)"],\\\n'
+    '&#x20;     "correct_option": "O(n\u00b2)",\\\n'
+    '&#x20;     "explanation": "Every partition is lopsided.",\\\n'
+    '&#x20;     "distractor_tags": {"O(n log n)": "Assumes balanced partitions."}\\\n'
+    '&#x20;   }\\\n'
+    '&#x20; ],\\\n'
+    '&#x20; "sources": [\\\n'
+    '&#x20;   {"title": "Python Sorting HOWTO", "author_or_institution": "Python Software Foundation", "year": "2026", "url": "https\\://docs.python.org/3/howto/sorting.html"}\\\n'
+    '&#x20; ]\\\n'
+    '}'
+)
+
+
+def test_reply_copied_with_a_chatbots_copy_button_still_reads() -> None:
+    """The live round-trip failed with 'no JSON object': the copy had turned the JSON into Markdown."""
+    from application.ai_studio.outline import payload_from_text
+
+    p = payload_from_text(CHATGPT_COPIED_REPLY)
+    assert len(p["objectives"]) == 2 and p["objectives"][1].endswith("on average.")
+    assert p["polls"][0]["correct_option"] == "O(n\u00b2)"
+    assert p["sources"][0]["url"] == "https://docs.python.org/3/howto/sorting.html"
+
+
+def test_valid_json_escapes_are_left_alone() -> None:
+    from application.ai_studio.outline import payload_from_text, repair_copied_json
+
+    raw = '{"path": "C:\\\\temp\\\\new", "quote": "say \\"hi\\"", "lines": "a\\nb", "amp": "R&amp;D"}'
+    assert payload_from_text(raw) == json.loads(raw)  # parses as is: never repaired, &amp; kept
+    assert repair_copied_json('"C:\\\\temp \\" \\n \\u00e9 \\/"') == '"C:\\\\temp \\" \\n \\u00e9 \\/"'
+
+
+def test_build_from_a_copy_button_reply_and_a_clear_error_for_a_broken_one(tmp_path: Path) -> None:
+    svc = AIStudioService()
+    req = StudioRequest(prompt="Prepare a 20-minute lecture comparing Bubble Sort and Quick Sort")
+    svc.create_plan(req)
+    svc.gather_research(req)
+    svc.build_artifacts(tmp_path / "o", bridge_reply=CHATGPT_COPIED_REPLY)
+    got = svc.state.extra["provider_outline"]
+    assert (got["objectives"], got["polls"], got["sources"]) == (2, 1, 1)
+    with pytest.raises(ValueError, match="couldn't read the JSON"):
+        svc.build_artifacts(tmp_path / "o2", bridge_reply='{"schema": 1, "objectives": ["cut off here')
+    with pytest.raises(ValueError, match="no JSON object"):
+        svc.build_artifacts(tmp_path / "o3", bridge_reply="I can't help with that")
+
+
 def test_capabilities_are_real_commands_and_advice_is_filtered() -> None:
     for cap in CATALOGUE:
         assert cap.command_id in ALL_COMMAND_IDS, cap.command_id

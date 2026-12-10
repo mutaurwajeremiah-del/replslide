@@ -451,7 +451,14 @@ class _StageCanvas(QWidget):
         scale = max(0.45, min(1.6, target.height() / 300.0))
 
         # Title with accent bar
-        title_text = summary.title if summary is not None else f"Slide {st.slide_index}"
+        if summary is not None:
+            title_text = summary.title
+        elif st.slide_index >= 1:
+            title_text = f"Slide {st.slide_index}"
+        elif st.session_state is SessionState.OPENING:
+            title_text = "Opening slides…"
+        else:
+            title_text = "No slides yet"
         t_font = QFont(self.font())
         t_font.setPixelSize(int(max(12, min(34, 24 * scale))))
         t_font.setWeight(QFont.Weight.DemiBold)
@@ -974,6 +981,8 @@ class StagePane(QWidget):
                 state.capabilities.get(CapabilityName.STEP_COUNT.value) is not None
                 and state.capabilities[CapabilityName.STEP_COUNT.value].status
                 is CapabilityStatus.SUPPORTED
+                # Live steps mean nothing once the show has ended: it read "Step 3 of 4" after End Show.
+                and (running or state.backend_mode is not BackendMode.COM_LIVE)
             )
             snap = (
                 NavSnapshot(
@@ -1031,6 +1040,10 @@ class StagePane(QWidget):
             self.cap_banner.setObjectName("bannerError")
             msg = st.error.safe_message if st.error else "PowerPoint closed unexpectedly."
             self.lbl_cap.setText(msg)
+        elif st.session_state is SessionState.OPENING:
+            # Was "Separate Slide Show Window" with a "Slide 0" card while PowerPoint started.
+            self.cap_banner.setObjectName("bannerInfo")
+            self.lbl_cap.setText("Opening the slides in PowerPoint…")
         elif st.deck_changed_on_disk:
             self.cap_banner.setObjectName("bannerWarning")
             self.lbl_cap.setText("The presentation file changed on disk. Reload when ready.")

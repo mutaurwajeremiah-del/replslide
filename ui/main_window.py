@@ -255,6 +255,11 @@ class MainWindow(QMainWindow):
             self.theme_manager.annotation_colors(),
             self,
         )
+        # A live show in the Stage is a native PowerPoint window over the Stage's own ink layer,
+        # so ink must go on this on-top window instead (live click run 2026-12-10: the Stage pen
+        # was lit but nothing drew on the slide). Keep the two in step both ways.
+        self.external_stage_overlay.overlay.armed_changed.connect(self._live_slide_ink_changed)
+        self.external_stage_overlay.overlay.spotlight_changed.connect(self._live_slide_ink_changed)
         self.stage_mode_window = StageModeWindow(clock, scheduler, self)
         self.stage_mode_window.exit_requested.connect(self._exit_stage_mode)
         self.stage_mode_window.set_key_router(self._handle_routed_keypress)
@@ -715,6 +720,8 @@ class MainWindow(QMainWindow):
             lambda from_cur: self.execute_command("present.start_current" if from_cur else "present.start")
         )
         self.stage.end_show_requested.connect(lambda: self.execute_command("present.exit"))
+        self.stage.btn_annot.toggled.connect(self._sync_live_slide_ink)
+        self.stage.btn_spot.toggled.connect(self._sync_live_slide_ink)
         self.stage.next_requested.connect(lambda: self.execute_command("present.next"))
         self.stage.prev_requested.connect(lambda: self.execute_command("present.prev"))
         self.stage.goto_slide_requested.connect(self.controller.presentation.goto_slide)
@@ -1208,6 +1215,11 @@ class MainWindow(QMainWindow):
             # Starting a slide show means "look at the slides": Follow me must project them,
             # not whatever editor had focus before Present was pressed.
             self._focus_zone = FocusZone.STAGE
+            # Keyboard focus too: Ctrl+Shift+M / Ctrl+Shift+L follow the focused pane, and the
+            # code editor kept it, so they armed ink on the code instead of the slides.
+            fw = QApplication.focusWidget()
+            if fw is None or not self.stage.isAncestorOf(fw):
+                self.stage.canvas.setFocus(Qt.FocusReason.OtherFocusReason)
             self._refresh_projector_layout_if_open()
             QTimer.singleShot(0, self._open_projector_for_show)
         self.btn_present.setEnabled(self.stage.btn_start_end.isEnabled())
@@ -1223,6 +1235,8 @@ class MainWindow(QMainWindow):
             state.capabilities.get(CapabilityName.STEP_COUNT.value) is not None
             and state.capabilities[CapabilityName.STEP_COUNT.value].status
             is CapabilityStatus.SUPPORTED
+            # Live steps mean nothing once the show has ended: it read "Step 3/4" after End Show.
+            and (state.session_state is SessionState.RUNNING or state.backend_mode is not BackendMode.COM_LIVE)
         )
         snap = (
             NavSnapshot(
@@ -1253,6 +1267,7 @@ class MainWindow(QMainWindow):
         ):
             if self.external_stage_overlay._target_hwnd != hwnd:
                 self.external_stage_overlay.attach_hwnd(hwnd)
+                self._sync_live_slide_ink()
         else:
             if self.external_stage_overlay._target_hwnd > 0:
                 self.external_stage_overlay.detach()
@@ -1288,9 +1303,15 @@ class MainWindow(QMainWindow):
         return env
 
     def _on_math_tools_state(self, state: MathToolsViewState) -> None:
+        # The probe runs in the background and can report after the window has been torn down
+        # (closing the app mid-probe): its labels are gone then, so there is nothing to update.
+        from shiboken6 import isValid
+
+        if not isValid(self.home_view):
+            return
         self.home_view.set_math_tools(state)
         dlg = getattr(self, "_env_dialog", None)
-        if dlg is not None:
+        if dlg is not None and isValid(dlg):
             dlg.set_math_lines(self._math_report_lines(state))
 
     def _math_report_lines(self, state: MathToolsViewState) -> list[str]:
@@ -1563,7 +1584,8 @@ class MainWindow(QMainWindow):
             current_line=bool(s.get("editor.show_current_line")),
             indent_guides=bool(s.get("editor.show_indent_guides")),
         )
-        self.workbench.set_large_file_threshold(int(s.get("editor.max_highlight_file_mb") or 2) * 1024 * 1024)
+        # Full colouring costs about 1.4 s per MB on the UI thread; 0.25 MB keeps any open under about half a second.
+        self.workbench.set_large_file_threshold(int(float(s.get("editor.max_highlight_file_mb") or 0.25) * 1024 * 1024))
         code_px = int(proj_cfg.get("code", 20)) if self._projector_active else int(s.get("editor.code_font_size") or 16)
         console_px = int(proj_cfg.get("console", 18)) if self._projector_active else int(s.get("editor.console_font_size") or 14)
         self.workbench.editor.zoom_to(code_px)
@@ -1980,6 +2002,29 @@ class MainWindow(QMainWindow):
             self.stage_mode_window.overlay,
         )
 
+    def _sync_live_slide_ink(self, *_args) -> None:
+        """Stage pen / Spotlight buttons -> the on-top ink window over a live show."""
+        ext = self.external_stage_overlay
+        if ext._target_hwnd <= 0 or self._projector_owns_ink():
+            return
+        ov = ext.overlay
+        if ov.armed != self.stage.btn_annot.isChecked():
+            ov.set_armed(self.stage.btn_annot.isChecked())
+        if ov.spotlight_machine.active != self.stage.btn_spot.isChecked():
+            ov.set_spotlight_active(self.stage.btn_spot.isChecked())
+        ext.sync_geometry_and_styles()
+
+    def _live_slide_ink_changed(self, *_args) -> None:
+        """The on-top ink window turned on or off another way (Esc, Done, a key): show it on the
+        Stage buttons, or the next click on them would only undo the mismatch."""
+        ext = self.external_stage_overlay
+        if ext._target_hwnd <= 0 or self._projector_owns_ink():
+            return
+        ov = ext.overlay
+        for btn, on in ((self.stage.btn_annot, ov.armed), (self.stage.btn_spot, ov.spotlight_machine.active)):
+            if btn.isChecked() != on:
+                btn.setChecked(on)
+
     def _stage_mode_overlay(self) -> AnnotationOverlay:
         """P1-6: in F11 with live PowerPoint, ink goes on the topmost overlay above the show."""
         if self.external_stage_overlay._target_hwnd > 0:
@@ -2025,10 +2070,8 @@ class MainWindow(QMainWindow):
             return
         zone = self._detect_focus_zone(QApplication.focusWidget())
         if zone is FocusZone.STAGE:
+            # Over a live show, _sync_live_slide_ink carries this to the on-top ink window.
             self.stage.btn_annot.setChecked(not self.stage.btn_annot.isChecked())
-            if self.external_stage_overlay._target_hwnd > 0:
-                self.external_stage_overlay.overlay.set_armed(self.stage.btn_annot.isChecked())
-                self.external_stage_overlay.sync_geometry_and_styles()
         else:
             self.workbench.btn_annot.setChecked(not self.workbench.btn_annot.isChecked())
 
@@ -2041,11 +2084,7 @@ class MainWindow(QMainWindow):
             return
         zone = self._detect_focus_zone(QApplication.focusWidget())
         if zone is FocusZone.STAGE:
-            nxt = not self.stage.btn_spot.isChecked()
-            self.stage.btn_spot.setChecked(nxt)
-            if self.external_stage_overlay._target_hwnd > 0:
-                self.external_stage_overlay.overlay.set_spotlight_active(nxt)
-                self.external_stage_overlay.sync_geometry_and_styles()
+            self.stage.btn_spot.setChecked(not self.stage.btn_spot.isChecked())
         else:
             self.workbench.btn_spot.setChecked(not self.workbench.btn_spot.isChecked())
 
@@ -2448,9 +2487,24 @@ class MainWindow(QMainWindow):
         return dlg
 
     def _open_ai_studio(self, *, exec_dialog: bool = False):
-        """Open the integrated 7-workspace ReplSlide AI Studio dialog."""
+        """Open the integrated 7-workspace ReplSlide AI Studio dialog.
+
+        One window: asking again (menu or Ctrl+Shift+A) brings the open one to the front
+        instead of stacking an identical copy on top of it.
+        """
         from ui.dialogs.ai_studio_dialog import AIStudioDialog
 
+        existing = getattr(self, "_ai_studio_dlg", None)
+        if existing is not None and not exec_dialog:
+            try:
+                if existing.isVisible():
+                    if existing.isMinimized():
+                        existing.showNormal()
+                    existing.raise_()
+                    existing.activateWindow()
+                    return existing
+            except RuntimeError:
+                pass  # the C++ dialog is gone
         dlg = AIStudioDialog(
             self.controller.ai_studio,
             initial_settings=self.controller.ai_studio_settings(),
@@ -2474,6 +2528,7 @@ class MainWindow(QMainWindow):
         sub = self.controller.settings.subscribe("ai_studio.", dlg.apply_setting)
         dlg.destroyed.connect(lambda *_a: sub.unsubscribe())
         dlg.finished.connect(lambda *_a: sub.unsubscribe())
+        self._ai_studio_dlg = dlg
         if exec_dialog:
             dlg.exec()
         else:

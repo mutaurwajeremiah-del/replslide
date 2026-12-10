@@ -242,6 +242,20 @@ def _table_xml(
     )
 
 
+def _title_slide_size(title: str, base_pt: int) -> int:
+    """Point size for a title-slide heading that keeps it inside its box.
+
+    The box holds two lines at base+8; a question-length title would wrap to a third line and run into the
+    subtitle, so longer titles step down in size.
+    """
+    n = len(title or "")
+    if n <= 48:
+        return base_pt + 8
+    if n <= 80:
+        return base_pt + 2
+    return max(base_pt - 4, 20)
+
+
 def _chart_xml(chart: ChartSpec, theme: DeckThemeTokens) -> str:
     cats = chart.categories or [f"Item {i + 1}" for i in range(max((len(s.values) for s in chart.series), default=1))]
     palette = [
@@ -266,14 +280,16 @@ def _chart_xml(chart: ChartSpec, theme: DeckThemeTokens) -> str:
             f'<c:spPr><a:solidFill><a:srgbClr val="{clr}"/></a:solidFill></c:spPr>'
             f"{cat_cache}"
             f'<c:val><c:numRef><c:f>Sheet1!${col_letter}$2:${col_letter}${len(cats) + 1}</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{len(cats)}"/>{val_pts}</c:numCache></c:numRef></c:val>'
-            "</c:ser>"
+            # Straight segments: PowerPoint's smoothing overshoots steep data and draws values below zero.
+            + ('<c:smooth val="0"/>' if chart.kind == "line" else "")
+            + "</c:ser>"
         )
 
     if chart.kind == "line":
         plot_elem = (
             "<c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>"
             + "".join(series_xml)
-            + '<c:axId val="101"/><c:axId val="102"/></c:lineChart>'
+            + '<c:marker val="1"/><c:axId val="101"/><c:axId val="102"/></c:lineChart>'
         )
     else:
         plot_elem = (
@@ -575,7 +591,7 @@ def build_pptx_from_deck_spec(
             title_p = _para_xml(
                 slide.title,
                 font=theme.heading_font,
-                size_pt=theme.title_size_pt + 8,
+                size_pt=_title_slide_size(slide.title, theme.title_size_pt),
                 color_hex=theme.text_hex,
                 bold=True,
                 align="ctr",
@@ -610,6 +626,15 @@ def build_pptx_from_deck_spec(
         build_count = 0
 
         if slide.layout != "title":
+            # A content slide's subtitle (a poll's question, a lead-in line) sits under the title and pushes the
+            # content down; before this it was dropped, so a poll slide showed its answers with no question.
+            sub_shift = 0
+            if slide.subtitle.strip() and not slide.shapes and slide.media is None:
+                sub_p = _para_xml(slide.subtitle, font=theme.body_font, size_pt=theme.body_size_pt, color_hex=theme.text_hex, bold=True)
+                elements.append(_textbox_xml(sp_id, "Subtitle", MARGIN_X, 1_300_000, CONTENT_W, 640_000, [sub_p]))
+                sp_id += 1
+                sub_shift = 450_000
+            top = 1_550_000 + sub_shift
             # Left/Primary bullets
             img_data: Optional[bytes] = None
             img_dims: Optional[Tuple[int, int]] = None
@@ -627,8 +652,8 @@ def build_pptx_from_deck_spec(
             if slide.bullets and not slide.shapes:
                 bx = MARGIN_X
                 bw = (CONTENT_W // 2 - 180_000) if has_right else CONTENT_W
-                by = 1_550_000
-                bh = 4_400_000
+                by = top
+                bh = (4_400_000 - sub_shift)
                 bps = [
                     _para_xml(f"• {b}", font=theme.body_font, size_pt=theme.body_size_pt, color_hex=theme.text_hex)
                     for b in slide.bullets
@@ -650,9 +675,9 @@ def build_pptx_from_deck_spec(
                 )
                 cap_h = 420_000 if slide.image.caption else 0
                 if slide.bullets:
-                    box = (MARGIN_X + CONTENT_W // 2 + 180_000, 1_550_000, CONTENT_W // 2 - 180_000, 4_400_000 - cap_h)
+                    box = (MARGIN_X + CONTENT_W // 2 + 180_000, top, CONTENT_W // 2 - 180_000, (4_400_000 - sub_shift) - cap_h)
                 else:
-                    box = (MARGIN_X, 1_450_000, CONTENT_W, 4_700_000 - cap_h)
+                    box = (MARGIN_X, 1_450_000 + sub_shift, CONTENT_W, (4_700_000 - sub_shift) - cap_h)
                 px, py, pw, ph = _fit_box(img_dims[0], img_dims[1], *box)
                 elements.append(_picture_xml(sp_id, f"Picture {picture_counter}", slide.image.alt_text, pic_rel, px, py, pw, ph))
                 sp_id += 1
@@ -670,7 +695,7 @@ def build_pptx_from_deck_spec(
                 rx = MARGIN_X + CONTENT_W // 2 + 180_000
                 rw = CONTENT_W // 2 - 180_000
                 elements.append(
-                    _textbox_xml(sp_id, "Right Column", rx, 1_550_000, rw, 4_400_000, rps, fill_hex=theme.surface_hex, border_hex=theme.accent_hex)
+                    _textbox_xml(sp_id, "Right Column", rx, top, rw, (4_400_000 - sub_shift), rps, fill_hex=theme.surface_hex, border_hex=theme.accent_hex)
                 )
                 sp_id += 1
 
@@ -681,18 +706,18 @@ def build_pptx_from_deck_spec(
                     if n_cb == 2:
                         cx = MARGIN_X + c_idx * (CONTENT_W // 2 + 150_000)
                         cw = CONTENT_W // 2 - 150_000
-                        cy_pos = 1_550_000
-                        ch = 4_400_000
+                        cy_pos = top
+                        ch = (4_400_000 - sub_shift)
                     elif slide.bullets:
                         cx = MARGIN_X + CONTENT_W // 2 + 180_000
                         cw = CONTENT_W // 2 - 180_000
-                        cy_pos = 1_550_000
-                        ch = 4_400_000
+                        cy_pos = top
+                        ch = (4_400_000 - sub_shift)
                     else:
                         cx = MARGIN_X
                         cw = CONTENT_W
-                        cy_pos = 1_550_000
-                        ch = 4_400_000
+                        cy_pos = top
+                        ch = (4_400_000 - sub_shift)
                     cps: List[str] = []
                     if cb.caption:
                         cps.append(
@@ -780,7 +805,7 @@ def build_pptx_from_deck_spec(
                 table_counter += 1
                 tx = MARGIN_X + (CONTENT_W // 2 + 180_000 if (slide.chart or slide.bullets) else 0)
                 tw = (CONTENT_W // 2 - 180_000) if (slide.chart or slide.bullets) else CONTENT_W
-                elements.append(_table_xml(sp_id, f"Table {table_counter}", slide.table, tx, 1_550_000, tw, 4_200_000, theme))
+                elements.append(_table_xml(sp_id, f"Table {table_counter}", slide.table, tx, top, tw, (4_200_000 - sub_shift), theme))
                 sp_id += 1
 
             # Native Chart
@@ -798,7 +823,7 @@ def build_pptx_from_deck_spec(
                 )
                 cx_pos = MARGIN_X
                 cw = (CONTENT_W // 2 - 180_000) if (slide.table or slide.right_bullets) else CONTENT_W
-                elements.append(_chart_frame_xml(sp_id, f"Chart {chart_counter}", chart_rel_id, cx_pos, 1_550_000, cw, 4_300_000))
+                elements.append(_chart_frame_xml(sp_id, f"Chart {chart_counter}", chart_rel_id, cx_pos, top, cw, (4_300_000 - sub_shift)))
                 sp_id += 1
 
             # Media / Video slide

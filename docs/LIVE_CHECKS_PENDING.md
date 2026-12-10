@@ -87,6 +87,100 @@ Still not run: E4-E7 and E9 (need a real key or PowerPoint), the real chatbot ro
 A3/A4 as formal runs, and everything that needs Spacedesk. Ctrl+Z after a tidy and auto-tidy of
 new writing were not tried live (both are covered by tests).
 
+## 2026-12-10 night: ChatGPT round-trip and the last click-run bugs (from source, recorded)
+
+**Real chatbot round-trip: PASS** (video docs/recordings/v1.1.1-chatbot-round-trip.mp4, gitignored).
+Sorting lecture request > Free Account > Copy Prompt > the teacher pasted it into ChatGPT (free
+account) and copied the reply with ChatGPT's own Copy button > pasted in ReplSlide > Build.
+- First try FAILED: "The pasted reply has no JSON object in it." ChatGPT's Copy button turns the
+  JSON into Markdown text: a backslash at the end of every line, indents as `&#x20;`, links as
+  `https\://`. Fixed: the pasted reply is repaired before reading (valid JSON escapes kept); a
+  reply that has JSON but can't be read now says so instead of "no JSON".
+- After the fix: "Built from your chatbot's reply". ChatGPT's 4 objectives, 2 misconceptions, poll
+  (question, options, right answer, why each wrong answer is wrong) and 2 sources are in the deck
+  and files, sources marked unverified.
+
+**Found by the round-trip and fixed**
+| Problem | Before | After |
+|---|---|---|
+| Sorting lecture content | binary-search slides, `binary_search.py/.cpp`, "linear vs logarithmic" chart, "monotonic ordering" takeaway: any topic with "sort", "algorithm" or "complexity" used the search template | sorting slides, a Bubble Sort vs Quick Sort demo in Python and C++ (same comparison counts: 10 and 7 on [5, 2, 9, 1, 7]), O(n²) vs O(n log n) chart and table |
+| Topics with no built-in content (e.g. recursion) | got the binary-search code and Big-O chart | no borrowed code or chart |
+| Title slide / prompt "Topic:" line | "Prepare a 20-minute lecture comparing Bubble Sort and Quick Sort for fir" | "Bubble Sort and Quick Sort"; a long topic is cut between words with "…" |
+| Build when the project already has a file of the same name | **overwrote it silently** | keeps the teacher's file and says so in Validate |
+
+**Click-run leftovers, fixed**
+| Problem | After |
+|---|---|
+| Opening a project froze the window ~4.6 s while PowerPoint opened the deck | PowerPoint opens the deck in the background; the Stage says "Opening the slides in PowerPoint…" and the code is usable at once; closing or reopening meanwhile is safe (the late deck is closed, never shown) |
+| Only the starter tabs came back on reopen | every open code tab and the active one are saved on close and restored (deleted files skipped) |
+| Ctrl+Shift+A "did nothing" once | works from the editor, the Stage and the menu bar (test). It also opened a new, identical AI Studio window over the last one each time, which looks like nothing happened: now the open window is brought to the front |
+
+**Live re-checks after the fixes (same night, real PowerPoint, recorded)**
+| Check | Result |
+|---|---|
+| Window freeze while the sample project opens (UI thread timed every 50 ms) | PASS: longest stall 1.0 s right at the click (was 4.6 s); slides ready at 4.5 s while the window keeps working |
+| Reopen from Recent Projects, twice | PASS: longest stall 0.22 s, slides ready in about 0.5 s |
+| Ctrl+Shift+A in the real app | PASS: AI Studio opened (setup guide first, as on a fresh profile) |
+| Sorting lecture built offline in the real app (video kept locally) | PASS: "Bubble Sort and Quick Sort", 10 slides all about sorting, no binary search; `src/sort_compare.py` and `.cpp` built, compiled and printed the same counts (10 and 7) |
+
+Rendering that deck through PowerPoint showed four layout flaws, all fixed and re-rendered:
+- The opening question slide's long title ran into "Make a guess before we start." Long title-slide
+  headings now step down in size so they fit in two lines.
+- The poll slide showed the four answers but not the question. A content slide's subtitle (the
+  poll's question) is now drawn under the title, and the content moves down to make room.
+- The step-count chart curved below zero (PowerPoint smoothing steep data). Line charts now use
+  straight segments.
+- The sketch graph drew O(n²) under O(n log n) for small n. The faster curve now stays above the
+  slower one everywhere, and the binary-search graph had its two labels swapped (O(log n) on the
+  steep curve): fixed.
+
+Found by the full test run afterwards, fixed:
+- **Opening a 1-2 MB code file froze the window 1.5-5 s.** Full syntax colouring costs about 1.4 s
+  per MB on the UI thread, and only files over 2 MB got the light colouring. The cut-off is now
+  0.25 MB (Settings > Editor, now in steps of 0.05 MB), so any open stays under about half a second;
+  a 2 MB file opens in well under a second (test).
+- Closing the app while the R/LaTeX/NumPy check was still running logged an error (the check wrote
+  to a Home screen label that was already gone). A late report is now ignored.
+
+## 2026-12-10 evening: recorded click run (from source, real PowerPoint, laptop screen)
+
+Fresh profile (throwaway APPDATA), app run from source, every click a real mouse click, screen
+recorded (9 min video, kept locally as docs/recordings/v1.1.1-click-run-2x.mp4, 2x speed).
+
+| Action | Clicks | Result |
+|---|---|---|
+| Welcome > Get Started | 1 | PASS, closed in about 0.5 s |
+| Try Sample Project | 1 | PASS, open with the live slide aligned in the Stage in 4.8 s (see freeze note) |
+| Run main.c | 1 | PASS, compiled and ran in 390 ms, right output, exit code 0 |
+| Present | 1 | PASS, show started, Do Not Disturb tip shown, Got It closed it |
+| Next x4 / Previous | 1 each | PASS, one bullet per click, back exactly one |
+| Draw on the live slide (top Annotate, Stage pen, Ctrl+Shift+M) | - | **FAIL, fixed below** |
+| End Show | 1 | PASS (label kept "Step 3 of 4", fixed below) |
+| Whiteboard: draw | 1 | PASS, ink where the mouse went |
+| sort_demo.py > Run | 1 | PASS, Python ran in 458 ms, complexity label changed |
+| Presets > Live Coding | 1 + 1 | PASS, layout changed at once, slide rescaled cleanly |
+| Present again in the narrow Stage | 1 | PASS, resumed on slide 2, slide fits its box at 16:9 |
+| Home | 1 | PASS, project listed under Recent Projects |
+| File > Close Project | 2 | PASS (the old close-and-reopen crash did not come back) |
+| Reopen from Recent Projects | double-click | PASS, Live Coding layout and slide 2 kept |
+| Close the app (X) | 1 | PASS, closed with its PowerPoint, nothing left running |
+
+Fixed after the run (tests in tests/ui/test_bad_cases.py; all fail on the old code):
+- **Ink on a live slide drew nothing.** The Stage pen armed only the layer under PowerPoint's
+  window; Ctrl+Shift+M inked the code because focus stayed in the editor; and the on-top ink
+  window let every stroke through to PowerPoint, because Windows passes clicks through fully
+  transparent pixels. Now the Stage pen and Spotlight drive the on-top window (both ways),
+  starting a show moves keyboard focus to the Stage, and the armed window paints an invisible
+  1/255 fill so it catches the pen. Checked with real mouse strokes and a screen grab: the ink
+  shows on the slide, from the pen button and from Ctrl+Shift+M.
+- After End Show the Stage and status bar still said "Step 3 of 4"; now "Slide 2 of 4".
+- While PowerPoint opened the deck the Stage showed "Slide 0" and "Separate Slide Show Window";
+  now "Opening the slides in PowerPoint…".
+
+Not fixed yet (both fixed later the same night, see "night: ChatGPT round-trip" below):
+- ~~Opening a project with live PowerPoint freezes the window for about 4.6 s~~
+- ~~Only the active file tab comes back on reopen~~
+
 ## 2026-12-10 late: slide checks with real PowerPoint (from source, laptop screen only)
 
 PowerPoint freed by the teacher. Live show (com_live) in the Stage, 1920x1080 @125%. Every step
@@ -238,7 +332,7 @@ text first; nothing may be sent if you press No.
 - [x] **E2. Attach files.** (2026-12-10 PASS, content notes above.) Attach a real Word handout, a PowerPoint and a PDF. Each shows its
       character count (a scanned PDF shows "not usable"). Build offline: the deck has a
       "From Your Materials" slide after the title and the lesson notes list the key points.
-- [~] **E3. Free account bridge.** (2026-12-10: all but the real chatbot send.) Free Account tab > Copy Prompt > Open ChatGPT (and Claude,
+- [x] **E3. Free account bridge.** (2026-12-10 night: PASS with real ChatGPT, after the copy-button fix.) Free Account tab > Copy Prompt > Open ChatGPT (and Claude,
       Gemini): the chatbot opens in the browser. Paste, send, copy the whole reply back, Build:
       the deck uses the chatbot's objectives and polls. A reply with no JSON gives a plain error.
 - [ ] **E4. Test Connection** with a real key (OpenAI, Anthropic, Gemini): the status line says

@@ -232,3 +232,210 @@ def test_show_closed_outside_replslide_says_how_to_carry_on(win) -> None:
     w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.RUNNING))
     w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.READY))  # ended in ReplSlide
     assert not any("closed outside" in s for s in seen)
+
+
+# -- Live click run 2026-12-10: drawing on a live PowerPoint slide in the Stage ------------------
+
+
+def _fake_live_show(w, monkeypatch) -> None:
+    """Pretend a live PowerPoint show is embedded in the Stage (the ink window tracks its HWND)."""
+    import ui.overlays.stage_overlay_window as sow
+
+    monkeypatch.setattr(sow, "_query_external_hwnd_client_rect", lambda _h: None)
+    w.external_stage_overlay._target_hwnd = 4242
+
+
+def test_stage_pen_and_spotlight_reach_the_live_slide(win, monkeypatch) -> None:
+    """The Stage pen lit up but armed only the layer under PowerPoint's window: nothing drew."""
+    w = win
+    ext = w.external_stage_overlay.overlay
+    w.stage.btn_annot.click()  # no live show: the Stage's own layer, the on-top window stays off
+    assert not ext.armed
+    w.stage.btn_annot.click()
+    _fake_live_show(w, monkeypatch)
+    try:
+        w.stage.btn_annot.click()
+        assert ext.armed
+        w.stage.btn_annot.click()
+        assert not ext.armed
+        w.stage.btn_spot.click()
+        assert ext.spotlight_machine.active
+        w.stage.btn_spot.click()
+        assert not ext.spotlight_machine.active
+        # Turned off from the ink window itself (Done / Esc): the button follows, so one click
+        # on it turns the pen back on instead of only undoing the mismatch.
+        w.stage.btn_annot.click()
+        ext.set_armed(False)
+        assert not w.stage.btn_annot.isChecked()
+        w.stage.btn_annot.click()
+        assert ext.armed
+        # Ctrl+Shift+M with the Stage focused
+        w.stage.canvas.setFocus()
+        w._toggle_annotation_on_active_target()
+        assert not ext.armed and not w.stage.btn_annot.isChecked()
+    finally:
+        w.external_stage_overlay._target_hwnd = 0
+
+
+def test_pen_already_on_when_the_show_attaches_carries_over(win, monkeypatch) -> None:
+    w = win
+    import ui.overlays.stage_overlay_window as sow
+
+    monkeypatch.setattr(sow, "_query_external_hwnd_client_rect", lambda _h: None)
+    w.stage.btn_annot.click()
+    w.external_stage_overlay.attach_hwnd(4242)
+    try:
+        w._sync_live_slide_ink()
+        assert w.external_stage_overlay.overlay.armed
+    finally:
+        w.external_stage_overlay.detach()
+
+
+def test_armed_ink_window_is_not_see_through_to_the_mouse() -> None:
+    """Windows passes clicks through fully transparent pixels of a see-through window, so an
+    armed overlay with nothing drawn sent every stroke to PowerPoint."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QImage, QRegion
+    from PySide6.QtWidgets import QWidget
+
+    from contracts.testing import FakeClock, FakeScheduler
+    from ui.overlays.stage_overlay_window import StageOverlayWindow
+
+    clock = FakeClock()
+    sow = StageOverlayWindow(clock, FakeScheduler(clock), {})
+    sow.resize(120, 80)
+
+    def alpha_mid() -> int:
+        img = QImage(120, 80, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        sow.render(img, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+        return img.pixelColor(60, 40).alpha()
+
+    assert alpha_mid() == 0  # click-through: leaves the slide fully clickable
+    sow.overlay.set_armed(True)
+    sow.sync_win32_click_through()
+    assert alpha_mid() >= 1  # catches the pen everywhere, still invisible
+    sow.overlay.set_armed(False)
+    sow.sync_win32_click_through()
+    assert alpha_mid() == 0
+    sow.close()
+
+
+def test_starting_the_show_moves_the_keys_to_the_slides(win) -> None:
+    """Focus stayed in the code editor, so Ctrl+Shift+M inked the code, not the slides."""
+    import dataclasses
+
+    from contracts.enums import SessionState
+
+    w = win
+    w.activateWindow()
+    w.workbench.editor.setFocus()
+    QApplication.processEvents()
+    base = w.controller.presentation.view_state()
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.RUNNING))
+    QApplication.processEvents()
+    fw = QApplication.focusWidget()
+    assert fw is not None and w.stage.isAncestorOf(fw), fw
+    w._toggle_annotation_on_active_target()
+    assert w.stage.btn_annot.isChecked() and not w.workbench.btn_annot.isChecked()
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.READY))
+
+
+def test_stage_says_slides_are_opening_not_slide_0(win) -> None:
+    """While PowerPoint started, the Stage showed 'Slide 0' and 'Separate Slide Show Window'."""
+    import dataclasses
+
+    from contracts.enums import SessionState
+
+    w = win
+    base = w.controller.presentation.view_state()
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.OPENING, slide_index=0,
+                                                 slide_count=0, slides=()))
+    QApplication.processEvents()
+    assert w.stage.lbl_cap.text() == "Opening the slides in PowerPoint…"
+    assert "Separate" not in w.stage.lbl_cap.text()
+
+
+def test_step_label_drops_the_step_once_the_show_ends(win) -> None:
+    """After End Show the Stage and status bar still read 'Step 3 of 4 · Slide 2 of 4'."""
+    import dataclasses
+
+    from contracts.enums import BackendMode, CapabilityName, CapabilityStatus, SessionState
+    from contracts.view_states import Capability
+
+    w = win
+    caps = dict(w.controller.presentation.view_state().capabilities)
+    caps[CapabilityName.STEP_COUNT.value] = Capability(CapabilityStatus.SUPPORTED)
+    base = dataclasses.replace(w.controller.presentation.view_state(), backend_mode=BackendMode.COM_LIVE,
+                               capabilities=caps, slide_index=2, slide_count=4, step_index=2, step_count=3)
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.RUNNING))
+    assert w.stage.lbl_position.text().startswith("Step 3 of 4")
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.READY))
+    assert w.stage.lbl_position.text() == "Slide 2 of 4"
+    assert "Step" not in w.lbl_slide_status.text()
+
+
+def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In the click run Ctrl+Shift+A once seemed to do nothing; each press also stacked a
+    new, identical AI Studio window exactly over the last one."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from ui.dialogs.ai_studio_dialog import AIStudioDialog
+
+    w = win
+    w.controller.settings.set("ai_studio.onboarded", True)
+
+    def studios():
+        return [d for d in w.findChildren(AIStudioDialog) if d.isVisible()]
+
+    def press(target) -> None:
+        target.setFocus()
+        QApplication.processEvents()
+        QTest.keyClick(QApplication.focusWidget() or target, Qt.Key.Key_A,
+                       Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        QApplication.processEvents()
+
+    w.activateWindow()
+    for where in (w.workbench.editor, w.stage.canvas, w.menuBar()):
+        press(where)
+        open_now = studios()
+        assert len(open_now) == 1, (where, open_now)
+        open_now[0].close()
+        QApplication.processEvents()
+        assert not studios()
+
+    # pressed again while it is open (even minimised): the same window comes back to the front
+    press(w.workbench.editor)
+    first = studios()[0]
+    first.showMinimized()
+    QApplication.processEvents()
+    press(w.workbench.editor)
+    assert studios() == [first] and not first.isMinimized()
+    first.close()
+
+
+def test_a_mid_size_file_opens_with_light_colouring_and_no_long_freeze(win) -> None:
+    # Found 2026-12-10: a 2.09 MB file sat just under the old 2 MB cut-off, got full colouring and froze
+    # the window for 4-5 s (full colouring costs about 1.4 s per MB). The cut-off is now 0.25 MB.
+    from contracts.settings_schema import SETTINGS_BY_KEY
+
+    assert SETTINGS_BY_KEY["editor.max_highlight_file_mb"].default == 0.25
+    root = win.controller.projects.root
+    mid = root / "src" / "mid.py"
+    mid.write_text(("x = [" + ",".join(str(i) for i in range(200)) + "]\n") * 1500, encoding="utf-8")  # ~1 MB
+    t0 = time.perf_counter()
+    win.controller.open_file("src/mid.py")
+    QApplication.processEvents()
+    assert (time.perf_counter() - t0) < 1.0
+    assert win.workbench.editor._large_file_mode is True
+
+
+def test_a_late_maths_tools_report_after_teardown_is_ignored(win) -> None:
+    # Seen in a test log 2026-12-10: the background R/LaTeX/NumPy probe reported after the window's
+    # Home view was deleted, and the handler wrote to a deleted label.
+    from contracts.view_states import MathToolsViewState
+    from shiboken6 import delete
+
+    delete(win.home_view)
+    win._on_math_tools_state(MathToolsViewState())  # must not raise
