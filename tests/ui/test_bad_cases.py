@@ -214,3 +214,21 @@ def test_console_draws_a_burst_of_output_quickly(app) -> None:
     assert view.output.blockCount() == 5000
     view.close()
 
+
+
+def test_show_closed_outside_replslide_says_how_to_carry_on(win) -> None:
+    """Esc pressed in PowerPoint, or PowerPoint crashing, used to end the show with no word."""
+    import dataclasses
+
+    from contracts.enums import SessionState
+
+    w, seen = win, win._seen
+    base = w.controller.presentation.view_state()
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.RUNNING, slide_index=3))
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.READY, slide_index=3,
+                                                 ended_outside_on_slide=3))
+    assert any("closed outside ReplSlide" in s and "Shift+F5" in s and "slide 3" in s for s in seen), seen
+    seen.clear()
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.RUNNING))
+    w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.READY))  # ended in ReplSlide
+    assert not any("closed outside" in s for s in seen)

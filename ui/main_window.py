@@ -1195,6 +1195,11 @@ class MainWindow(QMainWindow):
         running = state.session_state is SessionState.RUNNING
         was_running = getattr(self, "_show_was_running", False)
         self._show_was_running = running
+        if was_running and not running and state.ended_outside_on_slide:
+            self.toast.show_toast(
+                "The slide show was closed outside ReplSlide (in PowerPoint, or PowerPoint "
+                f"stopped). Press Shift+F5 to carry on from slide {state.ended_outside_on_slide}."
+            )
         has_deck = bool(state.deck_name)
         if has_deck != getattr(self, "_projector_had_deck", has_deck):
             self._refresh_projector_layout_if_open()
