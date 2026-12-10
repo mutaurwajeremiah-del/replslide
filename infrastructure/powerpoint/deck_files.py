@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import zipfile
 from typing import Callable, Optional
 
 from contracts.enums import ErrorClass
@@ -228,6 +229,31 @@ def inspect_deck(
             ),
         )
 
+    if not _looks_like_pptx(p):
+        fp = DeckFingerprint(size_bytes=st.st_size, mtime_ns=st.st_mtime_ns, sha256="")
+        return DeckReport(
+            path=str(p),
+            extension=ext,
+            size_bytes=st.st_size,
+            mtime_utc=mtime_utc,
+            fingerprint=fp,
+            is_encrypted=False,
+            is_from_internet=from_internet,
+            is_locked=False,
+            is_very_large=very_large,
+            macro_enabled_format=macro_enabled,
+            error=ErrorInfo(
+                error_class=ErrorClass.VALIDATION,
+                code="DECK_NOT_POWERPOINT",
+                safe_message=(
+                    f"Couldn't open {p.name}: it isn't a PowerPoint file ReplSlide can read. It may "
+                    "be empty, damaged, or another kind of file renamed to .pptx. Open it in "
+                    "PowerPoint and save it again, or choose another file."
+                ),
+                recovery_action="choose_another_file",
+            ),
+        )
+
     fp = fingerprint(p, compute_hash=compute_hash)
     return DeckReport(
         path=str(p),
@@ -242,6 +268,16 @@ def inspect_deck(
         macro_enabled_format=macro_enabled,
         error=None,
     )
+
+
+def _looks_like_pptx(path: Path) -> bool:
+    """A .pptx/.pptm is a zip holding ppt/presentation.xml. A zero-byte or random file used to
+    attach without complaint and then showed no slides (hardening sweep 2026-12-10)."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return "ppt/presentation.xml" in zf.namelist()
+    except (zipfile.BadZipFile, OSError, ValueError):
+        return False
 
 
 class ChangeKind(str, Enum):

@@ -863,9 +863,13 @@ class MainWindow(QMainWindow):
             elif cmd_id == "file.save":
                 if self.controller.save_active_file():
                     self.toast.show_toast("File saved.")
+                elif self.controller.last_save_error():
+                    self._report_save_failure()
             elif cmd_id == "file.save_all":
                 if self.controller.save_all():
                     self.toast.show_toast("All files saved.")
+                else:
+                    self._report_save_failure()
             elif cmd_id == "file.attach_presentation":
                 self._browse_attach_presentation()
             elif cmd_id == "file.attach_reference":
@@ -2195,6 +2199,12 @@ class MainWindow(QMainWindow):
         )
         self.pages.setCurrentIndex(1)
         self._refresh_enablement()
+        if getattr(self.controller.projects, "open_warnings", ()):
+            # The manifest was damaged and its backup was used: say so instead of opening quietly.
+            self.toast.show_toast(
+                "This project's file list (project.pw.json) was damaged, so ReplSlide opened its "
+                "backup copy. Check that your files and slides are all there."
+            )
         if recovery_candidates:
             self._prompt_recovery_dialog()
 
@@ -2903,9 +2913,19 @@ class MainWindow(QMainWindow):
         )
         if resp == QMessageBox.StandardButton.Cancel:
             return False
-        if resp == QMessageBox.StandardButton.SaveAll:
-            self.controller.save_all()
+        if resp == QMessageBox.StandardButton.SaveAll and not self.controller.save_all():
+            # Closing now would throw the edits away; stay open so they can be saved elsewhere.
+            self._report_save_failure()
+            return False
         return True
+
+    def _report_save_failure(self) -> None:
+        QMessageBox.warning(
+            self,
+            "Couldn't Save",
+            self.controller.last_save_error()
+            or "A file couldn't be saved. Your changes are still in the editor.",
+        )
 
     def _placement_file(self) -> Path:
         return self.controller.config_dir / "window_placement.json"

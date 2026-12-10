@@ -112,6 +112,7 @@ class ProjectService:
         self._read_only: bool = False
         self._read_only_reason: Optional[str] = None
         self._missing_assets: Tuple[str, ...] = ()
+        self.open_warnings: tuple[str, ...] = ()
         self._recovery_available: bool = False
         self._stale_lock_detected: bool = False
 
@@ -239,6 +240,7 @@ class ProjectService:
         self._read_only_reason = read_only_reason
         self._missing_assets = loaded.missing_assets
         self._stale_lock_detected = stale_detected
+        self.open_warnings = tuple(loaded.warnings)  # shown once by the window
 
         candidates = self._compute_pending_recovery()
         self._recovery_available = stale_detected or (len(candidates) > 0)
@@ -290,6 +292,7 @@ class ProjectService:
         self._read_only = False
         self._read_only_reason = None
         self._missing_assets = ()
+        self.open_warnings = ()
         self._recovery_available = False
         self._stale_lock_detected = False
 

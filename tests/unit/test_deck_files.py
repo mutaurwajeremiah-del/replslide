@@ -13,6 +13,17 @@ from infrastructure.powerpoint.deck_files import (
 )
 
 
+def _minimal_pptx(tag: bytes = b"") -> bytes:
+    """Smallest file inspect_deck accepts as PowerPoint: a zip with ppt/presentation.xml."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("ppt/presentation.xml", b"<p:presentation/>" + tag)
+    return buf.getvalue()
+
+
 @pytest.mark.parametrize(
     ("filename", "expected_code", "expected_macro"),
     [
@@ -31,7 +42,7 @@ def test_each_extension(
 ) -> None:
     """inspect_deck accepts .pptx/.ppsx/.pptm, sets macro_enabled_format for .pptm, and rejects .ppt or other extensions."""
     p = tmp_path / filename
-    p.write_bytes(b"PK\x03\x04valid-zip-header")
+    p.write_bytes(_minimal_pptx())
     report = inspect_deck(p, zone_reader=lambda _: None, lock_probe=lambda _: False)
 
     assert report.macro_enabled_format is expected_macro
@@ -59,7 +70,7 @@ def test_encrypted_header_file(tmp_path: Path) -> None:
 def test_zone_reader_injected_sets_flag_without_error(tmp_path: Path) -> None:
     """ZoneId >= 3 sets is_from_internet=True but does not set an error."""
     deck = tmp_path / "downloaded.pptx"
-    deck.write_bytes(b"PK\x03\x04deck")
+    deck.write_bytes(_minimal_pptx())
 
     report_internet = inspect_deck(deck, zone_reader=lambda _: 3, lock_probe=lambda _: False)
     assert report_internet.is_from_internet is True
@@ -145,3 +156,13 @@ def test_watcher_content_change_missing_and_restored(tmp_path: Path) -> None:
 
     watcher.accept()
     assert watcher.poll() is None
+
+
+@pytest.mark.parametrize("payload", [b"", b"PK\x03\x04not-really-a-zip", os.urandom(4096)])
+def test_empty_or_fake_pptx_is_refused_in_plain_words(tmp_path: Path, payload: bytes) -> None:
+    """Hardening sweep 2026-12-10: a zero-byte or random .pptx attached quietly, then showed no slides."""
+    deck = tmp_path / "lesson.pptx"
+    deck.write_bytes(payload)
+    report = inspect_deck(deck, zone_reader=lambda _: None, lock_probe=lambda _: False)
+    assert report.error is not None and report.error.code == "DECK_NOT_POWERPOINT"
+    assert "isn't a PowerPoint file" in report.error.safe_message

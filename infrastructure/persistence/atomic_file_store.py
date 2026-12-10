@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 # NOTE: Invalid UTF-8 bytes in read_text raise FileCorruptionError("FILE_CORRUPT"), triggering .bak fallback in read_text_or_backup.
-from pathlib import Path
+from pathlib import Path, PurePath
 
 from contracts.errors import FileCorruptionError, PersistenceError, ValidationError
 from core.atomicio import atomic_write_bytes, atomic_write_text, read_bytes_limited, read_text_limited
@@ -33,10 +33,20 @@ class AtomicFileStore:
             atomic_write_text(target, text, encoding="utf-8")
         except (FileCorruptionError, PersistenceError, ValidationError):
             raise
+        except PermissionError as exc:
+            raise PersistenceError(
+                "WRITE_FAILED",
+                f"Couldn't save {PurePath(rel).name}: the file is read-only, or another program "
+                "has it open. Your changes are still in the editor.",
+                recovery_action="retry",
+                detail=str(exc),
+                cause=exc,
+            ) from exc
         except OSError as exc:
             raise PersistenceError(
                 "WRITE_FAILED",
-                f"Could not save {rel}.",
+                f"Couldn't save {PurePath(rel).name} ({exc.strerror or 'the disk refused the write'}). "
+                "Your changes are still in the editor.",
                 recovery_action="retry",
                 detail=str(exc),
                 cause=exc,

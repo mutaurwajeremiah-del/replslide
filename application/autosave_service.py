@@ -56,6 +56,7 @@ class AutosaveService:
         self._dirty_revisions: dict[str, int] = {}
         self._snapshot_revisions: dict[str, int] = {}
         self._failed_sticky: bool = False
+        self.last_error: Optional[PersistenceError] = None  # why the latest save failed, for the UI
         self._last_autosave_utc: Optional[datetime] = None
 
         self._snapshot_timer: Optional[TimerHandle] = None
@@ -137,13 +138,15 @@ class AutosaveService:
         text, rev_at_read = self._provider.get(rel_path)
         try:
             self._writer.write(rel_path, text)
-        except PersistenceError:
+        except PersistenceError as exc:
+            self.last_error = exc
             self._failed_sticky = True
             self._dirty_revisions.setdefault(rel_path, rev_at_read)
             self._publish_if_changed()
             return False
 
         self._failed_sticky = False
+        self.last_error = None
         digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
 
         _, current_rev = self._provider.get(rel_path)

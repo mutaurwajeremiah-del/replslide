@@ -25,6 +25,20 @@ _BRACKET_CLOSE = ")]}"
 _STATE_STRIDE = 4  # low bits: comment/string state (0..3); the rest: bracket depth
 
 
+_STARTS_CACHE: dict[tuple, Optional["re.Pattern[str]"]] = {}
+
+
+def _token_starts(rules: HighlightRules) -> Optional["re.Pattern[str]"]:
+    """One regex matching every token that can open a comment or string for these rules."""
+    key = (rules.line_comment, rules.block_comment, tuple(rules.string_quotes))
+    if key not in _STARTS_CACHE:
+        tokens = [t for t in (rules.line_comment, rules.block_comment[0] if rules.block_comment else "") if t]
+        tokens += [q for q in rules.string_quotes if q]
+        tokens.sort(key=len, reverse=True)
+        _STARTS_CACHE[key] = re.compile("|".join(re.escape(t) for t in tokens)) if tokens else None
+    return _STARTS_CACHE[key]
+
+
 class RuleHighlighter(QSyntaxHighlighter):
     """Apply a LanguageProfile's lexical rules using theme colour keys."""
 
@@ -147,7 +161,14 @@ class RuleHighlighter(QSyntaxHighlighter):
             position = end
 
         next_state = 0
+        starts = _token_starts(rules)
         while position < len(text):
+            # Jump to the next place a comment or string could begin instead of testing every
+            # character: the per-character loop took ~8 s to colour a 4 MB file.
+            hit = starts.search(text, position) if starts is not None else None
+            if hit is None:
+                break
+            position = hit.start()
             if rules.line_comment and text.startswith(rules.line_comment, position):
                 spans.append((position, len(text), "comment"))
                 break

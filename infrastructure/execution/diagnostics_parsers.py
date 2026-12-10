@@ -323,6 +323,14 @@ def parse_link_errors(text: str, tool: str) -> list[ParsedDiagnostic]:
             continue
         sym = m.group("sym")
         seen.add(sym)
+        if sym in ("main", "WinMain", "wWinMain", "WinMain@16"):
+            # An empty file, or main misspelt: the raw "undefined reference to `WinMain'" from
+            # MinGW tells a teacher nothing (hardening sweep 2026-12-10).
+            diags.append(ParsedDiagnostic(
+                tool.lower(), "", 0, 0, Severity.ERROR,
+                "No main() function: a C or C++ program starts at int main(void). "
+                "Add one, or check that 'main' is spelt correctly.", "", line))
+            continue
         msg = f"Link error: undefined reference to '{sym}'"
         if any(token in sym for token in _CPP_STDLIB_HINT):
             msg += " (C++ code linked with the C driver; install g++ / clang++)"

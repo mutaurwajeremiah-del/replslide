@@ -92,7 +92,8 @@ def atomic_write_bytes(
     # Keep the temp file on replace failure so the caller or user can recover the written bytes.
     raise PersistenceError(
         "ATOMIC_REPLACE_FAILED",
-        f"Could not save '{path.name}' because the destination file could not be replaced.",
+        f"Couldn't save {path.name}: the file is read-only, or another program (OneDrive, an "
+        "antivirus scan, an editor) has it open. Try again in a moment.",
         "retry",
         detail=str(tmp_path),
         cause=last_exc,

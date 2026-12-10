@@ -35,6 +35,9 @@ class ConsoleView(QWidget):
         self._queued_lines: deque[tuple[str, StreamTag]] = deque(maxlen=50_000)
         self._pending_text = ""
         self._pending_start: Optional[int] = None
+        # True once a finished line is on screen: the next one starts a new block. (Checking
+        # "is the last block empty?" instead lost every blank line a program printed.)
+        self._has_lines = False
 
         self.setObjectName("consoleView")
         self.output = QPlainTextEdit(self)
@@ -42,6 +45,7 @@ class ConsoleView(QWidget):
         self.output.setAccessibleName("Program output")
         self.output.setReadOnly(True)
         self.output.setMaximumBlockCount(50_000)
+        self.output.setUndoRedoEnabled(False)  # output is never edited; don't keep a copy of it
         from ui.chrome import monospace_font
 
         self.output.setFont(monospace_font())
@@ -175,6 +179,7 @@ class ConsoleView(QWidget):
         self._last_seq = 0
         self._pending_text = ""
         self._pending_start = None
+        self._has_lines = False
 
     def eventFilter(self, watched, event) -> bool:
         """Map Ctrl+D in the input field to an end-of-input request."""
@@ -204,40 +209,63 @@ class ConsoleView(QWidget):
             text_format.setForeground(self.output.palette().color(QPalette.ColorRole.Text))
         return text_format
 
-    def _remove_pending_block(self) -> None:
+    def _remove_pending_block(self, cursor: Optional[QTextCursor] = None) -> None:
+        """Take the live (unfinished) line off the end; it is always the document's last block."""
         if self._pending_start is None:
             return
-        cursor = QTextCursor(self.output.document())
-        cursor.setPosition(min(self._pending_start, self.output.document().characterCount() - 1))
-        cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+        cursor = cursor if cursor is not None else QTextCursor(self.output.document())
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.movePosition(QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor)
         cursor.removeSelectedText()
+        if self._has_lines:
+            cursor.deletePreviousChar()  # and the break before it, so the next line lands here
         self._pending_start = None
 
-    def _append_line(self, text: str, stream: StreamTag) -> None:
-        cursor = QTextCursor(self.output.document())
+    def _insert_lines(self, cursor: QTextCursor, texts: list[str], stream: StreamTag) -> None:
         cursor.movePosition(QTextCursor.MoveOperation.End)
-        if cursor.block().text():
+        if self._has_lines:
             cursor.insertBlock()
-        cursor.insertText(text, self._stream_format(stream))
+        cursor.insertText("\n".join(texts), self._stream_format(stream))  # \n starts a new block
+        self._has_lines = True
+
+    def _append_line(self, text: str, stream: StreamTag) -> None:
+        self._insert_lines(QTextCursor(self.output.document()), [text], stream)
 
     def _flush_output(self) -> None:
-        """Coalesce text inserts, replacing the pending live block without duplication."""
+        """Coalesce text inserts, replacing the pending live block without duplication.
+
+        Everything queued goes in as one edit block, one insert per run of same-stream lines:
+        line-by-line inserts re-laid the document out each time, and a program printing fast
+        froze the window for seconds (hardening sweep 2026-12-10).
+        """
         if not self._queued_lines and self._pending_start is None and not self._pending_text:
             return
         scrollbar = self.output.verticalScrollBar()
         follow_tail = scrollbar.value() >= scrollbar.maximum()
         old_value = scrollbar.value()
-        self._remove_pending_block()
-        while self._queued_lines:
-            text, stream = self._queued_lines.popleft()
-            self._append_line(text, stream)
-        if self._pending_text:
-            cursor = QTextCursor(self.output.document())
-            cursor.movePosition(QTextCursor.MoveOperation.End)
-            if cursor.block().text():
-                cursor.insertBlock()
-            self._pending_start = cursor.block().position()
-            cursor.insertText(self._pending_text, self._stream_format(StreamTag.STDOUT))
+        cursor = QTextCursor(self.output.document())
+        cursor.beginEditBlock()
+        try:
+            self._remove_pending_block(cursor)
+            batch: list[str] = []
+            batch_stream: Optional[StreamTag] = None
+            while self._queued_lines:
+                text, stream = self._queued_lines.popleft()
+                if batch and stream != batch_stream:
+                    self._insert_lines(cursor, batch, batch_stream)
+                    batch = []
+                batch.append(text)
+                batch_stream = stream
+            if batch:
+                self._insert_lines(cursor, batch, batch_stream)
+            if self._pending_text:
+                cursor.movePosition(QTextCursor.MoveOperation.End)
+                if self._has_lines:
+                    cursor.insertBlock()
+                self._pending_start = cursor.block().position()
+                cursor.insertText(self._pending_text, self._stream_format(StreamTag.STDOUT))
+        finally:
+            cursor.endEditBlock()
         if follow_tail:
             scrollbar.setValue(scrollbar.maximum())
             # The document lays out lazily, so the maximum read here can be stale; scroll again
