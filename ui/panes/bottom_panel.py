@@ -150,7 +150,8 @@ class BottomPanel(QWidget):
         self.tab_strip.tabBarClicked.connect(self._on_strip_clicked)
         root.addWidget(self.tabs, 1)
         # Let the panel shrink to a compact strip: scroll views need not reserve tall minimums.
-        for view in (self.console.output, self.build_log, self.problems_tree, self.bench_table, self.bench_chart):
+        # The console output keeps its own minimum of one whole line (ConsoleView follows its font).
+        for view in (self.build_log, self.problems_tree, self.bench_table, self.bench_chart):
             view.setMinimumHeight(28)
         self.tabs.setMinimumHeight(max(60, tokens.size("bottom_panel_min") - tokens.size("bottom_panel_collapsed")))
 

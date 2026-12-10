@@ -88,6 +88,18 @@ class ConsoleView(QWidget):
         bar = self.output.verticalScrollBar()
         bar.valueChanged.connect(self._track_tail)
         bar.rangeChanged.connect(self._keep_tail)
+        self._sync_output_min_height()
+
+    def _sync_output_min_height(self) -> None:
+        """Keep room for one whole output line. In the Compact panel the output area could
+        shrink below one line of the (projector-sized) console font; the last printed line
+        then had no room to draw and the console looked empty after a run."""
+        # A viewport shorter than one line makes QPlainTextEdit scroll *past* the last line
+        # (its scroll maximum counts no fully visible line), which shows an empty row.
+        line = self.output.fontMetrics().lineSpacing()
+        frame = 2 * self.output.frameWidth()
+        margin = int(2 * self.output.document().documentMargin()) + 2
+        self.output.setMinimumHeight(max(28, line + 12 + frame + margin))  # 12 = stylesheet padding 6px top + bottom
 
     def _track_tail(self, value: int) -> None:
         self._at_tail = value >= self.output.verticalScrollBar().maximum()
@@ -150,6 +162,10 @@ class ConsoleView(QWidget):
             font = QFont(widget.font())
             font.setPixelSize(size)
             widget.setFont(font)
+        self._sync_output_min_height()
+        if self._at_tail:
+            bar = self.output.verticalScrollBar()
+            QTimer.singleShot(0, bar, lambda sb=bar: sb.setValue(sb.maximum()))
 
     def clear(self) -> None:
         """Clear visible and queued output and reset the per-run sequence cursor."""

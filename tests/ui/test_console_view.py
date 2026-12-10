@@ -112,3 +112,29 @@ def test_clear_resets_sequence_cursor_and_ctrl_d_requests_eof(app) -> None:
 def test_console_source_has_no_hex_colour_literals() -> None:
     source = Path("ui/widgets/console_view.py").read_text(encoding="utf-8")
     assert re.search(r"#[0-9a-fA-F]{6}", source) is None
+
+
+def test_compact_console_keeps_room_for_one_whole_line(app) -> None:
+    """Live run A8: squeezed to its minimum (Compact panel, projector-size font) the output area
+    was shorter than one line, so it scrolled past the last line and showed an empty row."""
+    from PySide6.QtWidgets import QApplication
+
+    for px in (14, 18, 30):
+        view = ConsoleView()
+        view.set_colors({"text": "white", "ed-bg": "black"})
+        view.set_font_size(px)
+        for text in ("5 5 3 1 4 2", "1 2 3 4 5"):
+            view._append_line(text, StreamTag.STDOUT)
+        view.waiting_label.setText("The program finished (exit code 0).")
+        view.waiting_label.show()
+        view.resize(800, view.minimumSizeHint().height())
+        view.show()
+        QApplication.processEvents()
+        bar = view.output.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        QApplication.processEvents()
+        ed = view.output
+        last = ed.blockBoundingGeometry(ed.document().lastBlock()).translated(ed.contentOffset())
+        assert ed.firstVisibleBlock().isValid() and ed.firstVisibleBlock().text()
+        assert last.top() >= 0 and last.bottom() <= ed.viewport().height(), px
+        view.close()
