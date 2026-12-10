@@ -80,6 +80,9 @@ def fit_slide_size(box_w: int, box_h: int, slide_w: float, slide_h: float) -> tu
 class ComPresentationBackend:
     """PowerPoint STA COM backend supporting both Mode A (COM_LIVE) and Mode B (COM_STILLS)."""
 
+    #: Opening a deck takes PowerPoint seconds: callers open it off the UI thread.
+    opens_slowly = True
+
     def __init__(
         self,
         clock: Clock,

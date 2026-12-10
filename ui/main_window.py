@@ -2480,9 +2480,24 @@ class MainWindow(QMainWindow):
         return dlg
 
     def _open_ai_studio(self, *, exec_dialog: bool = False):
-        """Open the integrated 7-workspace ReplSlide AI Studio dialog."""
+        """Open the integrated 7-workspace ReplSlide AI Studio dialog.
+
+        One window: asking again (menu or Ctrl+Shift+A) brings the open one to the front
+        instead of stacking an identical copy on top of it.
+        """
         from ui.dialogs.ai_studio_dialog import AIStudioDialog
 
+        existing = getattr(self, "_ai_studio_dlg", None)
+        if existing is not None and not exec_dialog:
+            try:
+                if existing.isVisible():
+                    if existing.isMinimized():
+                        existing.showNormal()
+                    existing.raise_()
+                    existing.activateWindow()
+                    return existing
+            except RuntimeError:
+                pass  # the C++ dialog is gone
         dlg = AIStudioDialog(
             self.controller.ai_studio,
             initial_settings=self.controller.ai_studio_settings(),
@@ -2506,6 +2521,7 @@ class MainWindow(QMainWindow):
         sub = self.controller.settings.subscribe("ai_studio.", dlg.apply_setting)
         dlg.destroyed.connect(lambda *_a: sub.unsubscribe())
         dlg.finished.connect(lambda *_a: sub.unsubscribe())
+        self._ai_studio_dlg = dlg
         if exec_dialog:
             dlg.exec()
         else:

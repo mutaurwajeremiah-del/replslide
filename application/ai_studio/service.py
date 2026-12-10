@@ -527,6 +527,12 @@ class AIStudioService:
         if bridge_reply is not None:
             payload = payload_from_text(bridge_reply)
             if not payload:
+                if "{" in bridge_reply:
+                    raise ValueError(
+                        "ReplSlide couldn't read the JSON in the pasted reply; part of it may be missing or "
+                        "changed. Copy the chatbot's whole answer again, or ask it to put the JSON in a code "
+                        "block and copy that block."
+                    )
                 raise ValueError("The pasted reply has no JSON object in it. Paste the chatbot's whole answer (it should start with '{').")
             drafted_by, model_used = BRIDGE_PROVIDER_ID, BRIDGE_MODEL_ID
             draft, outline_issues = parse_outline(payload)
@@ -621,7 +627,20 @@ class AIStudioService:
             )
 
         if code_arts:
-            written_code = write_code_artifacts(out_root, code_arts)
+            kept_files: List[str] = []
+            written_code = write_code_artifacts(out_root, code_arts, kept=kept_files)
+            if kept_files:
+                outline_issues = list(outline_issues) + [
+                    ValidationIssue(
+                        code="CODE_FILE_KEPT",
+                        message=(
+                            f"Kept your existing {', '.join(kept_files)}: it is different from the new demo, so it was "
+                            "not overwritten. Rename or move it and build again to get the new version."
+                        ),
+                        severity=IssueSeverity.WARNING,
+                        artifact_id="code_artifacts",
+                    )
+                ]
             for k, p in written_code.items():
                 built[k] = str(p)
             prov.append(

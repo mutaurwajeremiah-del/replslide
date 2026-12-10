@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -104,6 +105,11 @@ class PresentationService:
         self._last_embed: Optional[Tuple[int, int, int, int, int, int]] = None
         self._embed_retries: int = 0
         self._embed_size_fixes: int = 0
+        # Bumped by every open and close, so a background open that finishes after the
+        # deck was closed or replaced is thrown away instead of overwriting newer state.
+        self._open_gen: int = 0
+        #: how a background open is started (a daemon thread; tests pass a runner)
+        self.background_runner: Optional[Callable[[Callable[[], None]], None]] = None
 
     @property
     def backend(self) -> Optional[PresentationBackend]:
@@ -159,6 +165,7 @@ class PresentationService:
     def open_deck(self, path: Path, *, cache_dir: Optional[Path] = None) -> PresentationViewState:
         """Open a presentation deck read-only, extract summaries & thumbnails, and publish READY."""
         self.close_deck()
+        self._open_gen += 1
         target = Path(path)
         self._deck_path = target
         self._cache_dir = cache_dir
@@ -208,6 +215,112 @@ class PresentationService:
             self._machine.fire(SessionEvent.FAULT, error=err)
 
         self._publish()
+        return self.view_state()
+
+    def open_deck_in_background(
+        self,
+        path: Path,
+        *,
+        cache_dir: Optional[Path] = None,
+        on_done: Callable[[PresentationViewState], None] = lambda _st: None,
+        run: Optional[Callable[[Callable[[], None]], None]] = None,
+    ) -> PresentationViewState:
+        """Open a deck without blocking the caller's (UI) thread.
+
+        PowerPoint can take seconds to open a deck (far longer on a cold start). The open and
+        the slide read run on a background thread while the state is OPENING; the result is
+        applied on the scheduler's thread, then ``on_done`` runs there. A deck closed or
+        replaced before that point is discarded, and ``on_done`` is not called for it.
+        """
+        self.close_deck()
+        backend = self._backend
+        if backend is None:
+            st = self.open_deck(path, cache_dir=cache_dir)
+            on_done(st)
+            return st
+        self._open_gen += 1
+        gen = self._open_gen
+        target = Path(path)
+        self._deck_path = target
+        self._cache_dir = cache_dir
+        self._machine.fire(SessionEvent.OPEN_REQUESTED)
+        self._publish()
+
+        def work() -> None:
+            info: Optional[DeckInfo] = None
+            slides: Tuple[SlideSummary, ...] = ()
+            error: Optional[ErrorInfo] = None
+            try:
+                info = backend.open_deck(target)
+                slides = self._build_slide_summaries(target, info, cache_dir, backend=backend)
+            except AppError as exc:
+                error = exc.info
+            except Exception as exc:
+                error = ErrorInfo(
+                    error_class=ErrorClass.INTERNAL,
+                    code="OPEN_DECK_FAILED",
+                    safe_message=f"Could not open '{target.name}'.",
+                    recovery_action="retry",
+                    detail=repr(exc),
+                )
+            self._scheduler.call_later(0.0, lambda: finish(info, slides, error))
+
+        def finish(info: Optional[DeckInfo], slides: Tuple[SlideSummary, ...], error: Optional[ErrorInfo]) -> None:
+            if gen != self._open_gen or self._backend is not backend or self._machine.state is not SessionState.OPENING:
+                # Closed or replaced while opening. If nothing newer is using this backend,
+                # don't leave the deck open in a hidden PowerPoint.
+                if info is not None and self._backend is backend and self._machine.state in (
+                    SessionState.CLOSED,
+                    SessionState.ERROR,
+                ):
+                    try:
+                        backend.close_deck()
+                    except Exception as exc:
+                        logger.debug("close after a cancelled open ignored: %s", exc)
+                return
+            if error is not None or info is None:
+                self._machine.fire(SessionEvent.FAULT, error=error)
+                self._publish()
+                on_done(self.view_state())
+                return
+            try:
+                self._deck_info = info
+                self._slides = slides
+                self._snap = NavSnapshot(
+                    slide=1 if info.slide_count > 0 else 0,
+                    slide_count=info.slide_count,
+                    click_index=0 if self._supports(CapabilityName.STEP_COUNT) else None,
+                    click_count=None,
+                    running=False,
+                    end_of_show=False,
+                )
+                self._window_mode = self._compute_ready_window_mode()
+                self._blank = BlankKind.NONE
+                self._no_response = False
+                self._last_notified_slide = self._snap.slide
+                self._machine.fire(SessionEvent.OPENED)
+                self._ensure_current_still()
+            except AppError as exc:
+                self._machine.fire(SessionEvent.FAULT, error=exc.info)
+            except Exception as exc:
+                self._machine.fire(
+                    SessionEvent.FAULT,
+                    error=ErrorInfo(
+                        error_class=ErrorClass.INTERNAL,
+                        code="OPEN_DECK_FAILED",
+                        safe_message=f"Could not open '{target.name}'.",
+                        recovery_action="retry",
+                        detail=repr(exc),
+                    ),
+                )
+            self._publish()
+            on_done(self.view_state())
+
+        run = run or self.background_runner
+        if run is None:
+            threading.Thread(target=work, name="deck-open", daemon=True).start()
+        else:
+            run(work)
         return self.view_state()
 
     def start_show(
@@ -505,7 +618,13 @@ class PresentationService:
     def close_deck(self) -> None:
         """Idempotently stop any running show and close the loaded presentation."""
         self._stop_runtime_resources()
-        if self._machine.state in (SessionState.READY, SessionState.RUNNING):
+        self._open_gen += 1
+        if self._machine.state is SessionState.OPENING:
+            # A background open is still running; it sees the newer generation and
+            # closes the deck itself, so nothing here waits for PowerPoint.
+            self._machine.fire(SessionEvent.CLOSE_DECK)
+            self._machine.fire(SessionEvent.CLOSED)
+        elif self._machine.state in (SessionState.READY, SessionState.RUNNING):
             self._machine.fire(SessionEvent.CLOSE_DECK)
             if self._backend is not None:
                 try:
@@ -767,7 +886,17 @@ class PresentationService:
         deck_path: Path,
         info: DeckInfo,
         cache_dir: Optional[Path],
+        *,
+        backend: Optional[PresentationBackend] = None,
     ) -> Tuple[SlideSummary, ...]:
+        backend = backend if backend is not None else self._backend
+
+        def supports(cap: CapabilityName) -> bool:
+            if backend is None:
+                return False
+            entry = backend.capabilities().get(cap.value)
+            return entry is not None and entry.status is CapabilityStatus.SUPPORTED
+
         std_map: dict[int, SlideSummary] = {}
         try:
             _, std_list = extract_pptx_slides_stdlib(deck_path)
@@ -776,9 +905,9 @@ class PresentationService:
             logger.debug("Stdlib slide text extraction skipped: %s", exc)
 
         titles = ()
-        if self._backend is not None and hasattr(self._backend, "slide_titles"):
+        if backend is not None and hasattr(backend, "slide_titles"):
             try:
-                titles = tuple(self._backend.slide_titles())  # type: ignore[attr-defined]
+                titles = tuple(backend.slide_titles())  # type: ignore[attr-defined]
             except Exception:
                 titles = ()
 
@@ -794,9 +923,9 @@ class PresentationService:
                 or f"Slide {idx}"
             )
             notes = ""
-            if self._backend is not None and self._supports(CapabilityName.SPEAKER_NOTES):
+            if backend is not None and supports(CapabilityName.SPEAKER_NOTES):
                 try:
-                    notes = self._backend.speaker_notes(idx) or ""
+                    notes = backend.speaker_notes(idx) or ""
                 except Exception:
                     notes = ""
             if not notes and base is not None:
@@ -805,14 +934,14 @@ class PresentationService:
             thumb_str = ""
             if (
                 thumbs_root is not None
-                and self._backend is not None
-                and self._supports(CapabilityName.SLIDE_THUMBNAILS)
+                and backend is not None
+                and supports(CapabilityName.SLIDE_THUMBNAILS)
                 and idx <= 24  # Export initial sorter thumbnails eagerly up to 24 slides
             ):
                 dest = thumbs_root / f"slide_{idx:03d}.png"
                 try:
                     if not dest.is_file():
-                        self._backend.thumbnail(idx, 640, 360, dest)
+                        backend.thumbnail(idx, 640, 360, dest)
                     if dest.is_file():
                         thumb_str = str(dest)
                 except Exception as exc:

@@ -154,7 +154,7 @@ def identify_missing_info(request: StudioRequest) -> List[MissingInfoQuestion]:
 
 
 _TOPIC_RE = re.compile(
-    r"\b(?:on|about|of|explaining|explain|teach|teaching|introduce|introducing|covering)\s+"
+    r"\b(?:on|about|of|explaining|explain|teach|teaching|introduce|introducing|covering|comparing|compare|contrasting)\s+"
     r"(?:the\s+|an?\s+|how\s+(?:to\s+)?)?(?P<topic>[^.;,:\n]+)",
     re.IGNORECASE,
 )
@@ -170,8 +170,11 @@ def _infer_topic_title(prompt: str) -> str:
         candidate = _TOPIC_STOP.sub("", m.group("topic")).strip(" -")
         if 3 <= len(candidate) <= 72:
             return candidate[0].upper() + candidate[1:]
-    first = re.split(r"[.;\n]", cleaned)[0]
-    return first[:72]
+    first = re.split(r"[.;:\n]", cleaned)[0].strip()
+    if len(first) <= 72:
+        return first
+    # Cut at a word boundary, never mid-word, and say it was shortened.
+    return first[:72].rsplit(" ", 1)[0].rstrip(" ,-") + "…"
 
 
 def plan_from_request(request: StudioRequest, *, auto_route: bool = True) -> StudioPlan:

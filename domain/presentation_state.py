@@ -41,6 +41,8 @@ def _build_transitions() -> Mapping[Tuple[SessionState, SessionEvent], SessionSt
     table: dict[Tuple[SessionState, SessionEvent], SessionState] = {
         (SessionState.CLOSED, SessionEvent.OPEN_REQUESTED): SessionState.OPENING,
         (SessionState.OPENING, SessionEvent.OPENED): SessionState.READY,
+        # closed (project closed, backend switched) while the deck was still opening
+        (SessionState.OPENING, SessionEvent.CLOSE_DECK): SessionState.CLOSING,
         (SessionState.READY, SessionEvent.STARTED): SessionState.RUNNING,
         (SessionState.RUNNING, SessionEvent.END_SHOW): SessionState.CLOSING,
         (SessionState.CLOSING, SessionEvent.SHOW_CLOSED): SessionState.READY,

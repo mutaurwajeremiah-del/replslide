@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from application.ai_studio.diagram_layouts import diagram_for, shapes_for
+from application.ai_studio.sorting_demo import SORT_CPP, SORT_PY, SORT_TEST_PY
+from application.ai_studio.topics import SEARCH, SORTING, equations_for, scaling_profile, topic_family
 
 from application.complexity_service import StudySpec
 from application.lesson_packager import PackageOptions, SlideInfo
@@ -141,7 +143,48 @@ def build_code_artifacts(topic: str) -> List[CodeArtifactSpec]:
             ),
         ]
 
-    # General algorithms comparison: Linear search vs Binary search / O(n) vs O(log n) in Python + C++
+    family = topic_family(topic)
+    if family == SORTING:
+        return [
+            CodeArtifactSpec(
+                id="code_py",
+                language="python",
+                runtime_assumptions="Python 3.10+ stdlib only.",
+                file_name="sort_compare.py",
+                project_rel_path="src/sort_compare.py",
+                purpose=f"Python Bubble Sort and Quick Sort for {topic}, counting the comparisons each makes.",
+                learning_objective="Compare O(n²) neighbour swaps with O(n log n) partitioning on the same input.",
+                source_code=SORT_PY,
+                io_contract="Reads N followed by N integers (Complexity Studio count_then_values); prints the sorted "
+                "values and each algorithm's comparison count.",
+                example_io="Input: 5 5 2 9 1 7 -> Output: 1 2 5 7 9 / bubble comparisons: 10 / quick comparisons: 7",
+                validation_cases=[{"input": "5 5 2 9 1 7", "expected": "1 2 5 7 9"}],
+                design_explanation="Quick Sort uses an explicit stack, so large inputs never hit Python's recursion limit.",
+                known_limitations="Last-element pivot: already-sorted input is Quick Sort's O(n²) worst case (on purpose, for the lesson).",
+                test_file_rel_path="tests/test_sort_compare.py",
+                test_source_code=SORT_TEST_PY,
+            ),
+            CodeArtifactSpec(
+                id="code_cpp",
+                language="cpp",
+                runtime_assumptions="C++17 compiler (g++ / clang++ / MSVC).",
+                file_name="sort_compare.cpp",
+                project_rel_path="src/sort_compare.cpp",
+                purpose=f"Equivalent C++17 Bubble Sort and Quick Sort for {topic} runtime comparison.",
+                learning_objective="Compare native compiled execution against Python on the same algorithms.",
+                source_code=SORT_CPP,
+                io_contract="Reads N followed by N integers; prints the sorted values and comparison counts.",
+                example_io="Input: 5 5 2 9 1 7 -> Output: 1 2 5 7 9 / bubble comparisons: 10 / quick comparisons: 7",
+                validation_cases=[{"input": "5 5 2 9 1 7", "expected": "1 2 5 7 9"}],
+                design_explanation="Same algorithms and pivot rule as the Python file, so the counts match exactly.",
+                known_limitations="Single run per process: start-up time is included in small-input timings.",
+            ),
+        ]
+    if family != SEARCH:
+        # No built-in demo fits this topic: write no code rather than another topic's.
+        return []
+
+    # Searching: Linear scan vs Binary search / O(n) vs O(log n) in Python + C++
     py_code = (
         '"""Binary search vs linear scan demonstration with count_then_values input format."""\n'
         "import sys\n\n"
@@ -244,7 +287,7 @@ def build_diagram_spec(
     With ``form`` (from the Visual Explainer) it is drawn in that visual form from the lesson's
     own steps and ideas; without it, the classic three-step notional-machine flow.
     """
-    equations = ["A v = \\lambda v" if "eigen" in topic.lower() else "T(n) = T(n/2) + O(1)"]
+    equations = equations_for(topic)
     if form:
         return diagram_for(topic, form, steps=steps, ideas=ideas, contrast=contrast, reason=reason, equations=equations)
     return DiagramSpec(
@@ -375,30 +418,26 @@ def build_deck_spec(
             )
         )
 
-    slides.append(
-        SlideSpec(
-            slide_id="s5_chart_table",
-            layout="chart_table",
-            title="Scaling Intuition & Trade-Offs",
-            chart=ChartSpec(
-                title="Illustrative Step Count by Input Size",
-                kind="line",
-                categories=["N=16", "N=64", "N=256", "N=1024"],
-                series=[
-                    ChartSeries("Linear O(n)", [16, 64, 256, 1024]),
-                    ChartSeries("Logarithmic O(log n)", [4, 6, 8, 10]),
-                ],
-                x_axis_label="Input Size N",
-                y_axis_label="Operations",
-            ),
-            table=TableSpec(
-                headers=["Approach", "Time", "Space"],
-                rows=[["Naive Scan", "O(n)", "O(1)"], ["Invariant Method", "O(log n)", "O(1)"]],
-            ),
-            speaker_notes="Separate theoretical Big-O curves here from measured Complexity Studio benchmarks.",
-            shareable_notes="Compare theoretical scaling before inspecting measured machine timings.",
+    scaling = scaling_profile(lesson.topic)
+    if scaling:
+        slides.append(
+            SlideSpec(
+                slide_id="s5_chart_table",
+                layout="chart_table",
+                title="Scaling Intuition & Trade-Offs",
+                chart=ChartSpec(
+                    title="Illustrative Step Count by Input Size",
+                    kind="line",
+                    categories=["N=16", "N=64", "N=256", "N=1024"],
+                    series=[ChartSeries(name, list(vals)) for name, vals in scaling["series"]],
+                    x_axis_label="Input Size N",
+                    y_axis_label=str(scaling["y_label"]),
+                ),
+                table=TableSpec(headers=list(scaling["headers"]), rows=[list(r) for r in scaling["rows"]]),
+                speaker_notes="Separate theoretical Big-O curves here from measured Complexity Studio benchmarks.",
+                shareable_notes="Compare theoretical scaling before inspecting measured machine timings.",
+            )
         )
-    )
 
     if lesson.polls:
         p = lesson.polls[0]
@@ -546,20 +585,36 @@ def render_lesson_markdown(lesson: LessonPlanSpec, sources: List[ResearchSource]
     return "\n".join(lines)
 
 
-def write_code_artifacts(project_root: Path, artifacts: List[CodeArtifactSpec]) -> Dict[str, Path]:
-    """Write generated code and tests atomically inside the project (never auto-executed)."""
+def write_code_artifacts(
+    project_root: Path, artifacts: List[CodeArtifactSpec], kept: Optional[List[str]] = None
+) -> Dict[str, Path]:
+    """Write generated code and tests atomically inside the project (never auto-executed).
+
+    A file already in the project with different contents is the teacher's work (or an
+    edited earlier demo): it is never overwritten. Its project path is added to ``kept``.
+    """
     written: Dict[str, Path] = {}
     root = Path(project_root)
-    for art in artifacts:
-        dest = root / art.project_rel_path
+
+    def put(key: str, rel: str, text: str) -> None:
+        dest = root / rel
+        if dest.exists():
+            try:
+                same = dest.read_text(encoding="utf-8") == text
+            except (OSError, UnicodeDecodeError):
+                same = False
+            if not same:
+                if kept is not None:
+                    kept.append(rel)
+                return
         dest.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(dest, art.source_code)
-        written[art.id] = dest
+        atomic_write_text(dest, text)
+        written[key] = dest
+
+    for art in artifacts:
+        put(art.id, art.project_rel_path, art.source_code)
         if art.test_file_rel_path and art.test_source_code:
-            tdest = root / art.test_file_rel_path
-            tdest.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(tdest, art.test_source_code)
-            written[f"{art.id}_test"] = tdest
+            put(f"{art.id}_test", art.test_file_rel_path, art.test_source_code)
     return written
 
 

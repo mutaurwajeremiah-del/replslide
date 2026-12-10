@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Dict, List
 
+from application.ai_studio.topics import SEARCH, SORTING, topic_family
+
 from domain.ai_studio.models import (
     FormativeQuestion,
     IssueSeverity,
@@ -76,7 +78,44 @@ def _topic_profile(topic: str) -> Dict[str, object]:
             "compression": "An eigenvector is a non-zero direction a linear map only stretches by its eigenvalue, exposing the map's invariant axes.",
             "transfer": "Google PageRank / Markov steady state: why is the stationary probability vector an eigenvector with lambda = 1?",
         }
-    if any(k in low for k in ("search", "binary", "algorithm", "complexity", "sort")):
+    family = topic_family(topic)
+    if family == SORTING:
+        return {
+            "topic": topic,
+            "anchor_q": "Sorting 1,000 items: roughly how many comparisons does Bubble Sort need, and how many does a divide-and-conquer sort need?",
+            "contrasting_a": "Bubble Sort swaps neighbours pass after pass: about n²/2 comparisons (~500,000 for 1,000 items).",
+            "contrasting_b": "Merge Sort and Quick Sort split the list and sort the halves: about n log₂ n comparisons (~10,000 for 1,000 items).",
+            "tiers": {
+                "tier_1": "Like ordering a queue by height: swapping neighbours works, but splitting the queue into groups is far faster.",
+                "tier_2": "Trace one Bubble Sort pass on [5, 2, 9, 1, 7], then one Quick Sort partition around the pivot 7.",
+                "tier_3": "Bubble Sort is Θ(n²) comparisons in the worst case; Merge Sort is Θ(n log n); no comparison sort beats Ω(n log n).",
+                "tier_4": "Quick Sort's worst case (bad pivots on sorted input), stability, extra memory for Merge Sort, and cache behaviour.",
+            },
+            "example_steps": [
+                "Subgoal 1 (Compare neighbours): Bubble Sort compares a[i] and a[i+1] and swaps them when they are out of order.",
+                "Subgoal 2 (Finish a pass): After one pass on [5, 2, 9, 1, 7] the largest value, 9, is in its final place: [2, 5, 1, 7, 9].",
+                "Subgoal 3 (Partition): Quick Sort picks a pivot (7) and moves smaller values left of it: [5, 2, 1, 7, 9].",
+                "Subgoal 4 (Recurse and count): Sort each side the same way, and count comparisons to see n² against n log n.",
+            ],
+            "misconception": "Thinking Quick Sort is always O(n log n), or that every sort needs about the same number of comparisons.",
+            "counterexample": "Quick Sort with the last element as pivot on already-sorted [1, 2, 3, 4, 5] makes n(n-1)/2 = 10 comparisons, as many as Bubble Sort's worst case.",
+            "poll_q": "After one full pass of Bubble Sort on [5, 2, 9, 1, 7], which element is certain to be in its final place?",
+            "poll_opts": [
+                "9, the largest value, at the end",
+                "1, the smallest value, at the start",
+                "5, because it was first",
+                "None yet: nothing is final until the last pass",
+            ],
+            "poll_tags": {
+                "9, the largest value, at the end": "correct",
+                "1, the smallest value, at the start": "direction_confusion",
+                "5, because it was first": "position_vs_value_confusion",
+                "None yet: nothing is final until the last pass": "pass_invariant_missed",
+            },
+            "compression": "Swapping neighbours costs about n² comparisons; splitting the problem in half costs about n log n, and no comparison sort can do better.",
+            "transfer": "A database sorting millions of rows that do not fit in memory: why does it use merge-based sorting rather than neighbour swaps?",
+        }
+    if family == SEARCH:
         return {
             "topic": topic,
             "anchor_q": "How many comparisons does searching 1,000,000 sorted items take if each probe halves the range?",

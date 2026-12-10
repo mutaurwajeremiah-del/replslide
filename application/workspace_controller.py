@@ -107,6 +107,7 @@ from core.recents import RecentEntry, RecentProjects
 from core.settings import SettingsStore
 from domain.diagnostics import DiagnosticStore, find_incomplete, python_syntax_errors
 from domain.language_profile import LanguageProfile, LanguageRegistry
+from domain.manifest_schema import _is_safe_project_relative
 from domain.project import UiState
 from domain.whiteboard import WhiteboardDoc, load_board, save_board
 from infrastructure.analysis.completion_engine import CompletionEngine
@@ -1412,26 +1413,66 @@ class WorkspaceController:
                         opened_any = True
 
         # Open presentation if attached, then resume at the slide the talk was left on.
-        self._load_attached_presentation()
-        self._resume_last_slide(manifest)
-        self.cues.reload()  # P1-1: after resume, so opening a project never fires a cue
+        # PowerPoint opens the deck in the background (the window stays responsive); the
+        # resume and the cue reload run once the slides are ready (cues stay unloaded until
+        # then, so neither the open nor the resume can fire one).
+
+        def _after_deck(opened_root: Path = root) -> None:
+            if self.projects.root != opened_root:
+                return  # a different project was opened meanwhile
+            self._resume_last_slide(manifest)
+            self.cues.reload()  # P1-1: after resume, so opening a project never fires a cue
+
+        self._load_attached_presentation(then=_after_deck)
         self._publish_editor_and_problems()
 
-    def _load_attached_presentation(self, *, forced_mode: Optional[BackendMode] = None) -> None:
+    def _load_attached_presentation(
+        self,
+        *,
+        forced_mode: Optional[BackendMode] = None,
+        then: Optional[Callable[[], None]] = None,
+    ) -> None:
+        """Open the project's attached deck. With ``then``, a slow backend (real PowerPoint)
+        opens in the background and ``then`` runs once the deck is ready or has failed;
+        without it the open is synchronous, as before."""
         root = self.projects.root
         manifest = self.projects.manifest
         if root is None or manifest is None or manifest.presentation is None:
             self.presentation.close_deck()
+            if then is not None:
+                then()
             return
         pres = manifest.presentation
         deck_path = Path(pres.path) if pres.mode == "link" else (root / pres.path)
         if not deck_path.is_file():
             self.presentation.close_deck()
+            if then is not None:
+                then()
             return
         backend, _choice = self.build_presentation_backend(forced_mode=forced_mode)
         self.presentation.set_backend(backend)
         self._sync_presentation_settings()
-        st = self.presentation.open_deck(deck_path, cache_dir=root / ".pw" / "cache")
+        cache_dir = root / ".pw" / "cache"
+
+        def finish(st: PresentationViewState) -> None:
+            self._finish_attached_open(st, backend, deck_path, cache_dir, forced_mode)
+            if then is not None:
+                then()
+
+        if then is not None and getattr(backend, "opens_slowly", False):
+            self.presentation.open_deck_in_background(deck_path, cache_dir=cache_dir, on_done=finish)
+            return
+        finish(self.presentation.open_deck(deck_path, cache_dir=cache_dir))
+
+    def _finish_attached_open(
+        self,
+        st: PresentationViewState,
+        backend: Optional[PresentationBackend],
+        deck_path: Path,
+        cache_dir: Path,
+        forced_mode: Optional[BackendMode],
+    ) -> None:
+        """Retry a cold PowerPoint once, then fall back to Outline mode if the open failed."""
         if (
             st.session_state is SessionState.ERROR
             and st.error is not None
@@ -1467,7 +1508,7 @@ class WorkspaceController:
                 forced_mode=BackendMode.OUTLINE_ONLY
             )
             self.presentation.set_backend(fallback_backend)
-            self.presentation.open_deck(deck_path, cache_dir=root / ".pw" / "cache")
+            self.presentation.open_deck(deck_path, cache_dir=cache_dir)
 
     def switch_presentation_mode(self, mode: BackendMode) -> None:
         """Switch active presentation backend to a user-chosen mode (e.g. COM_STILLS or OUTLINE_ONLY)."""
@@ -1544,17 +1585,35 @@ class WorkspaceController:
             self._last_slide_seen = int(slide)
 
     def _persist_last_slide(self) -> None:
+        """Save where the talk was left: the slide, and the code tabs that were open."""
         manifest = self.projects.manifest
+        root = self.projects.root
+        if manifest is None or root is None or self.projects.read_only:
+            return
+        changed = False
         slide = getattr(self, "_last_slide_seen", None)
-        if manifest is None or slide is None or self.projects.read_only:
+        if slide is not None and manifest.ui.last_slide != slide:
+            manifest.ui.last_slide = slide
+            changed = True
+        store = AtomicFileStore(root)
+        open_tabs: list[str] = []
+        for key in self.tabs.order:
+            try:
+                if _is_safe_project_relative(key) and store.exists(key):
+                    open_tabs.append(key)
+            except Exception:
+                continue  # an untitled, reference or other non-file tab
+        active = self.tabs.active if self.tabs.active in open_tabs else (open_tabs[0] if open_tabs else None)
+        if open_tabs and (manifest.files.open != open_tabs or manifest.files.active != active):
+            manifest.files.open = open_tabs
+            manifest.files.active = active
+            changed = True
+        if not changed:
             return
-        if manifest.ui.last_slide == slide:
-            return
-        manifest.ui.last_slide = slide
         try:
             self.projects._save_current_manifest()
         except Exception as exc:
-            logger.warning("Could not save the last slide: %s", exc)
+            logger.warning("Could not save the last slide and open tabs: %s", exc)
 
     def _resume_last_slide(self, manifest) -> None:
         slide = getattr(getattr(manifest, "ui", None), "last_slide", None)

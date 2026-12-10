@@ -373,3 +373,43 @@ def test_step_label_drops_the_step_once_the_show_ends(win) -> None:
     w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.READY))
     assert w.stage.lbl_position.text() == "Slide 2 of 4"
     assert "Step" not in w.lbl_slide_status.text()
+
+
+def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeypatch: pytest.MonkeyPatch) -> None:
+    """In the click run Ctrl+Shift+A once seemed to do nothing; each press also stacked a
+    new, identical AI Studio window exactly over the last one."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    from ui.dialogs.ai_studio_dialog import AIStudioDialog
+
+    w = win
+    w.controller.settings.set("ai_studio.onboarded", True)
+
+    def studios():
+        return [d for d in w.findChildren(AIStudioDialog) if d.isVisible()]
+
+    def press(target) -> None:
+        target.setFocus()
+        QApplication.processEvents()
+        QTest.keyClick(QApplication.focusWidget() or target, Qt.Key.Key_A,
+                       Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        QApplication.processEvents()
+
+    w.activateWindow()
+    for where in (w.workbench.editor, w.stage.canvas, w.menuBar()):
+        press(where)
+        open_now = studios()
+        assert len(open_now) == 1, (where, open_now)
+        open_now[0].close()
+        QApplication.processEvents()
+        assert not studios()
+
+    # pressed again while it is open (even minimised): the same window comes back to the front
+    press(w.workbench.editor)
+    first = studios()[0]
+    first.showMinimized()
+    QApplication.processEvents()
+    press(w.workbench.editor)
+    assert studios() == [first] and not first.isMinimized()
+    first.close()

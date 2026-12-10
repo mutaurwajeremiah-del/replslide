@@ -19,6 +19,8 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 from domain.ai_studio.deck_spec import ShapeSpec
 from domain.ai_studio.models import DiagramEdge, DiagramNode, DiagramSpec
 
+from application.ai_studio.topics import scaling_profile, structure_example
+
 #: forms this module can draw (anything else falls back to a process flow)
 FORMS = (
     "process flow",
@@ -96,12 +98,14 @@ def _labels(form: str, topic: str, steps: Sequence[str], ideas: Sequence[str], c
     if form == "concept map":
         return [topic_s] + (_clean(ideas, 6) or ["Definition", "Example", "Non-example", "Where it is used"]), extra
     if form == "structure diagram":
-        return ["3", "7", "9", "12", "15", "21"], {"caption": "Index 0 to 5, sorted", "pointer": "mid"}
+        cells, more = structure_example(topic)
+        return cells, more
     if form == "geometric construction":
         eig = "eigen" in topic.lower()
         return (["v", "A v = λ v"] if eig else ["v", "T(v)"]), {"axes": ("x", "y")}
     if form == "graph (line chart)":
-        return ["O(n)", "O(n²)"], {"axes": ("input size n", "time")}
+        prof = scaling_profile(topic)
+        return (list(prof["curves"]) if prof else ["Slower growth", "Faster growth"]), {"axes": ("input size n", "time")}
     # visual metaphor: the analogy, with where it breaks stated
     return ["Familiar idea", "Where it matches", "Where it breaks", topic_s], extra
 

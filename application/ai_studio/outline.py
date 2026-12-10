@@ -10,6 +10,7 @@ bytes that are sent (no project data).
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 from dataclasses import dataclass, field
@@ -78,9 +79,22 @@ class OutlineDraft:
         return not (self.objectives or self.misconceptions or self.polls or self.sources)
 
 
-def payload_from_text(text: str) -> Dict[str, Any]:
-    """The JSON object in a provider reply (tolerates a ```json fence); {} if there is none."""
-    t = text.strip()
+_JSON_ESCAPES = set('"\\/bfnrtu')
+
+
+def repair_copied_json(text: str) -> str:
+    """Undo what a chatbot's Copy button does to JSON shown as rich text (live round-trip with
+    ChatGPT, 2026-12-10): indents copied as ``&#x20;``, a Markdown line break (a backslash) at the
+    end of every line, and Markdown escapes such as ``https\\://``. Valid JSON has none of these
+    (no raw newline can follow a backslash, and only ``"\\/bfnrtu`` may), so a reply that already
+    parses never reaches this."""
+    t = html.unescape(text).replace("\u00a0", " ")
+    t = re.sub(r"\\[ \t]*(\r?\n)", r"\1", t)
+    # Walk escape pairs left to right so an escaped backslash (two backslashes) is kept whole.
+    return re.sub(r"\\(.)", lambda m: m.group(0) if m.group(1) in _JSON_ESCAPES else m.group(1), t, flags=re.DOTALL)
+
+
+def _json_object(t: str) -> Dict[str, Any]:
     fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", t, re.DOTALL)
     if fence:
         t = fence.group(1)
@@ -94,6 +108,13 @@ def payload_from_text(text: str) -> Dict[str, Any]:
     except json.JSONDecodeError:
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def payload_from_text(text: str) -> Dict[str, Any]:
+    """The JSON object in a provider reply (tolerates a ```json fence, and the damage a chatbot's
+    Copy button does to it); {} if there is none."""
+    t = text.strip()
+    return _json_object(t) or _json_object(repair_copied_json(t).strip())
 
 
 def _text(v: Any, limit: int = 400) -> str:

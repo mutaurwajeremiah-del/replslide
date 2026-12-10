@@ -87,6 +87,34 @@ Still not run: E4-E7 and E9 (need a real key or PowerPoint), the real chatbot ro
 A3/A4 as formal runs, and everything that needs Spacedesk. Ctrl+Z after a tidy and auto-tidy of
 new writing were not tried live (both are covered by tests).
 
+## 2026-12-10 night: ChatGPT round-trip and the last click-run bugs (from source, recorded)
+
+**Real chatbot round-trip: PASS** (video docs/recordings/v1.1.1-chatbot-round-trip.mp4, gitignored).
+Sorting lecture request > Free Account > Copy Prompt > the teacher pasted it into ChatGPT (free
+account) and copied the reply with ChatGPT's own Copy button > pasted in ReplSlide > Build.
+- First try FAILED: "The pasted reply has no JSON object in it." ChatGPT's Copy button turns the
+  JSON into Markdown text: a backslash at the end of every line, indents as `&#x20;`, links as
+  `https\://`. Fixed: the pasted reply is repaired before reading (valid JSON escapes kept); a
+  reply that has JSON but can't be read now says so instead of "no JSON".
+- After the fix: "Built from your chatbot's reply". ChatGPT's 4 objectives, 2 misconceptions, poll
+  (question, options, right answer, why each wrong answer is wrong) and 2 sources are in the deck
+  and files, sources marked unverified.
+
+**Found by the round-trip and fixed**
+| Problem | Before | After |
+|---|---|---|
+| Sorting lecture content | binary-search slides, `binary_search.py/.cpp`, "linear vs logarithmic" chart, "monotonic ordering" takeaway: any topic with "sort", "algorithm" or "complexity" used the search template | sorting slides, a Bubble Sort vs Quick Sort demo in Python and C++ (same comparison counts: 10 and 7 on [5, 2, 9, 1, 7]), O(n²) vs O(n log n) chart and table |
+| Topics with no built-in content (e.g. recursion) | got the binary-search code and Big-O chart | no borrowed code or chart |
+| Title slide / prompt "Topic:" line | "Prepare a 20-minute lecture comparing Bubble Sort and Quick Sort for fir" | "Bubble Sort and Quick Sort"; a long topic is cut between words with "…" |
+| Build when the project already has a file of the same name | **overwrote it silently** | keeps the teacher's file and says so in Validate |
+
+**Click-run leftovers, fixed**
+| Problem | After |
+|---|---|
+| Opening a project froze the window ~4.6 s while PowerPoint opened the deck | PowerPoint opens the deck in the background; the Stage says "Opening the slides in PowerPoint…" and the code is usable at once; closing or reopening meanwhile is safe (the late deck is closed, never shown) |
+| Only the starter tabs came back on reopen | every open code tab and the active one are saved on close and restored (deleted files skipped) |
+| Ctrl+Shift+A "did nothing" once | works from the editor, the Stage and the menu bar (test). It also opened a new, identical AI Studio window over the last one each time, which looks like nothing happened: now the open window is brought to the front |
+
 ## 2026-12-10 evening: recorded click run (from source, real PowerPoint, laptop screen)
 
 Fresh profile (throwaway APPDATA), app run from source, every click a real mouse click, screen
@@ -122,11 +150,9 @@ Fixed after the run (tests in tests/ui/test_bad_cases.py; all fail on the old co
 - While PowerPoint opened the deck the Stage showed "Slide 0" and "Separate Slide Show Window";
   now "Opening the slides in PowerPoint…".
 
-Not fixed yet:
-- **Opening a project with live PowerPoint freezes the window for about 4.6 s** (measured: one
-  UI-thread gap of 4.59 s while PowerPoint opens the deck). The deck open runs on the UI thread.
-- Only the active file tab comes back on reopen (main.c; sort_demo.py was also open). The project
-  file saves no list of open tabs.
+Not fixed yet (both fixed later the same night, see "night: ChatGPT round-trip" below):
+- ~~Opening a project with live PowerPoint freezes the window for about 4.6 s~~
+- ~~Only the active file tab comes back on reopen~~
 
 ## 2026-12-10 late: slide checks with real PowerPoint (from source, laptop screen only)
 
@@ -279,7 +305,7 @@ text first; nothing may be sent if you press No.
 - [x] **E2. Attach files.** (2026-12-10 PASS, content notes above.) Attach a real Word handout, a PowerPoint and a PDF. Each shows its
       character count (a scanned PDF shows "not usable"). Build offline: the deck has a
       "From Your Materials" slide after the title and the lesson notes list the key points.
-- [~] **E3. Free account bridge.** (2026-12-10: all but the real chatbot send.) Free Account tab > Copy Prompt > Open ChatGPT (and Claude,
+- [x] **E3. Free account bridge.** (2026-12-10 night: PASS with real ChatGPT, after the copy-button fix.) Free Account tab > Copy Prompt > Open ChatGPT (and Claude,
       Gemini): the chatbot opens in the browser. Paste, send, copy the whole reply back, Build:
       the deck uses the chatbot's objectives and polls. A reply with no JSON gives a plain error.
 - [ ] **E4. Test Connection** with a real key (OpenAI, Anthropic, Gemini): the status line says

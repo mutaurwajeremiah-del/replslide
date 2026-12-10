@@ -69,6 +69,11 @@ def test_topic_is_the_subject_not_the_audience() -> None:
     assert _infer_topic_title("Prepare a 50-minute lecture on eigenvalues for first-year students.") == "Eigenvalues"
     assert _infer_topic_title("Explain how to decode base64") == "Decode base64"
     assert _infer_topic_title("Make slides about binary search trees") == "Binary search trees"
+    assert _infer_topic_title(
+        "Prepare a 20-minute lecture comparing Bubble Sort and Quick Sort for first-year students: a trace."
+    ) == "Bubble Sort and Quick Sort"
+    long_title = _infer_topic_title("Build " + "wonderful " * 12 + "things")
+    assert long_title.endswith("…") and " wonderful…" in " " + long_title and len(long_title) <= 73
 
 
 # -- models ---------------------------------------------------------------------------
