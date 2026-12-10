@@ -260,13 +260,29 @@ def _is_mark(b: _Box, ref_h: float) -> bool:
     return max(b.h, b.w) < max(6.0, ref_h * 0.3)
 
 
+def _is_flat(b: _Box) -> bool:
+    """A straight, nearly horizontal stroke: a crossbar, dash, minus sign or underline.
+
+    Its height says nothing about the size of the writing, so it never sets the letter height."""
+    if len(b.pts) < 2 or b.w < 3.0 * max(b.h, 1.0):
+        return False
+    chord = math.hypot(b.pts[-1][0] - b.pts[0][0], b.pts[-1][1] - b.pts[0][1])
+    return chord > 0 and _length(b.pts) <= 1.2 * chord
+
+
+def _is_bar(b: _Box, ref_h: float) -> bool:
+    """A flat stroke much lower than the letters (the bar of a T or H, a dash, an underline):
+    like a mark, it joins the line of writing around it instead of starting its own."""
+    return not _is_mark(b, ref_h) and b.h < 0.35 * ref_h and _is_flat(b)
+
+
 def group_lines(boxes: Sequence[_Box]) -> List[List[_Box]]:
     """Split strokes into lines of writing (top to bottom), then split far-apart blocks."""
     if not boxes:
         return []
     ref_h = median([b.h for b in boxes]) or 1.0
-    main = [b for b in boxes if not _is_mark(b, ref_h)]
-    marks = [b for b in boxes if _is_mark(b, ref_h)]
+    main = [b for b in boxes if not _is_mark(b, ref_h) and not _is_bar(b, ref_h)]
+    marks = [b for b in boxes if _is_mark(b, ref_h) or _is_bar(b, ref_h)]
     if not main:  # only dots: one line, nothing to level or size
         return [list(boxes)]
     # Chain letters left to right: a stroke continues the line whose right-most letter is just
@@ -307,7 +323,7 @@ def group_lines(boxes: Sequence[_Box]) -> List[List[_Box]]:
                 return math.inf
             lx0 = min(b.x0 for b in lines[i]) - h
             lx1 = max(b.x1 for b in lines[i]) + h
-            if m.cx < lx0 or m.cx > lx1:
+            if m.x1 < lx0 or m.x0 > lx1:
                 return math.inf
             return abs(my - (y0 + y1) / 2.0)
 
@@ -321,7 +337,7 @@ def group_lines(boxes: Sequence[_Box]) -> List[List[_Box]]:
     # Two blocks of writing side by side at the same height are separate "lines".
     out: List[List[_Box]] = []
     for line in lines:
-        hs = [b.h for b in line if not _is_mark(b, ref_h)] or [ref_h]
+        hs = [b.h for b in line if not _is_mark(b, ref_h) and not _is_bar(b, ref_h)] or [ref_h]
         gap_limit = 4.0 * max(8.0, median(hs))
         cur: List[_Box] = []
         right = -math.inf
@@ -354,7 +370,12 @@ def _split_words(line: List[_Box], gap: float) -> List[List[_Box]]:
 
 def _refine_line(line: List[_Box], target: float, p: _Params) -> Dict[str, List[Point]]:
     ref = median([b.h for b in line]) or 1.0
-    main = [b for b in line if not _is_mark(b, ref)] or line
+    letters = [b for b in line if not _is_mark(b, ref) and not _is_bar(b, ref) and not _is_flat(b)]
+    if not letters:
+        # only dashes, bars and dots: there is no letter height to size to or baseline to
+        # level, so leave them where they are (they are still smoothed)
+        return {b.sid: list(b.pts) for b in line}
+    main = letters
     h_med = max(1.0, median([b.h for b in main]))
     # level: robust fit through the bottoms of the letters
     xs = [b.cx for b in main]

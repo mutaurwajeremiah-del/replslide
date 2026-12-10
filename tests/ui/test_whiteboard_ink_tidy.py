@@ -184,3 +184,28 @@ def test_tidy_button_is_an_icon_like_its_neighbours(win) -> None:
     assert b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
     assert not b.icon().isNull()
     assert b.accessibleName() == "Tidy handwriting"
+
+
+def test_accept_and_cancel_are_on_screen_at_a_normal_window_size(win) -> None:
+    """Live run C4: at 1712 px wide the toolbar was full and the two buttons were squeezed out of sight."""
+    _boot, w = win
+    w.resize(1712, 1007)
+    wb = w.workbench
+    QApplication.processEvents()  # let the sample project finish loading, then show the board
+    wb.set_mode(WorkbenchMode.BOARD)
+    QApplication.processEvents()
+    assert wb.btn_wb_tidy.isVisible()
+    _write_word(wb.whiteboard)
+    wb.whiteboard.preview_tidy()
+    QApplication.processEvents()
+    assert wb.wb_tidy_bar.isVisible()
+    rects = []
+    for b in (wb.btn_tidy_accept, wb.btn_tidy_cancel):
+        assert b.isVisible() and b.width() >= b.minimumSizeHint().width()
+        r = b.rect().translated(b.mapTo(w, b.rect().topLeft()))
+        assert w.rect().contains(r)
+        rects.append(r)
+    assert not rects[0].intersects(rects[1])
+    wb.btn_tidy_cancel.click()
+    QApplication.processEvents()
+    assert not wb.wb_tidy_bar.isVisible()

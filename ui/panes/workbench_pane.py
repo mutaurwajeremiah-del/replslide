@@ -609,13 +609,23 @@ class WorkbenchPane(QWidget):
         self.btn_wb_tidy.setMenu(menu)
         lay.addWidget(self.btn_wb_tidy)
         # Accept / Cancel for a preview (only visible while one is shown)
-        self.btn_tidy_accept = chrome.tool_button(bar, text="Accept tidy", tip="Keep the tidied writing (Ctrl+Z undoes it)")
+        # Accept / Cancel get a row of their own under the toolbar: in the toolbar itself there
+        # was no room left at normal window sizes and the two buttons were squeezed out of sight.
+        self.wb_tidy_bar = QWidget(bar.parentWidget())
+        self.wb_tidy_bar.setObjectName("tidyPreviewBar")
+        tl = QHBoxLayout(self.wb_tidy_bar)
+        tl.setContentsMargins(8, 2, 8, 2)
+        tl.setSpacing(6)
+        tl.addWidget(QLabel("Tidy preview (blue): keep it?", self.wb_tidy_bar))
+        self.btn_tidy_accept = chrome.tool_button(self.wb_tidy_bar, text="Accept tidy", tip="Keep the tidied writing (Ctrl+Z undoes it)")
         self.btn_tidy_accept.setAccessibleName("Accept the tidy preview")
-        self.btn_tidy_cancel = chrome.tool_button(bar, text="Cancel", tip="Keep the writing as it was")
+        self.btn_tidy_cancel = chrome.tool_button(self.wb_tidy_bar, text="Cancel", tip="Keep the writing as it was")
         self.btn_tidy_cancel.setAccessibleName("Cancel the tidy preview")
         for b in (self.btn_tidy_accept, self.btn_tidy_cancel):
             b.hide()
-            lay.addWidget(b)
+            tl.addWidget(b)
+        tl.addStretch(1)
+        self.wb_tidy_bar.hide()
 
     def _wire_ink_tidy(self) -> None:
         wb = self.whiteboard
@@ -627,6 +637,7 @@ class WorkbenchPane(QWidget):
     def _on_tidy_preview_changed(self, active: bool) -> None:
         self.btn_tidy_accept.setVisible(active)
         self.btn_tidy_cancel.setVisible(active)
+        self.wb_tidy_bar.setVisible(active)
 
     def _sync_tidy_menu(self) -> None:
         wb = self.whiteboard
@@ -823,6 +834,7 @@ class WorkbenchPane(QWidget):
         wbl.addWidget(btn_wb_export)
 
         bl.addWidget(wb_bar)
+        bl.addWidget(self.wb_tidy_bar)
 
         self.wb_host = QWidget(self.board_page)
         wbhl = QVBoxLayout(self.wb_host)

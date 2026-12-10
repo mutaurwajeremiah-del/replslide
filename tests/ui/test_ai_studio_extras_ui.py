@@ -191,3 +191,34 @@ def test_find_sources_asks_first_then_adds_unverified(tmp_path: Path, monkeypatc
         assert any(s.id == "web_1" and not s.verified for s in svc.state.sources)
     finally:
         dlg.close()
+
+
+def _page(dlg, name: str):
+    for i in range(dlg.tabs.count()):
+        if dlg.tabs.tabText(i) == name:
+            return dlg.tabs.widget(i).widget()
+    raise AssertionError(name)
+
+
+def test_generate_plan_shows_the_plan_tab(tmp_path: Path) -> None:
+    """Live run: Generate Plan switched to tab number 1, which had become Free Account."""
+    _svc, dlg = _dialog(tmp_path)
+    try:
+        dlg.prompt_edit.setPlainText("A 30-minute lesson on binary search")
+        dlg._generate_plan()
+        assert dlg.tabs.tabText(dlg.tabs.currentIndex()) == "Plan"
+        assert dlg.show_tab("Research") and dlg.tabs.tabText(dlg.tabs.currentIndex()) == "Research"
+        assert not dlg.show_tab("No such tab")
+    finally:
+        dlg.close()
+
+
+def test_research_tab_is_no_wider_than_the_create_tab(tmp_path: Path) -> None:
+    """Live run: long service names in the Research dropdowns pushed buttons off the right edge."""
+    _svc, dlg = _dialog(tmp_path)
+    try:
+        assert _page(dlg, "Research").minimumSizeHint().width() <= _page(dlg, "Create").minimumSizeHint().width()
+        # the full name is still there for the reader
+        assert dlg.cmb_image_service.toolTip() == dlg.cmb_image_service.currentText()
+    finally:
+        dlg.close()

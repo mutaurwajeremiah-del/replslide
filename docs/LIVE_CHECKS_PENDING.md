@@ -65,6 +65,28 @@ Still to see by hand: double-clicking a deck from the rebuilt exe opens it witho
 
 Not run this time: E2 (attach Word/PDF/PowerPoint files), E3 (copy prompt), B2 (Export R), C3/C4/C8 (whiteboard tidy). They need no Spacedesk and are still open.
 
+## 2026-12-10 afternoon: the checks that need no Spacedesk (app from source, master 4b5c6945 + fixes)
+
+Run on the laptop only, from source with a throwaway profile, slides in outline mode so the
+teacher's own open PowerPoint was not touched. Project: the Sorting_Algorithms_Lesson sample.
+
+| Check | Result | What was seen |
+|---|---|---|
+| E8 Open Selected Feature | PASS | Ask AI: "Measure how the running time of sorting algorithms grows with input size: empirical complexity" suggested Empirical Complexity Studio; Open Selected Feature opened it on top. Note: the offline advisor does not match plurals ("benchmarks") or "sort" for "sorting". |
+| B2 Export R | PASS | Complexity Studio study (main.c and sort_demo.py, N 100-3000, 6 sizes, 3 runs) > Export R script: a 274-line script; `Rscript` (R 4.6.2) ran it and drew the graph. Small issues: the legend covers the top-left points; the table says "Sure 97%" for an O(1) fit whose R² is 0; one y-axis label reads "0 µs" among ms labels. |
+| E2 Attach files | PASS (content notes) | A .pptx, .docx, .pdf and a scanned (image-only) PDF: character counts 1,802 / 396 / 402; the scanned PDF shows "not usable: no text found (a scanned PDF needs OCR first)". Offline build: "From Your Materials" is slide 3 (after a poll, not straight after the title); the lesson notes have a "From your attached materials" section. Content notes: some noisy bullets, a CS-style poll and a "Python vs C++" slide in a biology lesson; the lesson plan used the 30 minutes in the request while the Duration box still said 50. |
+| E3 Free account bridge | PASS as far as it goes | Copy Prompt put a 7,985-character prompt (with the attached materials) on the clipboard; Open ChatGPT / Claude / Gemini each opened the site in the browser. A reply with no JSON gave a plain error; a chatbot-style reply (JSON in a code fence with chatter around it) built a deck that used its poll and objectives. **Not done:** pasting into a real chatbot and sending (that would send from the teacher's account). |
+| Find Sources (Research tab), first live run | PASS | With online sending off: a plain refusal. With it on, the consent box named the bytes and host (OpenAlex 233 bytes to api.openalex.org; Wikipedia 195 bytes to en.wikipedia.org) and Show Details gave the exact URL. No: "Nothing was sent." Yes: 10 real results each (e.g. "Photosynthesis: Carbon Fixation", Kumar & Singh 1976; "C4 carbon fixation"). Add to Sources added it as "not yet verified". |
+| C4 Preview tidy, Accept / Cancel | FAIL, then PASS after fixes | Two bugs. (1) Writing "HIT": the T's crossbar became a line of its own and was blown up to writing height (5x longer) while "HI" shrank. Fixed in `domain/ink_refinement.py` (flat straight strokes such as crossbars, dashes and underlines now follow their letters and never set the letter size); test `test_crossbars_stay_with_their_letters` uses the exact strokes. (2) The Accept / Cancel buttons were in the accessibility tree but not on screen: the toolbar had no room left. They now sit in their own bar under the toolbar during a preview ("Tidy preview (blue): keep it?"). After both fixes: the preview reads "HIT" correctly, Cancel leaves the board as it was, Accept keeps it ("Tidied 6 strokes"). |
+| C3 Writing size and strength | PASS (via Preview Tidy) | Menu > Writing size > 40 px and Strength > Strong: saved to settings at once; Preview Tidy at 40 px made the word about twice the height of the 24 px preview. Auto-tidy of *new* writing was not tried. |
+| C8 Close and reopen | PASS | After Accept, the app was closed and started again and the project reopened: the tidied writing was there, and Restore Original Writing brought back the raw "HIT" ("Original writing restored (6 strokes)"). The 40 px size choice also survived the restart. |
+| AI Studio Generate Plan | FAIL, then PASS after a fix | Generate Plan jumped to the Free Account tab (it switched to tab number 1, which moved when Free Account was added). Now it switches by name and lands on Plan. |
+| AI Studio Research tab width | FAIL, then PASS after a fix | Long service names made the tab wider than the window: Find Sources showed as "F" and the YouTube and picture buttons were cut off. The dropdowns now have a fixed width (full name in the list and the tooltip) and YouTube moved down a row; the whole tab now fits with no sideways scrollbar. |
+
+Still not run: E4-E7 and E9 (need a real key or PowerPoint), the real chatbot round-trip in E3,
+A3/A4 as formal runs, and everything that needs Spacedesk. Ctrl+Z after a tidy and auto-tidy of
+new writing were not tried live (both are covered by tests).
+
 ## A. Fixes from the 2026-12-09 Spacedesk run (merged in PR #3, never re-checked live)
 
 - [ ] **5. Projector caption wraps.** Complexity Studio > compare 3+ files > *Show on Projector*.
@@ -83,7 +105,7 @@ Not run this time: E2 (attach Word/PDF/PowerPoint files), E3 (copy prompt), B2 (
 ## B. Never checked live at all
 
 - [ ] PowerPoint slide stepping on the projector (Present, Next/Prev from the Presenter View).
-- [ ] Export R script from the live app (Complexity Studio > Export R).
+- [x] Export R script from the live app (Complexity Studio > Export R). PASS 2026-12-10, R 4.6.2 drew the graph.
 - [ ] Annotation ink drawn on the projected slide shows on the Spacedesk screen.
 - [ ] Classroom Share (see section D for the new join slide).
 - [ ] AI Studio: open the generated PPTX in PowerPoint (PowerPoint is single-instance: close other decks first).
@@ -91,19 +113,19 @@ Not run this time: E2 (attach Word/PDF/PowerPoint files), E3 (copy prompt), B2 (
 
 ## C. Whiteboard handwriting cleaner (new, this wave)
 
-- [ ] Whiteboard toolbar shows the **Tidy handwriting** button ("Aa").
+- [x] Whiteboard toolbar shows the **Tidy handwriting** button ("Aa"). (2026-12-10: a sparkle icon, not "Aa".)
 - [ ] Turn **Auto-tidy** on, write two words with the pen/finger/stylus, pause: after about a
       second the words become smoother, level and the chosen size. They still look handwritten
       (not typed text).
-- [ ] Change **Writing size** (16 / 20 / 24 / 32 / 40 px) and **Strength** (Light / Balanced /
-      Strong); new writing follows the new choice.
-- [ ] **Preview tidy** (auto-tidy off): the tidied version is shown as a preview; *Accept* keeps it,
-      *Cancel* leaves the board as it was.
+- [~] Change **Writing size** (16 / 20 / 24 / 32 / 40 px) and **Strength** (Light / Balanced /
+      Strong); new writing follows the new choice. (2026-12-10: PASS through Preview Tidy; auto-tidy of new writing not tried.)
+- [x] **Preview tidy** (auto-tidy off): the tidied version is shown as a preview; *Accept* keeps it,
+      *Cancel* leaves the board as it was. (2026-12-10: PASS after two fixes, see the table above.)
 - [ ] **Restore original writing** puts the raw strokes back; Ctrl+Z undoes a tidy.
 - [ ] A drawing (big shape drawn freehand) is only smoothed, not shrunk to text size.
 - [ ] Projector shows the board (Presenter View > Shows: Whiteboard): the tidied writing appears on
       the Spacedesk screen too.
-- [ ] Close and reopen the project: tidied writing and "Restore original" both still work.
+- [x] Close and reopen the project: tidied writing and "Restore original" both still work. (2026-12-10 PASS, after an app restart.)
 - [ ] Settings survive a restart (auto-tidy on/off, size, strength).
 
 ## D. Classroom Share join slide (new, this wave)
@@ -124,10 +146,10 @@ text first; nothing may be sent if you press No.
 
 - [ ] **E1. Setup guide on first open.** Tools > AI Studio: the 4-step Setup Guide appears once;
       it does not appear on the next open; the *Setup Guide* button reopens it.
-- [ ] **E2. Attach files.** Attach a real Word handout, a PowerPoint and a PDF. Each shows its
+- [x] **E2. Attach files.** (2026-12-10 PASS, content notes above.) Attach a real Word handout, a PowerPoint and a PDF. Each shows its
       character count (a scanned PDF shows "not usable"). Build offline: the deck has a
       "From Your Materials" slide after the title and the lesson notes list the key points.
-- [ ] **E3. Free account bridge.** Free Account tab > Copy Prompt > Open ChatGPT (and Claude,
+- [~] **E3. Free account bridge.** (2026-12-10: all but the real chatbot send.) Free Account tab > Copy Prompt > Open ChatGPT (and Claude,
       Gemini): the chatbot opens in the browser. Paste, send, copy the whole reply back, Build:
       the deck uses the chatbot's objectives and polls. A reply with no JSON gives a plain error.
 - [ ] **E4. Test Connection** with a real key (OpenAI, Anthropic, Gemini): the status line says
@@ -139,7 +161,7 @@ text first; nothing may be sent if you press No.
 - [ ] **E7. Generate Picture with AI** (OpenAI or Gemini key): the picture is saved under
       `assets/ai_images` and appears on a slide at the next build. Anthropic / Ollama /
       offline keep the button disabled with a reason. *Never called for real yet.*
-- [ ] **E8. Ask AI** tab: offline advice lists real features; *Open Selected Feature* opens it
+- [x] **E8. Ask AI** tab (offline part, 2026-12-10 PASS; online picks need a key): offline advice lists real features; *Open Selected Feature* opens it
       (for example Complexity Studio). With an online provider, consent first, then the AI's picks.
 - [ ] **E9. Open the built deck in PowerPoint** (close any running PowerPoint first): the
       pictures show, their alt text is set, and the credit caption is readable.
