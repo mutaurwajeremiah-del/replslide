@@ -87,6 +87,49 @@ Still not run: E4-E7 and E9 (need a real key or PowerPoint), the real chatbot ro
 A3/A4 as formal runs, and everything that needs Spacedesk. Ctrl+Z after a tidy and auto-tidy of
 new writing were not tried live (both are covered by tests).
 
+## 2026-12-10 evening: v1.1.1 hardening sweep (branch hardening/v1.1.1, from source, offscreen)
+
+Automated, laptop only, throwaway profiles, slides in outline mode (the teacher's PowerPoint was
+not touched). Every one of the app's commands pressed once, then 25 bad cases one process each.
+
+**The three suspected click bugs from the live run**
+- "The app ignores Close / Alt+F4": not a bug. A real click on X and a real WM_CLOSE close it at
+  once; the automation tool's UI-Automation "invoke" and posted Alt+F4 are not real input.
+- "Ctrl+Shift+A does nothing with the whiteboard focused": not a bug (works from code, board and notes).
+- Enter in an AI Studio box pressed a button the teacher never touched (opened the Setup Guide): REAL, fixed.
+
+**Fixed (each has a test)**
+| Problem | Before | After |
+|---|---|---|
+| Close Project, then open one again | **app crashed** (access violation / heap corruption) within 1-7 tries, also on a real display | 75 cycles clean; test runs 12 every time |
+| Projector Preset | froze ~3.8 s | ~0.1 s |
+| Highlight (key 3) after a pen | kept drawing the pen colour | yellow highlighter |
+| Apply / Dismiss / Undo Cue, Back to Presenter View with nothing to act on | did nothing, said nothing | say what is missing |
+| Save a read-only / locked file | silent; edit stayed unsaved | "Couldn't save main.c: the file is read-only, or another program has it open..." |
+| Close > Save All when the save fails | **closed anyway, edits lost** | stays open and says why |
+| Damaged project.pw.json | opened the backup copy silently | opens the backup and says so |
+| Empty C file / no main() | raw "undefined reference to `WinMain'" and "Compilation failed. 0 errors." | "Compilation failed. 1 error: No main() function..." |
+| Any compile error | summary said only the count | summary names the first error |
+| Blank lines a program prints | vanished from the Terminal | kept |
+| Program printing very fast (300k lines) | window froze 1-3.5 s at a time | worst stall 0.2-0.4 s |
+| 4 MB source file | hung for minutes (parse + highlighter + complexity hint) | opens in 0.6 s |
+| Binary file named .c | opened as garbage (and saving would wreck it) | refused in plain words |
+| Source saved in Windows-1252 (é, ñ) | accents became U+FFFD; next save made it permanent | accents kept |
+| Zero-byte / random file named .pptx | "Attached presentation" with no slides | refused: "isn't a PowerPoint file ReplSlide can read" |
+| Random bytes named .png | "Imported image" showing nothing | refused |
+
+**Checked and fine:** opening a folder that is not a project; an empty project file (schema
+message); corrupt settings.json at start-up (kept a .corrupt copy, started with defaults);
+corrupt whiteboard file; Unicode and spaces in project and file names (Python and C both run,
+"¡Hola, 世界!" prints right); bad new-file names (`../`, `con.c`, `a:b.c`, blank, 300 chars);
+infinite loop then Stop (stops in under 0.5 s); a program waiting for input (prompt shown);
+Python syntax error (shown in the Terminal and Output); missing .pptx; offline AI with sending
+off (plain refusal before anything is sent).
+
+**Not covered here:** the network actually down while AI sending is on; a C compiler set to a path
+that doesn't exist (the app quietly falls back to the one it finds: worth a notice later);
+slide quality and animations; the recorded live click run on the built exe.
+
 ## A. Fixes from the 2026-12-09 Spacedesk run (merged in PR #3, never re-checked live)
 
 - [ ] **5. Projector caption wraps.** Complexity Studio > compare 3+ files > *Show on Projector*.

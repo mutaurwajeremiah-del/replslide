@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -493,6 +493,16 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
             area.setWidget(page)
             self.tabs.insertTab(i, area, text)
         self.tabs.setCurrentIndex(0)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 (Qt override)
+        # QDialog presses its "default" button on Enter, and which button that is drifts with focus
+        # (Setup Guide at first, later whatever was clicked last, even a hidden one). In a dialog
+        # this full of fields, Enter in a box must never press a button the teacher did not touch.
+        # A focused button still handles its own Enter before the event reaches here.
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def show_tab(self, name: str) -> bool:
         """Switch to the tab with this label. By name, never by number: tabs get added over time."""

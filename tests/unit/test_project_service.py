@@ -46,6 +46,17 @@ def _make_service(
     return svc, recents, pub, clk
 
 
+def _minimal_pptx(tag: bytes = b"") -> bytes:
+    """Smallest file inspect_deck accepts as PowerPoint: a zip with ppt/presentation.xml."""
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("ppt/presentation.xml", b"<p:presentation/>" + tag)
+    return buf.getvalue()
+
+
 def test_create_then_open_round_trip(tmp_path: Path) -> None:
     """Creating a project, closing it, and reopening it succeeds and publishes ProjectViewState."""
     svc, recents, pub, _ = _make_service(tmp_path)
@@ -125,7 +136,7 @@ def test_attach_deck_link_vs_copy_and_encrypted_refused(tmp_path: Path) -> None:
     assert svc.root is not None
 
     deck = tmp_path / "original.pptx"
-    deck.write_bytes(b"PK\x03\x04original-slides")
+    deck.write_bytes(_minimal_pptx(b"original"))
     orig_sha = sha256_file(deck)
 
     svc.attach_presentation(deck, "link")
@@ -135,12 +146,12 @@ def test_attach_deck_link_vs_copy_and_encrypted_refused(tmp_path: Path) -> None:
     assert svc.presentation_changed_on_disk() is False
 
     # Mutate linked deck on disk -> presentation_changed_on_disk returns True
-    deck.write_bytes(b"PK\x03\x04modified-slides-longer")
+    deck.write_bytes(_minimal_pptx(b"modified-and-longer"))
     assert svc.presentation_changed_on_disk() is True
 
     # Attach in copy mode
     deck2 = tmp_path / "copy_me.pptx"
-    deck2.write_bytes(b"PK\x03\x04copy-payload")
+    deck2.write_bytes(_minimal_pptx(b"copy"))
     deck2_sha = sha256_file(deck2)
     svc.attach_presentation(deck2, "copy")
     assert svc.manifest.presentation.mode == "copy"

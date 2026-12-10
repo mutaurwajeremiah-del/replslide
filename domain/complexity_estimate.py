@@ -127,6 +127,21 @@ _PY_LINEAR_METHODS = {"index", "count", "remove", "insert", "copy", "extend", "j
 _INPUT_HINTS = ("input(", "stdin", ".read(", "readline", "readlines", "argv")
 
 
+_INPUT_NAMES = frozenset({"input", "stdin", "argv"})
+_INPUT_ATTRS = frozenset({"stdin", "read", "readline", "readlines", "argv"})
+
+
+def _reads_input(node: ast.AST) -> bool:
+    """Same test as looking for _INPUT_HINTS in the source text, without unparsing it
+    (ast.unparse of every assignment made a 34 kB data file take 0.4 s on the UI thread)."""
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Name) and sub.id in _INPUT_NAMES:
+            return True
+        if isinstance(sub, ast.Attribute) and sub.attr in _INPUT_ATTRS:
+            return True
+    return False
+
+
 def _src(node: ast.AST) -> str:
     try:
         return ast.unparse(node)
@@ -156,7 +171,7 @@ class _PyAnalyzer:
         self.facts = _Facts()
         self.input_names: set[str] = set()
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign) and any(h in _src(node.value) for h in _INPUT_HINTS):
+            if isinstance(node, ast.Assign) and _reads_input(node.value):
                 self.input_names |= {t.id for t in node.targets if isinstance(t, ast.Name)}
         self._time: dict[str, Cost] = {}
         self._space: dict[str, Cost] = {}
@@ -573,10 +588,17 @@ _ESTIMATORS: dict[str, Callable[[str], Optional[Estimate]]] = {
 }
 
 
+MAX_SOURCE_CHARS = 100_000
+
+
 def estimate_file(path: str, source: str) -> Optional[Estimate]:
     """Estimate for a Python or C/C++ source file; None for other files or unreadable code."""
     fn = _ESTIMATORS.get(PurePath(path).suffix.lower())
     if fn is None:
+        return None
+    if len(source) > MAX_SOURCE_CHARS:
+        # Lesson code is small; a data dump or generated file is not worth freezing the
+        # window for (a 5 MB file took over 80 s here before this limit).
         return None
     try:
         return fn(source)

@@ -134,8 +134,13 @@ class RunStateMachine:
         exit_code: int,
         *,
         error_count: int,
+        headline: str = "",
     ) -> bool:
-        """Record compilation completion and determine whether execution may proceed."""
+        """Record compilation completion and determine whether execution may proceed.
+
+        headline is the first error in plain words; it is added to the summary so the
+        teacher sees what went wrong without opening the build log.
+        """
         if self._state != RunState.COMPILING or self._record is None:
             raise InternalError(
                 "BAD_RUN_TRANSITION",
@@ -153,16 +158,22 @@ class RunStateMachine:
         self._record.end = RunEnd.BUILD_FAILED
         self._record.ended_monotonic = self._clock.monotonic()
 
+        message = describe_summary(
+            RunSummary(
+                kind=RunEnd.BUILD_FAILED,
+                exit_code=exit_code,
+            ),
+            error_count=error_count,
+        )
+        if error_count == 0:
+            message = "Compilation failed."  # "0 errors" read as if nothing was wrong
+        if headline:
+            message = f"{message[:-1]}: {headline}"
+        # (headline is only used on this failure path; a clean compile returned above)
         self._summary = RunSummary(
             kind=RunEnd.BUILD_FAILED,
             exit_code=exit_code,
-            message=describe_summary(
-                RunSummary(
-                    kind=RunEnd.BUILD_FAILED,
-                    exit_code=exit_code,
-                ),
-                error_count=error_count,
-            ),
+            message=message,
         )
 
         self._state = RunState.FINISHED

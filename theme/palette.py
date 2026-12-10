@@ -146,7 +146,13 @@ class ThemeManager(QObject):
         if preference not in {"system", "light", "dark"}:
             raise ValueError("preference must be system, light, or dark")
         self._mode = ("dark" if self._system_dark() else "light") if preference == "system" else preference
-        self._app.setStyle("Fusion")
+        # Re-applying an unchanged style, font, palette or stylesheet still repolishes every
+        # widget (seconds on a full window), so each is set only when it actually changes.
+        # (Once a stylesheet is set, style().name() reports the wrapper's empty name, so the
+        # applied style is remembered here instead.)
+        if getattr(self._app, "_replslide_style", None) != "fusion":
+            self._app.setStyle("Fusion")
+            self._app._replslide_style = "fusion"
         register_bundled_fonts()
         font = QFont(pick_font(self._tokens.stack("ui_stack")))
         font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
@@ -156,13 +162,18 @@ class ThemeManager(QObject):
         except (ValidationError, KeyError, TypeError, ValueError):
             body_px = 14 + (2 if touch else 0)
         font.setPixelSize(body_px)
-        self._app.setFont(font)
+        if self._app.font() != font:
+            self._app.setFont(font)
         if self._high_contrast():
-            self._app.setPalette(self._app.style().standardPalette())
-            self._app.setStyleSheet(_stylesheet(self._tokens, self._mode, touch=touch, include_colors=False))
+            palette = self._app.style().standardPalette()
+            qss = _stylesheet(self._tokens, self._mode, touch=touch, include_colors=False)
         else:
-            self._app.setPalette(build_palette(self._tokens, self._mode))
-            self._app.setStyleSheet(build_stylesheet(self._tokens, self._mode, touch=touch, projector=projector))
+            palette = build_palette(self._tokens, self._mode)
+            qss = build_stylesheet(self._tokens, self._mode, touch=touch, projector=projector)
+        if self._app.palette() != palette:
+            self._app.setPalette(palette)
+        if self._app.styleSheet() != qss:
+            self._app.setStyleSheet(qss)
         self.theme_changed.emit(self._mode)
         return self._mode
 

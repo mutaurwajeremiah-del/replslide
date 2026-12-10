@@ -71,7 +71,7 @@ from contracts.enums import (
     TargetPane,
     TimerMode,
 )
-from contracts.errors import ValidationError
+from contracts.errors import PersistenceError, ValidationError
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import (
     MathToolsViewState,
@@ -438,6 +438,59 @@ class _DispatchingPublisher:
 
     def publish(self, state: object) -> None:
         self._dispatch(lambda st=state: self._bus.publish(st))
+
+
+MAX_EDITOR_FILE_BYTES = 20 * 1024 * 1024
+LIVE_ANALYSIS_MAX_CHARS = 300_000  # live problem checks skip files bigger than this
+
+
+def _looks_like_image(path: Path) -> bool:
+    """True when the file starts like a picture format the image viewer can draw."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(4096)
+    except OSError:
+        return False
+    if head.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF87a", b"GIF89a", b"BM")):
+        return True
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return True
+    return b"<svg" in head.lower()
+
+
+def _read_source_text(path: Path) -> str:
+    """Text of a file for the editor, or a plain ValidationError if it isn't one.
+
+    utf-8 first; then Windows-1252 and Latin-1, so a file saved by an older editor keeps
+    its accents (errors="replace" turned each into U+FFFD, and the next save made that
+    permanent). Binary files (images, .exe, .o renamed .c) are refused.
+    """
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise ValidationError("FILE_UNREADABLE", f"Couldn't read {path.name}: {exc.strerror or exc}.") from exc
+    if size > MAX_EDITOR_FILE_BYTES:
+        raise ValidationError(
+            "FILE_TOO_LARGE",
+            f"{path.name} is {size // (1024 * 1024)} MB, too large to open in the editor "
+            f"(the limit is {MAX_EDITOR_FILE_BYTES // (1024 * 1024)} MB).",
+        )
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        raise ValidationError("FILE_UNREADABLE", f"Couldn't read {path.name}: {exc.strerror or exc}.") from exc
+    if b"\x00" in data[:8192]:
+        raise ValidationError(
+            "NOT_TEXT",
+            f"{path.name} isn't a text file (it looks like an image, a program or other binary "
+            "data), so it can't be opened in the code editor.",
+        )
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("latin-1")
 
 
 @dataclass
@@ -1575,7 +1628,7 @@ class WorkspaceController:
         if key not in self._buffers:
             if not full_path.is_file():
                 raise ValidationError("FILE_NOT_FOUND", f"File '{full_path.name}' was not found.")
-            text = full_path.read_text(encoding="utf-8", errors="replace")
+            text = _read_source_text(full_path)
             prof = self.language_for_path(key)
             self._buffers[key] = _MemBuffer(
                 text=text,
@@ -1716,6 +1769,11 @@ class WorkspaceController:
             self._publish_editor_and_problems()
         return ok
 
+    def last_save_error(self) -> str:
+        """Plain words for the latest failed save ('' when the last save worked)."""
+        err = self._autosave.last_error if self._autosave is not None else None
+        return str(err) if err is not None else ""
+
     def save_all(self) -> bool:
         if self._autosave is not None:
             ok = self._autosave.save_all()
@@ -1775,6 +1833,12 @@ class WorkspaceController:
             return
         lang = buf.language or ("python" if key.lower().endswith(".py") else "c")
         live_items: list[ProblemItem] = []
+        if len(buf.text) > LIVE_ANALYSIS_MAX_CHARS:
+            # A data dump or generated file: parsing it on every keystroke froze the window
+            # for minutes (5 MB file, hardening sweep 2026-12-10). Running it still reports errors.
+            for source in ("live", "ext", "ref"):
+                self.diagnostics.clear_source(f"{source}:{key}")
+            return
         if lang in ("c", "cpp", "python"):
             live_items.extend(find_incomplete(buf.text, "python" if lang == "python" else "c", file=key))
             if lang == "python":
@@ -2078,10 +2142,27 @@ class WorkspaceController:
         if not src.is_file():
             raise ValidationError("IMAGE_NOT_FOUND", f"Image '{src.name}' was not found.")
         safe_name = validate_name(src.name, what="image filename")
+        if not _looks_like_image(src):
+            # Random bytes named .png imported "successfully" and then showed nothing.
+            raise ValidationError(
+                "NOT_AN_IMAGE",
+                f"{src.name} isn't a picture ReplSlide can show (PNG, JPEG, GIF, BMP, WebP or SVG). "
+                "It may be damaged, or another kind of file renamed.",
+                recovery_action="choose_another_file",
+            )
         dest = resolve_inside(root, f"assets/{safe_name}")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if dest.resolve() != src.resolve():
-            shutil.copy2(src, dest)
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.resolve() != src.resolve():
+                shutil.copy2(src, dest)
+        except OSError as exc:
+            raise PersistenceError(
+                "IMAGE_COPY_FAILED",
+                f"Couldn't copy {src.name} into the project ({exc.strerror or exc}).",
+                recovery_action="retry",
+                detail=str(exc),
+                cause=exc,
+            ) from exc
         return dest
 
     def search_project(

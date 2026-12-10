@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
-from PySide6.QtCore import QByteArray, QEvent, QFile, QPoint, Qt, QTimer
+from PySide6.QtCore import QByteArray, QEvent, QEventLoop, QFile, QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QImage, QKeyEvent, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
@@ -863,9 +863,13 @@ class MainWindow(QMainWindow):
             elif cmd_id == "file.save":
                 if self.controller.save_active_file():
                     self.toast.show_toast("File saved.")
+                elif self.controller.last_save_error():
+                    self._report_save_failure()
             elif cmd_id == "file.save_all":
                 if self.controller.save_all():
                     self.toast.show_toast("All files saved.")
+                else:
+                    self._report_save_failure()
             elif cmd_id == "file.attach_presentation":
                 self._browse_attach_presentation()
             elif cmd_id == "file.attach_reference":
@@ -924,7 +928,17 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.code_focus":
                 self.code_focus.toggle()
             elif cmd_id == "view.presenter_view":
-                self.presenter.set_mode("slides")
+                showing = (
+                    self.controller.presentation.view_state().session_state is SessionState.RUNNING
+                    or self.stage_mode_window.isVisible()
+                    or self.presenter.dual
+                )
+                if showing:
+                    self.presenter.set_mode("slides")
+                else:  # nothing is on the projector, so there is no Presenter View to return to
+                    self.toast.show_toast(
+                        "Presenter View appears while the projector or a slide show is on. Press F5 to present."
+                    )
             elif cmd_id == "view.restore_split":
                 self._restore_split()
             elif cmd_id == "view.stage_mode":
@@ -1319,11 +1333,16 @@ class MainWindow(QMainWindow):
     # -- Keyboard Routing & Focus Zones -----------------------------------
 
     def eventFilter(self, watched, event) -> bool:
-        if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+        # Installed on the whole application: every event of every widget passes here, so
+        # anything that is not a key or mouse press leaves at once.
+        etype = event.type()
+        if etype != QEvent.Type.KeyPress and etype != QEvent.Type.MouseButtonPress:
+            return False
+        if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_routed_keypress(event):
                 return True
         elif (
-            event.type() == QEvent.Type.MouseButtonPress
+            etype == QEvent.Type.MouseButtonPress
             and isinstance(watched, QWidget)
             and self.stage_mode_window.isVisible()
             and self.isAncestorOf(watched)
@@ -1640,11 +1659,18 @@ class MainWindow(QMainWindow):
         # the app (or a crash) while it is on cannot overwrite the personal theme/fonts.
         self._projector_active = not self._projector_active
         self._projector_theme = "light"
-        self._apply_all_settings_and_theme()
+        # Resizing every widget takes a moment: say so first and show a busy cursor, so the
+        # press never looks ignored.
         if self._projector_active:
             self.toast.show_toast("Projector Preset ON — high-visibility classroom sizing enabled.")
         else:
             self.toast.show_toast("Projector Preset OFF — restored personal workspace sizing.")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
+            self._apply_all_settings_and_theme()
+        finally:
+            QApplication.restoreOverrideCursor()
 
     def _maximise_pane(self, which: str) -> None:
         if self._saved_h_sizes is None:
@@ -2021,6 +2047,10 @@ class MainWindow(QMainWindow):
     def _select_annot_tool(self, tool: AnnotationTool) -> None:
         ov = self._active_annotation_overlay()
         ov.set_tool(tool)
+        if tool is AnnotationTool.HIGHLIGHT:
+            # "Highlight" (key 3) is the yellow highlighter, as on the palette; the freehand
+            # tool alone kept whatever pen colour was last chosen (red after key 1).
+            ov.set_brush("highlight")
         if tool is AnnotationTool.SPOTLIGHT:
             ov.set_spotlight_active(True)
 
@@ -2169,6 +2199,12 @@ class MainWindow(QMainWindow):
         )
         self.pages.setCurrentIndex(1)
         self._refresh_enablement()
+        if getattr(self.controller.projects, "open_warnings", ()):
+            # The manifest was damaged and its backup was used: say so instead of opening quietly.
+            self.toast.show_toast(
+                "This project's file list (project.pw.json) was damaged, so ReplSlide opened its "
+                "backup copy. Check that your files and slides are all there."
+            )
         if recovery_candidates:
             self._prompt_recovery_dialog()
 
@@ -2877,9 +2913,19 @@ class MainWindow(QMainWindow):
         )
         if resp == QMessageBox.StandardButton.Cancel:
             return False
-        if resp == QMessageBox.StandardButton.SaveAll:
-            self.controller.save_all()
+        if resp == QMessageBox.StandardButton.SaveAll and not self.controller.save_all():
+            # Closing now would throw the edits away; stay open so they can be saved elsewhere.
+            self._report_save_failure()
+            return False
         return True
+
+    def _report_save_failure(self) -> None:
+        QMessageBox.warning(
+            self,
+            "Couldn't Save",
+            self.controller.last_save_error()
+            or "A file couldn't be saved. Your changes are still in the editor.",
+        )
 
     def _placement_file(self) -> Path:
         return self.controller.config_dir / "window_placement.json"

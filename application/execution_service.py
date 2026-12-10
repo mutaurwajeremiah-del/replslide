@@ -24,6 +24,7 @@ from contracts.view_states import (
 from infrastructure.execution.diagnostics_parsers import (
     count_errors,
     parse_output,
+    summarise_build_failure,
     to_problem_items,
 )
 from infrastructure.execution.output_pipeline import (
@@ -641,7 +642,9 @@ class ExecutionService:
 
     def _handle_compile_exit(self, exit_code: int) -> None:
         """Interpret compiler output and decide whether execution can proceed."""
-        diagnostics = parse_output(
+        # Compile errors and link errors (an empty file has no main(); a missing function body):
+        # counting only compile errors reported link failures as "0 errors".
+        headline, diagnostics = summarise_build_failure(
             self._all_output_text(),
             self._compiler_kind,
         )
@@ -657,6 +660,7 @@ class ExecutionService:
         success = self._machine.compile_finished(
             exit_code,
             error_count=errors,
+            headline=(headline[:197] + "...") if len(headline) > 200 else headline,
         )
 
         if not success:
