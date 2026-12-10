@@ -578,13 +578,21 @@ class CueUi:
     # -- commands ----------------------------------------------------------
 
     def execute(self, cmd_id: str) -> bool:
+        # A menu press or shortcut always answers: with no cue waiting (or nothing to undo)
+        # the teacher is told so instead of the press seeming to do nothing.
         if cmd_id == "cue.apply":
-            QTimer.singleShot(0, self._apply_and_toast)
+            if self.service.pending is None:
+                self._w.toast.show_toast("No cue is waiting. Cues appear when you reach a slide that has one.")
+            else:
+                QTimer.singleShot(0, self._apply_and_toast)
         elif cmd_id == "cue.dismiss":
-            self.service.dismiss_pending()
+            if not self.service.dismiss_pending():
+                self._w.toast.show_toast("No cue is waiting.")
         elif cmd_id == "cue.undo":
             if self.service.undo_last():
                 self._w.toast.show_toast("Cue undone.")
+            else:
+                self._w.toast.show_toast("No cue to undo.")
         elif cmd_id == "cue.add_for_slide":
             self.add_cue_dialog()
         elif cmd_id == "cue.add_here":

@@ -222,3 +222,37 @@ def test_research_tab_is_no_wider_than_the_create_tab(tmp_path: Path) -> None:
         assert dlg.cmb_image_service.toolTip() == dlg.cmb_image_service.currentText()
     finally:
         dlg.close()
+
+
+def test_enter_in_a_field_never_presses_a_button(tmp_path: Path) -> None:
+    """Live check 2026-12-10: Enter in an AI Studio box opened the Setup Guide (the dialog's
+    default button). Enter in a box now does nothing; Enter on a focused button still presses it."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QComboBox, QLineEdit, QPushButton, QSpinBox
+
+    _svc, dlg = _dialog(tmp_path)
+    try:
+        opened: list[str] = []
+        dlg._run_onboarding = lambda *a, **k: opened.append("guide")  # type: ignore[method-assign]
+        pressed: list[str] = []
+        for b in dlg.findChildren(QPushButton):
+            b.clicked.connect(lambda *_a, t=b.text(): pressed.append(t))
+        dlg.btn_setup_guide.setDefault(True)  # the state the dialog opens in
+        fields = [w for t in (QLineEdit, QComboBox, QSpinBox) for w in dlg.findChildren(t)]
+        assert len(fields) > 5
+        for w in fields:
+            dlg.btn_setup_guide.setDefault(True)
+            QTest.keyClick(w, Qt.Key.Key_Return)
+            QTest.keyClick(w, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
+        QTest.keyClick(dlg, Qt.Key.Key_Return)
+        QApplication.processEvents()
+        assert pressed == [] and opened == [], (pressed, opened)
+        assert dlg.isVisible()
+
+        dlg.btn_setup_guide.setFocus()
+        QTest.keyClick(dlg.btn_setup_guide, Qt.Key.Key_Return)
+        QApplication.processEvents()
+        assert opened == ["guide"]
+    finally:
+        dlg.close()

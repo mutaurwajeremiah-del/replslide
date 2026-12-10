@@ -453,13 +453,33 @@ class CodeEditor(QPlainTextEdit):
         if was_shown and machine.shown is None:
             self._clear_suggestion()
 
+    def setPlainText(self, text: str) -> None:  # noqa: N802 (Qt override)
+        """Replace the whole buffer, then refresh the editor once on the finished document.
+
+        QPlainTextEdit rebuilds its document inside setPlainText and announces contentsChanged
+        while the old blocks are being torn down. Reading the text, the cursor or setting the
+        current-line highlight at that moment corrupted memory and crashed the app on the next
+        file load (live check 2026-12-10: Close Project, open it again, crash). So the change
+        handler waits until the new document is complete."""
+        self._replacing_text = True
+        try:
+            super().setPlainText(text)
+        finally:
+            self._replacing_text = False
+        self._on_contents_changed()
+        self._on_cursor_position_changed()
+
     def _on_contents_changed(self) -> None:
+        if getattr(self, "_replacing_text", False):
+            return
         self._cached_revision = -1
         self.revision_changed.emit(self.document().revision())
         self._notify_machine()
         self._update_extra_selections()
 
     def _on_cursor_position_changed(self) -> None:
+        if getattr(self, "_replacing_text", False):
+            return  # setPlainText refreshes once the new document is complete
         cursor = self.textCursor()
         self.caret_moved.emit(cursor.blockNumber() + 1, cursor.positionInBlock() + 1)
         self._notify_machine()
