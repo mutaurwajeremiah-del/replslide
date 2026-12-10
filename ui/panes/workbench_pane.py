@@ -566,9 +566,12 @@ class WorkbenchPane(QWidget):
 
     def _build_ink_tidy(self, bar: QWidget, lay: QHBoxLayout) -> None:
         """The "Aa" menu: auto-tidy toggle, writing size, strength, tidy / preview / restore."""
-        self.btn_wb_tidy = chrome.tool_button(bar, text="Aa", tip="Tidy handwriting: smoother, level, readable writing", checkable=True)
+        # Icon-only like its neighbours: the crowded Split-layout toolbar squeezed an "Aa" text
+        # button below its text width, so the button showed nothing at all.
+        self.btn_wb_tidy = chrome.tool_button(
+            bar, icon="sparkles", tip="Tidy handwriting: smoother, level, readable writing", checkable=True, icon_only=True
+        )
         self.btn_wb_tidy.setAccessibleName("Tidy handwriting")
-        self.btn_wb_tidy.setMinimumWidth(30)
         self.btn_wb_tidy.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.btn_wb_tidy.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
         menu = QMenu(self.btn_wb_tidy)

@@ -10,8 +10,8 @@ drew:
 * **align**: words that bob above or below the line are moved back onto one baseline;
 * **space**: (Strong only) the gaps between words are made even.
 
-Big freehand drawings (taller than any plausible letter) are only smoothed, never shrunk to
-text size. Highlighter strokes are left alone. Everything here is pure Python: no Qt, no NumPy.
+Big freehand drawings (very tall strokes, big shapes, long slanted lines) are only smoothed,
+never shrunk to text size. Highlighter strokes are left alone. Everything here is pure Python: no Qt, no NumPy.
 """
 from __future__ import annotations
 
@@ -34,6 +34,12 @@ STRENGTH_LABELS: Dict[str, str] = {"conservative": "Light", "balanced": "Balance
 
 #: A stroke taller than this (board px) is a drawing, not a letter.
 DRAWING_HEIGHT = 240.0
+#: A stroke at least this tall AND this wide is a shape (circle, box, sketch), not a letter.
+DRAWING_BOX = 150.0
+#: A nearly straight stroke this long that also climbs this much is a drawn line, not a letter
+#: stroke (a flat underline stays with the writing so it moves with its words).
+DRAWING_LINE_LENGTH = 150.0
+DRAWING_LINE_RISE = 100.0
 #: Lines tilted more than this are left at their angle (probably meant, e.g. a slanted label).
 MAX_LEVEL_DEG = 25.0
 
@@ -123,6 +129,22 @@ def _box(sid: str, pts: List[Point]) -> _Box:
 
 def _length(pts: Sequence[Point]) -> float:
     return sum(math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1))
+
+
+def _is_drawing(b: _Box) -> bool:
+    """Big strokes are drawings: they are smoothed but never shrunk to writing size.
+
+    Height alone missed long slanted lines and big shapes drawn below 240 px tall: a single
+    diagonal line drawn across the board was scaled down to letter size."""
+    if b.h > DRAWING_HEIGHT:
+        return True
+    if b.h >= DRAWING_BOX and b.w >= DRAWING_BOX:
+        return True
+    if len(b.pts) >= 2 and b.h >= DRAWING_LINE_RISE:
+        chord = math.hypot(b.pts[-1][0] - b.pts[0][0], b.pts[-1][1] - b.pts[0][1])
+        if chord >= DRAWING_LINE_LENGTH and _length(b.pts) <= 1.15 * chord:
+            return True
+    return False
 
 
 def resample(pts: Sequence[Point], step: float) -> List[Point]:
@@ -388,7 +410,7 @@ def refine_strokes(strokes: Sequence[Stroke], settings: RefineSettings) -> Refin
             continue
         pts = [(float(x), float(y)) for x, y in s.points]
         b = _box(s.id, pts)
-        if b.h > DRAWING_HEIGHT:
+        if _is_drawing(b):
             drawings += 1
             sm = smooth_points(pts, p.sigma)
             if sm != pts:

@@ -175,3 +175,12 @@ def test_saved_choices_are_applied_on_start(tmp_path: Path) -> None:
     finally:
         boot2.window.close()
         boot2.uninstall_crash_hook()
+
+
+def test_tidy_button_is_an_icon_like_its_neighbours(win) -> None:
+    """Live run C1: an "Aa" text button squeezed in the Split layout showed nothing."""
+    _boot, w = win
+    b = w.workbench.btn_wb_tidy
+    assert b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonIconOnly
+    assert not b.icon().isNull()
+    assert b.accessibleName() == "Tidy handwriting"

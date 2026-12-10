@@ -7,6 +7,42 @@ seeing it on screen. Record results (PASS / FAIL + note) in this file and commit
 Set-up used last time: Spacedesk screen DISPLAY20, 1600x720 at x=1920; laptop 1920x1080 @150%.
 Open a project with code files (the "Algorithm Lab" acceptance project works).
 
+## Results of the 2026-12-09 evening run (exe built from master 212ba945)
+
+Seen on screen (laptop + Spacedesk DISPLAY20). Items not listed here are still open.
+
+| Check | Result | What was seen |
+|---|---|---|
+| A3 Studio verdicts | PASS | Python bubble/insertion N=100..3000, 3 runs: "O(n²) or O(n³)" tie, no decisive O(n³). |
+| A4 Flat series | PASS | C sorts flat: note says "runtime barely grows", no "fit about equally well" tie. Projector axes read 1 s / 500 ms / 1k 2k 3k, unit not clipped. (Origin label reads "0 µs" while the rest is ms/s: cosmetic.) |
+| A5 Caption wraps | PASS | Six-file caption wraps to 2 lines; projector window stays 1600 px wide. |
+| A6 Caption separators | PASS | "vs" and "—" read cleanly. |
+| A7 Presenter View bottom row | PASS | Control > Whole app, then "Back to the Presenter View": button row in the same place, not clipped. |
+| A8 Console tail | **FAIL** | bubble_sort.py with stdin "5 5 3 1 4 2" + EOF: the output holds "1 2 3 4 5", but Compact shows the command line, an empty output row and "finished". The printed line is not visible. |
+| B1 Slide stepping | PASS | Presenter View Next/Prev moves the projector (Live PowerPoint). Presenter View catches up about 1 s after the projector. |
+| C1 Tidy button | **FAIL (partly)** | The "Tidy handwriting" menu works (Auto-tidy, Writing size, Strength, Tidy Now, Preview Tidy, Restore Original Writing), but in the Split layout the button has no visible icon: it sits under the Clear-board button. |
+| C2 Auto-tidy | PASS | Two big words written with the mouse became small, level, still hand-drawn "HI IT" after the pause. |
+| C5 Undo a tidy | PASS (toolbar Undo) | Undo brought the untidied stroke back. Ctrl+Z not checked (the key went to another widget). |
+| C6 Drawings not shrunk | **FAIL** | One long freehand stroke (a drawing, ~550 px) was shrunk to letter size; Undo restored it. |
+| C7 Board on projector | PASS | Projector Shows: Whiteboard shows the tidied "HI IT" on DISPLAY20. |
+| C9 Settings saved | PASS (saved; restart not done) | settings.json holds whiteboard.ink_refine=true, size 24, balanced. |
+| D1 Join slide | PASS | Start Classroom Share with the projector open: full-screen join slide (QR, address, PIN) on DISPLAY20; laptop shows only the status chip. Share page answered HTTP 200 on the LAN address. |
+| D3 Hide join slide | PASS | Status-bar Hide and Esc on the projector both return it to the slides; sharing kept running. |
+| D4 Show join slide | PASS | Presenter View "Show or hide the class join slide" brings it back. |
+| D5 Stop removes it | PASS | Stop Classroom Share closes the join slide and the chip; the share address stops answering. |
+| E6 Commons search (core) | PASS (no UI) | Real search for "photosynthesis": 5 images + 5 videos with licence and author; one picture downloaded (502 KB). Not yet clicked through in the dialog. |
+| E4 Gemini key | UNTESTED | No working key yet. The key tried was pasted into the *model* field (plain text in settings.json) and Google answered 403 PERMISSION_DENIED for every model with it. |
+| E5, E7, B6 (real provider calls, AI pictures, Remove Key) | UNTESTED | Waiting for a working API key from the teacher. |
+
+Still open: B2-B5, C3, C4, C8, D2 (phone scan), E1-E3, E8, E9.
+Untested until a working key is available: E4, E5, E7, B6.
+
+Fixed on branch fix/live-run-a8-c1-c6. Re-checked live on 2026-12-10, running from source (not the exe), laptop and Spacedesk: all three now PASS.
+
+- **A8:** the console output now always keeps room for one whole line at the current font size. A shorter output area made Qt scroll past the last line, which showed an empty row. Live: "1 2 3 4 5" shows under the run in Compact, and "0 6 7 8 9" with the projector open.
+- **C1:** the Tidy button is now an icon button (sparkles) like its neighbours, so a crowded toolbar can no longer squeeze it blank. Live: the sparkles icon shows next to the bin in the Split layout.
+- **C6:** besides very tall strokes, big shapes (at least 150 x 150 px) and long, nearly straight slanted lines (150 px or longer, rising 100 px or more) now count as drawings and are only smoothed. Flat underlines still move with their words. Live: with auto-tidy on, a long slanted line kept its size, while a short stroke drawn next to it shrank to letter size.
+
 ## A. Fixes from the 2026-12-09 Spacedesk run (merged in PR #3, never re-checked live)
 
 - [ ] **5. Projector caption wraps.** Complexity Studio > compare 3+ files > *Show on Projector*.

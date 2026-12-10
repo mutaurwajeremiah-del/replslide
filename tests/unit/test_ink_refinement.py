@@ -200,3 +200,23 @@ def test_refine_output_is_finite_and_robust_to_degenerate_input() -> None:
     res = refine_strokes(weird, RefineSettings())
     for pts in res.points.values():
         assert pts and all(math.isfinite(x) and math.isfinite(y) for x, y in pts)
+
+
+def test_long_slanted_line_and_mid_size_shape_are_drawings() -> None:
+    """Live run C6: one long freehand stroke (a drawn line) was shrunk to letter size."""
+    rnd = random.Random(3)
+    line = Stroke("ln", [(100 + i * 5.5, 400 - i * 1.8 + rnd.uniform(-1, 1)) for i in range(101)])  # 550 x 180
+    box = Stroke("bx", [(500, 300), (700, 300), (700, 480), (500, 480), (500, 300)])  # 200 x 180
+    res = refine_strokes([line, box], RefineSettings(24, "balanced"))
+    assert res.drawings == 2
+    for sid, (w, h) in (("ln", (550, 180)), ("bx", (200, 180))):
+        xs = [p[0] for p in res.points[sid]]
+        ys = [p[1] for p in res.points[sid]]
+        assert max(xs) - min(xs) > 0.9 * w and max(ys) - min(ys) > 0.9 * h
+
+
+def test_flat_underline_still_moves_with_its_writing() -> None:
+    strokes = _sloped_line(tilt=0.0, words=2)
+    under = Stroke("u", [(40.0 + i * 4.0, 206.0) for i in range(60)])  # 236 px long, flat
+    res = refine_strokes(strokes + [under], RefineSettings(24, "balanced"))
+    assert res.drawings == 0 and "u" in res.points
