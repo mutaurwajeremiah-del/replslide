@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QObject, QThread, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,6 +23,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QTabWidget,
     QVBoxLayout,
@@ -171,6 +173,8 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self._build_tab_validate()
         self._build_tab_package()
         self._build_tab_ask()
+        self._make_tabs_scroll()
+        self.tab_bridge = self.tabs.widget(1)
         self._link_settings()
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -279,7 +283,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         act_row = QHBoxLayout()
         self.btn_plan = QPushButton("1. Generate Plan", w)
         self.btn_plan.clicked.connect(self._generate_plan)
-        self.btn_build_all = QPushButton("2. Research, Build & Validate", w)
+        self.btn_build_all = QPushButton("2. Research, Build && Validate", w)
         self.btn_build_all.setObjectName("primaryButton")
         self.btn_build_all.clicked.connect(self._run_full_build)
         act_row.addWidget(self.btn_plan)
@@ -318,7 +322,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.ed_revise_slide_id = QLineEdit("s1_title", w)
         self.ed_revise_title = QLineEdit(w)
         self.ed_revise_title.setPlaceholderText("New title for selected slide_id...")
-        self.btn_revise = QPushButton("Revise Slide & Rebuild PPTX", w)
+        self.btn_revise = QPushButton("Revise Slide && Rebuild PPTX", w)
         self.btn_revise.clicked.connect(self._revise_slide)
         rev_row.addWidget(QLabel("Slide ID:", w))
         rev_row.addWidget(self.ed_revise_slide_id)
@@ -356,7 +360,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.txt_validate = QPlainTextEdit(w)
         self.txt_validate.setReadOnly(True)
         lay.addWidget(self.txt_validate, 1)
-        btn = QPushButton("Re-run Validators & PPTX QA", w)
+        btn = QPushButton("Re-run Validators && PPTX QA", w)
         btn.clicked.connect(self._rerun_validate)
         lay.addWidget(btn)
         self.tabs.addTab(w, "Validate")
@@ -400,6 +404,38 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         return StudioRequest(
             prompt=self.prompt_edit.toPlainText().strip(), intent=intent, settings=settings, attached_files=self.attached_paths()
         )
+
+    # -- fitting small screens ------------------------------------------------------------
+
+    def _make_tabs_scroll(self) -> None:
+        """Every tab scrolls, so the window never needs to be taller than the screen."""
+        for i in range(self.tabs.count()):
+            page, text = self.tabs.widget(i), self.tabs.tabText(i)
+            self.tabs.removeTab(i)
+            area = QScrollArea(self.tabs)
+            area.setWidgetResizable(True)
+            area.setFrameShape(QFrame.Shape.NoFrame)
+            area.setWidget(page)
+            self.tabs.insertTab(i, area, text)
+        self.tabs.setCurrentIndex(0)
+
+    def fit_to_screen(self) -> None:
+        """Keep the whole window, title bar to Close button, inside the screen it opens on."""
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            return
+        avail = screen.availableGeometry()
+        w = min(self.width(), int(avail.width() * 0.96))
+        h = min(self.height(), int(avail.height() * 0.94))
+        self.resize(w, h)
+        frame = self.frameGeometry()
+        x = min(max(frame.x(), avail.x()), avail.right() - frame.width() + 1)
+        y = min(max(frame.y(), avail.y()), avail.bottom() - frame.height() + 1)
+        self.move(max(avail.x(), x), max(avail.y(), y))
+
+    def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        super().showEvent(event)
+        self.fit_to_screen()
 
     # -- one set of AI Studio settings: this window and Settings > AI Studio stay in step ------
 
