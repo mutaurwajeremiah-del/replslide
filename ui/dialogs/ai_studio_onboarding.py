@@ -80,7 +80,8 @@ class AIStudioOnboarding(QDialog):
             "<p>Say what your lecture is about. AI Studio plans it and builds real, editable files: a "
             "PowerPoint deck, Python and C++ demos, a lesson plan, speaker notes and a poll, then checks them.</p>"
             "<p>You can attach your own notes, handouts or slides, add free-licensed pictures and videos, "
-            "and ask which ReplSlide features suit the lesson.</p>"
+            "and ask which ReplSlide features suit the lesson. AI pictures can come from a free service "
+            "(Cloudflare or Pollinations, chosen in the Research tab) whichever AI writes the slides.</p>"
             "<p><b>Privacy:</b> it works offline. Nothing is sent to an online AI unless you allow it, and "
             "every time it shows you the exact text first. API keys are kept in Windows Credential Manager, "
             "never in project files.</p>",

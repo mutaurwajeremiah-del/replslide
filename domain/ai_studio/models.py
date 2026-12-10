@@ -1,6 +1,7 @@
 """Versioned domain models and intermediate representations for ReplSlide AI Studio."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -150,6 +151,25 @@ class ValidationReport:
         )
 
 
+# Picture services ("same" = the text provider draws them) and the fallback choices.
+IMAGE_PROVIDERS: Tuple[str, ...] = ("same_as_text", "cloudflare", "pollinations", "openai_compatible", "gemini")
+IMAGE_FALLBACKS: Tuple[str, ...] = ("none", "pollinations", "cloudflare", "openai_compatible", "gemini")
+TEXT_FALLBACKS: Tuple[str, ...] = ("none", "local_offline", "gemini", "openai_compatible", "anthropic", "ollama_local")
+
+_KEY_PREFIXES = ("AIza", "sk-", "sk_", "sk-ant-", "gsk_", "hf_", "pk_")
+
+
+def looks_like_api_key(text: str) -> bool:
+    """True when a value typed as a model name is really an API key (a common mix-up)."""
+    t = (text or "").strip()
+    if not t or " " in t:
+        return False
+    if t.startswith(_KEY_PREFIXES) and len(t) >= 20:
+        return True
+    # model ids are short and readable (gemini-2.5-flash, gpt-4o-mini); keys are long random runs
+    return len(t) >= 32 and not re.search(r"[-./:]", t) and bool(re.search(r"\d", t)) and bool(re.search(r"[A-Za-z]", t))
+
+
 @dataclass
 class StudioSettings:
     audience: str = "First-year university students"
@@ -177,6 +197,9 @@ class StudioSettings:
     provider_id: str = "local_offline"
     model_id: str = ""
     endpoint: str = ""
+    image_provider: str = "same_as_text"
+    image_fallback: str = "none"
+    fallback_provider: str = "none"
     allow_external_research: bool = False
     allow_external_transmission: bool = False
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
@@ -200,6 +223,9 @@ class StudioSettings:
                 "provider_id": self.provider_id,
                 "model_id": self.model_id,
                 "endpoint": self.endpoint,
+                "image_provider": self.image_provider,
+                "image_fallback": self.image_fallback,
+                "fallback_provider": self.fallback_provider,
                 "allow_external_research": bool(self.allow_external_research),
                 "allow_external_transmission": bool(self.allow_external_transmission),
             }
@@ -224,6 +250,9 @@ class StudioSettings:
             "provider_id",
             "model_id",
             "endpoint",
+            "image_provider",
+            "image_fallback",
+            "fallback_provider",
             "allow_external_research",
             "allow_external_transmission",
         }
@@ -257,6 +286,9 @@ class StudioSettings:
             provider_id=str(raw.get("provider_id", "local_offline")),
             model_id=str(raw.get("model_id", "")),
             endpoint=str(raw.get("endpoint", "")),
+            image_provider=str(raw.get("image_provider", "same_as_text")),
+            image_fallback=str(raw.get("image_fallback", "none")),
+            fallback_provider=str(raw.get("fallback_provider", "none")),
             allow_external_research=bool(raw.get("allow_external_research", False)),
             allow_external_transmission=bool(raw.get("allow_external_transmission", False)),
             extra=_split_extra(raw, known),

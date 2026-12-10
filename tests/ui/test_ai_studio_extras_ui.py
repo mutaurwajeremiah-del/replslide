@@ -55,7 +55,7 @@ def test_remove_key_and_image_button_follow_provider(tmp_path: Path) -> None:
         dlg._remove_key()
         assert "No key" in dlg.lbl_status.text()
         dlg.cmb_provider.setCurrentIndex(dlg.cmb_provider.findData("anthropic"))
-        assert not dlg.btn_gen_image.isEnabled() and "OpenAI or Gemini" in dlg.btn_gen_image.toolTip()
+        assert not dlg.btn_gen_image.isEnabled() and "picture service" in dlg.btn_gen_image.toolTip()
     finally:
         dlg.close()
 

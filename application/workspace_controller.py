@@ -47,7 +47,7 @@ from application.math_ink_service import MathInkService
 from application.ai_studio.builders import export_diagram_to_whiteboard
 from application.ai_studio.service import AIStudioService
 from application.complexity_service import run_study
-from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode
+from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode, looks_like_api_key
 from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
 from application.lesson_packager import PackageOptions, SlideInfo
@@ -1822,6 +1822,11 @@ class WorkspaceController:
             mode = TeachingMode(str(self.settings.get("ai_studio.teaching_mode") or "intuition_first"))
         except ValueError:
             mode = TeachingMode.INTUITION_FIRST
+        model = str(self.settings.get("ai_studio.model") or "").strip()
+        if looks_like_api_key(model):
+            # a key typed into the model field sits in settings.json as plain text: remove it
+            self.settings.set("ai_studio.model", "")
+            model = ""
         return StudioSettings(
             audience=str(self.settings.get("ai_studio.audience") or "First-year university students"),
             learner_band=band,
@@ -1829,8 +1834,11 @@ class WorkspaceController:
             duration_min=int(self.settings.get("ai_studio.duration_min") or 50),
             design_theme=str(self.settings.get("ai_studio.deck_theme") or "studio_light"),
             provider_id=str(self.settings.get("ai_studio.provider") or "local_offline"),
-            model_id=str(self.settings.get("ai_studio.model") or ""),
+            model_id=model,
             endpoint=str(self.settings.get("ai_studio.endpoint") or ""),
+            image_provider=str(self.settings.get("ai_studio.image_provider") or "same_as_text"),
+            image_fallback=str(self.settings.get("ai_studio.image_fallback") or "none"),
+            fallback_provider=str(self.settings.get("ai_studio.fallback_provider") or "none"),
             allow_external_research=bool(self.settings.get("ai_studio.allow_external_research")),
             allow_external_transmission=bool(self.settings.get("ai_studio.allow_external_transmission")),
         )
