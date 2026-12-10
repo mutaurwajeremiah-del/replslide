@@ -182,6 +182,8 @@ class StudioSettings:
     design_theme: str = "studio_light"
     teaching_mode: TeachingMode = TeachingMode.INTUITION_FIRST
     interactivity_level: str = "high"
+    #: auto | academic_lecture | technical | product | research | tutorial | workshop | demonstration | concise_reference
+    presentation_style: str = "auto"
     output_artifacts: List[str] = field(
         default_factory=lambda: [
             "deck",
@@ -218,6 +220,7 @@ class StudioSettings:
                 "design_theme": self.design_theme,
                 "teaching_mode": self.teaching_mode.value,
                 "interactivity_level": self.interactivity_level,
+                "presentation_style": self.presentation_style,
                 "output_artifacts": list(self.output_artifacts),
                 "require_citations": bool(self.require_citations),
                 "provider_id": self.provider_id,
@@ -245,6 +248,7 @@ class StudioSettings:
             "design_theme",
             "teaching_mode",
             "interactivity_level",
+            "presentation_style",
             "output_artifacts",
             "require_citations",
             "provider_id",
@@ -281,6 +285,7 @@ class StudioSettings:
             design_theme=str(raw.get("design_theme", "studio_light")),
             teaching_mode=mode,
             interactivity_level=str(raw.get("interactivity_level", "high")),
+            presentation_style=str(raw.get("presentation_style", "auto")),
             output_artifacts=out_arts,
             require_citations=bool(raw.get("require_citations", True)),
             provider_id=str(raw.get("provider_id", "local_offline")),

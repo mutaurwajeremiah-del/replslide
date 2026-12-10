@@ -150,7 +150,7 @@ from infrastructure.powerpoint.window_geometry import (
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 
 
 @dataclass(frozen=True)
@@ -513,7 +513,14 @@ class WorkspaceController:
                 self.math_ink_stage5 = MathInkStage5Pipeline()
                 self.math_ink.register(GeometricMathRecogniser(), first=True)
         # Integrated AI Studio orchestrator (offline-first, OS credential store for keys)
-        self.ai_studio = AIStudioService(secrets=default_secret_store())
+        # Bundled skills plus the teacher's own (in the config folder); safe mode ignores the
+        # teacher's skill folder, like other user extensions.
+        from application.ai_studio.skills import SkillLibrary, default_user_skills_dir
+
+        self.ai_studio = AIStudioService(
+            secrets=default_secret_store(),
+            skills=SkillLibrary(user_dir=None if self._safe_mode else default_user_skills_dir()),
+        )
         # P3-27: formula pictures use the same gate (stub recogniser until a model is cleared).
         self.formula_import = FormulaImportService()
         # P4-32: provenance for every inserted equation (.pw/equations/), on by default.
@@ -1833,6 +1840,10 @@ class WorkspaceController:
             teaching_mode=mode,
             duration_min=int(self.settings.get("ai_studio.duration_min") or 50),
             design_theme=str(self.settings.get("ai_studio.deck_theme") or "studio_light"),
+            technical_depth=str(self.settings.get("ai_studio.technical_depth") or "balanced"),
+            tone=str(self.settings.get("ai_studio.tone") or "clear_academic"),
+            interactivity_level=str(self.settings.get("ai_studio.interactivity_level") or "high"),
+            presentation_style=str(self.settings.get("ai_studio.presentation_style") or "auto"),
             provider_id=str(self.settings.get("ai_studio.provider") or "local_offline"),
             model_id=model,
             endpoint=str(self.settings.get("ai_studio.endpoint") or ""),

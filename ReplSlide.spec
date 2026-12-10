@@ -16,6 +16,7 @@ datas = [
     (str(ROOT / "resources" / "lens"), "resources/lens"),
     (str(ROOT / "resources" / "app.ico"), "resources"),
     (str(ROOT / "resources" / "brand"), "resources/brand"),
+    (str(ROOT / "resources" / "skills"), "resources/skills"),
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."),
 ]

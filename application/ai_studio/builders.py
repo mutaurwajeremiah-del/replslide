@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
+
+from application.ai_studio.diagram_layouts import diagram_for, shapes_for
 
 from application.complexity_service import StudySpec
 from application.lesson_packager import PackageOptions, SlideInfo
@@ -228,8 +230,23 @@ def build_code_artifacts(topic: str) -> List[CodeArtifactSpec]:
     ]
 
 
-def build_diagram_spec(topic: str) -> DiagramSpec:
-    """Create a notional-machine diagram spec ready for slides and ReplSlide Whiteboard."""
+def build_diagram_spec(
+    topic: str,
+    *,
+    form: str = "",
+    reason: str = "",
+    steps: Sequence[str] = (),
+    ideas: Sequence[str] = (),
+    contrast: str = "",
+) -> DiagramSpec:
+    """The lesson's diagram, ready for slides and ReplSlide Whiteboard.
+
+    With ``form`` (from the Visual Explainer) it is drawn in that visual form from the lesson's
+    own steps and ideas; without it, the classic three-step notional-machine flow.
+    """
+    equations = ["A v = \\lambda v" if "eigen" in topic.lower() else "T(n) = T(n/2) + O(1)"]
+    if form:
+        return diagram_for(topic, form, steps=steps, ideas=ideas, contrast=contrast, reason=reason, equations=equations)
     return DiagramSpec(
         id="diag_notional",
         title=f"Notional Machine: {topic}",
@@ -243,7 +260,7 @@ def build_diagram_spec(topic: str) -> DiagramSpec:
             DiagramEdge("n1", "n2", "map"),
             DiagramEdge("n2", "n3", "verify"),
         ],
-        equations=["A v = \\lambda v" if "eigen" in topic.lower() else "T(n) = T(n/2) + O(1)"],
+        equations=equations,
     )
 
 
@@ -323,13 +340,17 @@ def build_deck_spec(
             slide_id="s3_notional",
             layout="shapes_diagram",
             title=diagram.title,
-            shapes=[
-                ShapeSpec("roundRect", "1. Concrete Input", "card", 0.08, 0.30, 0.24, 0.22),
-                ShapeSpec("rightArrow", "map", "arrow", 0.34, 0.36, 0.06, 0.10),
-                ShapeSpec("ellipse", "2. Invariant Check", "warning", 0.42, 0.30, 0.24, 0.22),
-                ShapeSpec("rightArrow", "verify", "arrow", 0.68, 0.36, 0.06, 0.10),
-                ShapeSpec("roundRect", "3. Output", "accent", 0.76, 0.30, 0.18, 0.22),
-            ],
+            shapes=(
+                shapes_for(diagram)
+                if diagram.extra.get("form")
+                else [
+                    ShapeSpec("roundRect", "1. Concrete Input", "card", 0.08, 0.30, 0.24, 0.22),
+                    ShapeSpec("rightArrow", "map", "arrow", 0.34, 0.36, 0.06, 0.10),
+                    ShapeSpec("ellipse", "2. Invariant Check", "warning", 0.42, 0.30, 0.24, 0.22),
+                    ShapeSpec("rightArrow", "verify", "arrow", 0.68, 0.36, 0.06, 0.10),
+                    ShapeSpec("roundRect", "3. Output", "accent", 0.76, 0.30, 0.18, 0.22),
+                ]
+            ),
             equations=list(diagram.equations),
             speaker_notes="Walk left-to-right; switch to Whiteboard in Split View for live tracing.",
             shareable_notes=diagram.caption,

@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "id": "replslide.active-learning-designer",
+  "name": "Active Learning Designer",
+  "version": "1.0.0",
+  "description": "Predictions, polls, retrieval, think-pair-share, debugging tasks, worked-example completion, comparisons and short applications that serve the objective.",
+  "stage": "pedagogy",
+  "activation_triggers": [
+    "module:poll",
+    "poll",
+    "interactive_lesson"
+  ],
+  "activation_keywords": [
+    "poll",
+    "polls",
+    "interactive",
+    "engagement",
+    "participation",
+    "think-pair-share"
+  ],
+  "inputs": [
+    "LessonPlanSpec"
+  ],
+  "outputs": [
+    "PollSpec[]",
+    "polls/conceptest_poll.json"
+  ],
+  "dependencies": [],
+  "required_tools": [
+    "poll_service"
+  ],
+  "optional_tools": [
+    "classroom_share"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/active-learning-designer/SKILL.md; docs/ai-studio/research/ (project dossier, not re-checked)",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [],
+  "validators": [
+    "active.poll_quality",
+    "active.pacing"
+  ],
+  "settings": [
+    {
+      "key": "min_options",
+      "label": "Fewest poll options",
+      "type": "int",
+      "default": 3,
+      "min": 2,
+      "max": 6
+    },
+    {
+      "key": "max_options",
+      "label": "Most poll options",
+      "type": "int",
+      "default": 5,
+      "min": 2,
+      "max": 8
+    },
+    {
+      "key": "max_minutes_without_interaction",
+      "label": "Longest stretch without a check (minutes)",
+      "type": "int",
+      "default": 10,
+      "min": 3,
+      "max": 60
+    }
+  ],
+  "validation": {
+    "runs": [
+      "active.poll_quality",
+      "active.pacing"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

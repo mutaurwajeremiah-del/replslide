@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "replslide.visual-explainer",
+  "name": "Visual Explainer",
+  "version": "1.1.0",
+  "description": "Chooses diagram, graph, geometric construction, process flow, comparison, timeline, concept map or metaphor, with honesty constraints.",
+  "stage": "design",
+  "activation_triggers": [
+    "module:diagram",
+    "diagram"
+  ],
+  "activation_keywords": [
+    "diagram",
+    "visualise",
+    "visualize",
+    "graph",
+    "timeline",
+    "flowchart",
+    "concept map",
+    "visual"
+  ],
+  "inputs": [
+    "StudioRequest",
+    "DiagramSpec"
+  ],
+  "outputs": [
+    "visual recommendation",
+    "diagram slide drawn in the chosen form",
+    "whiteboard diagram",
+    "DiagramSpec checks"
+  ],
+  "dependencies": [],
+  "required_tools": [],
+  "optional_tools": [
+    "whiteboard_export"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/visual-explainer/SKILL.md",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [],
+  "validators": [
+    "visual.diagram_budget"
+  ],
+  "settings": [
+    {
+      "key": "max_initial_nodes",
+      "label": "Most diagram nodes on first reveal",
+      "type": "int",
+      "default": 9,
+      "min": 3,
+      "max": 30
+    }
+  ],
+  "validation": {
+    "runs": [
+      "visual.diagram_budget"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

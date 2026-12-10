@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "id": "replslide.presentation-storytelling",
+  "name": "Presentation Storytelling",
+  "version": "1.0.0",
+  "description": "Narrative arcs for lectures, technical, product, research, tutorial, workshop and demo presentations; no forced story for reference material.",
+  "stage": "planning",
+  "activation_triggers": [
+    "module:deck"
+  ],
+  "activation_keywords": [
+    "story",
+    "narrative",
+    "talk",
+    "pitch",
+    "keynote"
+  ],
+  "inputs": [
+    "StudioRequest",
+    "LessonPlanSpec",
+    "DeckSpec"
+  ],
+  "outputs": [
+    "DeckSpec (agenda and closing slides)",
+    "provider brief"
+  ],
+  "dependencies": [],
+  "required_tools": [],
+  "optional_tools": [],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/presentation-storytelling/SKILL.md",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [
+    {
+      "url": "https://github.com/Rich627/slides-skill",
+      "commit": "db697da83e97c4498e9ea1d2abbab7869308534c",
+      "license": "MIT",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Read references/storylines.md headings: storyline skeletons per deck purpose. Ideas only.",
+      "copied": false
+    }
+  ],
+  "validators": [
+    "story.arc"
+  ],
+  "settings": [
+    {
+      "key": "require_closing",
+      "label": "Add a one-sentence closing slide",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "agenda_min_slides",
+      "label": "Add a 'Today's question' slide to decks longer than",
+      "type": "int",
+      "default": 6,
+      "min": 3,
+      "max": 30
+    }
+  ],
+  "validation": {
+    "runs": [
+      "story.arc"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

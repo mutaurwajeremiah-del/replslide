@@ -345,6 +345,7 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("edit.lsp_complete", "Language Server Completions…", None, "Editor", "editor focus"),  # P3-28
     CommandSpec("tools.clip_studio", "Lesson-to-Clip Studio…", None, "Project", "project open"),  # P4-31
     CommandSpec("tools.ai_studio", "AI Studio…", "Ctrl+Shift+A", "App", "always"),  # AI Studio
+    CommandSpec("tools.skill_studio", "Skill Studio…", None, "App", "always"),  # AI Studio skills
     CommandSpec("help.focus_tip", "Tip: Silence Notifications Before Presenting", None, "App", "always"),  # P4-33
     CommandSpec("tools.environment", "Environment Check", None, "App", "always"),
     CommandSpec("tools.preflight", "Rehearsal and Preflight…", None, "App", "always"),  # P1-4

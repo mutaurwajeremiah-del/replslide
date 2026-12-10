@@ -1,0 +1,412 @@
+{
+  "schema_version": 1,
+  "deck_id": "deck_binary_search",
+  "title": "Binary search (40 min)",
+  "audience": "First-year university students",
+  "author": "ReplSlide AI Studio",
+  "theme": {
+    "name": "studio_light",
+    "bg_hex": "FFFFFF",
+    "surface_hex": "F4F6FA",
+    "text_hex": "141824",
+    "muted_hex": "556078",
+    "accent_hex": "2563EB",
+    "accent_alt_hex": "0E7C4B",
+    "warning_hex": "9A5B00",
+    "code_bg_hex": "F1F5F9",
+    "heading_font": "Segoe UI",
+    "body_font": "Segoe UI",
+    "code_font": "Cascadia Mono",
+    "title_size_pt": 30,
+    "body_size_pt": 20,
+    "code_size_pt": 14
+  },
+  "slides": [
+    {
+      "slide_id": "s1_title",
+      "layout": "title",
+      "title": "Binary search",
+      "subtitle": "First-year university students • 40 min • Intuition First",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Calibrate learner band (novice) before starting.",
+      "shareable_notes": "Learning objectives:\n- Trace a minimal example of Binary search by hand and predict its result before running it.\n- Apply the formal definition of Binary search and explain why a common misconception fails on an edge case.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s_question",
+      "layout": "title",
+      "title": "In binary search, why do we write lo = mid + 1 instead of lo = mid when arr[mid] < target?",
+      "subtitle": "Make a guess before we start.",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Open with the question; let the room guess before anything is explained. By the end learners will be able to: Trace a minimal example of Binary search by hand and predict its result before running it. | Apply the formal definition of Binary search and explain why a common misconception fails on an edge case.",
+      "shareable_notes": "",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s2_contrast",
+      "layout": "two_column",
+      "title": "Impasse: When Existing Tools Break",
+      "subtitle": "",
+      "bullets": [
+        "Case A: Linear scan checks every element up to 1,000,000 steps regardless of order."
+      ],
+      "right_bullets": [
+        "Case B: Binary search discards half the search space per comparison (~20 steps for 1,000,000 items)."
+      ],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Ask learners to predict why Case B behaves differently before advancing (Time for Telling).",
+      "shareable_notes": "Compare Case A and Case B to spot which single structural invariant changed.",
+      "builds": [
+        "Show Case A failure",
+        "Reveal Case B contrast"
+      ],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s3_notional",
+      "layout": "shapes_diagram",
+      "title": "Process flow: Binary search",
+      "subtitle": "",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [
+        {
+          "kind": "roundRect",
+          "text": "1. Establish invariant",
+          "role": "accent",
+          "x_pct": 0.05,
+          "y_pct": 0.42,
+          "w_pct": 0.18,
+          "h_pct": 0.2
+        },
+        {
+          "kind": "line",
+          "text": "",
+          "role": "arrow",
+          "x_pct": 0.22999999999999998,
+          "y_pct": 0.52,
+          "w_pct": 0.06,
+          "h_pct": 0.0
+        },
+        {
+          "kind": "roundRect",
+          "text": "2. Probe midpoint",
+          "role": "card",
+          "x_pct": 0.29,
+          "y_pct": 0.42,
+          "w_pct": 0.18,
+          "h_pct": 0.2
+        },
+        {
+          "kind": "line",
+          "text": "",
+          "role": "arrow",
+          "x_pct": 0.47,
+          "y_pct": 0.52,
+          "w_pct": 0.06000000000000005,
+          "h_pct": 0.0
+        },
+        {
+          "kind": "roundRect",
+          "text": "3. Shrink strictly",
+          "role": "card",
+          "x_pct": 0.53,
+          "y_pct": 0.42,
+          "w_pct": 0.18,
+          "h_pct": 0.2
+        },
+        {
+          "kind": "line",
+          "text": "",
+          "role": "arrow",
+          "x_pct": 0.71,
+          "y_pct": 0.52,
+          "w_pct": 0.06000000000000005,
+          "h_pct": 0.0
+        },
+        {
+          "kind": "roundRect",
+          "text": "4. Terminate",
+          "role": "card",
+          "x_pct": 0.77,
+          "y_pct": 0.42,
+          "w_pct": 0.18,
+          "h_pct": 0.2
+        }
+      ],
+      "equations": [
+        "T(n) = T(n/2) + O(1)"
+      ],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Walk left-to-right; switch to Whiteboard in Split View for live tracing.",
+      "shareable_notes": "Visual Explainer chose a process flow because 'search' suggests it is a sequence of steps.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": [
+        {
+          "action": "switch_to_board",
+          "target": "whiteboards/concept_diagram.board.json",
+          "note": "Trace minimal example"
+        }
+      ]
+    },
+    {
+      "slide_id": "s4_code_compare",
+      "layout": "code_compare",
+      "title": "Live Code Comparison (Python vs C++)",
+      "subtitle": "",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [
+        {
+          "language": "python",
+          "code": "\"\"\"Binary search vs linear scan demonstration with count_then_values input format.\"\"\"\nimport sys\n\ndef binary_search(arr: list[int], target: int) -> int:\n    lo, hi = 0, len(arr) - 1\n    while lo <= hi:\n        mid = lo + (hi - lo) // 2\n        if arr[mid] == target:\n            return mid\n        if arr[mid] < target:\n            lo = mid + 1\n        else:\n            hi = mid - 1\n    return -1",
+          "caption": "binary_search.py (python)",
+          "highlight_lines": []
+        },
+        {
+          "language": "cpp",
+          "code": "#include <algorithm>\n#include <iostream>\n#include <vector>\n\nint binary_search(const std::vector<int>& arr, int target) {\n    int lo = 0, hi = static_cast<int>(arr.size()) - 1;\n    while (lo <= hi) {\n        int mid = lo + (hi - lo) / 2;\n        if (arr[mid] == target) return mid;\n        if (arr[mid] < target) lo = mid + 1;\n        else hi = mid - 1;\n    }\n    return -1;\n}",
+          "caption": "binary_search.cpp (cpp)",
+          "highlight_lines": []
+        }
+      ],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Pause for pre-execution prediction before running either implementation.",
+      "shareable_notes": "Both implementations share the exact same input/output contract for Complexity Studio.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": [
+        {
+          "action": "switch_to_code",
+          "target": "src/binary_search.py",
+          "note": "Run minimal input"
+        }
+      ]
+    },
+    {
+      "slide_id": "s5_chart_table",
+      "layout": "chart_table",
+      "title": "Scaling Intuition & Trade-Offs",
+      "subtitle": "",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": {
+        "headers": [
+          "Approach",
+          "Time",
+          "Space"
+        ],
+        "rows": [
+          [
+            "Naive Scan",
+            "O(n)",
+            "O(1)"
+          ],
+          [
+            "Invariant Method",
+            "O(log n)",
+            "O(1)"
+          ]
+        ],
+        "caption": ""
+      },
+      "chart": {
+        "title": "Illustrative Step Count by Input Size",
+        "kind": "line",
+        "categories": [
+          "N=16",
+          "N=64",
+          "N=256",
+          "N=1024"
+        ],
+        "series": [
+          {
+            "name": "Linear O(n)",
+            "values": [
+              16,
+              64,
+              256,
+              1024
+            ]
+          },
+          {
+            "name": "Logarithmic O(log n)",
+            "values": [
+              4,
+              6,
+              8,
+              10
+            ]
+          }
+        ],
+        "x_axis_label": "Input Size N",
+        "y_axis_label": "Operations"
+      },
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Separate theoretical Big-O curves here from measured Complexity Studio benchmarks.",
+      "shareable_notes": "Compare theoretical scaling before inspecting measured machine timings.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s6_poll",
+      "layout": "poll",
+      "title": "Misconception Check (ConcepTest)",
+      "subtitle": "In binary search, why do we write lo = mid + 1 instead of lo = mid when arr[mid] < target?",
+      "bullets": [
+        "To guarantee the interval strictly shrinks and avoid an infinite loop on 2 elements",
+        "Because mid is always even",
+        "To skip duplicate values automatically",
+        "It makes the algorithm O(1)"
+      ],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Mazur rule: <30% reteach lower tier; 30-70% peer defense + re-poll; >70% debrief (To guarantee the interval strictly shrinks and avoid an infinite loop on 2 elements).",
+      "shareable_notes": "Question: In binary search, why do we write lo = mid + 1 instead of lo = mid when arr[mid] < target?\nExplanation: Monotonic ordering lets a single comparison eliminate half the remaining candidates, reducing linear scan to logarithmic work.",
+      "builds": [
+        "To guarantee the interval strictly shrinks and avoid an infinite loop on 2 elements",
+        "Because mid is always even",
+        "To skip duplicate values automatically",
+        "It makes the algorithm O(1)"
+      ],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": [
+        {
+          "action": "start_poll",
+          "target": "poll_1",
+          "note": "Open Classroom Share poll"
+        }
+      ]
+    },
+    {
+      "slide_id": "s7_hidden_backup",
+      "layout": "bullets",
+      "title": "Instructor Answer Key & Remediation (Hidden)",
+      "subtitle": "",
+      "bullets": [
+        "Misconception: Thinking O(log n) still works on unsorted arrays, or setting lo = mid causing an infinite loop.",
+        "Counterexample: Run binary search for 5 in [9, 2, 5, 7]: midpoint 2 < 5 discards the left, or unsorted [5, 1, 9] misses 5.",
+        "Compression: Monotonic ordering lets a single comparison eliminate half the remaining candidates, reducing linear scan to logarithmic work."
+      ],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Hidden slide: reach explicitly with Go to Slide if class hits <30% on the poll.",
+      "shareable_notes": "",
+      "builds": [],
+      "hidden": true,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s_takeaway",
+      "layout": "title",
+      "title": "The one thing to remember",
+      "subtitle": "Monotonic ordering lets a single comparison eliminate half the remaining candidates, reducing linear scan to logarithmic work.",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Say the one sentence, then give the transfer question as the last thing they hear. Transfer question: Git bisect / binary search on monotonic answer space (minimum ship capacity): how do you verify monotonicity before applying mid-halving?",
+      "shareable_notes": "",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s9_citations",
+      "layout": "citations",
+      "title": "Sources & Far Transfer",
+      "subtitle": "",
+      "bullets": [
+        "[L1] Crouch, C. H. & Mazur, E. (2001)",
+        "[L2] Schwartz, D. L. & Bransford, J. D. (1998)",
+        "[L3] Roediger, H. L. & Karpicke, J. D. (2006)",
+        "+2 more in the notes",
+        "Unverified: check before citing"
+      ],
+      "right_bullets": [
+        "Transfer: Git bisect / binary search on monotonic answer space (minimum ship capacity): how do you verify monotonicity before applying mid-halving?"
+      ],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Close with the one-sentence compression: Monotonic ordering lets a single comparison eliminate half the remaining candidates, reducing linear scan to logarithmic work.\nThen pose the far-transfer prompt.\n\nFull sources:\n- [L1] Peer Instruction: Ten years of experience and results https://doi.org/10.1119/1.1374249 (not independently verified)\n- [L2] A time for telling https://doi.org/10.1207/s1532690xci1604_4 (not independently verified)\n- [L3] Test-enhanced learning: Taking memory tests improves long-term retention https://doi.org/10.1111/j.1467-9280.2006.01693.x (not independently verified)\n- [L4] Cognitive architecture and instructional design https://doi.org/10.1023/A:1022193728205 (not independently verified)\n- [L5] Learning from examples: Instructional principles from the worked examples research https://doi.org/10.3102/00346543070002181 (not independently verified)",
+      "shareable_notes": "References and far-transfer prompt for post-class review.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    }
+  ]
+}

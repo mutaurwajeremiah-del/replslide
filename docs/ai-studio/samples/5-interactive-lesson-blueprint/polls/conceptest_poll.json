@@ -1,0 +1,27 @@
+[
+  {
+    "id": "poll_1",
+    "question": "In binary search, why do we write lo = mid + 1 instead of lo = mid when arr[mid] < target?",
+    "kind": "predict",
+    "options": [
+      "To guarantee the interval strictly shrinks and avoid an infinite loop on 2 elements",
+      "Because mid is always even",
+      "To skip duplicate values automatically",
+      "It makes the algorithm O(1)"
+    ],
+    "distractor_tags": {
+      "To guarantee the interval strictly shrinks and avoid an infinite loop on 2 elements": "correct",
+      "Because mid is always even": "parity_confusion",
+      "To skip duplicate values automatically": "duplicate_handling_confusion",
+      "It makes the algorithm O(1)": "complexity_confusion"
+    },
+    "correct_option": "To guarantee the interval strictly shrinks and avoid an infinite loop on 2 elements",
+    "learning_objective": "Apply the formal definition of Binary search and explain why a common misconception fails on an edge case.",
+    "explanation": "Monotonic ordering lets a single comparison eliminate half the remaining candidates, reducing linear scan to logarithmic work.",
+    "mazur_branches": {
+      "lt_30": "Step back one abstraction tier and hand-trace the minimal 2-element example.",
+      "30_to_70": "Prompt peer/self-explanation defending top choice against the leading distractor, then re-poll and debrief.",
+      "gt_70": "Confirm quickly, refute the top minority distractor in 30 seconds, and advance."
+    }
+  }
+]

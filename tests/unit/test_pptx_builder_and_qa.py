@@ -141,3 +141,30 @@ def test_pptx_qa_catches_flattened_slide_and_out_of_bounds(tmp_path: Path) -> No
     qa = inspect_pptx(bad_pptx)
     assert not qa.ok
     assert any(i.code == "PPTX_FLATTENED_SLIDE" for i in qa.issues)
+
+
+def test_rels_content_type_is_the_one_powerpoint_accepts(tmp_path: Path) -> None:
+    """PowerPoint 16 refused every generated deck while .rels used the officedocument type."""
+    import json
+    import zipfile
+
+    from domain.ai_studio.deck_spec import DeckSpec
+    from infrastructure.powerpoint.pptx_builder import build_pptx_from_deck_spec
+    from infrastructure.powerpoint.pptx_qa import inspect_pptx
+
+    example = Path(__file__).resolve().parents[2] / "resources" / "skills" / "pptx-builder" / "examples" / "minimal_deckspec.json"
+    spec = DeckSpec.from_dict(json.loads(example.read_text(encoding="utf-8")))
+    res = build_pptx_from_deck_spec(spec, tmp_path / "d.pptx")
+    with zipfile.ZipFile(res.pptx_path) as zf:
+        ct = zf.read("[Content_Types].xml").decode()
+    assert 'Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"' in ct
+    assert "PPTX_BAD_CONTENT_TYPE" not in [i.code for i in inspect_pptx(res.pptx_path).issues]
+    # a deck with the old, wrong type is caught by the structural QA
+    bad = tmp_path / "bad.pptx"
+    with zipfile.ZipFile(res.pptx_path) as src, zipfile.ZipFile(bad, "w", zipfile.ZIP_DEFLATED) as out:
+        for n in src.namelist():
+            data = src.read(n)
+            if n == "[Content_Types].xml":
+                data = data.replace(b"openxmlformats-package.relationships", b"openxmlformats-officedocument.relationships")
+            out.writestr(n, data)
+    assert "PPTX_BAD_CONTENT_TYPE" in [i.code for i in inspect_pptx(bad).issues]

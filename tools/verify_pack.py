@@ -21,9 +21,9 @@ SKIP_DIRS = {".venv", "venv", "__pycache__", ".git", "node_modules", ".pw", ".bu
 QT_PREFIXES = ("PySide6", "PyQt5", "PyQt6", "PySide2", "qtpy")
 NET_MODULES = {"requests", "urllib.request", "urllib3", "http.client", "httpx", "aiohttp", "ftplib", "smtplib", "websocket", "websockets"}
 # Every network call goes through the AI Studio consent gate (exact text shown first).
-NET_ALLOWED_FILES = {"provider_http.py", "image_gen.py", "media_search.py"}
+NET_ALLOWED_FILES = {"provider_http.py", "image_gen.py", "media_search.py", "source_search.py"}
 COM_MODULES = {"win32com", "pythoncom", "pywintypes", "win32gui", "win32con", "win32api", "win32process", "win32event", "comtypes"}
-COM_ALLOWED_FILES = {"com_backend.py", "capability_probe.py", "aligned_window.py", "stage_overlay_window.py", "display_manager.py"}
+COM_ALLOWED_FILES = {"com_backend.py", "capability_probe.py", "aligned_window.py", "stage_overlay_window.py", "display_manager.py", "slide_render.py"}
 LAYERS = ("contracts", "core", "domain", "infrastructure", "application", "ui", "theme")
 # which repo top-level packages each layer may import
 ALLOWED_REPO_IMPORTS = {

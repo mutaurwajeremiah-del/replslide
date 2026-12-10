@@ -1,0 +1,236 @@
+"""Which skills run for a request, in what order, and what a provider is told about them.
+
+Pipeline (each stage is optional and only runs when a selected skill needs it)::
+
+    teacher request -> intent + modules (router) -> skill selection (this module)
+      -> research & sources        (stage "research")
+      -> content & narrative plan  (stage "planning")
+      -> pedagogy / design choices (stages "pedagogy", "design")
+      -> structured artifact specs (stage "specification": LessonPlanSpec, DeckSpec, ...)
+      -> deterministic builders    (stage "build": PPTX, notes, blueprint, assessment)
+      -> validation + rendered-slide inspection (stage "validation")
+      -> final artifacts and their source files
+
+Selection is data-driven: a skill activates when its manifest's ``activation_triggers`` name the
+request's intent (``lesson_plan``), one of the planned modules (``module:deck``) or ``always``, or
+when one of its ``activation_keywords`` appears as a whole word in the request. Dependencies are
+pulled in; a skill that is switched off (or whose dependency is) is listed as skipped, with the
+reason, instead of failing the build.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from domain.ai_studio.models import StudioSettings
+from domain.ai_studio.skill_manifest import SKILL_STAGES
+
+PIPELINE_STEPS: Tuple[Tuple[str, str], ...] = (
+    ("intent", "Read the request: intent, topic, modules"),
+    ("selection", "Choose skills"),
+    ("research", "Gather sources and media"),
+    ("planning", "Plan content and narrative"),
+    ("pedagogy", "Teaching decisions"),
+    ("design", "Design decisions"),
+    ("specification", "Write structured specs (lesson plan, DeckSpec)"),
+    ("build", "Build artifacts deterministically"),
+    ("validation", "Validate and inspect rendered slides"),
+)
+
+
+@dataclass
+class SkillActivation:
+    skill_id: str
+    name: str
+    stage: str
+    reasons: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {"skill_id": self.skill_id, "name": self.name, "stage": self.stage, "reasons": list(self.reasons)}
+
+
+@dataclass
+class SkillSelection:
+    active: List[SkillActivation] = field(default_factory=list)
+    skipped: List[Tuple[str, str]] = field(default_factory=list)  # (skill id, why)
+
+    def ids(self) -> List[str]:
+        return [a.skill_id for a in self.active]
+
+    def has(self, skill_id: str) -> bool:
+        return any(a.skill_id == skill_id for a in self.active)
+
+    def stages(self) -> List[str]:
+        used = {a.stage for a in self.active}
+        return [s for s in SKILL_STAGES if s in used]
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "active": [a.to_dict() for a in self.active],
+            "skipped": [{"skill_id": s, "reason": r} for s, r in self.skipped],
+            "stages": self.stages(),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "SkillSelection":
+        if not isinstance(raw, dict):
+            return cls()
+        act = [
+            SkillActivation(str(a.get("skill_id", "")), str(a.get("name", "")), str(a.get("stage", "")), [str(r) for r in a.get("reasons", [])])
+            for a in raw.get("active", [])
+            if isinstance(a, dict)
+        ]
+        sk = [(str(s.get("skill_id", "")), str(s.get("reason", ""))) for s in raw.get("skipped", []) if isinstance(s, dict)]
+        return cls(active=act, skipped=sk)
+
+    def summary_lines(self) -> List[str]:
+        lines = []
+        for a in self.active:
+            lines.append(f"{a.name} [{a.stage}] - " + "; ".join(a.reasons))
+        for sid, why in self.skipped:
+            lines.append(f"(skipped) {sid} - {why}")
+        return lines
+
+
+def _word_in(prompt: str, phrase: str) -> bool:
+    return re.search(r"(?<![\w+])" + re.escape(phrase.lower()) + r"(?![\w+])", prompt) is not None
+
+
+def match_reasons(manifest, intent: str, modules: Sequence[str], prompt: str) -> List[str]:
+    """Why a skill's manifest matches this request ([] = it does not)."""
+    reasons: List[str] = []
+    mods = set(modules)
+    for trig in manifest.activation_triggers:
+        if trig == "always":
+            reasons.append("runs for every request")
+        elif trig.startswith("module:"):
+            if trig[len("module:"):] in mods:
+                reasons.append(f"the plan includes {trig[len('module:'):].replace('_', ' ')}")
+        elif trig == intent:
+            reasons.append(f"request kind is {intent.replace('_', ' ')}")
+    p = prompt.lower()
+    words = [kw for kw in manifest.activation_keywords if kw and _word_in(p, kw)]
+    if words:
+        reasons.append("request mentions " + ", ".join(f'"{w}"' for w in words[:3]))
+    return reasons
+
+
+def select_skills(library, intent: str, modules: Iterable[str], prompt: str) -> SkillSelection:
+    """Pick the skills for one request from ``library`` (a :class:`SkillLibrary`)."""
+    modules = list(modules)
+    reasons: Dict[str, List[str]] = {}
+    for pkg in library.packages():
+        r = match_reasons(pkg.manifest, intent, modules, prompt)
+        if r:
+            reasons[pkg.id] = r
+
+    # pull in dependencies of everything matched
+    queue = list(reasons)
+    while queue:
+        sid = queue.pop()
+        pkg = library.get(sid)
+        if pkg is None:
+            continue
+        for dep in pkg.manifest.dependencies:
+            if dep not in reasons:
+                reasons[dep] = [f"needed by {pkg.name}"]
+                queue.append(dep)
+            elif f"needed by {pkg.name}" not in reasons[dep]:
+                reasons[dep].append(f"needed by {pkg.name}")
+
+    skipped: Dict[str, str] = {}
+    for sid in reasons:
+        pkg = library.get(sid)
+        if pkg is None:
+            skipped[sid] = "not installed"
+        elif not library.is_enabled(sid):
+            skipped[sid] = "turned off in Skill Studio"
+    # anything depending (directly or not) on a skipped skill is skipped too
+    changed = True
+    while changed:
+        changed = False
+        for sid in reasons:
+            if sid in skipped:
+                continue
+            pkg = library.get(sid)
+            bad = [d for d in pkg.manifest.dependencies if d in skipped] if pkg else []
+            if bad:
+                dep = library.get(bad[0])
+                skipped[sid] = f"needs {dep.name if dep else bad[0]}, which is {skipped[bad[0]].replace('turned off in Skill Studio', 'turned off')}"
+                changed = True
+
+    stage_order = {s: i for i, s in enumerate(SKILL_STAGES)}
+    keep = [library.get(sid) for sid in reasons if sid not in skipped]
+    # stable order: stage, then dependencies before dependents, then name
+    ordered: List[Any] = []
+    placed: set[str] = set()
+
+    def place(pkg) -> None:
+        if pkg.id in placed:
+            return
+        placed.add(pkg.id)
+        for dep in pkg.manifest.dependencies:
+            d = library.get(dep)
+            if d is not None and d in keep:
+                place(d)
+        ordered.append(pkg)
+
+    for pkg in sorted(keep, key=lambda p: (stage_order.get(p.manifest.stage, 99), p.name.lower())):
+        place(pkg)
+    return SkillSelection(
+        active=[SkillActivation(p.id, p.name, p.manifest.stage, reasons[p.id]) for p in ordered],
+        skipped=sorted(skipped.items()),
+    )
+
+
+_STYLE_LABELS = {
+    "auto": "chosen by the app",
+    "academic_lecture": "academic lecture",
+    "technical": "technical presentation",
+    "product": "product presentation",
+    "research": "research presentation",
+    "tutorial": "tutorial",
+    "workshop": "workshop",
+    "demonstration": "demonstration",
+    "concise_reference": "concise reference (no storytelling)",
+}
+
+
+def preference_lines(settings: StudioSettings) -> List[str]:
+    """The teacher's style choices, in words (sent with the request; also shown in the plan)."""
+    return [
+        f"Technical depth: {settings.technical_depth}",
+        f"Tone: {settings.tone.replace('_', ' ')}",
+        f"Interactivity: {settings.interactivity_level}",
+        f"Presentation style: {_STYLE_LABELS.get(settings.presentation_style, settings.presentation_style)}",
+        f"Slide design theme: {settings.design_theme}",
+    ]
+
+
+def provider_brief(library, selection: SkillSelection) -> str:
+    """The skills block appended to the provider's system prompt ('' when no skill has a brief).
+
+    Deterministic for a given selection and skill files, so the consent box shows exactly what
+    is later sent.
+    """
+    parts: List[str] = []
+    for a in selection.active:
+        pkg = library.get(a.skill_id)
+        if pkg is not None and pkg.brief:
+            parts.append(f"[{pkg.name}] {pkg.brief}")
+    if not parts:
+        return ""
+    return (
+        "\n\nTeaching and design skills active for this request. Follow their rules inside the JSON "
+        "you return; the reply must still be the single JSON object described above.\n" + "\n".join(parts)
+    )
+
+
+def selection_for(library, intent: str, modules: Iterable[str], prompt: str, stored: Optional[dict] = None) -> SkillSelection:
+    """A stored selection (from the last build) if there is one, else a fresh one."""
+    if stored:
+        sel = SkillSelection.from_dict(stored)
+        if sel.active or sel.skipped:
+            return sel
+    return select_skills(library, intent, modules, prompt)

@@ -93,6 +93,39 @@ class _BuildWorker(QObject):
             self.finished.emit(None, str(exc))
 
 
+class _CallWorker(QObject):
+    """Runs one blocking service call off the UI thread (slide rendering through PowerPoint)."""
+
+    finished = Signal(object, str)
+
+    def __init__(self, fn: Callable[[], object]) -> None:
+        super().__init__()
+        self._fn = fn
+
+    def run(self) -> None:
+        try:
+            self.finished.emit(self._fn(), "")
+        except Exception as exc:
+            self.finished.emit(None, str(exc))
+
+
+#: (value, label) choices for the teacher's style preferences
+STYLE_CHOICES = (
+    ("auto", "Chosen for the request"),
+    ("academic_lecture", "Academic lecture"),
+    ("technical", "Technical presentation"),
+    ("research", "Research talk"),
+    ("tutorial", "Tutorial"),
+    ("workshop", "Workshop"),
+    ("demonstration", "Demonstration"),
+    ("product", "Product presentation"),
+    ("concise_reference", "Concise reference (no story)"),
+)
+DEPTH_CHOICES = (("light", "Light"), ("balanced", "Balanced"), ("deep", "Deep"))
+TONE_CHOICES = (("clear_academic", "Clear academic"), ("conversational", "Conversational"), ("formal", "Formal"), ("energetic", "Energetic"))
+INTERACTIVITY_CHOICES = (("low", "Low"), ("medium", "Medium"), ("high", "High"))
+
+
 class AIStudioDialog(AIStudioExtrasMixin, QDialog):
     """Integrated 7-workspace AI Studio dialog adhering to ReplSlide tokens and offline-first privacy."""
 
@@ -133,6 +166,8 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self._worker_thread: Optional[QThread] = None
         self._worker: Optional[_BuildWorker] = None
         self._consent_token: Optional[ConsentToken] = None
+        self._render_thread: Optional[QThread] = None
+        self._render_worker: Optional[_CallWorker] = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(16, 14, 16, 14)
@@ -158,6 +193,10 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.btn_setup_guide.setToolTip("How AI Studio works, how to connect AI (or stay offline), and a sample lesson")
         self.btn_setup_guide.clicked.connect(lambda: self._run_onboarding())
         bl.addWidget(self.btn_setup_guide)
+        self.btn_skills = QPushButton("Skills…", self.banner)
+        self.btn_skills.setToolTip("Skill Studio: which teaching and design skills AI Studio uses, and how")
+        self.btn_skills.clicked.connect(self.open_skill_studio)
+        bl.addWidget(self.btn_skills)
         root.addWidget(self.banner)
 
         self.tabs = QTabWidget(self)
@@ -245,6 +284,23 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.cmb_theme.setCurrentText(self._settings.design_theme)
         form.addRow("Deck theme:", self.cmb_theme)
 
+        def combo(choices, current: str) -> QComboBox:
+            box = QComboBox(w)
+            for val, label in choices:
+                box.addItem(label, val)
+            box.setCurrentIndex(max(0, box.findData(current)))
+            return box
+
+        self.cmb_style = combo(STYLE_CHOICES, self._settings.presentation_style)
+        self.cmb_style.setToolTip("How the deck tells its story; 'Concise reference' skips the storytelling")
+        form.addRow("Presentation style:", self.cmb_style)
+        self.cmb_depth = combo(DEPTH_CHOICES, self._settings.technical_depth)
+        form.addRow("Technical detail:", self.cmb_depth)
+        self.cmb_tone = combo(TONE_CHOICES, self._settings.tone)
+        form.addRow("Tone:", self.cmb_tone)
+        self.cmb_interactivity = combo(INTERACTIVITY_CHOICES, self._settings.interactivity_level)
+        form.addRow("Interactivity:", self.cmb_interactivity)
+
         self.cmb_provider = QComboBox(w)
         for pid in ("local_offline", "openai_compatible", "anthropic", "gemini", "ollama_local"):
             self.cmb_provider.addItem(pid, pid)
@@ -308,6 +364,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.txt_research = QPlainTextEdit(w)
         self.txt_research.setReadOnly(True)
         lay.addWidget(self.txt_research, 1)
+        self._build_source_section(lay, w)
         self._build_media_section(lay, w)
         self.tabs.addTab(w, "Research")
 
@@ -360,9 +417,23 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.txt_validate = QPlainTextEdit(w)
         self.txt_validate.setReadOnly(True)
         lay.addWidget(self.txt_validate, 1)
+        row = QHBoxLayout()
         btn = QPushButton("Re-run Validators && PPTX QA", w)
         btn.clicked.connect(self._rerun_validate)
-        lay.addWidget(btn)
+        row.addWidget(btn)
+        self.btn_render_qa = QPushButton("Render && Inspect Slides", w)
+        self.btn_render_qa.setToolTip(
+            "Export every slide to a picture through PowerPoint (hidden, read-only) and check for blank, clipped or crowded slides. "
+            "A deck is not finished until its slides have been looked at."
+        )
+        self.btn_render_qa.clicked.connect(self._render_and_inspect)
+        row.addWidget(self.btn_render_qa)
+        self.btn_open_renders = QPushButton("Open Slide Pictures", w)
+        self.btn_open_renders.clicked.connect(self._open_renders)
+        self.btn_open_renders.setEnabled(False)
+        row.addWidget(self.btn_open_renders)
+        row.addStretch(1)
+        lay.addLayout(row)
         self.tabs.addTab(w, "Validate")
 
     # -- 7. Package
@@ -391,6 +462,10 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
             teaching_mode=TeachingMode(self.cmb_mode.currentData()),
             duration_min=int(self.spn_duration.value()),
             design_theme=str(self.cmb_theme.currentData()),
+            presentation_style=str(self.cmb_style.currentData()),
+            technical_depth=str(self.cmb_depth.currentData()),
+            tone=str(self.cmb_tone.currentData()),
+            interactivity_level=str(self.cmb_interactivity.currentData()),
             provider_id=str(self.cmb_provider.currentData()),
             model_id=self._model_id(),
             endpoint=self._settings.endpoint,
@@ -448,6 +523,10 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         ("ai_studio.learner_band", "cmb_band"),
         ("ai_studio.teaching_mode", "cmb_mode"),
         ("ai_studio.deck_theme", "cmb_theme"),
+        ("ai_studio.presentation_style", "cmb_style"),
+        ("ai_studio.technical_depth", "cmb_depth"),
+        ("ai_studio.tone", "cmb_tone"),
+        ("ai_studio.interactivity_level", "cmb_interactivity"),
     )
 
     def _link_settings(self) -> None:
@@ -632,6 +711,61 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self._service.validate_all()
         self._refresh_views()
 
+    # -- skills ---------------------------------------------------------------------------
+
+    def open_skill_studio(self, *, exec_dialog: bool = True):
+        from ui.dialogs.skill_studio import SkillStudioDialog
+
+        dlg = SkillStudioDialog(self._service.skills, parent=self)
+        self.skill_studio = dlg
+        if exec_dialog:
+            dlg.exec()
+            self._refresh_views()
+        return dlg
+
+    def _render_and_inspect(self) -> None:
+        if self._render_thread is not None:
+            return
+        if not self._service.state.built_files.get("pptx"):
+            self.lbl_status.setText("Build the deck first, then render and inspect its slides.")
+            return
+        self.btn_render_qa.setEnabled(False)
+        self.progress.setVisible(True)
+        self.lbl_status.setText("Rendering every slide through PowerPoint (hidden, read-only)…")
+        thread = QThread(self)
+        worker = _CallWorker(self._service.render_and_inspect)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._on_render_finished)
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        self._render_thread, self._render_worker = thread, worker
+        thread.start()
+
+    def _on_render_finished(self, rep, err: str) -> None:
+        self._render_thread = self._render_worker = None
+        self.btn_render_qa.setEnabled(True)
+        self.progress.setVisible(False)
+        if err:
+            self.lbl_status.setText(f"Slide rendering failed: {err}")
+        elif isinstance(rep, dict) and rep.get("status") == "rendered":
+            n = len(rep.get("files", []))
+            f = len(rep.get("findings", []))
+            self.lbl_status.setText(f"Rendered {n} slide(s); {f} finding(s). Open the slide pictures and look at each one before you present.")
+        else:
+            self.lbl_status.setText(f"Slides could not be rendered here: {(rep or {}).get('message', '')}")
+        self._refresh_views()
+
+    def _open_renders(self) -> None:
+        rep = self._service.state.extra.get("render_qa") or {}
+        folder = rep.get("dir")
+        if folder and Path(folder).is_dir():
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+
     def _attach_deck(self) -> None:
         pptx_str = self._service.state.built_files.get("pptx")
         if pptx_str and self._on_attach_pptx is not None:
@@ -694,7 +828,16 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
 
     def _refresh_views(self) -> None:
         st = self._service.state
-        self.txt_plan.setPlainText(json.dumps(st.plan.to_dict(), indent=2) if st.plan else "No plan generated yet.")
+        if st.plan:
+            from application.ai_studio.skill_orchestrator import SkillSelection
+
+            sel = SkillSelection.from_dict(st.extra.get("skills"))
+            head = ["Skills for this request (in pipeline order):"] + [f"  {ln}" for ln in sel.summary_lines()] if (sel.active or sel.skipped) else []
+            self.txt_plan.setPlainText("\n".join(head + ([""] if head else []) + [json.dumps(st.plan.to_dict(), indent=2)]))
+        else:
+            self.txt_plan.setPlainText("No plan generated yet.")
+        rq = st.extra.get("render_qa") or {}
+        self.btn_open_renders.setEnabled(bool(rq.get("files")))
         res_obj = {
             "attached_files": st.extra.get("attachments", []),
             "pictures_for_slides": st.extra.get("images", []),

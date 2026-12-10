@@ -1,0 +1,27 @@
+[
+  {
+    "id": "poll_1",
+    "question": "For A = [[3, 0], [0, 3]], which non-zero vectors are eigenvectors?",
+    "kind": "predict",
+    "options": [
+      "Every non-zero vector in R^2",
+      "Only the standard basis vectors (1,0) and (0,1)",
+      "No vectors, because off-diagonals are zero",
+      "Only (3, 3)"
+    ],
+    "distractor_tags": {
+      "Every non-zero vector in R^2": "correct",
+      "Only the standard basis vectors (1,0) and (0,1)": "confuses_diagonal_entries_with_unique_axes",
+      "No vectors, because off-diagonals are zero": "misunderstands_identity_scaling",
+      "Only (3, 3)": "equates_eigenvalue_with_coordinates"
+    },
+    "correct_option": "Every non-zero vector in R^2",
+    "learning_objective": "Apply the formal definition of Eigenvalues and explain why a common misconception fails on an edge case.",
+    "explanation": "An eigenvector is a non-zero direction a linear map only stretches by its eigenvalue, exposing the map's invariant axes.",
+    "mazur_branches": {
+      "lt_30": "Step back one abstraction tier and hand-trace the minimal 2-element example.",
+      "30_to_70": "Prompt peer/self-explanation defending top choice against the leading distractor, then re-poll and debrief.",
+      "gt_70": "Confirm quickly, refute the top minority distractor in 30 seconds, and advance."
+    }
+  }
+]

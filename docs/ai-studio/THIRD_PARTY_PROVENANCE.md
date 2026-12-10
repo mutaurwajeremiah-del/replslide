@@ -29,3 +29,4 @@ No code was copied from SDKs or other repositories for these features.
 - **Research dossier** ([research/](research/)): supplied by the project owner, generated externally, and kept with a provenance header. Its claims, including that sources were "verified", have not been re-checked.
 - **Math Ink templates and corpus:** synthetic stroke shapes generated in code (`domain/math_ink_stage5.py`, `domain/math_ink_corpus.py`). No third-party handwriting data is used.
 - **Generated lesson content:** offline content comes from templates in `pedagogy_engine.py` and `builders.py`. Provider-drafted outlines are marked in provenance with the provider and model id.
+- **Skills** (`resources/skills/`): written for ReplSlide. Six public skill repositories (MIT, one Apache-2.0) were studied for ideas; nothing was copied. Commits, licences and what was taken: [resources/skills/THIRD_PARTY_SKILLS.md](../../resources/skills/THIRD_PARTY_SKILLS.md).

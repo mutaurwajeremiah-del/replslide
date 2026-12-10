@@ -1087,6 +1087,8 @@ class MainWindow(QMainWindow):
                 self._open_clip_studio()
             elif cmd_id == "tools.ai_studio":
                 self._open_ai_studio()
+            elif cmd_id == "tools.skill_studio":
+                self._open_skill_studio()
             elif cmd_id == "tools.environment":
                 self._open_environment_dialog()
             elif cmd_id == "tools.preflight":
@@ -2431,6 +2433,17 @@ class MainWindow(QMainWindow):
         sub = self.controller.settings.subscribe("ai_studio.", dlg.apply_setting)
         dlg.destroyed.connect(lambda *_a: sub.unsubscribe())
         dlg.finished.connect(lambda *_a: sub.unsubscribe())
+        if exec_dialog:
+            dlg.exec()
+        else:
+            dlg.show()
+        return dlg
+
+    def _open_skill_studio(self, *, exec_dialog: bool = False):
+        """Skill Studio: the teaching and design skills AI Studio uses."""
+        from ui.dialogs.skill_studio import SkillStudioDialog
+
+        dlg = SkillStudioDialog(self.controller.ai_studio.skills, parent=self)
         if exec_dialog:
             dlg.exec()
         else:

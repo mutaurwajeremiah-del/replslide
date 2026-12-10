@@ -26,6 +26,8 @@ from domain.ai_studio.models import (
     ValidationIssue,
 )
 
+from application.ai_studio.skill_orchestrator import preference_lines
+
 OUTLINE_SCHEMA_VERSION = 1
 
 OUTLINE_SYSTEM_PROMPT = (
@@ -35,7 +37,7 @@ OUTLINE_SYSTEM_PROMPT = (
     '"misconceptions": [{"misconception": string, "probe_prompt": string, '
     '"counterexample": string, "repair_explanation": string}, ...], '
     '"polls": [{"question": string, "options": [string, ...], "correct_option": string, '
-    '"explanation": string}, ...], '
+    '"explanation": string, "distractor_tags": {wrong option: misconception it reveals}}, ...], '
     '"sources": [{"title": string, "author_or_institution": string, "year": string, '
     '"url": string}, ...]}\n'
     "Rules: 2-4 measurable objectives; 1-3 misconceptions; 1-2 polls with 3-5 options where "
@@ -56,6 +58,7 @@ def build_outline_user_prompt(request: StudioRequest, topic: str, intent: str, a
             f"Duration: {int(s.duration_min)} minutes",
             f"Teaching approach: {s.teaching_mode.value}",
             f"Language: {s.language}",
+            *preference_lines(s),
         ]
     )
     if attachments:
@@ -154,9 +157,18 @@ def parse_outline(payload: Mapping[str, Any]) -> Tuple[OutlineDraft, List[Valida
         if correct and correct not in opts:
             bad(f"poll {i + 1}", "correct_option is not one of the options")
             continue
+        raw_tags = p.get("distractor_tags")
+        tags = (
+            {_text(k, 120): _text(v, 160) for k, v in raw_tags.items() if _text(k, 120) in opts and _text(v, 160)}
+            if isinstance(raw_tags, Mapping)
+            else {}
+        )
+        if correct and tags and correct not in tags:
+            tags[correct] = "correct"
         draft.polls.append(
             PollSpec(
                 id=f"poll_p{i + 1}",
+                distractor_tags=tags,
                 question=q,
                 kind="predict",
                 options=opts,
