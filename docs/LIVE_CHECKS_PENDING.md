@@ -87,6 +87,52 @@ Still not run: E4-E7 and E9 (need a real key or PowerPoint), the real chatbot ro
 A3/A4 as formal runs, and everything that needs Spacedesk. Ctrl+Z after a tidy and auto-tidy of
 new writing were not tried live (both are covered by tests).
 
+## 2026-12-10 late: slide checks with real PowerPoint (from source, laptop screen only)
+
+PowerPoint freed by the teacher. Live show (com_live) in the Stage, 1920x1080 @125%. Every step
+pressed with Next; at each fully built slide the Stage frame was compared with PowerPoint's own
+export of the same slide (mean pixel difference out of 255, and how far the content box moved).
+Test decks only; the teacher's greedy deck was checked through a copy, the original never opened.
+
+| Deck | Steps vs PowerPoint | Picture vs PowerPoint |
+|---|---|---|
+| F-A basic steps (2 clicks) | PASS 1.0 > 1.1 > 1.2 > 2.0 > end | PASS diff 0.3 / 0.2, no shift |
+| F-B chained effects | PASS 1.0 > 1.1 > 2.0 > end | PASS diff 0.5 / 0.1 |
+| F-C auto advance | PASS slides move on by themselves | PASS diff 0.2 / 0.1 |
+| F-E hidden slide | PASS 1 > 3, hidden 2 skipped | PASS diff 0.1 |
+| Sample project deck (4 slides, 3 clicks each) | PASS | PASS diff 1.1-1.7, shift 0.2% |
+| AI Studio deck (8 slides, slide 6 hidden) | PASS, 6 skipped | PASS diff 0.4-2.4 |
+| Teacher's greedy deck copy (12 slides) | PASS after fix (slide 1 said "Step 3 of 2") | PASS diff 0.8-5.6 (5.6 = a text-heavy slide: same layout, the export just draws text a little bolder) |
+| 4:3 deck | PASS steps | FIXED: pictures were squashed into 16:9 |
+
+**Fixed (tests in tests/unit/test_slide_show_hardening.py, tests/ui/test_bad_cases.py)**
+- The Stage showed black with only the slide's top-left corner at the bottom right: PowerPoint
+  re-centres its show window on the screen for ~1.3 s after starting, after the embed retries ran
+  out. The poll now puts the show back in its box (moved: always; refused size: 3 tries).
+- Slide 1 of the greedy deck (an automatic animation, then 3 clicks) showed "Step 3 of 2":
+  PowerPoint itself reports click 3 of 2 there. The step shown is capped at the step count.
+- 4:3 (and portrait) decks: slide pictures for previews, phones and picture mode were exported at
+  16:9 and came out stretched. They now keep the deck's own shape (480x360, 960x720).
+- Esc pressed in PowerPoint, or PowerPoint crashing, ended the show with no word. Now: "The slide
+  show was closed outside ReplSlide ... Press Shift+F5 to carry on from slide N." Shift+F5 after
+  killing PowerPoint mid-show restarted on the right slide.
+- After ReplSlide itself crashed mid-show, F5 failed with "PowerPoint couldn't complete that
+  action." (PowerPoint kept the dead show). Leftover shows of the deck are now ended first, and a
+  stuck show is cleared and retried once; the teacher's own decks and shows are never touched.
+  Crash then F5: 5 of 5 started.
+- Deck saved over while showing: the Reload button showed for one poll (0.15 s) and vanished. It
+  now stays until Reload; the running show carries on with the old version.
+
+**Checked and fine**
+- Teacher's own deck open in PowerPoint while ReplSlide shows another: still open, unsaved
+  changes untouched, PowerPoint left running and visible after ReplSlide closed.
+- Picture mode (com_stills) start and Next on the 16:9 and 4:3 decks.
+- PowerPoint busy recovering a crashed deck: "PowerPoint isn't responding." in plain words.
+
+**Not covered:** a modal dialog open inside PowerPoint during a show; PowerPoint not installed
+(outline and PDF fallbacks are covered by the existing tests only); the projector screen itself
+(v1.1.2, needs Spacedesk or a real projector).
+
 ## 2026-12-10 evening: v1.1.1 hardening sweep (branch hardening/v1.1.1, from source, offscreen)
 
 Automated, laptop only, throwaway profiles, slides in outline mode (the teacher's PowerPoint was

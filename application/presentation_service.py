@@ -38,6 +38,7 @@ from domain.presentation_state import (
 from infrastructure.powerpoint.aligned_window import (
     capture_window_image,
     child_window_matches,
+    child_window_rect,
     embed_child_window,
     place_aligned_window,
     release_child_window,
@@ -97,10 +98,12 @@ class PresentationService:
         self._clicker_mode: bool = False
         self._prevent_sleep: bool = True
         self._deck_changed: bool = False
+        self._ended_outside_on_slide: int = 0
         self._poll_handle: Optional[TimerHandle] = None
         self._last_notified_slide: int = 0
         self._last_embed: Optional[Tuple[int, int, int, int, int, int]] = None
         self._embed_retries: int = 0
+        self._embed_size_fixes: int = 0
 
     @property
     def backend(self) -> Optional[PresentationBackend]:
@@ -216,6 +219,7 @@ class PresentationService:
         """Start the slide show from slide 1 or the current slide."""
         if self._backend is None or self._machine.state is not SessionState.READY:
             return self.view_state()
+        self._ended_outside_on_slide = 0
 
         start_slide: Optional[int] = None
         if from_current and self._snap is not None and self._snap.slide > 0:
@@ -558,7 +562,36 @@ class PresentationService:
             self._embed_retries = 0
         ok = embed_child_window(hwnd, parent_hwnd, x, y, width, height)
         self._last_embed = key if ok else None
+        self._embed_size_fixes = 0
         return ok
+
+    def _keep_embedded_show_in_place(self) -> None:
+        """Put the embedded show back where the Stage placed it if PowerPoint moved it.
+
+        In the first second of a windowed show PowerPoint re-centres its window on the
+        *screen*; as a child window that lands it far inside its box, so on a 1920x1080
+        laptop the Stage showed black with the slide's corner at the bottom right (live
+        check 2026-12-10). The embed retries were spent before PowerPoint settled and
+        nothing checked again. A moved window is always put back; a size it refuses is
+        retried only a few times, so it can't flicker."""
+        key = self._last_embed
+        if key is None or self._window_mode is not WindowMode.ALIGNED:
+            return
+        hwnd, parent, x, y, width, height = key
+        actual = child_window_rect(hwnd, parent)
+        if actual is None:
+            return  # hidden or no longer ours: the next embed request handles it
+        ax, ay, aw, ah = actual
+        moved = (ax, ay) != (x, y)
+        resized = abs(aw - width) > 2 or abs(ah - height) > 2
+        if not moved and not resized:
+            return
+        if not moved and self._embed_size_fixes >= 3:
+            return
+        if resized:
+            self._embed_size_fixes += 1
+        logger.info("Live show moved to %s inside the Stage; putting it back at %s.", actual, (x, y, width, height))
+        embed_child_window(hwnd, parent, x, y, width, height)
 
     def preview_path(self, slide: int) -> Optional[str]:
         """A 640x360 PNG of 1-based ``slide`` for previews, exported on first use and cached.
@@ -613,9 +646,11 @@ class PresentationService:
     def reconcile_tick(self) -> None:
         """Poll backend state while RUNNING and check external deck modifications."""
         try:
-            changed = bool(self._deck_changed_probe())
-            if changed != self._deck_changed:
-                self._deck_changed = changed
+            # The watcher reports a change once; the next poll says "nothing new". Keep the
+            # flag until the deck is reloaded or closed, or the Reload button only flashed for
+            # one poll (live check 2026-12-10).
+            if bool(self._deck_changed_probe()) and not self._deck_changed:
+                self._deck_changed = True
                 self._publish()
         except Exception as exc:
             logger.debug("Deck change poll ignored: %s", exc)
@@ -627,6 +662,9 @@ class PresentationService:
             if self._no_response:
                 self._no_response = False  # PowerPoint answered again
             if not latest.running:
+                # Esc in PowerPoint, End Show there, or PowerPoint closing or crashing: the
+                # teacher was left with no show and no word (live check 2026-12-10).
+                self._ended_outside_on_slide = max(1, int(latest.slide or 1))
                 self._stop_runtime_resources()
                 self._machine.fire(SessionEvent.END_SHOW)
                 self._machine.fire(SessionEvent.SHOW_CLOSED)
@@ -637,6 +675,7 @@ class PresentationService:
                 self._snap = latest
                 self._ensure_current_still()
                 self._notify_slide_if_changed()
+            self._keep_embedded_show_in_place()
             self._publish()
         except ComBackendError as exc:
             self._handle_backend_loss(exc)
@@ -660,6 +699,10 @@ class PresentationService:
         slide_cnt = self._snap.slide_count if self._snap is not None else len(self._slides)
         step_idx = self._snap.click_index if self._snap is not None else None
         step_cnt = self._snap.click_count if self._snap is not None else None
+        if step_idx is not None and step_cnt is not None and step_idx > step_cnt:
+            # PowerPoint can report more clicks played than the slide has (two click
+            # animations playing together, seen on a teacher's deck): never show "Step 3 of 2".
+            step_idx = step_cnt
         eos = self._snap.end_of_show if self._snap is not None else False
 
         badges: list[str] = []
@@ -697,6 +740,7 @@ class PresentationService:
             current_notes=current_notes,
             current_still_path=current_still,
             clicker_mode=self._clicker_mode,
+            ended_outside_on_slide=self._ended_outside_on_slide,
         )
 
     # -- internal helpers -------------------------------------------------

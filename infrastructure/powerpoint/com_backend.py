@@ -64,6 +64,19 @@ def _ccall(obj: Any, attr: str, pythoncom_mod: Any, win32_client: Any, *args: An
     return _wrap(getattr(obj, attr)(*args), win32_client)
 
 
+def fit_slide_size(box_w: int, box_h: int, slide_w: float, slide_h: float) -> tuple[int, int]:
+    """Largest size with the slide's own shape that fits in box_w x box_h.
+
+    Slide.Export stretches to whatever size it is given: a 4:3 deck exported at 640x360
+    came out squashed sideways in previews, phones and picture mode (live check 2026-12-10)."""
+    if slide_w <= 0 or slide_h <= 0 or box_w <= 0 or box_h <= 0:
+        return max(1, box_w), max(1, box_h)
+    aspect = slide_w / slide_h
+    if box_w / box_h > aspect:
+        return max(1, int(round(box_h * aspect))), box_h
+    return box_w, max(1, int(round(box_w / aspect)))
+
+
 class ComPresentationBackend:
     """PowerPoint STA COM backend supporting both Mode A (COM_LIVE) and Mode B (COM_STILLS)."""
 
@@ -333,29 +346,41 @@ class ComPresentationBackend:
                 raise ValidationError("EMPTY_DECK", "Presentation deck has no slides.")
             start_idx = 1 if from_slide is None else max(1, min(int(from_slide), count))
 
-            sss = pres.SlideShowSettings
             applied: dict[str, str] = {}
-            show_type = _PP_SHOW_WINDOW if windowed else _PP_SHOW_SPEAKER
-            sss.ShowType = show_type
-            applied["ShowType"] = "window" if windowed else "speaker"
-            sss.LoopUntilStopped = False
-            applied["LoopUntilStopped"] = "False"
-            sss.AdvanceMode = _PP_ADVANCE_TIMINGS if self._honour_timings else _PP_ADVANCE_MANUAL
-            applied["AdvanceMode"] = "timings" if self._honour_timings else "manual"
-            try:
-                sss.ShowPresenterView = bool(self._show_presenter_view)
-                applied["ShowPresenterView"] = str(bool(self._show_presenter_view))
-            except Exception as exc:
-                logger.debug("ShowPresenterView not supported: %s", exc)
-            try:
-                # A windowed show otherwise draws PowerPoint's own scrollbar inside the Stage box.
-                sss.ShowScrollbar = 0
-                applied["ShowScrollbar"] = "False"
-            except Exception as exc:
-                logger.debug("ShowScrollbar not supported: %s", exc)
 
+            def _configure_and_run(p: Any) -> Any:
+                sss = p.SlideShowSettings
+                show_type = _PP_SHOW_WINDOW if windowed else _PP_SHOW_SPEAKER
+                sss.ShowType = show_type
+                applied["ShowType"] = "window" if windowed else "speaker"
+                sss.LoopUntilStopped = False
+                applied["LoopUntilStopped"] = "False"
+                sss.AdvanceMode = _PP_ADVANCE_TIMINGS if self._honour_timings else _PP_ADVANCE_MANUAL
+                applied["AdvanceMode"] = "timings" if self._honour_timings else "manual"
+                try:
+                    sss.ShowPresenterView = bool(self._show_presenter_view)
+                    applied["ShowPresenterView"] = str(bool(self._show_presenter_view))
+                except Exception as exc:
+                    logger.debug("ShowPresenterView not supported: %s", exc)
+                try:
+                    # A windowed show otherwise draws PowerPoint's own scrollbar inside the Stage box.
+                    sss.ShowScrollbar = 0
+                    applied["ShowScrollbar"] = "False"
+                except Exception as exc:
+                    logger.debug("ShowScrollbar not supported: %s", exc)
+                return sss.Run()
+
+            self._end_leftover_shows_sta(pres)
             before_hwnds = snapshot_visible_hwnds()
-            self._ssw = sss.Run()
+            try:
+                self._ssw = _configure_and_run(pres)
+            except Exception as exc:
+                if hresult_of(exc) in BUSY_HRESULTS:
+                    raise
+                logger.info("Slide show would not start (%s); clearing PowerPoint and retrying once.", exc)
+                pres = self._clear_stuck_show_sta(pres, exc)
+                before_hwnds = snapshot_visible_hwnds()
+                self._ssw = _configure_and_run(pres)
             self._waiter.wait(0.20)
             self._pythoncom.PumpWaitingMessages()
 
@@ -415,6 +440,92 @@ class ComPresentationBackend:
             # Not awaited: the UI thread stays free while PowerPoint finishes opening the show.
             self._positioning = self._worker.submit(_goto_start, op="start_goto")
         return info
+
+    def _end_leftover_shows_sta(self, pres: Any) -> None:
+        """End a show of this deck that is still running from an earlier ReplSlide.
+
+        If ReplSlide crashed or was killed mid-show, PowerPoint keeps that show running but its
+        window went with the old app. Run() then hands back the dead show: "running" on the
+        old slide with no window, so the Stage stayed empty (live check 2026-12-10)."""
+        try:
+            app = pres.Application
+            name = str(pres.FullName).lower()
+            count = int(app.SlideShowWindows.Count)
+        except Exception as exc:
+            logger.debug("Could not list running shows: %s", exc)
+            return
+        ended = 0
+        for i in range(count, 0, -1):
+            try:
+                ssw = app.SlideShowWindows(i)
+                if str(ssw.Presentation.FullName).lower() == name:
+                    ssw.View.Exit()
+                    ended += 1
+            except Exception as exc:
+                logger.debug("Could not end leftover show %d: %s", i, exc)
+        if ended:
+            logger.info("Ended %d leftover slide show(s) of %s before starting.", ended, name)
+            self._waiter.wait(0.3)
+            self._pythoncom.PumpWaitingMessages()
+
+    def _clear_stuck_show_sta(self, pres: Any, cause: BaseException) -> Any:
+        """Recover from a show PowerPoint can no longer start ("SlideShowSettings.Run: Object
+        does not exist"), as left by a ReplSlide that crashed mid-show (live check 2026-12-10).
+
+        Ends every show window (dead ones too) and closes ReplSlide's read-only copy of the
+        deck. PowerPoint is restarted only when it then holds no presentation at all, so a
+        teacher's own open decks are never touched; otherwise the teacher is told what to do."""
+        app = None
+        try:
+            app = pres.Application
+            ours = str(pres.FullName).lower()
+            for i in range(int(app.SlideShowWindows.Count), 0, -1):
+                try:
+                    ssw = app.SlideShowWindows(i)
+                    try:
+                        owner = str(ssw.Presentation.FullName).lower()
+                    except Exception:
+                        owner = ""  # a dead show: "no slide show view for this presentation"
+                    if owner and owner != ours:
+                        continue  # the teacher's own show of another deck: leave it alone
+                    ssw.View.Exit()
+                except Exception as exc:
+                    logger.debug("Leftover show %d would not end: %s", i, exc)
+        except Exception as exc:
+            logger.debug("Could not list shows: %s", exc)
+        try:
+            pres.Close()
+        except Exception as exc:
+            logger.debug("Closing the stuck deck failed: %s", exc)
+        self._pres = None
+        self._ssw = None
+        self._hwnd = None
+        others = 1
+        try:
+            others = int(app.Presentations.Count) if app is not None else 0
+        except Exception:
+            others = 0  # PowerPoint itself is gone: a fresh one is started below
+        if others == 0:
+            try:
+                if app is not None:
+                    app.Quit()
+            except Exception as exc:
+                logger.debug("Quitting the stuck PowerPoint failed: %s", exc)
+            self._app = None
+            self._waiter.wait(1.0)
+            self._app = self._win32_client.DispatchEx("PowerPoint.Application")
+            self._preexisting = False
+        try:
+            return self._ensure_pres_sta()
+        except Exception as exc:
+            raise ComBackendError(
+                "SHOW_STUCK",
+                "PowerPoint is stuck on an earlier slide show and won't start a new one. Save any "
+                "decks you have open in PowerPoint, close PowerPoint, then press F5 again.",
+                recovery_action="close_other_program",
+                detail=repr(cause),
+                cause=exc,
+            ) from exc
 
     def _check_positioning(self) -> None:
         """While the queued jump to the start slide runs, report busy instead of queueing behind it."""
@@ -700,7 +811,12 @@ class ComPresentationBackend:
 
         def _op() -> str:
             pres = self._ensure_pres_sta()
-            pres.Slides(int(slide)).Export(str(target), "PNG", max(64, int(width)), max(36, int(height)))
+            try:
+                sw, sh = float(pres.PageSetup.SlideWidth), float(pres.PageSetup.SlideHeight)
+            except Exception:
+                sw, sh = 16.0, 9.0
+            w, h = fit_slide_size(int(width), int(height), sw, sh)
+            pres.Slides(int(slide)).Export(str(target), "PNG", max(64, w), max(36, h))
             return str(target)
 
         written = self._worker.call(_op, timeout_s=15.0, op="thumbnail")

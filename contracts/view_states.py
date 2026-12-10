@@ -95,6 +95,7 @@ class PresentationViewState:
     current_notes: str = ""  # (additive) speaker notes for active slide
     current_still_path: str = ""  # (additive) exported PNG/PDF page path when in stills mode
     clicker_mode: bool = False  # (additive) whether clicker shortcut interception is active
+    ended_outside_on_slide: int = 0  # (additive) the show closed outside ReplSlide on this slide
 
 
 # ---------------------------------------------------------------- editor

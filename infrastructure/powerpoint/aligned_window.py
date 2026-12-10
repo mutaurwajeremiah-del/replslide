@@ -253,6 +253,29 @@ def embed_child_window(
         return False
 
 
+def child_window_rect(hwnd: int, parent_hwnd: int) -> Optional[Tuple[int, int, int, int]]:
+    """(x, y, width, height) of ``hwnd`` in ``parent_hwnd``'s client pixels, or None when it is
+    not (or no longer) a visible child of that parent."""
+    if sys.platform != "win32" or hwnd <= 0 or parent_hwnd <= 0:
+        return None
+    try:
+        user32, _get, _set = _user32_longptr()
+        h = wintypes.HWND(int(hwnd))
+        if not user32.IsWindow(h) or int(user32.GetParent(h) or 0) != int(parent_hwnd):
+            return None
+        if not user32.IsWindowVisible(h):
+            return None
+        r = wintypes.RECT()
+        if not user32.GetWindowRect(h, ctypes.byref(r)):
+            return None
+        pts = (wintypes.POINT * 2)(wintypes.POINT(r.left, r.top), wintypes.POINT(r.right, r.bottom))
+        user32.MapWindowPoints(wintypes.HWND(0), wintypes.HWND(int(parent_hwnd)), pts, 2)
+        return (int(pts[0].x), int(pts[0].y), int(pts[1].x - pts[0].x), int(pts[1].y - pts[0].y))
+    except Exception as exc:
+        logger.debug("Reading embedded HWND %s failed: %s", hwnd, exc)
+        return None
+
+
 def child_window_matches(hwnd: int, parent_hwnd: int, x: int, y: int, width: int, height: int) -> bool:
     """True when ``hwnd`` is still a child of ``parent_hwnd`` at exactly (x, y, width, height).
 
