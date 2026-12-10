@@ -91,3 +91,25 @@ def test_controller_removes_a_key_saved_as_model_name(tmp_path: Path) -> None:
     assert s.image_provider == "cloudflare"
     files = [p for p in (tmp_path / "cfg").rglob("*") if p.is_file()]
     assert files and not any(fake_key in p.read_text(encoding="utf-8", errors="ignore") for p in files)
+
+
+def test_window_fits_a_small_screen_and_every_tab_scrolls(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QScrollArea
+
+    dlg = _dialog(tmp_path, [])
+    try:
+        # nothing forces the window taller than the screen: each tab scrolls instead
+        assert dlg.minimumSizeHint().height() < 400
+        avail = dlg.screen().availableGeometry()
+        assert dlg.frameGeometry().height() <= avail.height() and dlg.frameGeometry().bottom() <= avail.bottom()
+        assert all(isinstance(dlg.tabs.widget(i), QScrollArea) for i in range(dlg.tabs.count()))
+        dlg.resize(1000, 450)
+        QApplication.processEvents()
+        create = dlg.tabs.widget(0)
+        assert create.verticalScrollBar().maximum() > 0  # the Credential row is reachable by scrolling
+        create.ensureWidgetVisible(dlg.btn_save_key)
+        QApplication.processEvents()
+        assert create.verticalScrollBar().value() > 0
+        assert dlg.tabs.indexOf(dlg.tab_bridge) == 1  # the Setup Guide can still open the Free Account tab
+    finally:
+        dlg.close()
