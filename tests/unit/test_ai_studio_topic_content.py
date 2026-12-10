@@ -115,3 +115,76 @@ def test_a_build_never_overwrites_a_code_file_the_teacher_already_has(tmp_path: 
     st2 = svc.build_artifacts(out)
     assert mine.read_text(encoding="utf-8") == "# my own version, edited in class\n"
     assert any(Path(p).name == "sort_compare.cpp" for p in st2.built_files.values())
+
+
+# --- Found when the sorting deck was rendered through real PowerPoint (2026-12-10, night) ---
+
+
+def test_the_sketch_graph_never_draws_the_faster_curve_below_the_slower_one() -> None:
+    from application.ai_studio.diagram_layouts import shapes_for_labels
+
+    shapes = shapes_for_labels("graph", ["O(n log n)", "O(n²)"], {"axes": ("input size n", "time")})
+    curves = [s for s in shapes if s.kind == "line" and s.role == "connector"]
+    assert len(curves) % 2 == 0 and curves
+    half = len(curves) // 2
+    slow, fast = curves[:half], curves[half:]
+    for a, b in zip(slow, fast):
+        assert b.x_pct == pytest.approx(a.x_pct)
+        # y grows downwards: the faster curve's segment ends at least as high as the slower one's.
+        assert b.y_pct <= a.y_pct + 1e-9
+    labels = {s.text: s for s in shapes if s.role == "label"}
+    assert labels["O(n²)"].y_pct < labels["O(n log n)"].y_pct
+
+
+def test_every_topic_lists_the_slower_growing_curve_first() -> None:
+    from application.ai_studio.topics import scaling_profile
+
+    assert scaling_profile("binary search")["curves"] == ["O(log n)", "O(n)"]
+    assert scaling_profile("bubble sort vs quick sort")["curves"] == ["O(n log n)", "O(n²)"]
+    assert scaling_profile("eigenvalues")["curves"] == ["O(n)", "O(n²)"]
+
+
+def test_line_charts_draw_straight_segments_so_steep_data_never_dips_below_zero() -> None:
+    from domain.ai_studio.deck_spec import ChartSeries, ChartSpec, DeckThemeTokens
+    from infrastructure.powerpoint.pptx_builder import _chart_xml
+
+    chart = ChartSpec(
+        title="Steps", kind="line", categories=["16", "64", "256", "1024"],
+        series=[ChartSeries("n²", [256, 4096, 65536, 1048576]), ChartSeries("n log n", [64, 384, 2048, 10240])],
+    )
+    xml = _chart_xml(chart, DeckThemeTokens())
+    assert xml.count('<c:smooth val="0"/>') == 2
+    bar = _chart_xml(ChartSpec(title="B", kind="bar", categories=["a"], series=[ChartSeries("s", [1])]), DeckThemeTokens())
+    assert "<c:smooth" not in bar
+
+
+@pytest.mark.parametrize("n_chars", [20, 48, 60, 80, 103, 110])
+def test_a_question_long_title_slide_steps_down_so_it_stays_above_the_subtitle(n_chars: int) -> None:
+    from infrastructure.powerpoint.pptx_builder import CONTENT_W, _title_slide_size
+
+    size = _title_slide_size("x" * n_chars, 30)
+    # Bold heading glyphs average about 0.55 em; the title box holds two lines.
+    chars_per_line = (CONTENT_W / 12_700) / (0.55 * size)
+    assert n_chars <= 2 * chars_per_line
+    assert _title_slide_size("Bubble Sort and Quick Sort", 30) == 38
+
+
+def test_the_poll_slide_shows_its_question_above_the_answers(tmp_path: Path) -> None:
+    import re
+    import zipfile
+
+    _build(tmp_path, SORT_REQUEST)
+    pptx = next((tmp_path / "out").rglob("*.pptx"))
+    z = zipfile.ZipFile(pptx)
+    for name in z.namelist():
+        if not re.fullmatch(r"ppt/slides/slide\d+\.xml", name):
+            continue
+        xml = z.read(name).decode("utf-8")
+        if "Misconception Check" in xml:
+            texts = re.findall(r"<a:t>([^<]*)</a:t>", xml)
+            q = next(i for i, t in enumerate(texts) if t.startswith("After one full pass of Bubble Sort"))
+            first_answer = next(i for i, t in enumerate(texts) if "9, the largest value" in t)
+            assert q < first_answer
+            break
+    else:
+        pytest.fail("no poll slide in the deck")

@@ -115,6 +115,33 @@ account) and copied the reply with ChatGPT's own Copy button > pasted in ReplSli
 | Only the starter tabs came back on reopen | every open code tab and the active one are saved on close and restored (deleted files skipped) |
 | Ctrl+Shift+A "did nothing" once | works from the editor, the Stage and the menu bar (test). It also opened a new, identical AI Studio window over the last one each time, which looks like nothing happened: now the open window is brought to the front |
 
+**Live re-checks after the fixes (same night, real PowerPoint, recorded)**
+| Check | Result |
+|---|---|
+| Window freeze while the sample project opens (UI thread timed every 50 ms) | PASS: longest stall 1.0 s right at the click (was 4.6 s); slides ready at 4.5 s while the window keeps working |
+| Reopen from Recent Projects, twice | PASS: longest stall 0.22 s, slides ready in about 0.5 s |
+| Ctrl+Shift+A in the real app | PASS: AI Studio opened (setup guide first, as on a fresh profile) |
+| Sorting lecture built offline in the real app (video kept locally) | PASS: "Bubble Sort and Quick Sort", 10 slides all about sorting, no binary search; `src/sort_compare.py` and `.cpp` built, compiled and printed the same counts (10 and 7) |
+
+Rendering that deck through PowerPoint showed four layout flaws, all fixed and re-rendered:
+- The opening question slide's long title ran into "Make a guess before we start." Long title-slide
+  headings now step down in size so they fit in two lines.
+- The poll slide showed the four answers but not the question. A content slide's subtitle (the
+  poll's question) is now drawn under the title, and the content moves down to make room.
+- The step-count chart curved below zero (PowerPoint smoothing steep data). Line charts now use
+  straight segments.
+- The sketch graph drew O(n²) under O(n log n) for small n. The faster curve now stays above the
+  slower one everywhere, and the binary-search graph had its two labels swapped (O(log n) on the
+  steep curve): fixed.
+
+Found by the full test run afterwards, fixed:
+- **Opening a 1-2 MB code file froze the window 1.5-5 s.** Full syntax colouring costs about 1.4 s
+  per MB on the UI thread, and only files over 2 MB got the light colouring. The cut-off is now
+  0.25 MB (Settings > Editor, now in steps of 0.05 MB), so any open stays under about half a second;
+  a 2 MB file opens in well under a second (test).
+- Closing the app while the R/LaTeX/NumPy check was still running logged an error (the check wrote
+  to a Home screen label that was already gone). A late report is now ignored.
+
 ## 2026-12-10 evening: recorded click run (from source, real PowerPoint, laptop screen)
 
 Fresh profile (throwaway APPDATA), app run from source, every click a real mouse click, screen

@@ -1303,9 +1303,15 @@ class MainWindow(QMainWindow):
         return env
 
     def _on_math_tools_state(self, state: MathToolsViewState) -> None:
+        # The probe runs in the background and can report after the window has been torn down
+        # (closing the app mid-probe): its labels are gone then, so there is nothing to update.
+        from shiboken6 import isValid
+
+        if not isValid(self.home_view):
+            return
         self.home_view.set_math_tools(state)
         dlg = getattr(self, "_env_dialog", None)
-        if dlg is not None:
+        if dlg is not None and isValid(dlg):
             dlg.set_math_lines(self._math_report_lines(state))
 
     def _math_report_lines(self, state: MathToolsViewState) -> list[str]:
@@ -1578,7 +1584,8 @@ class MainWindow(QMainWindow):
             current_line=bool(s.get("editor.show_current_line")),
             indent_guides=bool(s.get("editor.show_indent_guides")),
         )
-        self.workbench.set_large_file_threshold(int(s.get("editor.max_highlight_file_mb") or 2) * 1024 * 1024)
+        # Full colouring costs about 1.4 s per MB on the UI thread; 0.25 MB keeps any open under about half a second.
+        self.workbench.set_large_file_threshold(int(float(s.get("editor.max_highlight_file_mb") or 0.25) * 1024 * 1024))
         code_px = int(proj_cfg.get("code", 20)) if self._projector_active else int(s.get("editor.code_font_size") or 16)
         console_px = int(proj_cfg.get("console", 18)) if self._projector_active else int(s.get("editor.console_font_size") or 14)
         self.workbench.editor.zoom_to(code_px)

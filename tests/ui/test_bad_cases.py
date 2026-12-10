@@ -413,3 +413,29 @@ def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeyp
     press(w.workbench.editor)
     assert studios() == [first] and not first.isMinimized()
     first.close()
+
+
+def test_a_mid_size_file_opens_with_light_colouring_and_no_long_freeze(win) -> None:
+    # Found 2026-12-10: a 2.09 MB file sat just under the old 2 MB cut-off, got full colouring and froze
+    # the window for 4-5 s (full colouring costs about 1.4 s per MB). The cut-off is now 0.25 MB.
+    from contracts.settings_schema import SETTINGS_BY_KEY
+
+    assert SETTINGS_BY_KEY["editor.max_highlight_file_mb"].default == 0.25
+    root = win.controller.projects.root
+    mid = root / "src" / "mid.py"
+    mid.write_text(("x = [" + ",".join(str(i) for i in range(200)) + "]\n") * 1500, encoding="utf-8")  # ~1 MB
+    t0 = time.perf_counter()
+    win.controller.open_file("src/mid.py")
+    QApplication.processEvents()
+    assert (time.perf_counter() - t0) < 1.0
+    assert win.workbench.editor._large_file_mode is True
+
+
+def test_a_late_maths_tools_report_after_teardown_is_ignored(win) -> None:
+    # Seen in a test log 2026-12-10: the background R/LaTeX/NumPy probe reported after the window's
+    # Home view was deleted, and the handler wrote to a deleted label.
+    from contracts.view_states import MathToolsViewState
+    from shiboken6 import delete
+
+    delete(win.home_view)
+    win._on_math_tools_state(MathToolsViewState())  # must not raise

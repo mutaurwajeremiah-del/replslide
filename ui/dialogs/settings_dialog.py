@@ -275,7 +275,11 @@ class SettingsDialog(QDialog):
 
         if spec.kind == "float":
             dsp = QDoubleSpinBox(parent)
-            dsp.setDecimals(1)
+            # Two decimals where the default needs them (0.25 MB), else one.
+            fine = isinstance(spec.default, float) and round(spec.default, 1) != spec.default
+            dsp.setDecimals(2 if fine else 1)
+            if fine:
+                dsp.setSingleStep(0.05)
             dsp.setRange(float(spec.minimum or 0.0), float(spec.maximum or 9999.0))
             if spec.default is None:
                 # Nullable (default "Disabled"): keep 0 = Disabled reachable even when a

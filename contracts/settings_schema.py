@@ -46,7 +46,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("editor.show_indent_guides", "Editor", "Show indent guides", True, APP, "bool"),
     SettingSpec("editor.autosave_interval_s", "Editor", "Autosave to file interval (s)", 30, APP, "int", minimum=5, maximum=600),
     SettingSpec("editor.recovery_debounce_s", "Editor", "Recovery snapshot debounce (s)", 1.5, APP, "float", minimum=0.2, maximum=30),
-    SettingSpec("editor.max_highlight_file_mb", "Editor", "Max file size for full highlighting (MB)", 2, APP, "int", minimum=1, maximum=50),
+    SettingSpec("editor.max_highlight_file_mb", "Editor", "Max file size for full highlighting (MB)", 0.25, APP, "float", minimum=0.05, maximum=50),
     SettingSpec("editor.default_encoding", "Editor", "Default encoding", "utf-8", PROJECT, "str"),
     SettingSpec("notes.follow_slides", "Editor", "Notes scroll to the '## Slide N' section when the slide changes", True, APP, "bool"),
     SettingSpec("editor.line_ending", "Editor", "Line ending", "preserve", PROJECT, "enum", choices=("preserve", "lf", "crlf")),

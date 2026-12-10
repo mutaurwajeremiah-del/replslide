@@ -39,7 +39,7 @@ def scaling_profile(topic: str) -> Optional[Dict[str, object]]:
             "headers": ["Approach", "Time", "Space"],
             "rows": [["Linear scan", "O(n)", "O(1)"], ["Binary search (sorted input)", "O(log n)", "O(1)"]],
             "equation": "T(n) = T(n/2) + O(1)",
-            "curves": ["O(n)", "O(log n)"],
+            "curves": ["O(log n)", "O(n)"],  # slower growth first, faster second
             "y_label": "Comparisons",
         }
     if fam == SORTING:
