@@ -2422,10 +2422,15 @@ class MainWindow(QMainWindow):
             on_open_complexity=lambda _spec: self._open_complexity_studio(),
             on_open_packager=lambda _opts: self._open_lesson_packager(exec_dialog=True),
             on_run_command=self.execute_command,
+            on_setting_changed=self.controller.settings.set,
             show_onboarding=not bool(self.controller.settings.get("ai_studio.onboarded")),
             on_onboarded=lambda: self.controller.settings.set("ai_studio.onboarded", True),
             parent=self,
         )
+        # Settings > AI Studio and this window are one set of settings: follow changes made there
+        sub = self.controller.settings.subscribe("ai_studio.", dlg.apply_setting)
+        dlg.destroyed.connect(lambda *_a: sub.unsubscribe())
+        dlg.finished.connect(lambda *_a: sub.unsubscribe())
         if exec_dialog:
             dlg.exec()
         else:

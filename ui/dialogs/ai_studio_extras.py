@@ -13,7 +13,10 @@ from PySide6.QtCore import QObject, Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -29,8 +32,78 @@ from PySide6.QtWidgets import (
 from application.ai_studio.attachments import FILE_DIALOG_FILTER
 from application.ai_studio.bridge import CHATBOTS
 from application.ai_studio.consent import ConsentToken
+from domain.ai_studio.models import IMAGE_FALLBACKS, IMAGE_PROVIDERS
 
 YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query="
+
+PICTURE_LABELS = {
+    "same_as_text": "Same as the AI provider",
+    "none": "Nothing (show the error)",
+    "cloudflare": "Cloudflare Workers AI (free daily allowance)",
+    "pollinations": "Pollinations (free, no key; slow, small watermark)",
+    "openai_compatible": "OpenAI (paid)",
+    "gemini": "Gemini Imagen (may need billing)",
+}
+CLOUDFLARE_HELP = (
+    "Cloudflare (free, no card): sign in at dash.cloudflare.com, open AI > Workers AI and choose "
+    "'Use REST API'. Copy the Account ID and create a Workers AI API token there."
+)
+
+
+class PictureKeysDialog(QDialog):
+    """Save the picture services' keys to Windows Credential Manager. A saved key is never shown
+    back: the boxes stay empty and say 'saved'; typing in a box replaces that key."""
+
+    def __init__(self, service, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        from application.ai_studio.service import PICTURE_SECRET_NAMES
+
+        self.setWindowTitle("Picture keys")
+        self._service = service
+        account, token, pollinations = PICTURE_SECRET_NAMES
+        lay = QVBoxLayout(self)
+        help_lbl = QLabel(CLOUDFLARE_HELP + "\n\nPollinations works without a key for now; a key from enter.pollinations.ai is optional.", self)
+        help_lbl.setWordWrap(True)
+        lay.addWidget(help_lbl)
+        self.setMinimumWidth(560)
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self.fields: dict = {}
+        for name, label, secret in (
+            (account, "Cloudflare account ID:", False),
+            (token, "Cloudflare API token:", True),
+            (pollinations, "Pollinations key (optional):", True),
+        ):
+            ed = QLineEdit(self)
+            if secret:
+                ed.setEchoMode(QLineEdit.EchoMode.Password)
+            ed.setPlaceholderText("saved (type to replace)" if service.has_picture_secret(name) else "not saved")
+            ed.setAccessibleName(label.rstrip(":"))
+            form.addRow(label, ed)
+            self.fields[name] = ed
+        lay.addLayout(form)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, self)
+        self.btn_remove_all = buttons.addButton("Remove All Picture Keys", QDialogButtonBox.ButtonRole.DestructiveRole)
+        buttons.accepted.connect(self._save)
+        buttons.rejected.connect(self.reject)
+        self.btn_remove_all.clicked.connect(self._remove_all)
+        lay.addWidget(buttons)
+        self.result_text = ""
+
+    def _save(self) -> None:
+        saved = []
+        for name, ed in self.fields.items():
+            if ed.text().strip():
+                self._service.save_picture_secret(name, ed.text())
+                saved.append(name)
+            ed.clear()
+        self.result_text = f"Saved to Windows Credential Manager: {', '.join(saved)}." if saved else "Nothing new to save."
+        self.accept()
+
+    def _remove_all(self) -> None:
+        gone = self._service.remove_picture_secrets()
+        self.result_text = f"Removed: {', '.join(gone)}." if gone else "No picture keys were saved."
+        self.accept()
 
 
 class _CallWorker(QObject):
@@ -344,6 +417,26 @@ class AIStudioExtrasMixin:
         row2.addWidget(self.btn_media_add)
         row2.addStretch(1)
         lay.addLayout(row2)
+        row_svc = QHBoxLayout()
+        self.cmb_image_service = QComboBox(w)
+        for pid in IMAGE_PROVIDERS:
+            self.cmb_image_service.addItem(PICTURE_LABELS.get(pid, pid), pid)
+        self.cmb_image_service.setCurrentIndex(max(0, self.cmb_image_service.findData(self._settings.image_provider)))
+        self.cmb_image_service.setAccessibleName("Picture service")
+        self.cmb_image_fallback = QComboBox(w)
+        for pid in IMAGE_FALLBACKS:
+            self.cmb_image_fallback.addItem(PICTURE_LABELS.get(pid, pid), pid)
+        self.cmb_image_fallback.setCurrentIndex(max(0, self.cmb_image_fallback.findData(self._settings.image_fallback)))
+        self.cmb_image_fallback.setAccessibleName("If the picture service fails, try")
+        self.btn_picture_keys = QPushButton("Picture Keys...", w)
+        self.btn_picture_keys.setToolTip("Save a Cloudflare account ID and token, or a Pollinations key (kept in Windows Credential Manager)")
+        self.btn_picture_keys.clicked.connect(self._open_picture_keys)
+        row_svc.addWidget(QLabel("Pictures by:", w))
+        row_svc.addWidget(self.cmb_image_service, 1)
+        row_svc.addWidget(QLabel("If it fails:", w))
+        row_svc.addWidget(self.cmb_image_fallback, 1)
+        row_svc.addWidget(self.btn_picture_keys)
+        lay.addLayout(row_svc)
         row3 = QHBoxLayout()
         self.ed_image_prompt = QLineEdit(w)
         self.ed_image_prompt.setPlaceholderText("Describe a picture for a slide, e.g. 'a matrix stretching a grid, arrows showing eigenvectors'")
@@ -354,14 +447,24 @@ class AIStudioExtrasMixin:
         lay.addLayout(row3)
         self._media_results: list = []
         self.cmb_provider.currentIndexChanged.connect(lambda _i: self._sync_image_button())
+        self.cmb_image_service.currentIndexChanged.connect(lambda _i: self._sync_image_button())
         self._sync_image_button()
 
+    def _picture_service_id(self) -> str:
+        chosen = str(self.cmb_image_service.currentData())
+        return str(self.cmb_provider.currentData()) if chosen == "same_as_text" else chosen
+
     def _sync_image_button(self) -> None:
-        if not hasattr(self, "btn_gen_image"):
+        if not hasattr(self, "btn_gen_image") or not hasattr(self, "cmb_image_service"):
             return
-        sup = self._service.image_support(str(self.cmb_provider.currentData()), "")
+        sup = self._service.image_support(self._picture_service_id(), "")
         self.btn_gen_image.setEnabled(sup.supported)
         self.btn_gen_image.setToolTip(sup.note)
+
+    def _open_picture_keys(self) -> None:
+        dlg = PictureKeysDialog(self._service, self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_text:
+            self.lbl_status.setText(dlg.result_text)
 
     def _open_youtube(self) -> None:
         from urllib.parse import quote_plus
@@ -415,20 +518,39 @@ class AIStudioExtrasMixin:
         if not text:
             self.lbl_status.setText("Describe the picture first.")
             return
-        req = self._collect_request()
-        sup = self._service.image_support(req.settings.provider_id, req.settings.endpoint)
+        self._draw_picture(self._collect_request(), text, None)
+
+    def _draw_picture(self, req, text: str, service: Optional[str]) -> None:
+        sup = self._service.picture_support(req, service)
         if not sup.supported:
             self.lbl_status.setText(sup.note)
             return
-        token = self._consent_for(self._service.image_manifest(req, text), sup.provider_id)
+        token = self._consent_for(self._service.image_manifest(req, text, sup.provider_id), sup.provider_id)
         if token is None:
             return
-        svc, out = self._service, self._output_dir
-        self._run_async("Drawing the picture (this can take a minute)...", lambda: svc.generate_image(req, text, consent_token=token, output_dir=out, opener=getattr(self, "image_opener", None)), self._on_image)
+        self._last_picture = (req, text, sup.provider_id)
+        svc, out, pid = self._service, self._output_dir, sup.provider_id
+        self._run_async(
+            f"Drawing the picture with {PICTURE_LABELS.get(pid, pid)} (this can take a minute)...",
+            lambda: svc.generate_image(req, text, consent_token=token, output_dir=out, opener=getattr(self, "image_opener", None), service=pid),
+            self._on_image,
+        )
 
     def _on_image(self, path, err: str) -> None:
         self.lbl_status.setText(f"Picture failed: {err}" if err else f"Picture saved: {Path(path).name}. It goes into the deck at the next build.")
         self._refresh_views()
+        last = getattr(self, "_last_picture", None)
+        if not err or last is None:
+            return
+        req, text, failed = last
+        alt = self._service.picture_fallback(req, failed)
+        if alt is None:
+            return
+        answer = QMessageBox.question(
+            self, "Picture", f"{PICTURE_LABELS.get(failed, failed)} could not draw it:\n{err}\n\nTry {PICTURE_LABELS.get(alt, alt)} instead?"
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self._draw_picture(req, text, alt)
 
     # -- onboarding -----------------------------------------------------------------------------
 

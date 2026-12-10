@@ -1,6 +1,7 @@
 """End-to-end orchestration service for ReplSlide AI Studio (Qt-free)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,7 +50,7 @@ from domain.ai_studio.models import (
 from domain.ai_studio.skill_manifest import SkillManifest, SkillRegistry
 from infrastructure.ai_studio import media_search
 from infrastructure.ai_studio.image_gen import generate_image as _generate_image
-from infrastructure.ai_studio.image_gen import image_support
+from infrastructure.ai_studio.image_gen import CLOUDFLARE_ACCOUNT_KEY, CLOUDFLARE_TOKEN_KEY, POLLINATIONS_KEY, image_support
 from infrastructure.ai_studio.provider_http import AIProviderAdapter, build_provider_adapter
 from infrastructure.ai_studio.secrets_store import MemorySecretStore, SecretStore
 from infrastructure.ai_studio.storage import AIStudioStorage
@@ -92,6 +93,9 @@ PROVIDER_TIMEOUT_S = 120.0
 
 #: Credential Manager entry for each provider that needs a key.
 API_KEY_NAMES: Dict[str, str] = {"openai_compatible": "openai_api_key", "anthropic": "anthropic_api_key", "gemini": "gemini_api_key"}
+# picture-service secrets the teacher can save from the Research tab (never written to project files)
+PICTURE_SECRET_NAMES = (CLOUDFLARE_ACCOUNT_KEY, CLOUDFLARE_TOKEN_KEY, POLLINATIONS_KEY)
+_NO_CHOICE = ("", "none", "same_as_text")
 
 TEST_SYSTEM_PROMPT = 'Reply with ONE JSON object and nothing else: {"ok": true, "model": "<your model name>"}'
 TEST_USER_PROMPT = "Connection test from the ReplSlide teaching app. No lesson content is included."
@@ -202,6 +206,34 @@ class AIStudioService:
         name = API_KEY_NAMES.get(provider_id)
         return bool(name and self._secrets.get_secret(name))
 
+    def save_picture_secret(self, name: str, value: str) -> None:
+        if name not in PICTURE_SECRET_NAMES:
+            raise ValueError(f"Unknown picture key '{name}'.")
+        value = value.strip()
+        if value:
+            self._secrets.set_secret(name, value)
+
+    def has_picture_secret(self, name: str) -> bool:
+        return name in PICTURE_SECRET_NAMES and bool(self._secrets.get_secret(name))
+
+    def remove_picture_secrets(self) -> List[str]:
+        """Delete every saved picture-service secret; returns the entry names removed."""
+        gone = [n for n in PICTURE_SECRET_NAMES if self._secrets.get_secret(n)]
+        for n in gone:
+            self._secrets.delete_secret(n)
+        return gone
+
+    def fallback_request(self, request: StudioRequest) -> Optional[StudioRequest]:
+        """The same request sent to the teacher's fallback provider (None when there is none).
+
+        The fallback uses that provider's default model and address: the model ID and custom
+        endpoint typed for the main provider would be wrong for a different one."""
+        fb = (request.settings.fallback_provider or "").strip().lower()
+        if fb in _NO_CHOICE or fb == request.settings.provider_id:
+            return None
+        settings = dataclasses.replace(request.settings, provider_id=fb, model_id="", endpoint="")
+        return dataclasses.replace(request, settings=settings)
+
     def test_manifest(self, request: StudioRequest) -> TransmissionManifest:
         provider = self.get_provider(request)
         return build_transmission_manifest(
@@ -212,7 +244,7 @@ class AIStudioService:
     def test_provider(self, request: StudioRequest, *, consent_token: Optional[ConsentToken] = None) -> Dict[str, Any]:
         """Check a linked key: can it answer (text), follow a JSON format, and draw pictures?"""
         provider = self.get_provider(request)
-        support = image_support(provider.provider_id, request.settings.endpoint)
+        support = self.picture_support(request)
         report: Dict[str, Any] = {
             "provider_id": provider.provider_id, "destination": provider.destination_host,
             "text": False, "json": False, "model": "", "message": "",
@@ -264,8 +296,26 @@ class AIStudioService:
         """Can this provider draw pictures? (for the UI, which may not import infrastructure/)"""
         return image_support(provider_id, endpoint)
 
-    def image_manifest(self, request: StudioRequest, prompt: str) -> TransmissionManifest:
-        support = image_support(request.settings.provider_id, request.settings.endpoint)
+    def picture_service(self, request: StudioRequest, service: Optional[str] = None) -> str:
+        """Who draws: an explicit service, the chosen picture service, or the text provider."""
+        if service:
+            return service
+        chosen = (request.settings.image_provider or "").strip().lower()
+        return request.settings.provider_id if chosen in _NO_CHOICE else chosen
+
+    def picture_support(self, request: StudioRequest, service: Optional[str] = None):
+        svc = self.picture_service(request, service)
+        # a custom endpoint belongs to the text provider: only use it when that provider draws
+        endpoint = request.settings.endpoint if svc == request.settings.provider_id else ""
+        return image_support(svc, endpoint, keyed=bool(self._secrets.get_secret(POLLINATIONS_KEY)))
+
+    def picture_fallback(self, request: StudioRequest, failed: str) -> Optional[str]:
+        """The picture service to try after ``failed`` (None when there is none)."""
+        fb = (request.settings.image_fallback or "").strip().lower()
+        return None if fb in _NO_CHOICE or fb == failed else fb
+
+    def image_manifest(self, request: StudioRequest, prompt: str, service: Optional[str] = None) -> TransmissionManifest:
+        support = self.picture_support(request, service)
         return build_transmission_manifest(
             request, provider_id=support.provider_id, destination_host=support.destination_host,
             user_prompt=" ".join(prompt.split()), categories=["your picture description"],
@@ -286,9 +336,13 @@ class AIStudioService:
     def _assets_dir(self, out_dir: Optional[Path], name: str) -> Path:
         return Path(out_dir or self._project_root or Path.cwd()) / "assets" / name
 
-    def generate_image(self, request: StudioRequest, prompt: str, *, consent_token: Optional[ConsentToken], output_dir: Optional[Path] = None, opener=None) -> Path:
-        self._authorize(request, self.image_manifest(request, prompt), consent_token)
-        data, model = _generate_image(request.settings.provider_id, prompt, secrets=self._secrets, consent_token=consent_token, endpoint=request.settings.endpoint, opener=opener)
+    def generate_image(
+        self, request: StudioRequest, prompt: str, *, consent_token: Optional[ConsentToken], output_dir: Optional[Path] = None, opener=None, service: Optional[str] = None
+    ) -> Path:
+        svc = self.picture_service(request, service)
+        self._authorize(request, self.image_manifest(request, prompt, svc), consent_token)
+        endpoint = request.settings.endpoint if svc == request.settings.provider_id else ""
+        data, model = _generate_image(svc, prompt, secrets=self._secrets, consent_token=consent_token, endpoint=endpoint, opener=opener)
         folder = self._assets_dir(output_dir, "ai_images")
         folder.mkdir(parents=True, exist_ok=True)
         n = len(list(folder.glob("ai_image_*"))) + 1
@@ -297,12 +351,12 @@ class AIStudioService:
         text = " ".join(prompt.split())
         self.add_image(
             path, title=text[:60], alt_text=text,
-            provenance=f"AI-generated by {request.settings.provider_id} ({model}) from the teacher's description",
+            provenance=f"AI-generated by {svc} ({model}) from the teacher's description",
             caption=f"AI-generated illustration ({model})",
         )
         self.state.provenance.append(
             ArtifactProvenance(artifact_id=f"ai_image_{n}", artifact_kind="image", request_summary=text[:120], output_path=str(path),
-                               provider_id=request.settings.provider_id, model_id=model, created_utc=self._now())
+                               provider_id=svc, model_id=model, created_utc=self._now())
         )
         self._persist()
         return path

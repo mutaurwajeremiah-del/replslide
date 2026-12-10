@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtWidgets import (
@@ -32,14 +32,25 @@ from application.ai_studio.builders import build_complexity_study_spec, build_le
 from application.ai_studio.consent import ConsentToken
 from application.ai_studio.service import API_KEY_NAMES, AIStudioService
 from domain.ai_studio.models import (
+    TEXT_FALLBACKS,
     IntentKind,
     LearnerBand,
     StudioRequest,
     StudioSettings,
     TeachingMode,
     WorkspaceStage,
+    looks_like_api_key,
 )
 from ui.dialogs.ai_studio_extras import AIStudioExtrasMixin
+
+PROVIDER_LABELS = {
+    "none": "Nothing (stop and show the error)",
+    "local_offline": "Offline draft (no AI)",
+    "gemini": "Gemini",
+    "openai_compatible": "OpenAI-compatible",
+    "anthropic": "Anthropic (Claude)",
+    "ollama_local": "Ollama on this computer",
+}
 
 
 class _BuildWorker(QObject):
@@ -96,6 +107,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         on_open_packager: Optional[Callable[[object], None]] = None,
         on_store_secret: Optional[Callable[[str, str], None]] = None,
         on_run_command: Optional[Callable[[str], object]] = None,
+        on_setting_changed: Optional[Callable[[str, Any], object]] = None,
         show_onboarding: bool = False,
         on_onboarded: Optional[Callable[[], None]] = None,
         parent: Optional[QWidget] = None,
@@ -112,6 +124,8 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self._on_open_packager = on_open_packager
         self._on_store_secret = on_store_secret
         self._on_run_command = on_run_command
+        self._on_setting_changed = on_setting_changed
+        self._applying_setting = False
         self._on_onboarded = on_onboarded
         self._settings = initial_settings or StudioSettings()
         self._worker_thread: Optional[QThread] = None
@@ -157,6 +171,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self._build_tab_validate()
         self._build_tab_package()
         self._build_tab_ask()
+        self._link_settings()
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         btns.rejected.connect(self.accept)
@@ -212,6 +227,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.cmb_mode = QComboBox(w)
         for tm in TeachingMode:
             self.cmb_mode.addItem(tm.value.replace("_", " ").title(), tm.value)
+        self.cmb_mode.setCurrentIndex(max(0, self.cmb_mode.findData(self._settings.teaching_mode.value)))
         form.addRow("Teaching mode:", self.cmb_mode)
 
         self.spn_duration = QSpinBox(w)
@@ -231,8 +247,16 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.cmb_provider.setCurrentText(self._settings.provider_id)
         form.addRow("Provider:", self.cmb_provider)
 
+        self.cmb_fallback = QComboBox(w)
+        for pid in TEXT_FALLBACKS:
+            self.cmb_fallback.addItem(PROVIDER_LABELS.get(pid, pid), pid)
+        idx = self.cmb_fallback.findData(self._settings.fallback_provider)
+        self.cmb_fallback.setCurrentIndex(max(0, idx))
+        self.cmb_fallback.setToolTip("If the provider above fails (no key, quota, no connection), offer to build with this one instead")
+        form.addRow("If it fails, try:", self.cmb_fallback)
+
         self.ed_model = QLineEdit(self._settings.model_id, w)
-        self.ed_model.setPlaceholderText("Optional model ID (empty = provider default)")
+        self.ed_model.setPlaceholderText("Optional model name, e.g. gemini-2.5-flash (empty = provider default). Not your key.")
         form.addRow("Model ID:", self.ed_model)
 
         self.chk_external = QCheckBox("Allow sending prompt/context to external provider (prompts before sending)", w)
@@ -364,7 +388,11 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
             duration_min=int(self.spn_duration.value()),
             design_theme=str(self.cmb_theme.currentData()),
             provider_id=str(self.cmb_provider.currentData()),
-            model_id=self.ed_model.text().strip(),
+            model_id=self._model_id(),
+            endpoint=self._settings.endpoint,
+            image_provider=str(self.cmb_image_service.currentData()) if hasattr(self, "cmb_image_service") else self._settings.image_provider,
+            image_fallback=str(self.cmb_image_fallback.currentData()) if hasattr(self, "cmb_image_fallback") else self._settings.image_fallback,
+            fallback_provider=str(self.cmb_fallback.currentData()),
             allow_external_transmission=self.chk_external.isChecked(),
         )
         intent_val = str(self.cmb_intent.currentData())
@@ -372,6 +400,69 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         return StudioRequest(
             prompt=self.prompt_edit.toPlainText().strip(), intent=intent, settings=settings, attached_files=self.attached_paths()
         )
+
+    # -- one set of AI Studio settings: this window and Settings > AI Studio stay in step ------
+
+    #: (setting key, combo box attribute): the combo's item data is the setting's value
+    _LINKED_COMBOS = (
+        ("ai_studio.provider", "cmb_provider"),
+        ("ai_studio.fallback_provider", "cmb_fallback"),
+        ("ai_studio.image_provider", "cmb_image_service"),
+        ("ai_studio.image_fallback", "cmb_image_fallback"),
+        ("ai_studio.learner_band", "cmb_band"),
+        ("ai_studio.teaching_mode", "cmb_mode"),
+        ("ai_studio.deck_theme", "cmb_theme"),
+    )
+
+    def _link_settings(self) -> None:
+        for key, name in self._LINKED_COMBOS:
+            box = getattr(self, name, None)
+            if box is not None:
+                box.currentIndexChanged.connect(lambda _i, k=key, b=box: self._save_setting(k, b.currentData()))
+        self.spn_duration.valueChanged.connect(lambda v: self._save_setting("ai_studio.duration_min", int(v)))
+        self.chk_external.toggled.connect(lambda on: self._save_setting("ai_studio.allow_external_transmission", bool(on)))
+        self.ed_audience.editingFinished.connect(lambda: self._save_setting("ai_studio.audience", self.ed_audience.text().strip()))
+        self.ed_model.editingFinished.connect(self._save_model_setting)
+
+    def _save_setting(self, key: str, value: Any) -> None:
+        if self._on_setting_changed is not None and not self._applying_setting:
+            self._on_setting_changed(key, value)
+
+    def _save_model_setting(self) -> None:
+        # _model_id() clears (and never saves) a key typed into the model box
+        self._save_setting("ai_studio.model", self._model_id())
+
+    def apply_setting(self, key: str, value: Any) -> None:
+        """Settings changed elsewhere (Settings > AI Studio): show it here without saving it back."""
+        self._applying_setting = True
+        try:
+            for k, name in self._LINKED_COMBOS:
+                box = getattr(self, name, None)
+                if k == key and box is not None:
+                    idx = box.findData(value)
+                    if idx >= 0:
+                        box.setCurrentIndex(idx)
+            if key == "ai_studio.duration_min":
+                self.spn_duration.setValue(int(value))
+            elif key == "ai_studio.allow_external_transmission":
+                self.chk_external.setChecked(bool(value))
+            elif key == "ai_studio.audience":
+                self.ed_audience.setText(str(value))
+            elif key == "ai_studio.model":
+                self.ed_model.setText("" if looks_like_api_key(str(value)) else str(value))
+            elif key == "ai_studio.endpoint":
+                self._settings.endpoint = str(value or "")
+        finally:
+            self._applying_setting = False
+
+    def _model_id(self) -> str:
+        """The Model ID box, unless what was typed there is really an API key (never sent)."""
+        text = self.ed_model.text().strip()
+        if looks_like_api_key(text):
+            self.ed_model.clear()
+            self.lbl_status.setText("The Model ID box held what looks like an API key, so it was cleared and not used. Paste keys in the Credential box.")
+            return ""
+        return text
 
     def _save_api_key(self) -> None:
         pid = str(self.cmb_provider.currentData())
@@ -431,12 +522,16 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         if not req.prompt:
             req.prompt = "Prepare a 50-minute introductory lecture on eigenvalues"
             self.prompt_edit.setPlainText(req.prompt)
+        self._start_build(req)
+
+    def _start_build(self, req: StudioRequest) -> None:
         try:
             token = self._confirm_external_if_needed(req)
         except Exception as exc:
             self.lbl_status.setText(str(exc))
             return
 
+        self._last_build_request = req
         self.progress.setVisible(True)
         self.btn_cancel_op.setVisible(True)
         self.btn_build_all.setEnabled(False)
@@ -467,10 +562,23 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self._worker = None
         if err:
             self.lbl_status.setText(f"Build failed: {err}")
+            self._offer_build_fallback(err)
         else:
             self.lbl_status.setText("AI Studio artifacts built and validated.")
             self._service.state.stage = WorkspaceStage.PREVIEW
         self._refresh_views()
+
+    def _offer_build_fallback(self, err: str) -> None:
+        """The provider failed: offer the teacher's fallback provider (it asks consent again)."""
+        last = getattr(self, "_last_build_request", None)
+        alt = self._service.fallback_request(last) if last is not None else None
+        if alt is None:
+            return
+        name = PROVIDER_LABELS.get(alt.settings.provider_id, alt.settings.provider_id)
+        failed = PROVIDER_LABELS.get(last.settings.provider_id, last.settings.provider_id)
+        answer = QMessageBox.question(self, "AI Studio", f"{failed} could not build the lesson:\n{err}\n\nTry {name} instead?")
+        if answer == QMessageBox.StandardButton.Yes:
+            self._start_build(alt)
 
     def _revise_slide(self) -> None:
         sid = self.ed_revise_slide_id.text().strip()
