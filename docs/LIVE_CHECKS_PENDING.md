@@ -87,6 +87,47 @@ Still not run: E4-E7 and E9 (need a real key or PowerPoint), the real chatbot ro
 A3/A4 as formal runs, and everything that needs Spacedesk. Ctrl+Z after a tidy and auto-tidy of
 new writing were not tried live (both are covered by tests).
 
+## 2026-12-10 evening: recorded click run (from source, real PowerPoint, laptop screen)
+
+Fresh profile (throwaway APPDATA), app run from source, every click a real mouse click, screen
+recorded (9 min video, kept locally as docs/recordings/v1.1.1-click-run-2x.mp4, 2x speed).
+
+| Action | Clicks | Result |
+|---|---|---|
+| Welcome > Get Started | 1 | PASS, closed in about 0.5 s |
+| Try Sample Project | 1 | PASS, open with the live slide aligned in the Stage in 4.8 s (see freeze note) |
+| Run main.c | 1 | PASS, compiled and ran in 390 ms, right output, exit code 0 |
+| Present | 1 | PASS, show started, Do Not Disturb tip shown, Got It closed it |
+| Next x4 / Previous | 1 each | PASS, one bullet per click, back exactly one |
+| Draw on the live slide (top Annotate, Stage pen, Ctrl+Shift+M) | - | **FAIL, fixed below** |
+| End Show | 1 | PASS (label kept "Step 3 of 4", fixed below) |
+| Whiteboard: draw | 1 | PASS, ink where the mouse went |
+| sort_demo.py > Run | 1 | PASS, Python ran in 458 ms, complexity label changed |
+| Presets > Live Coding | 1 + 1 | PASS, layout changed at once, slide rescaled cleanly |
+| Present again in the narrow Stage | 1 | PASS, resumed on slide 2, slide fits its box at 16:9 |
+| Home | 1 | PASS, project listed under Recent Projects |
+| File > Close Project | 2 | PASS (the old close-and-reopen crash did not come back) |
+| Reopen from Recent Projects | double-click | PASS, Live Coding layout and slide 2 kept |
+| Close the app (X) | 1 | PASS, closed with its PowerPoint, nothing left running |
+
+Fixed after the run (tests in tests/ui/test_bad_cases.py; all fail on the old code):
+- **Ink on a live slide drew nothing.** The Stage pen armed only the layer under PowerPoint's
+  window; Ctrl+Shift+M inked the code because focus stayed in the editor; and the on-top ink
+  window let every stroke through to PowerPoint, because Windows passes clicks through fully
+  transparent pixels. Now the Stage pen and Spotlight drive the on-top window (both ways),
+  starting a show moves keyboard focus to the Stage, and the armed window paints an invisible
+  1/255 fill so it catches the pen. Checked with real mouse strokes and a screen grab: the ink
+  shows on the slide, from the pen button and from Ctrl+Shift+M.
+- After End Show the Stage and status bar still said "Step 3 of 4"; now "Slide 2 of 4".
+- While PowerPoint opened the deck the Stage showed "Slide 0" and "Separate Slide Show Window";
+  now "Opening the slides in PowerPoint…".
+
+Not fixed yet:
+- **Opening a project with live PowerPoint freezes the window for about 4.6 s** (measured: one
+  UI-thread gap of 4.59 s while PowerPoint opens the deck). The deck open runs on the UI thread.
+- Only the active file tab comes back on reopen (main.c; sort_demo.py was also open). The project
+  file saves no list of open tabs.
+
 ## 2026-12-10 late: slide checks with real PowerPoint (from source, laptop screen only)
 
 PowerPoint freed by the teacher. Live show (com_live) in the Stage, 1920x1080 @125%. Every step

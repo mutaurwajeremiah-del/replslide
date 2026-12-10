@@ -6,7 +6,7 @@ from ctypes import wintypes
 from typing import Mapping, Optional
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QGuiApplication
+from PySide6.QtGui import QColor, QGuiApplication, QPainter
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from contracts.enums import TargetPane
@@ -270,9 +270,21 @@ class StageOverlayWindow(QWidget):
         self._overlay.close()
         super().closeEvent(event)
 
+    def paintEvent(self, event) -> None:
+        # Windows hit-tests a see-through window per pixel: where alpha is 0 the mouse goes to
+        # the window below. An armed overlay with nothing drawn yet was all alpha 0, so every
+        # pen stroke went to PowerPoint instead (live click run 2026-12-10). Alpha 1/255 is
+        # invisible on the slide and on the projector but makes the whole overlay catch the pen.
+        if not self._overlay.is_click_through():
+            painter = QPainter(self)
+            painter.fillRect(self.rect(), QColor(0, 0, 0, 1))
+            painter.end()
+
     def sync_win32_click_through(self) -> None:
         """Update Qt attribute and Win32 extended style without recreating HWND."""
         ct = self._overlay.is_click_through()
+        if self.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents) != ct:
+            self.update()  # repaint the input-catching fill (paintEvent)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, ct)
         if self.isVisible():
             hwnd = int(self.winId())
