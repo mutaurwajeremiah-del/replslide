@@ -21,8 +21,13 @@ Chooses the visual form, then constrains it so it cannot mislead.
 | A geometric fact or a linear map | geometric construction | whiteboard, Math Ink |
 | An abstract idea with a familiar analogue | visual metaphor (with its limits stated) | slide + notes |
 
-`application/ai_studio/skill_builders.recommend_visual()` applies this table to a topic and
-returns the form with the reason; the interactive-lesson blueprint shows it.
+`application/ai_studio/skill_builders.recommend_visual()` applies this table to the topic and
+request and returns the form with the reason. When this skill is on, the build then **draws
+that form** on the diagram slide as native, editable PowerPoint shapes and connectors
+(`application/ai_studio/diagram_layouts.py`). The labels come from the lesson's own worked-example
+steps, objectives and contrasting cases. The same nodes and edges are exported to the whiteboard.
+Every form keeps its labelled nodes within the limit below. Turn the skill off to get the classic
+three-step flow.
 
 ## Honesty constraints
 

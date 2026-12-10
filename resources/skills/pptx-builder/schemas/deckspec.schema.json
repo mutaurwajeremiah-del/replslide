@@ -223,7 +223,8 @@
                     "rect",
                     "roundRect",
                     "ellipse",
-                    "rightArrow"
+                    "rightArrow",
+                    "line"
                   ]
                 },
                 "text": {
@@ -235,7 +236,9 @@
                     "accent",
                     "warning",
                     "equation",
-                    "arrow"
+                    "arrow",
+                    "label",
+                    "connector"
                   ]
                 },
                 "x_pct": {
@@ -257,6 +260,14 @@
                   "type": "number",
                   "minimum": 0,
                   "maximum": 1
+                },
+                "flip": {
+                  "enum": [
+                    "",
+                    "h",
+                    "v",
+                    "hv"
+                  ]
                 }
               }
             }

@@ -37,6 +37,7 @@ from application.ai_studio import skill_builders as sb
 from application.ai_studio.skill_orchestrator import SkillSelection, provider_brief, select_skills, selection_for
 from application.ai_studio.skill_validators import SkillCheckContext, run_validators
 from application.ai_studio.skills import SkillLibrary
+from contracts.errors import ValidationError
 from core.atomicio import atomic_write_text
 from domain.ai_studio.deck_spec import DeckSpec, ImageSpec, SlideSpec, validate_deck_spec
 from domain.ai_studio.models import (
@@ -51,7 +52,7 @@ from domain.ai_studio.models import (
     VideoReference,
     WorkspaceStage,
 )
-from infrastructure.ai_studio import media_search
+from infrastructure.ai_studio import media_search, source_search
 from infrastructure.ai_studio.image_gen import generate_image as _generate_image
 from infrastructure.ai_studio.image_gen import CLOUDFLARE_ACCOUNT_KEY, CLOUDFLARE_TOKEN_KEY, POLLINATIONS_KEY, image_support
 from infrastructure.ai_studio.provider_http import AIProviderAdapter, build_provider_adapter
@@ -59,6 +60,9 @@ from infrastructure.ai_studio.secrets_store import MemorySecretStore, SecretStor
 from infrastructure.ai_studio.storage import AIStudioStorage
 from infrastructure.powerpoint.pptx_builder import build_pptx_from_deck_spec
 from infrastructure.powerpoint.pptx_qa import PptxQaReport, inspect_pptx
+
+#: source-search services the Research tab offers: key -> label
+SOURCE_SERVICES: Dict[str, str] = {k: v[0] for k, v in source_search.SERVICES.items()}
 
 
 def _utc_now() -> str:
@@ -380,6 +384,47 @@ class AIStudioService:
         self.add_image(path, title=c.title, alt_text=c.title, provenance=f"Wikimedia Commons: {c.page_url}", caption=c.attribution, source=src)
         return f"Picture added: {c.title} ({c.licence or 'licence unknown'})."
 
+    # -- Research & Media Curator: citable sources from the web ---------------------------------
+
+    def source_manifest(self, request: StudioRequest, query: str, service: str = "openalex") -> TransmissionManifest:
+        return build_transmission_manifest(
+            request, provider_id=f"source_search_{service}", destination_host=source_search.SERVICES[service][1],
+            user_prompt=source_search.search_url(query, service), categories=["your search words"],
+        )
+
+    def search_sources(self, request: StudioRequest, query: str, service: str = "openalex", *, consent_token: Optional[ConsentToken], opener=None) -> List["source_search.SourceCandidate"]:
+        """Search OpenAlex or Wikipedia; only the search words are sent, after the teacher confirms."""
+        if service not in source_search.SERVICES:
+            raise ValidationError("UNKNOWN_SOURCE_SERVICE", f"Unknown source service '{service}'.")
+        self._authorize(request, self.source_manifest(request, query, service), consent_token)
+        return source_search.search_sources(query, service, opener=opener)
+
+    def add_source(self, c: "source_search.SourceCandidate") -> str:
+        """Record a found source; it stays unverified until the teacher has read it."""
+        url = f"https://doi.org/{c.doi}" if c.doi else c.url
+        known = {s.url for s in self.state.sources if s.url}
+        if url in known or c.url in known:
+            return f"Already in the sources: {c.title}."
+        n = sum(1 for s in self.state.sources if s.id.startswith("web_")) + 1
+        kind = "encyclopedia" if c.service == "wikipedia" else ("paper" if c.venue else "reference")
+        src = ResearchSource(
+            id=f"web_{n}", title=c.title, author_or_institution=c.authors or ("Wikipedia contributors" if c.service == "wikipedia" else "Unknown author"),
+            url=url, year_or_date=c.year, source_type=kind, verified=False,
+            license_note=("Open access" if c.open_access else "May be paywalled") + f"; found through {source_search.SERVICES[c.service][0]}",
+            summary=c.summary or c.citation,
+        )
+        src.extra["found_by"] = c.service
+        self.state.sources.append(src)
+        self._persist()
+        return f"Added to sources (not yet verified): {c.title}."
+
+    def verify_source(self, source_id: str, verified: bool = True) -> None:
+        """The teacher has read the source and confirms it supports the lesson."""
+        for s in self.state.sources:
+            if s.id == source_id:
+                s.verified = bool(verified)
+        self._persist()
+
     def create_plan(self, request: StudioRequest) -> StudioProjectState:
         plan = plan_from_request(request, auto_route=True)
         self.state.request = request
@@ -422,7 +467,7 @@ class AIStudioService:
             for a in atts
         ]
         # keep sources added by hand (Commons pictures/videos) across a rebuild
-        picked = [s for s in self.state.sources if s.id.startswith("commons_")]
+        picked = [s for s in self.state.sources if s.id.startswith(("commons_", "web_"))]
         sources = teacher + list(library_sources()) + picked
         videos = videos_from_prompt(request.prompt)
         for i, v in enumerate(self.state.extra.get("picked_videos", []), start=1):
@@ -531,13 +576,26 @@ class AIStudioService:
         else:
             self.state.extra.pop("provider_outline", None)
         code_arts = build_code_artifacts(plan.title) if "code" in mods else []
-        diagram = build_diagram_spec(plan.title) if ("diagram" in mods or "deck" in mods) else None
+        selection = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt)
+        self.state.extra["skills"] = selection.to_dict()
+        diagram = None
+        if "diagram" in mods or "deck" in mods:
+            if selection.has("replslide.visual-explainer"):
+                # the Visual Explainer picks the form and draws it from the lesson's own words
+                form, why = sb.recommend_visual(plan.title, request.prompt)
+                we = lesson.worked_examples[0] if lesson.worked_examples else None
+                diagram = build_diagram_spec(
+                    plan.title, form=form, reason=why,
+                    steps=list(we.steps) if we else [],
+                    ideas=[o.statement for o in lesson.objectives],
+                    contrast=we.contrasting_case if we else "",
+                )
+            else:
+                diagram = build_diagram_spec(plan.title)
 
         self.state.lesson_plan = lesson
         self.state.code_artifacts = code_arts
         self.state.diagrams = [diagram] if diagram else []
-        selection = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt)
-        self.state.extra["skills"] = selection.to_dict()
 
         built: Dict[str, str] = {}
         prov: List[ArtifactProvenance] = []

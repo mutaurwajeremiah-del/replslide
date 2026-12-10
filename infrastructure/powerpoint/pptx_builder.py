@@ -154,8 +154,9 @@ def _textbox_xml(
     geom: str = "rect",
     ph_type: str = "",
     tight: bool = False,
+    anchor: str = "",
 ) -> str:
-    """``tight``: no inner margins and no wrapping (short labels inside arrows)."""
+    """``tight``: no inner margins and no wrapping (short labels inside arrows); ``anchor``: ctr centres text vertically."""
     ph = f'<p:ph type="{ph_type}"/>' if ph_type else ""
     fill = f'<a:solidFill><a:srgbClr val="{_clean_hex(fill_hex)}"/></a:solidFill>' if fill_hex else "<a:noFill/>"
     ln = (
@@ -175,7 +176,7 @@ def _textbox_xml(
         + (
             '        <p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/>\n'
             if tight
-            else '        <p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="68580" rIns="91440" bIns="68580"/><a:lstStyle/>\n'
+            else f'        <p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="68580" rIns="91440" bIns="68580"{f" anchor={chr(34)}{anchor}{chr(34)}" if anchor else ""}/><a:lstStyle/>\n'
         )
         + f"          {body}\n"
         "        </p:txBody>\n"
@@ -464,6 +465,22 @@ def _fit_code_lines(code: str, width_emu: int, height_emu: int, size_pt: float, 
     return out
 
 
+def _line_xml(spid: int, name: str, x: int, y: int, cx: int, cy: int, color_hex: str, *, flip: str = "", arrow: bool = False, width_emu: int = 22225) -> str:
+    """A straight connector across its box: top-left to bottom-right, mirrored by ``flip``."""
+    flips = ("" if "h" not in flip else ' flipH="1"') + ("" if "v" not in flip else ' flipV="1"')
+    head = '<a:tailEnd type="triangle" w="med" len="med"/>' if arrow else ""
+    return (
+        "      <p:cxnSp>\n"
+        f'        <p:nvCxnSpPr><p:cNvPr id="{spid}" name="{xml_escape(name)}"/><p:cNvCxnSpPr/><p:nvPr/></p:nvCxnSpPr>\n'
+        "        <p:spPr>\n"
+        f'          <a:xfrm{flips}><a:off x="{x}" y="{y}"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>\n'
+        '          <a:prstGeom prst="line"><a:avLst/></a:prstGeom>\n'
+        f'          <a:ln w="{width_emu}"><a:solidFill><a:srgbClr val="{_clean_hex(color_hex)}"/></a:solidFill>{head}</a:ln>\n'
+        "        </p:spPr>\n"
+        "      </p:cxnSp>"
+    )
+
+
 def _shape_role_colors(sh: ShapeSpec, theme: DeckThemeTokens) -> Tuple[str, str, str]:
     if sh.role == "accent":
         return theme.accent_hex, theme.bg_hex, theme.accent_hex
@@ -703,6 +720,30 @@ def build_pptx_from_deck_spec(
 
             # Native shapes diagram
             for sh in slide.shapes:
+                if sh.kind == "line":
+                    # connectors may be thin or flat, so they skip the box minimums
+                    lx = int(max(0.0, min(1.0, sh.x_pct)) * SLIDE_W_EMU)
+                    ly = int(max(0.0, min(1.0, sh.y_pct)) * SLIDE_H_EMU)
+                    lw = int(max(0.0, min(1.0 - sh.x_pct, sh.w_pct)) * SLIDE_W_EMU)
+                    lh = int(max(0.0, min(1.0 - sh.y_pct, sh.h_pct)) * SLIDE_H_EMU)
+                    color = theme.accent_alt_hex if sh.role == "arrow" else theme.muted_hex
+                    elements.append(_line_xml(sp_id, f"Connector {sp_id}", lx, ly, lw, lh, color, flip=sh.flip, arrow=sh.role == "arrow"))
+                    sp_id += 1
+                    continue
+                if sh.role == "label":
+                    # free text on the diagram: no box, wraps inside its area
+                    size = max(12, theme.body_size_pt - 6)
+                    lp = _para_xml(sh.text, font=theme.body_font, size_pt=size, color_hex=theme.muted_hex, align="ctr")
+                    elements.append(
+                        _textbox_xml(
+                            sp_id, f"Label {sp_id}",
+                            int(max(0.0, min(0.95, sh.x_pct)) * SLIDE_W_EMU), int(max(0.18, min(0.92, sh.y_pct)) * SLIDE_H_EMU),
+                            int(max(0.03, min(0.9, sh.w_pct)) * SLIDE_W_EMU), int(max(0.04, min(0.3, sh.h_pct)) * SLIDE_H_EMU),
+                            [lp],
+                        )
+                    )
+                    sp_id += 1
+                    continue
                 sx = int(max(0.03, min(0.9, sh.x_pct)) * SLIDE_W_EMU)
                 sy = int(max(0.21, min(0.85, sh.y_pct)) * SLIDE_H_EMU)
                 sw = int(max(0.05, min(0.9, sh.w_pct)) * SLIDE_W_EMU)
@@ -729,6 +770,7 @@ def build_pptx_from_deck_spec(
                         border_hex=br_h,
                         geom=sh.kind if sh.kind in {"rect", "roundRect", "ellipse", "rightArrow"} else "roundRect",
                         tight=is_arrow,
+                        anchor="ctr",
                     )
                 )
                 sp_id += 1

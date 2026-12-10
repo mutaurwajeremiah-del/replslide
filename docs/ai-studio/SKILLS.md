@@ -44,10 +44,13 @@ ReplSlide keeps its standard-library OOXML writer. The two PPTX skills studied (
 - `tools/build_deck.py`, `tools/build_skill_samples.py`.
 - `tests/unit/test_ai_studio_skills.py` (42 tests, one more gated on PowerPoint), `tests/ui/test_skill_studio.py` (4 tests).
 - `docs/ai-studio/samples/`: the five samples, each with a SAMPLE.md listing its request, skills, files and check results.
+- `tests/unit/test_visual_and_sources.py` (18 tests), `tests/ui/test_ai_studio_async.py` (1 test).
+- `application/ai_studio/diagram_layouts.py`: Visual Explainer layouts for ten visual forms.
+- `infrastructure/ai_studio/source_search.py`: OpenAlex and Wikipedia source search.
 
 ### Files changed
 
-`domain/ai_studio/skill_manifest.py` (stage, keywords, validators, settings, provenance), `domain/ai_studio/models.py` (`presentation_style`), `application/ai_studio/service.py` (skills wired into prompt, build, validation, rendered QA), `outline.py` (distractor tags, style lines), `router.py`, `pedagogy_engine.py`, `workspace_controller.py`, `contracts/settings_schema.py`, `contracts/commands.py` (Tools → Skill Studio…), `ui/dialogs/ai_studio_dialog.py`, `ui/dialogs/ai_studio_extras.py` (background calls), `ui/main_window.py`, `infrastructure/powerpoint/pptx_builder.py`, `pptx_qa.py`, `ReplSlide.spec` (ships `resources/skills`).
+`domain/ai_studio/skill_manifest.py` (stage, keywords, validators, settings, provenance), `domain/ai_studio/models.py` (`presentation_style`), `application/ai_studio/service.py` (skills wired into prompt, build, validation, rendered QA), `outline.py` (distractor tags, style lines), `router.py`, `pedagogy_engine.py`, `workspace_controller.py`, `contracts/settings_schema.py`, `contracts/commands.py` (Tools → Skill Studio…), `ui/dialogs/ai_studio_dialog.py`, `ui/dialogs/ai_studio_extras.py` (background calls, Find Sources), `domain/ai_studio/deck_spec.py` (connector lines, labels), `ui/main_window.py`, `infrastructure/powerpoint/pptx_builder.py`, `pptx_qa.py`, `ReplSlide.spec` (ships `resources/skills`).
 
 ### Bugs found and fixed on the way
 
@@ -56,18 +59,21 @@ ReplSlide keeps its standard-library OOXML writer. The two PPTX skills studied (
 - **Arrow labels were cut** ("ma" for "map"). Labels inside arrows now shrink to fit on one line.
 - **"a 30-minute lesson" gave a 50-minute plan.** The plan read the duration from the prompt, but the lesson builder used the settings default. The duration in the prompt now wins.
 - **"interactive lesson … with live coding" wrote no code files.** The interactive-lesson route now includes the code module when the request asks for code.
+- **The layering check (`tools/verify_pack.py`) failed on the new files.** Rendered QA read pictures with Qt below the UI layer; it now uses a small standard-library PNG reader (PowerPoint exports palette PNGs; about 1.2 s per slide on a background thread). The PowerPoint renderer and the source search were added to the checker's lists of files allowed to use automation and the network, beside their existing siblings.
 - **Ask AI never answered in the app.** It stayed on "Choosing features...". The background worker had no owner, so Python could collect it before it ran; tests did not catch it because they run these calls inline. The worker is now kept until it finishes, and a new test runs the call on a real thread (`tests/ui/test_ai_studio_async.py`). This also affected the other AI Studio calls that use the same helper (media search, AI pictures, provider calls). Found during live check E8.
 
 ### Skills: implemented vs documented
 
-All twelve are **implemented**. Each has instructions that reach the provider, at least one validator with tests, and settings in Skill Studio. Eight also write their own output or edit the deck (storytelling, lesson planner, concept explainer, assessment designer, technical lesson designer, research curator, pptx-builder, pptx-visual-qa). Two parts are only partly automated and are documented as such:
+All twelve are **implemented** and fully automated. Each has instructions that reach the provider, at least one validator with tests, and settings in Skill Studio. Nine also write their own output or edit the deck. The other three (Master Teacher, Active Learning Designer and Presentation Design) work through the provider brief and their validators.
 
-- **Visual Explainer** picks a visual form and limits diagram size. It does not draw new diagram types; diagrams still come from the existing whiteboard builder.
-- **Research & Media Curator** checks and records provenance, and refuses guessed video timestamps. It does not search the web: research stays offline, as before (Architecture decision 3).
+Two skills started as partly automated and were finished on 2026-12-10:
+
+- **Visual Explainer** now draws the form it picks. It no longer only names it. The diagram slide is built as native, editable PowerPoint shapes and connectors, in one of ten forms: process flow, tree, timeline, comparison, cycle, concept map, structure diagram, geometric construction, graph, and visual metaphor. The labels come from the lesson's worked-example steps, objectives and contrasting cases. The same nodes go to the whiteboard (`application/ai_studio/diagram_layouts.py`). All ten forms were rendered in PowerPoint and checked by eye. Turning the skill off gives the classic three-step flow.
+- **Research & Media Curator** now searches the web for sources: OpenAlex for scholarly papers and Wikipedia for overview articles (Research tab → Find Sources; `infrastructure/ai_studio/source_search.py`). Like every network call in AI Studio, it asks first and shows exactly what will be sent, which is only the search words. A source added from a search is recorded as **unverified** and stays that way until the teacher marks it checked. It appears in the source register with its DOI or link. Neither service needs a key. Both are covered by tests with a fake network only; no live search was run.
 
 ### Tests
 
-- New: 48 tests (43 unit, 5 UI). One more is skipped unless `PW_POWERPOINT_TESTS=1`; it drives desktop PowerPoint.
+- New: 67 tests (61 unit, 6 UI). One more is skipped unless `PW_POWERPOINT_TESTS=1`; it drives desktop PowerPoint.
 - Full suite: see the end of this file.
 - Real PowerPoint (16.0, this machine, 2026-12-10): the three sample decks (10, 8 and 10 slides) were rendered and inspected with no findings, after the fixes above. Before the fixes, the lecture deck would not open at all; once the content type was fixed, it showed one finding (code at the bottom edge on slide 5), which matched what was visible in the picture.
 
@@ -89,4 +95,4 @@ None known. All six repositories studied are MIT or Apache-2.0, and nothing was 
 
 ### Full test suite
 
-2026-12-10, branch `feature/skills-phase`, Windows, `QT_QPA_PLATFORM=offscreen`: **1364 passed, 6 skipped** in 7 min 56 s. Master f3e20873 before this work: 1316 passed, 5 skipped. The extra skip is the PowerPoint-only test.
+2026-12-10, branch `feature/skills-phase`, Windows, `QT_QPA_PLATFORM=offscreen`: **1383 passed, 6 skipped** in 8 min 15 s. Master f3e20873 before this work: 1316 passed, 5 skipped. The extra skip is the PowerPoint-only test. `tools/verify_pack.py` reports no errors in app code.

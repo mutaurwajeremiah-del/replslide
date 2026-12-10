@@ -33,6 +33,7 @@ from application.ai_studio.attachments import FILE_DIALOG_FILTER
 from application.ai_studio.bridge import CHATBOTS
 from application.ai_studio.consent import ConsentToken
 from domain.ai_studio.models import IMAGE_FALLBACKS, IMAGE_PROVIDERS
+from application.ai_studio.service import SOURCE_SERVICES
 
 YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query="
 
@@ -391,6 +392,85 @@ class AIStudioExtrasMixin:
         cb(str(item.data(Qt.ItemDataRole.UserRole)))
 
     # -- Research tab: free-licensed media and AI pictures ----------------------------------
+
+    def _build_source_section(self, lay: QVBoxLayout, w: QWidget) -> None:
+        """Research & Media Curator: find citable sources (OpenAlex, Wikipedia) after consent."""
+        row = QHBoxLayout()
+        self.ed_source_query = QLineEdit(w)
+        self.ed_source_query.setPlaceholderText("Find sources to cite, e.g. 'binary search analysis' (only these words are sent)")
+        self.cmb_source_service = QComboBox(w)
+        for key, label in SOURCE_SERVICES.items():
+            self.cmb_source_service.addItem(label, key)
+        self.cmb_source_service.setAccessibleName("Where to search for sources")
+        self.btn_source_search = QPushButton("Find Sources", w)
+        self.btn_source_search.clicked.connect(self._search_sources)
+        row.addWidget(self.ed_source_query, 1)
+        row.addWidget(self.cmb_source_service)
+        row.addWidget(self.btn_source_search)
+        lay.addLayout(row)
+        self.list_sources_found = QListWidget(w)
+        self.list_sources_found.setMaximumHeight(140)
+        self.list_sources_found.setWordWrap(True)
+        self.list_sources_found.setAccessibleName("Sources found on the web")
+        lay.addWidget(self.list_sources_found)
+        row2 = QHBoxLayout()
+        self.btn_source_add = QPushButton("Add to Sources (unverified)", w)
+        self.btn_source_add.setToolTip("Adds it to the source register as found, not yet read. Mark it checked once you have read it.")
+        self.btn_source_add.clicked.connect(self._add_source)
+        self.btn_source_open = QPushButton("Open in Browser", w)
+        self.btn_source_open.clicked.connect(self._open_source)
+        row2.addWidget(self.btn_source_add)
+        row2.addWidget(self.btn_source_open)
+        row2.addStretch(1)
+        lay.addLayout(row2)
+        self._source_results: list = []
+
+    def _search_sources(self) -> None:
+        q = self.ed_source_query.text().strip()
+        if not q:
+            self.lbl_status.setText("Type what to search for.")
+            return
+        req = self._collect_request()
+        service = str(self.cmb_source_service.currentData())
+        token = self._consent_for(self._service.source_manifest(req, q, service), f"source_search_{service}")
+        if token is None:
+            return
+        opener = getattr(self, "source_opener", None)
+        self._run_async(
+            f"Searching {SOURCE_SERVICES[service]}...",
+            lambda: self._service.search_sources(req, q, service, consent_token=token, opener=opener),
+            self._on_sources,
+        )
+
+    def _on_sources(self, results, err: str) -> None:
+        if err or results is None:
+            self.lbl_status.setText(f"Source search failed: {err}")
+            return
+        self._source_results = list(results)
+        self.list_sources_found.clear()
+        for c in self._source_results:
+            tags = ", ".join(t for t in (c.year, c.venue, "open access" if c.open_access else "", f"cited {c.cited_by}x" if c.cited_by else "") if t)
+            item = QListWidgetItem(f"{c.title}  ·  {c.authors or c.venue}" + (f"  ·  {tags}" if tags else ""))
+            item.setToolTip(c.citation)
+            self.list_sources_found.addItem(item)
+        self.lbl_status.setText(f"{len(results)} source(s) found. Read one before you rely on it; added sources stay marked unverified.")
+
+    def _selected_source(self):
+        row = self.list_sources_found.currentRow()
+        return self._source_results[row] if 0 <= row < len(self._source_results) else None
+
+    def _add_source(self) -> None:
+        c = self._selected_source()
+        if c is None:
+            self.lbl_status.setText("Pick a source first.")
+            return
+        self.lbl_status.setText(self._service.add_source(c))
+        self._refresh_views()
+
+    def _open_source(self) -> None:
+        c = self._selected_source()
+        if c is not None:
+            QDesktopServices.openUrl(QUrl(f"https://doi.org/{c.doi}" if c.doi else c.url))
 
     def _build_media_section(self, lay: QVBoxLayout, w: QWidget) -> None:
         row = QHBoxLayout()

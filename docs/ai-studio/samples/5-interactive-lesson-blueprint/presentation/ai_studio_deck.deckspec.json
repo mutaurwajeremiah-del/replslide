@@ -95,7 +95,7 @@
     {
       "slide_id": "s3_notional",
       "layout": "shapes_diagram",
-      "title": "Notional Machine: Binary search",
+      "title": "Process flow: Binary search",
       "subtitle": "",
       "bullets": [],
       "right_bullets": [],
@@ -105,48 +105,66 @@
       "shapes": [
         {
           "kind": "roundRect",
-          "text": "1. Concrete Input",
-          "role": "card",
-          "x_pct": 0.08,
-          "y_pct": 0.3,
-          "w_pct": 0.24,
-          "h_pct": 0.22
+          "text": "1. Establish invariant",
+          "role": "accent",
+          "x_pct": 0.05,
+          "y_pct": 0.42,
+          "w_pct": 0.18,
+          "h_pct": 0.2
         },
         {
-          "kind": "rightArrow",
-          "text": "map",
+          "kind": "line",
+          "text": "",
           "role": "arrow",
-          "x_pct": 0.34,
-          "y_pct": 0.36,
+          "x_pct": 0.22999999999999998,
+          "y_pct": 0.52,
           "w_pct": 0.06,
-          "h_pct": 0.1
-        },
-        {
-          "kind": "ellipse",
-          "text": "2. Invariant Check",
-          "role": "warning",
-          "x_pct": 0.42,
-          "y_pct": 0.3,
-          "w_pct": 0.24,
-          "h_pct": 0.22
-        },
-        {
-          "kind": "rightArrow",
-          "text": "verify",
-          "role": "arrow",
-          "x_pct": 0.68,
-          "y_pct": 0.36,
-          "w_pct": 0.06,
-          "h_pct": 0.1
+          "h_pct": 0.0
         },
         {
           "kind": "roundRect",
-          "text": "3. Output",
-          "role": "accent",
-          "x_pct": 0.76,
-          "y_pct": 0.3,
+          "text": "2. Probe midpoint",
+          "role": "card",
+          "x_pct": 0.29,
+          "y_pct": 0.42,
           "w_pct": 0.18,
-          "h_pct": 0.22
+          "h_pct": 0.2
+        },
+        {
+          "kind": "line",
+          "text": "",
+          "role": "arrow",
+          "x_pct": 0.47,
+          "y_pct": 0.52,
+          "w_pct": 0.06000000000000005,
+          "h_pct": 0.0
+        },
+        {
+          "kind": "roundRect",
+          "text": "3. Shrink strictly",
+          "role": "card",
+          "x_pct": 0.53,
+          "y_pct": 0.42,
+          "w_pct": 0.18,
+          "h_pct": 0.2
+        },
+        {
+          "kind": "line",
+          "text": "",
+          "role": "arrow",
+          "x_pct": 0.71,
+          "y_pct": 0.52,
+          "w_pct": 0.06000000000000005,
+          "h_pct": 0.0
+        },
+        {
+          "kind": "roundRect",
+          "text": "4. Terminate",
+          "role": "card",
+          "x_pct": 0.77,
+          "y_pct": 0.42,
+          "w_pct": 0.18,
+          "h_pct": 0.2
         }
       ],
       "equations": [
@@ -155,7 +173,7 @@
       "image": null,
       "media": null,
       "speaker_notes": "Walk left-to-right; switch to Whiteboard in Split View for live tracing.",
-      "shareable_notes": "Anchored left-to-right flow linking concrete input, invariant check, and output.",
+      "shareable_notes": "Visual Explainer chose a process flow because 'search' suggests it is a sequence of steps.",
       "builds": [],
       "hidden": false,
       "citations": [],

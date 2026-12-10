@@ -194,13 +194,16 @@ class ChartSpec:
 
 @dataclass
 class ShapeSpec:
-    kind: str = "roundRect"  # rect | roundRect | ellipse | rightArrow
+    kind: str = "roundRect"  # rect | roundRect | ellipse | rightArrow | line
     text: str = ""
-    role: str = "card"  # card | accent | warning | equation | arrow
+    role: str = "card"  # card | accent | warning | equation | arrow | label | connector
     x_pct: float = 0.08
     y_pct: float = 0.25
     w_pct: float = 0.26
     h_pct: float = 0.22
+    #: lines only: the box runs top-left to bottom-right; "h" mirrors it left-right, "v" top-bottom.
+    #: A line with role "arrow" has its arrowhead at the end the flip leaves it at.
+    flip: str = ""
 
 
 @dataclass
@@ -304,6 +307,7 @@ class SlideSpec:
                         "y_pct": sh.y_pct,
                         "w_pct": sh.w_pct,
                         "h_pct": sh.h_pct,
+                        **({"flip": sh.flip} if sh.flip else {}),
                     }
                     for sh in self.shapes
                 ],
@@ -415,6 +419,7 @@ class SlideSpec:
                 y_pct=float(sh.get("y_pct", 0.25)),
                 w_pct=float(sh.get("w_pct", 0.26)),
                 h_pct=float(sh.get("h_pct", 0.22)),
+                flip=str(sh.get("flip", "")),
             )
             for sh in raw.get("shapes", [])
             if isinstance(sh, Mapping)

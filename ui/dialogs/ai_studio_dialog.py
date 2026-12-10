@@ -364,6 +364,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.txt_research = QPlainTextEdit(w)
         self.txt_research.setReadOnly(True)
         lay.addWidget(self.txt_research, 1)
+        self._build_source_section(lay, w)
         self._build_media_section(lay, w)
         self.tabs.addTab(w, "Research")
 

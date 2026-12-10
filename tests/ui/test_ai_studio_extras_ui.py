@@ -158,3 +158,36 @@ def test_setup_guide_paths(tmp_path: Path) -> None:
         g2.reject()
     finally:
         dlg.close()
+
+
+def test_find_sources_asks_first_then_adds_unverified(tmp_path: Path, monkeypatch) -> None:
+    import io
+
+    class _R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    reply = json.dumps({"query": {"search": [{"title": "Binary search", "snippet": "an algorithm", "timestamp": "2026-01-01T00:00:00Z"}]}}).encode()
+    svc, dlg = _dialog(tmp_path)
+    try:
+        dlg.ed_source_query.setText("binary search")
+        dlg.cmb_source_service.setCurrentIndex(dlg.cmb_source_service.findData("wikipedia"))
+        dlg.chk_external.setChecked(True)
+        shown = []
+        monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.detailedText()) or QMessageBox.StandardButton.No)
+        dlg._search_sources()
+        assert shown and "en.wikipedia.org" in shown[0] and "binary" in shown[0]
+        assert dlg.list_sources_found.count() == 0 and "Nothing was sent" in dlg.lbl_status.text()
+        monkeypatch.setattr(QMessageBox, "exec", lambda box: QMessageBox.StandardButton.Yes)
+        dlg.source_opener = lambda req, timeout=None: _R(reply)
+        dlg._search_sources()
+        assert dlg.list_sources_found.count() == 1 and "unverified" in dlg.lbl_status.text()
+        dlg.list_sources_found.setCurrentRow(0)
+        dlg._add_source()
+        assert "not yet verified" in dlg.lbl_status.text()
+        assert any(s.id == "web_1" and not s.verified for s in svc.state.sources)
+    finally:
+        dlg.close()

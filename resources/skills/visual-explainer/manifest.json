@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "replslide.visual-explainer",
   "name": "Visual Explainer",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Chooses diagram, graph, geometric construction, process flow, comparison, timeline, concept map or metaphor, with honesty constraints.",
   "stage": "design",
   "activation_triggers": [
@@ -25,6 +25,8 @@
   ],
   "outputs": [
     "visual recommendation",
+    "diagram slide drawn in the chosen form",
+    "whiteboard diagram",
     "DiagramSpec checks"
   ],
   "dependencies": [],

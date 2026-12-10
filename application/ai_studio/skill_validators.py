@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
 from xml.etree import ElementTree as ET
 
+from application.ai_studio.diagram_layouts import node_count
 from domain.ai_studio import json_schema_lite
 from domain.ai_studio.deck_spec import DeckSpec, contrast_ratio
 from domain.ai_studio.models import (
@@ -204,8 +205,9 @@ def _visual_budget(ctx: SkillCheckContext, cfg: Mapping[str, Any]) -> List[Valid
                 out.append(_issue(V, "VISUAL_BROKEN_EDGE", f"Diagram '{d.title}' has an arrow to a missing node ({e.source_id} -> {e.target_id}).", E, d.id))
     if ctx.deck is not None:
         for i, s in enumerate(ctx.deck.slides, start=1):
-            if s.layout == "shapes_diagram" and len(s.shapes) > limit:
-                out.append(_issue(V, "VISUAL_TOO_MANY_NODES", f"Slide {i} diagram has {len(s.shapes)} shapes (limit {limit}).", W, s.slide_id))
+            nodes = node_count(s.shapes)
+            if s.layout == "shapes_diagram" and nodes > limit:
+                out.append(_issue(V, "VISUAL_TOO_MANY_NODES", f"Slide {i} diagram has {nodes} labelled shapes (limit {limit}); reveal it in steps.", W, s.slide_id))
             if s.chart is not None and s.chart.series and not (s.chart.x_axis_label.strip() and s.chart.y_axis_label.strip()):
                 out.append(_issue(V, "VISUAL_AXIS_LABELS", f"Slide {i} chart '{s.chart.title}' needs labelled axes with units.", W, s.slide_id))
     return out

@@ -2,7 +2,7 @@
   "schema_version": 1,
   "id": "replslide.research-media-curator",
   "name": "Research & Media Curator",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Verifiable sources and media with provenance, citation and rights notes; separates original media from references; never fabricates sources or timestamps.",
   "stage": "research",
   "activation_triggers": [
@@ -34,7 +34,9 @@
     "research_library"
   ],
   "optional_tools": [
-    "wikimedia_commons_search"
+    "wikimedia_commons_search",
+    "source_search_openalex",
+    "source_search_wikipedia"
   ],
   "permissions": [
     "read_project",

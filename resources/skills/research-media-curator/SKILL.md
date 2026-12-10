@@ -13,9 +13,13 @@ description: Finds and organises educational sources and media with verifiable p
 | Curated teaching-method papers (`research_library.py`) | bibliographic citation only | **unverified** at run time |
 | Videos the teacher pasted into the request | teacher-chosen link | unverified; timestamps only if the teacher wrote them |
 | Wikimedia Commons search (with consent) | licence and author from Commons | licence recorded per file |
+| Source search: OpenAlex papers or Wikipedia articles (with consent, Research tab → Find Sources) | real bibliographic record, not yet read | **unverified** until the teacher marks it checked |
 | AI provider suggestions | may not exist | **unverified**, "check before citing" |
 
 ## Rules
+
+- A source found by search is a *lead*, not evidence: record it as unverified, link its DOI
+  or page, and never attach a claim to it until the teacher has read it.
 
 - Never invent a source, URL, quotation or statistic. Unknown URL → leave it empty.
 - **Never invent video timestamps.** A start/end time appears only if the teacher gave it
