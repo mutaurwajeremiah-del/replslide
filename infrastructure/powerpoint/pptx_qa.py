@@ -118,6 +118,16 @@ def inspect_pptx(
         for req in ("[Content_Types].xml", "_rels/.rels", "ppt/presentation.xml", "ppt/slideMasters/slideMaster1.xml"):
             if req not in names:
                 issues.append(ValidationIssue("PPTX_MISSING_PART", f"Missing required OOXML part {req}.", IssueSeverity.ERROR))
+        if "[Content_Types].xml" in names:
+            # PowerPoint refuses the whole file when .rels parts carry the wrong content type
+            # (LibreOffice and zip readers do not mind, so this is easy to miss)
+            ct = zf.read("[Content_Types].xml").decode("utf-8", "replace")
+            if 'Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"' not in ct:
+                issues.append(ValidationIssue(
+                    "PPTX_BAD_CONTENT_TYPE",
+                    "Relationship parts do not use the package content type; PowerPoint will refuse to open this file.",
+                    IssueSeverity.ERROR,
+                ))
 
         for s_idx, summary in enumerate(summaries, start=1):
             slide_entry = f"ppt/slides/slide{s_idx}.xml"

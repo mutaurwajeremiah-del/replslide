@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "id": "replslide.pptx-builder",
+  "name": "PPTX Builder",
+  "version": "1.0.0",
+  "description": "Deterministic native editable PPTX from a DeckSpec JSON source, using ReplSlide's own standard-library engine.",
+  "stage": "build",
+  "activation_triggers": [
+    "module:deck",
+    "revise_existing_artifact"
+  ],
+  "activation_keywords": [
+    "pptx",
+    "powerpoint",
+    "editable deck"
+  ],
+  "inputs": [
+    "DeckSpec"
+  ],
+  "outputs": [
+    "presentation/*.pptx",
+    "presentation/*.deckspec.json"
+  ],
+  "dependencies": [],
+  "required_tools": [
+    "pptx_builder"
+  ],
+  "optional_tools": [
+    "tools/build_deck.py"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/pptx-builder/SKILL.md",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [
+    {
+      "url": "https://github.com/Rich627/slides-skill",
+      "commit": "db697da83e97c4498e9ea1d2abbab7869308534c",
+      "license": "MIT",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Compared architecture: JSON spec -> pptxgenjs (Node) renderer, 15 slide types, LibreOffice render QA. Not adopted (Node runtime); ideas only.",
+      "copied": false
+    },
+    {
+      "url": "https://github.com/siril9/presentation-skill",
+      "commit": "efd899c5ddf866af2ce0001c4c9340af775d4d55",
+      "license": "MIT",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Compared architecture: outline.json source, pinned Node/Python runtime, rendered QA. Not adopted; ideas only.",
+      "copied": false
+    }
+  ],
+  "validators": [
+    "builder.rebuildable_source",
+    "builder.spec_schema",
+    "builder.missing_assets"
+  ],
+  "settings": [
+    {
+      "key": "keep_spec_beside_pptx",
+      "label": "Keep the DeckSpec JSON next to the deck",
+      "type": "bool",
+      "default": true
+    }
+  ],
+  "validation": {
+    "runs": [
+      "builder.rebuildable_source",
+      "builder.spec_schema",
+      "builder.missing_assets"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

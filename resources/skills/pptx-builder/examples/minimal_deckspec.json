@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "deck_id": "example_binary_search",
+  "title": "Binary search halves the problem each step",
+  "audience": "First-year CS students",
+  "theme": {
+    "name": "studio_light"
+  },
+  "slides": [
+    {
+      "slide_id": "s1",
+      "layout": "title",
+      "title": "Binary search halves the problem each step",
+      "subtitle": "Why 20 guesses find one name in a million",
+      "speaker_notes": "Open with the phone-book question."
+    },
+    {
+      "slide_id": "s2",
+      "layout": "two_column",
+      "title": "Linear search checks every item; binary search discards half",
+      "speaker_notes": "Ask the room to predict the checks for n = 1,000,000 before revealing the right column.",
+      "bullets": [
+        "Check item 1, 2, 3, ...",
+        "Up to n checks"
+      ],
+      "right_bullets": [
+        "Check the middle",
+        "Keep the half that can hold the target",
+        "About log2(n) checks"
+      ]
+    },
+    {
+      "slide_id": "s3",
+      "layout": "poll",
+      "title": "How many checks for 1,000,000 sorted items?",
+      "bullets": [
+        "About 20",
+        "About 1,000",
+        "About 500,000"
+      ],
+      "speaker_notes": "Wrong answers: 1,000 = square-root intuition; 500,000 = linear-search average."
+    }
+  ]
+}

@@ -153,7 +153,9 @@ def _textbox_xml(
     border_hex: Optional[str] = None,
     geom: str = "rect",
     ph_type: str = "",
+    tight: bool = False,
 ) -> str:
+    """``tight``: no inner margins and no wrapping (short labels inside arrows)."""
     ph = f'<p:ph type="{ph_type}"/>' if ph_type else ""
     fill = f'<a:solidFill><a:srgbClr val="{_clean_hex(fill_hex)}"/></a:solidFill>' if fill_hex else "<a:noFill/>"
     ln = (
@@ -170,8 +172,12 @@ def _textbox_xml(
         f'          <a:prstGeom prst="{geom}"><a:avLst/></a:prstGeom>\n'
         f"          {fill}\n          {ln}\n"
         "        </p:spPr>\n"
-        '        <p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="68580" rIns="91440" bIns="68580"/><a:lstStyle/>\n'
-        f"          {body}\n"
+        + (
+            '        <p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/>\n'
+            if tight
+            else '        <p:txBody><a:bodyPr wrap="square" lIns="91440" tIns="68580" rIns="91440" bIns="68580"/><a:lstStyle/>\n'
+        )
+        + f"          {body}\n"
         "        </p:txBody>\n"
         "      </p:sp>"
     )
@@ -432,6 +438,32 @@ def _format_notes_text(slide: SlideSpec) -> str:
     return "\n\n".join(parts)
 
 
+def _fit_code_lines(code: str, width_emu: int, height_emu: int, size_pt: float, *, has_caption: bool) -> List[str]:
+    """The code lines that fit the box once long lines wrap; the rest is replaced by a pointer line.
+
+    Monospace glyphs are about 0.6 em wide and each line takes about 1.2 em plus 2 pt spacing.
+    Without this a half-width Python block ran off the bottom of the slide (seen in a
+    PowerPoint render of a generated lecture deck).
+    """
+    size = max(6.0, float(size_pt))
+    inner_w_pt = max(1.0, (width_emu - 2 * 91440) / 12700)
+    inner_h_pt = max(1.0, (height_emu - 2 * 68580) / 12700)
+    cols = max(8, int(inner_w_pt / (0.64 * size)))
+    line_h = 1.2 * size + 2
+    budget = int(inner_h_pt / line_h) - (2 if has_caption else 0) - 1  # one row spare for rounding
+    lines = code.splitlines()
+    out: List[str] = []
+    used = 0
+    for i, line in enumerate(lines):
+        rows = max(1, -(-len(line.expandtabs(4)) // cols))
+        if used + rows > budget - (1 if i < len(lines) - 1 else 0):
+            out.append(f"… +{len(lines) - i} lines in the editor")
+            break
+        out.append(line)
+        used += rows
+    return out
+
+
 def _shape_role_colors(sh: ShapeSpec, theme: DeckThemeTokens) -> Tuple[str, str, str]:
     if sh.role == "accent":
         return theme.accent_hex, theme.bg_hex, theme.accent_hex
@@ -464,7 +496,7 @@ def build_pptx_from_deck_spec(
     content_types = [
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">',
-        '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-officedocument.relationships+xml"/>',
+        '  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>',
         '  <Default Extension="xml" ContentType="application/xml"/>',
         '  <Default Extension="png" ContentType="image/png"/>',
         '  <Default Extension="jpeg" ContentType="image/jpeg"/>',
@@ -649,7 +681,7 @@ def build_pptx_from_deck_spec(
                         cps.append(
                             _para_xml(cb.caption, font=theme.heading_font, size_pt=max(14, theme.code_size_pt), color_hex=theme.accent_hex, bold=True)
                         )
-                    for line in cb.code.splitlines()[:18]:
+                    for line in _fit_code_lines(cb.code, cw, ch, theme.code_size_pt, has_caption=bool(cb.caption)):
                         cps.append(
                             _para_xml(line or " ", font=theme.code_font, size_pt=theme.code_size_pt, color_hex=theme.text_hex, space_after_pt=2)
                         )
@@ -676,7 +708,14 @@ def build_pptx_from_deck_spec(
                 sw = int(max(0.05, min(0.9, sh.w_pct)) * SLIDE_W_EMU)
                 sh_h = int(max(0.06, min(0.75, sh.h_pct)) * SLIDE_H_EMU)
                 bg_h, fg_h, br_h = _shape_role_colors(sh, theme)
-                p = _para_xml(sh.text, font=theme.body_font, size_pt=max(14, theme.body_size_pt - 2), color_hex=fg_h, bold=True, align="ctr")
+                size = max(14, theme.body_size_pt - 2)
+                is_arrow = sh.kind == "rightArrow"
+                if is_arrow and sh.text:
+                    # a narrow arrow wrapped "map" into "ma|p" (seen in a PowerPoint render):
+                    # shrink the label to the arrow's width and keep it on one line
+                    usable_pt = sw / 12700 * 0.8
+                    size = max(9, min(size, int(usable_pt / (0.6 * max(1, len(sh.text))))))
+                p = _para_xml(sh.text, font=theme.body_font, size_pt=size, color_hex=fg_h, bold=True, align="ctr")
                 elements.append(
                     _textbox_xml(
                         sp_id,
@@ -689,6 +728,7 @@ def build_pptx_from_deck_spec(
                         fill_hex=bg_h,
                         border_hex=br_h,
                         geom=sh.kind if sh.kind in {"rect", "roundRect", "ellipse", "rightArrow"} else "roundRect",
+                        tight=is_arrow,
                     )
                 )
                 sp_id += 1

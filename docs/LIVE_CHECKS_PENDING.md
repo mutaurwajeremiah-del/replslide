@@ -43,6 +43,28 @@ Fixed on branch fix/live-run-a8-c1-c6. Re-checked live on 2026-12-10, running fr
 - **C1:** the Tidy button is now an icon button (sparkles) like its neighbours, so a crowded toolbar can no longer squeeze it blank. Live: the sparkles icon shows next to the bin in the Split layout.
 - **C6:** besides very tall strokes, big shapes (at least 150 x 150 px) and long, nearly straight slanted lines (150 px or longer, rising 100 px or more) now count as drawings and are only smoothed. Flat underlines still move with their words. Live: with auto-tidy on, a long slanted line kept its size, while a short stroke drawn next to it shrank to letter size.
 
+## 2026-12-10, skills branch: PowerPoint checks without Spacedesk
+
+Run on this laptop with desktop PowerPoint 16.0 through PowerPoint's own automation (COM): PowerPoint ran hidden and opened each deck read-only. Nobody clicked through the app's UI.
+
+| Check | Result | What was seen |
+|---|---|---|
+| B5 / E9 Open the generated deck in PowerPoint, **exe from master f3e20873** | **FAIL** | PowerPoint refuses every deck the current builder writes. The Dec 9 demo deck and a fresh 3-slide deck both fail to open (COM error 0x80CBA00B; other zip readers accept them). Cause: `.rels` parts declared with the `officedocument` content type instead of `package`. |
+| B5 / E9 Same, **skills branch** (after the fix) | PASS | The three sample decks (10, 8 and 10 slides) open, and every slide exports as a picture. A picture deck opens: picture shown, alt text "Diagram of a leaf cross-section" read back from PowerPoint, credit caption under the picture readable. |
+| Rendered QA (new) | PASS | Render & inspect flagged the lecture deck's code slide, where content reached the bottom edge, and the picture confirmed it. After the builder fix, all three sample decks rendered with no findings. |
+
+Still to see by hand: double-clicking a deck from the rebuilt exe opens it without a repair prompt.
+
+### App run from source (skills branch), driven through its UI
+
+| Check | Result | What was seen |
+|---|---|---|
+| E1 Setup guide | PASS | First open of AI Studio (Ctrl+Shift+A, clean settings) showed the 4-step guide; Finish saved `ai_studio.onboarded`. The second open, and the open after restarting the app, showed no guide. The Setup Guide button reopened it at step 1. |
+| E8 Ask AI, offline | FAIL, then PASS after a fix | First run: stuck on "Choosing features..." with an empty list. The background worker was collected before it ran. Fixed on this branch (`ui/dialogs/ai_studio_extras.py`, test `tests/ui/test_ai_studio_async.py`). After the fix: 5 suggestions in under a second (live poll, Classroom Share, Benchmark, presenter cues, Stage + Presenter View), each with its reason, "Answered by ReplSlide's built-in advisor (offline)". |
+| E8 Open Selected Feature | Not checked | Tried from the Home screen with no project open; nothing visible happened. Needs a project open. |
+
+Not run this time: E2 (attach Word/PDF/PowerPoint files), E3 (copy prompt), B2 (Export R), C3/C4/C8 (whiteboard tidy). They need no Spacedesk and are still open.
+
 ## A. Fixes from the 2026-12-09 Spacedesk run (merged in PR #3, never re-checked live)
 
 - [ ] **5. Projector caption wraps.** Complexity Studio > compare 3+ files > *Show on Projector*.

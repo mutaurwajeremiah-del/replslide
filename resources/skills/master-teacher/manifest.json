@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "id": "replslide.master-teacher",
+  "name": "Master Teacher",
+  "version": "1.0.0",
+  "description": "Orchestrates teaching: objectives, prerequisites, adaptation, modalities, monitoring, misconception diagnosis, and exposure vs demonstrated mastery.",
+  "stage": "planning",
+  "activation_triggers": [
+    "lesson_plan",
+    "interactive_lesson",
+    "complete_teaching_bundle"
+  ],
+  "activation_keywords": [
+    "lecture",
+    "lesson",
+    "teach",
+    "teaching",
+    "tutorial",
+    "workshop"
+  ],
+  "inputs": [
+    "StudioRequest",
+    "LearningObjective[]"
+  ],
+  "outputs": [
+    "LessonPlanSpec",
+    "evidence map"
+  ],
+  "dependencies": [],
+  "required_tools": [
+    "pedagogy_engine"
+  ],
+  "optional_tools": [
+    "poll_service"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/master-teacher/SKILL.md; docs/ai-studio/research/ (project dossier, not re-checked)",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [
+    {
+      "url": "https://github.com/kunbo928/k-teach",
+      "commit": "005b421252f752f9a4c62903efb872e617836f2d",
+      "license": "MIT",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Read SKILL.md: structured teaching loop and cross-session evidence tracking. Ideas only.",
+      "copied": false
+    },
+    {
+      "url": "https://github.com/learning-commons-org/agent-skills",
+      "commit": "1f65ee88457e27cabf81e01dbd41abcf7cd73764",
+      "license": "Apache-2.0",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Read k12-fixing-lesson-plans audit lenses (evidence of learning, instructional arc). Ideas only.",
+      "copied": false
+    }
+  ],
+  "validators": [
+    "teach.objectives_measurable",
+    "teach.evidence_of_mastery"
+  ],
+  "settings": [
+    {
+      "key": "require_evidence_per_objective",
+      "label": "Warn when an objective is only explained, never checked",
+      "type": "bool",
+      "default": true
+    }
+  ],
+  "validation": {
+    "runs": [
+      "teach.objectives_measurable",
+      "teach.evidence_of_mastery"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

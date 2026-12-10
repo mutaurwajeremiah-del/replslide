@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "id": "replslide.lesson-planner",
+  "name": "Lesson Planner",
+  "version": "1.0.0",
+  "description": "Timed lesson plans with objectives, prerequisites, sequence, demonstrations, practice, formative checks, recap and extension.",
+  "stage": "planning",
+  "activation_triggers": [
+    "lesson_plan",
+    "interactive_lesson",
+    "complete_teaching_bundle"
+  ],
+  "activation_keywords": [
+    "lesson plan",
+    "timing",
+    "schedule"
+  ],
+  "inputs": [
+    "LessonPlanSpec"
+  ],
+  "outputs": [
+    "notes/lesson_plan.md"
+  ],
+  "dependencies": [
+    "replslide.master-teacher"
+  ],
+  "required_tools": [
+    "pedagogy_engine"
+  ],
+  "optional_tools": [],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/lesson-planner/SKILL.md; docs/ai-studio/research/ (project dossier, not re-checked)",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [
+    {
+      "url": "https://github.com/learning-commons-org/agent-skills",
+      "commit": "1f65ee88457e27cabf81e01dbd41abcf7cd73764",
+      "license": "Apache-2.0",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Read k12-fixing-lesson-plans audit lenses: instructional arc, practicality. Ideas only.",
+      "copied": false
+    }
+  ],
+  "validators": [
+    "plan.timing",
+    "plan.sequence"
+  ],
+  "settings": [
+    {
+      "key": "timing_tolerance_pct",
+      "label": "Allowed gap between block minutes and lesson length (%)",
+      "type": "int",
+      "default": 10,
+      "min": 0,
+      "max": 50
+    },
+    {
+      "key": "max_block_without_check_min",
+      "label": "Longest block without a check (minutes)",
+      "type": "int",
+      "default": 12,
+      "min": 3,
+      "max": 60
+    }
+  ],
+  "validation": {
+    "runs": [
+      "plan.timing",
+      "plan.sequence"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

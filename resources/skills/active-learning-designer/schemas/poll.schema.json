@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReplSlide poll (PollSpec)",
+  "type": "object",
+  "required": ["id", "question", "options", "correct_option"],
+  "properties": {
+    "id": {"type": "string"},
+    "question": {"type": "string", "minLength": 5},
+    "kind": {"enum": ["predict", "first_minute", "exit_ticket"]},
+    "options": {"type": "array", "minItems": 2, "maxItems": 6, "items": {"type": "string", "minLength": 1}},
+    "correct_option": {"type": "string"},
+    "distractor_tags": {"type": "object", "additionalProperties": {"type": "string"}},
+    "learning_objective": {"type": "string"},
+    "explanation": {"type": "string"},
+    "mazur_branches": {"type": "object", "additionalProperties": {"type": "string"}}
+  }
+}

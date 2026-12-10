@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "id": "replslide.pptx-visual-qa",
+  "name": "PPTX Visual QA",
+  "version": "1.0.0",
+  "description": "Structural and rendered-slide quality control; a deck is not finished until it passes and has been inspected.",
+  "stage": "validation",
+  "activation_triggers": [
+    "module:deck",
+    "revise_existing_artifact"
+  ],
+  "activation_keywords": [
+    "qa",
+    "check the deck"
+  ],
+  "inputs": [
+    "presentation/*.pptx",
+    "DeckSpec"
+  ],
+  "outputs": [
+    "ValidationReport",
+    "presentation/render/*.png"
+  ],
+  "dependencies": [
+    "replslide.pptx-builder"
+  ],
+  "required_tools": [
+    "pptx_qa"
+  ],
+  "optional_tools": [
+    "powerpoint_slide_render"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/pptx-visual-qa/SKILL.md",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [
+    {
+      "url": "https://github.com/Rich627/slides-skill",
+      "commit": "db697da83e97c4498e9ea1d2abbab7869308534c",
+      "license": "MIT",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Idea: render every slide and look before delivering; estimator guesses, render is the truth.",
+      "copied": false
+    },
+    {
+      "url": "https://github.com/siril9/presentation-skill",
+      "commit": "efd899c5ddf866af2ce0001c4c9340af775d4d55",
+      "license": "MIT",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Idea: fix source and rebuild until rendered visual review passes.",
+      "copied": false
+    }
+  ],
+  "validators": [
+    "qa.content_retention",
+    "qa.empty_slides",
+    "qa.missing_assets",
+    "qa.rendered_inspection"
+  ],
+  "settings": [
+    {
+      "key": "require_rendered_inspection",
+      "label": "Warn until the slides have been rendered and inspected",
+      "type": "bool",
+      "default": true
+    },
+    {
+      "key": "edge_margin_px",
+      "label": "Edge band checked for clipping (pixels at 1280 wide)",
+      "type": "int",
+      "default": 6,
+      "min": 2,
+      "max": 40
+    },
+    {
+      "key": "min_ink_share",
+      "label": "Below this share of drawn pixels a slide counts as nearly empty",
+      "type": "float",
+      "default": 0.01,
+      "min": 0.0,
+      "max": 0.2
+    }
+  ],
+  "validation": {
+    "runs": [
+      "qa.content_retention",
+      "qa.empty_slides",
+      "qa.missing_assets",
+      "qa.rendered_inspection"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

@@ -110,6 +110,8 @@ No verbatim C#, C++, TypeScript, Rust, or third-party documentation prose was pa
 | `excalidraw/excalidraw` | MIT | Freehand Ramer-Douglas-Peucker stroke simplification & bounding-box eraser hit-testing concepts | MIT | `domain/annotations.py`, `domain/whiteboard.py` | Stroke simplification and eraser hit-testing geometry. |
 | `UN-GCPDS/qt-material` | BSD-2-Clause | Token-parameterised QSS selector techniques | BSD-2 | `theme/palette.py` | Token-driven Fusion QPalette + QSS styling without hard-coded widget hex literals. |
 
+**AI Studio skills:** six public skill repositories were studied while writing the built-in skills (ideas only, no code or text copied). The record, with commits and licences, is [resources/skills/THIRD_PARTY_SKILLS.md](resources/skills/THIRD_PARTY_SKILLS.md).
+
 ---
 
 ## 4. Strict License & Asset Exclusions Verified

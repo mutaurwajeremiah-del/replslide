@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "id": "replslide.technical-lesson-designer",
+  "name": "Technical Lesson Designer",
+  "version": "1.0.0",
+  "description": "Integrated lessons across slides, live coding, code comparison, whiteboard, visualisations, polls, video and exercises; writes the lesson blueprint.",
+  "stage": "pedagogy",
+  "activation_triggers": [
+    "interactive_lesson",
+    "complete_teaching_bundle",
+    "code_example"
+  ],
+  "activation_keywords": [
+    "live coding",
+    "live code",
+    "interactive lesson",
+    "demo",
+    "split view"
+  ],
+  "inputs": [
+    "LessonPlanSpec",
+    "DeckSpec",
+    "CodeArtifactSpec[]",
+    "PollSpec[]",
+    "DiagramSpec"
+  ],
+  "outputs": [
+    "notes/lesson_blueprint.json",
+    "notes/lesson_blueprint.md"
+  ],
+  "dependencies": [
+    "replslide.master-teacher"
+  ],
+  "required_tools": [
+    "pedagogy_engine"
+  ],
+  "optional_tools": [
+    "complexity_studio",
+    "whiteboard_export",
+    "poll_service"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/technical-lesson-designer/SKILL.md; docs/ai-studio/research/ (project dossier, not re-checked)",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [],
+  "validators": [
+    "technical.modality_budget"
+  ],
+  "settings": [
+    {
+      "key": "max_code_lines_on_slide",
+      "label": "Most static code lines on a slide",
+      "type": "int",
+      "default": 12,
+      "min": 4,
+      "max": 40
+    },
+    {
+      "key": "max_videos_per_20_min",
+      "label": "Most video clips per 20 minutes",
+      "type": "int",
+      "default": 1,
+      "min": 0,
+      "max": 5
+    }
+  ],
+  "validation": {
+    "runs": [
+      "technical.modality_budget"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

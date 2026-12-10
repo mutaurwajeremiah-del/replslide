@@ -26,6 +26,18 @@ def _phase_durations(total_min: int) -> List[int]:
     return raw
 
 
+_MATH_WORDS = ("eigen", "matrix", "matrices", "vector", "linear algebra", "calculus", "derivative", "integral", "probability",
+               "statistic", "proof", "theorem", "equation", "polynomial", "geometry", "trigonometr", "limit")
+
+
+def _prerequisites(topic: str) -> List[str]:
+    """What the learner should already be able to do (mathematics vs programming topics)."""
+    low = topic.lower()
+    if any(w in low for w in _MATH_WORDS):
+        return ["Introductory algebra: solving linear equations", "Vectors and matrix multiplication (for linear-algebra topics)"]
+    return ["Basic programming: variables, conditionals, loops and functions", "Reading a short Python or C program"]
+
+
 def _topic_profile(topic: str) -> Dict[str, object]:
     low = topic.lower()
     if "eigen" in low:
@@ -259,7 +271,7 @@ def build_lesson_plan(
         teaching_mode=mode,
         duration_min=settings.duration_min,
         objectives=objectives,
-        prerequisites=["Basic programming control flow" if "alg" in topic.lower() else "Introductory algebra/vectors"],
+        prerequisites=_prerequisites(topic),
         segments=segments,
         tier_explanations=tiers,
         worked_examples=[worked],

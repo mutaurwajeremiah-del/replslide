@@ -32,7 +32,11 @@ from application.ai_studio.outline import (
 )
 from application.ai_studio.pedagogy_engine import build_lesson_plan, lint_pedagogy
 from application.ai_studio.research_library import library_sources, videos_from_prompt
-from application.ai_studio.router import _infer_topic_title, classify_intent, plan_from_request
+from application.ai_studio.router import _infer_topic_title, _modules_for_intent, classify_intent, plan_from_request
+from application.ai_studio import skill_builders as sb
+from application.ai_studio.skill_orchestrator import SkillSelection, provider_brief, select_skills, selection_for
+from application.ai_studio.skill_validators import SkillCheckContext, run_validators
+from application.ai_studio.skills import SkillLibrary
 from core.atomicio import atomic_write_text
 from domain.ai_studio.deck_spec import DeckSpec, ImageSpec, SlideSpec, validate_deck_spec
 from domain.ai_studio.models import (
@@ -47,7 +51,6 @@ from domain.ai_studio.models import (
     VideoReference,
     WorkspaceStage,
 )
-from domain.ai_studio.skill_manifest import SkillManifest, SkillRegistry
 from infrastructure.ai_studio import media_search
 from infrastructure.ai_studio.image_gen import generate_image as _generate_image
 from infrastructure.ai_studio.image_gen import CLOUDFLARE_ACCOUNT_KEY, CLOUDFLARE_TOKEN_KEY, POLLINATIONS_KEY, image_support
@@ -62,34 +65,11 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def default_skill_manifests() -> List[SkillManifest]:
-    """Built-in baseline manifest descriptors matching Spec §9.3 future skill families."""
-    families = [
-        ("replslide.presentation-design", "Presentation Design", ["presentation", "interactive_lesson"]),
-        ("replslide.pptx-builder", "Native PPTX Builder", ["presentation", "complete_teaching_bundle"]),
-        ("replslide.pptx-qa", "PPTX Visual & Structural QA", ["presentation", "revise_existing_artifact"]),
-        ("replslide.master-teacher", "Master Teacher", ["lesson_plan", "interactive_lesson", "complete_teaching_bundle"]),
-        ("replslide.assessment-designer", "Assessment & Poll Designer", ["assessment", "poll"]),
-    ]
-    return [
-        SkillManifest(
-            id=sid,
-            name=name,
-            version="1.0.0",
-            description=f"Contract only: {name} is a future modular skill; no skill content ships yet.",
-            activation_triggers=triggers,
-            inputs=["StudioRequest"],
-            outputs=["ArtifactSpec"],
-            license="MIT",
-            source="docs/ai-studio/REPLSLIDE_AI_STUDIO_MASTER_BUILD_SPEC.md",
-            attribution="ReplSlide AI Studio",
-        )
-        for sid, name, triggers in families
-    ]
-
-
 # A full outline from a large hosted model can take well over the adapters' 30 s default.
 PROVIDER_TIMEOUT_S = 120.0
+
+STORY_SKILL = "replslide.presentation-storytelling"
+QA_SKILL = "replslide.pptx-visual-qa"
 
 #: Credential Manager entry for each provider that needs a key.
 API_KEY_NAMES: Dict[str, str] = {"openai_compatible": "openai_api_key", "anthropic": "anthropic_api_key", "gemini": "gemini_api_key"}
@@ -109,11 +89,13 @@ class AIStudioService:
         *,
         secrets: Optional[SecretStore] = None,
         now_fn: Callable[[], str] = _utc_now,
+        skills: Optional[SkillLibrary] = None,
     ) -> None:
         self._secrets: SecretStore = secrets or MemorySecretStore()
         self._now = now_fn
         self._consent_gate = ConsentGate()
-        self.skills = SkillRegistry(default_skill_manifests())
+        #: bundled + teacher skills; without a user folder, switches/settings stay in memory
+        self.skills: SkillLibrary = skills if skills is not None else SkillLibrary()
         self.state = StudioProjectState()
         self._project_root: Optional[Path] = None
         self._storage: Optional[AIStudioStorage] = None
@@ -164,13 +146,20 @@ class AIStudioService:
             out.append(item)
         return out
 
+    def skill_selection(self, request: StudioRequest) -> SkillSelection:
+        """The skills this request activates (same routing as the plan; deterministic)."""
+        intent = classify_intent(request.prompt)
+        return select_skills(self.skills, intent.value, _modules_for_intent(intent, request.prompt), request.prompt)
+
     def outbound_prompts(self, request: StudioRequest) -> tuple[str, str]:
-        """(system, user) for the one provider request; deterministic from the request (and the
-        attached files' current contents), so the consent given matches the bytes later sent."""
+        """(system, user) for the one provider request; deterministic from the request, the
+        attached files' current contents and the skill files, so the consent given matches the
+        bytes later sent. Active skills add their short "Brief for the AI" to the system prompt."""
         topic = _infer_topic_title(request.prompt)
         intent = classify_intent(request.prompt).value
         excerpt = prompt_excerpt(self.attachments(request))
-        return OUTLINE_SYSTEM_PROMPT, build_outline_user_prompt(request, topic, intent, excerpt)
+        system = OUTLINE_SYSTEM_PROMPT + provider_brief(self.skills, self.skill_selection(request))
+        return system, build_outline_user_prompt(request, topic, intent, excerpt)
 
     def prepare_transmission_manifest(self, request: StudioRequest) -> TransmissionManifest:
         provider = self.get_provider(request)
@@ -395,6 +384,7 @@ class AIStudioService:
         plan = plan_from_request(request, auto_route=True)
         self.state.request = request
         self.state.plan = plan
+        self.state.extra["skills"] = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt).to_dict()
         self.state.stage = WorkspaceStage.PLAN
         self._persist()
         return self.state
@@ -483,7 +473,9 @@ class AIStudioService:
         provider = self.get_provider(request)
         out_root = Path(output_dir) if output_dir is not None else (self._project_root or Path.cwd())
         mods = set(plan.selected_modules)
-        lesson = build_lesson_plan(plan.title, request.settings, plan.objectives)
+        # a duration in the prompt ("a 30-minute lesson") wins over the default in settings
+        lesson_settings = dataclasses.replace(request.settings, duration_min=int(plan.estimated_duration_min or request.settings.duration_min))
+        lesson = build_lesson_plan(plan.title, lesson_settings, plan.objectives)
         outline_issues: List[ValidationIssue] = []
         model_used = "offline-scaffold"
         drafted_by = provider.provider_id
@@ -544,6 +536,8 @@ class AIStudioService:
         self.state.lesson_plan = lesson
         self.state.code_artifacts = code_arts
         self.state.diagrams = [diagram] if diagram else []
+        selection = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt)
+        self.state.extra["skills"] = selection.to_dict()
 
         built: Dict[str, str] = {}
         prov: List[ArtifactProvenance] = []
@@ -601,6 +595,11 @@ class AIStudioService:
                 request.settings,
             )
             self._augment_deck(deck_spec)
+            if selection.has(STORY_SKILL):
+                changes = sb.apply_storytelling(
+                    deck_spec, lesson, sb.resolved_style(request.settings, plan.intent.value), self.skills.settings_for(STORY_SKILL)
+                )
+                self.state.extra["storytelling"] = changes
             self.state.deck_spec_dict = deck_spec.to_dict()
             pptx_path = out_root / "presentation" / "ai_studio_deck.pptx"
             res = build_pptx_from_deck_spec(deck_spec, pptx_path)
@@ -620,6 +619,7 @@ class AIStudioService:
                 )
             )
 
+        prov.extend(self._build_skill_outputs(selection, out_root, built, drafted_by, model_used, now))
         self.state.built_files = built
         # generated pictures keep their own provenance records across rebuilds
         prov.extend(p for p in self.state.provenance if p.artifact_kind == "image")
@@ -629,6 +629,101 @@ class AIStudioService:
         self.validate_all()
         self._persist()
         return self.state
+
+    def _build_skill_outputs(
+        self, selection: SkillSelection, out_root: Path, built: Dict[str, str], drafted_by: str, model_used: str, now: str
+    ) -> List[ArtifactProvenance]:
+        """Files owned by individual skills: lesson plan, concept explanation, assessment and its
+        separate answer key, interactive lesson blueprint, source register."""
+        lesson = self.state.lesson_plan
+        request = self.state.request
+        assert request is not None
+        written: List[tuple[str, str, Path, str]] = []  # (artifact id, kind, path, text)
+        problems: List[str] = []
+
+        def tpl(skill_id: str, name: str) -> str:
+            pkg = self.skills.get(skill_id)
+            return pkg.template_text(name) if pkg is not None else ""
+
+        if lesson is not None and selection.has("replslide.lesson-planner"):
+            text, err = sb.render_lesson_plan(lesson, tpl("replslide.lesson-planner", "lesson_plan.md"))
+            written.append(("lesson_plan", "markdown", out_root / "notes" / "lesson_plan.md", text))
+            if err:
+                problems.append(f"Lesson Planner {err}")
+        if lesson is not None and selection.has("replslide.concept-explainer"):
+            text, err = sb.render_concept_explanation(lesson, tpl("replslide.concept-explainer", "concept_explanation.md"))
+            written.append(("concept_explanation", "markdown", out_root / "notes" / "concept_explanation.md", text))
+            if err:
+                problems.append(f"Concept Explainer {err}")
+        if lesson is not None and selection.has("replslide.assessment-designer"):
+            student, key = sb.render_assessment(lesson)
+            written.append(("assessment", "markdown", out_root / "assessment" / "assessment.md", student))
+            written.append(("answer_key", "markdown", out_root / "assessment" / "answer_key.md", key))
+        if lesson is not None and selection.has("replslide.technical-lesson-designer"):
+            code_files = [str(Path(a.project_rel_path) / a.file_name).replace("\\", "/") for a in self.state.code_artifacts]
+            board = "whiteboards/ai_studio_diagram.board.json" if self.state.diagrams else ""
+            bp = sb.build_blueprint(
+                lesson,
+                deck=self.state.deck_spec_dict if "pptx" in built else None,
+                code_files=code_files,
+                board_file=board,
+                videos=self.state.video_references,
+                skills=selection.ids(),
+            )
+            written.append(("blueprint", "json", out_root / "notes" / "lesson_blueprint.json", json.dumps(bp, indent=2, ensure_ascii=False)))
+            written.append(("blueprint_md", "markdown", out_root / "notes" / "lesson_blueprint.md", sb.render_blueprint_markdown(bp)))
+        if selection.has("replslide.research-media-curator"):
+            text = sb.render_source_register(self.state.sources, self.state.video_references, self.state.extra.get("images", []))
+            written.append(("source_register", "markdown", out_root / "notes" / "source_register.md", text))
+
+        prov: List[ArtifactProvenance] = []
+        for art_id, kind, path, text in written:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(path, text)
+            built[art_id] = str(path)
+            prov.append(
+                ArtifactProvenance(
+                    artifact_id=art_id,
+                    artifact_kind=kind,
+                    request_summary=request.prompt[:120],
+                    output_path=str(path),
+                    provider_id=drafted_by,
+                    model_id=model_used,
+                    source_ids=[s.id for s in self.state.sources],
+                    created_utc=now,
+                )
+            )
+        self.state.extra["skill_output_problems"] = problems
+        return prov
+
+    def render_and_inspect(self, renderer=None) -> Dict[str, Any]:
+        """pptx-visual-qa: render every slide of the built deck to PNG and inspect the pixels.
+
+        ``renderer(pptx, out_dir) -> [png paths]`` defaults to desktop PowerPoint. The result is
+        stored in the project state, so the Validate tab can tell an inspected deck from one that
+        was only generated."""
+        from infrastructure.powerpoint import slide_render
+
+        pptx_str = self.state.built_files.get("pptx")
+        if not pptx_str or not Path(pptx_str).is_file():
+            raise ValueError("Build the deck first.")
+        pptx = Path(pptx_str)
+        cfg = self.skills.settings_for(QA_SKILL) or {}
+        out_dir = pptx.parent / "render"
+        rep: Dict[str, Any] = {"pptx": str(pptx), "pptx_mtime": pptx.stat().st_mtime, "checked_utc": self._now(), "dir": str(out_dir)}
+        try:
+            files = (renderer or slide_render.render_with_powerpoint)(pptx, out_dir)
+            rep["files"] = [str(f) for f in files]
+            rep["findings"] = slide_render.inspect_renders(
+                files, edge_px=int(cfg.get("edge_margin_px", 6)), min_ink=float(cfg.get("min_ink_share", 0.01))
+            )
+            rep["status"] = "rendered"
+        except slide_render.RenderUnavailable as exc:
+            rep.update({"status": "unavailable", "message": str(exc), "files": [], "findings": []})
+        self.state.extra["render_qa"] = rep
+        self.validate_all()
+        self._persist()
+        return rep
 
     def _materials_markdown(self) -> str:
         atts = [a for a in self.state.extra.get("attachments", []) if a.get("key_points")]
@@ -736,6 +831,7 @@ class AIStudioService:
             for qi in qa.issues:
                 if not any(existing.code == qi.code and existing.artifact_id == qi.artifact_id for existing in issues):
                     issues.append(qi)
+        issues.extend(self._skill_issues(spec))
         errors = sum(1 for i in issues if i.severity == IssueSeverity.ERROR)
         warnings = sum(1 for i in issues if i.severity == IssueSeverity.WARNING)
         rep = ValidationReport(
@@ -746,3 +842,26 @@ class AIStudioService:
         )
         self.state.validation = rep
         return rep
+
+    def _skill_issues(self, spec: Optional[DeckSpec]) -> List[ValidationIssue]:
+        """Run the validators of every skill active for the current request."""
+        request, plan = self.state.request, self.state.plan
+        if request is None or plan is None:
+            return []
+        sel = selection_for(self.skills, plan.intent.value, plan.selected_modules, request.prompt, self.state.extra.get("skills"))
+        ctx = SkillCheckContext(
+            state=self.state,
+            deck=spec,
+            settings=request.settings,
+            intent=plan.intent.value,
+            schema_dirs={p.id: p.folder for p in self.skills.packages()},
+        )
+        issues: List[ValidationIssue] = []
+        for sid in sel.ids():
+            pkg = self.skills.get(sid)
+            if pkg is None or not self.skills.is_enabled(sid):
+                continue
+            issues.extend(run_validators(pkg.manifest.validators, ctx, self.skills.settings_for(sid)))
+        for msg in self.state.extra.get("skill_output_problems", []):
+            issues.append(ValidationIssue("SKILL_TEMPLATE_FALLBACK", msg, IssueSeverity.WARNING, "skills"))
+        return issues

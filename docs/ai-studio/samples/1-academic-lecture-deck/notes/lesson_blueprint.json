@@ -1,0 +1,172 @@
+{
+  "schema": 1,
+  "title": "Eigenvalues & Eigenvectors (50 min)",
+  "duration_min": 50,
+  "learner_band": "intermediate",
+  "skills": [
+    "replslide.master-teacher",
+    "replslide.lesson-planner",
+    "replslide.presentation-storytelling",
+    "replslide.active-learning-designer",
+    "replslide.assessment-designer",
+    "replslide.concept-explainer",
+    "replslide.technical-lesson-designer",
+    "replslide.presentation-design",
+    "replslide.visual-explainer",
+    "replslide.pptx-builder",
+    "replslide.pptx-visual-qa"
+  ],
+  "steps": [
+    {
+      "start_min": 0,
+      "end_min": 4,
+      "phase": "Anchor & Diagnostic Probe",
+      "view_mode": "slides",
+      "modalities": [
+        "slides",
+        "poll"
+      ],
+      "slide_ids": [
+        "s1_title",
+        "s_question",
+        "s2_contrast"
+      ],
+      "code_files": [],
+      "teacher_move": "If matrix A scales x by 2 and y by 0.5, which vectors keep their exact direction?",
+      "prediction_prompt": "",
+      "check": "Learner band classified; prior schema activated.",
+      "why": "frames the question with one idea on screen",
+      "poll_id": "poll_1"
+    },
+    {
+      "start_min": 4,
+      "end_min": 11,
+      "phase": "Impasse & Contrasting Cases",
+      "view_mode": "slides",
+      "modalities": [
+        "slides"
+      ],
+      "slide_ids": [
+        "s1_title",
+        "s_question",
+        "s2_contrast"
+      ],
+      "code_files": [],
+      "teacher_move": "Impasse & Contrasting Cases: isolate 1 axis per step",
+      "prediction_prompt": "Predict before running: Special vector (1, 1) under A = [[2, 1], [1, 2]] lands on (3, 3) = 3*(1, 1): direction preserved!",
+      "check": "Learner articulates why prior tool fails on Case B.",
+      "why": "frames the question with one idea on screen"
+    },
+    {
+      "start_min": 11,
+      "end_min": 20,
+      "phase": "Notional Machine & Concrete Model",
+      "view_mode": "split",
+      "modalities": [
+        "diagram",
+        "whiteboard",
+        "code"
+      ],
+      "slide_ids": [
+        "s2_contrast",
+        "s3_notional"
+      ],
+      "code_files": [
+        "src/power_iteration.py/power_iteration.py",
+        "src/power_iteration.cpp/power_iteration.cpp"
+      ],
+      "teacher_move": "Notional Machine & Concrete Model: isolate 1 axis per step",
+      "prediction_prompt": "",
+      "check": "Learner hand-traces minimal engineered case.",
+      "why": "keeps the model and the code side by side so references stay in view",
+      "board_file": "whiteboards/ai_studio_diagram.board.json",
+      "visual": "geometric construction: 'eigen' suggests it has a geometric meaning"
+    },
+    {
+      "start_min": 20,
+      "end_min": 30,
+      "phase": "Formalization (intuition first)",
+      "view_mode": "code_full",
+      "modalities": [
+        "code",
+        "slides"
+      ],
+      "slide_ids": [
+        "s4_code_compare",
+        "s5_chart_table"
+      ],
+      "code_files": [
+        "src/power_iteration.py/power_iteration.py",
+        "src/power_iteration.cpp/power_iteration.cpp"
+      ],
+      "teacher_move": "Formalization (intuition first): isolate 1 axis per step",
+      "prediction_prompt": "Predict before running: Special vector (1, 1) under A = [[2, 1], [1, 2]] lands on (3, 3) = 3*(1, 1): direction preserved!",
+      "check": "Learner predicts output on a 1-change variation.",
+      "why": "running code shows the real output instead of describing it"
+    },
+    {
+      "start_min": 30,
+      "end_min": 37,
+      "phase": "Misconception Stress Test",
+      "view_mode": "poll",
+      "modalities": [
+        "poll",
+        "code"
+      ],
+      "slide_ids": [
+        "s6_poll"
+      ],
+      "code_files": [
+        "src/power_iteration.py/power_iteration.py",
+        "src/power_iteration.cpp/power_iteration.cpp"
+      ],
+      "teacher_move": "Misconception Stress Test: isolate 1 axis per step",
+      "prediction_prompt": "",
+      "check": ">70% poll accuracy or counterexample diagnosed.",
+      "why": "every learner commits to an answer, which shows what to teach next",
+      "poll_id": "poll_1"
+    },
+    {
+      "start_min": 37,
+      "end_min": 46,
+      "phase": "Faded Practice Ladder",
+      "view_mode": "code_full",
+      "modalities": [
+        "assessment",
+        "code"
+      ],
+      "slide_ids": [
+        "s4_code_compare",
+        "s5_chart_table"
+      ],
+      "code_files": [
+        "src/power_iteration.py/power_iteration.py",
+        "src/power_iteration.cpp/power_iteration.cpp"
+      ],
+      "teacher_move": "Faded Practice Ladder: isolate 1 axis per step",
+      "prediction_prompt": "Predict the output before we run it.",
+      "check": "Learner completes target rung with Feed Up/Back/Forward feedback.",
+      "why": "running code shows the real output instead of describing it"
+    },
+    {
+      "start_min": 46,
+      "end_min": 50,
+      "phase": "Consolidation & Far Transfer",
+      "view_mode": "slides",
+      "modalities": [
+        "slides",
+        "assessment"
+      ],
+      "slide_ids": [
+        "s1_title",
+        "s_question",
+        "s2_contrast"
+      ],
+      "code_files": [],
+      "teacher_move": "Consolidation & Far Transfer: isolate 1 axis per step",
+      "prediction_prompt": "",
+      "check": "Learner states invariant or solves surface-shifted transfer prompt.",
+      "why": "frames the question with one idea on screen"
+    }
+  ]
+}

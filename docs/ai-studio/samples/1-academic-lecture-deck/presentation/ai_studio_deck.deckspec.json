@@ -1,0 +1,394 @@
+{
+  "schema_version": 1,
+  "deck_id": "deck_eigenvalues_&_eigenvecto",
+  "title": "Eigenvalues & Eigenvectors (50 min)",
+  "audience": "First-year university students",
+  "author": "ReplSlide AI Studio",
+  "theme": {
+    "name": "studio_light",
+    "bg_hex": "FFFFFF",
+    "surface_hex": "F4F6FA",
+    "text_hex": "141824",
+    "muted_hex": "556078",
+    "accent_hex": "2563EB",
+    "accent_alt_hex": "0E7C4B",
+    "warning_hex": "9A5B00",
+    "code_bg_hex": "F1F5F9",
+    "heading_font": "Segoe UI",
+    "body_font": "Segoe UI",
+    "code_font": "Cascadia Mono",
+    "title_size_pt": 30,
+    "body_size_pt": 20,
+    "code_size_pt": 14
+  },
+  "slides": [
+    {
+      "slide_id": "s1_title",
+      "layout": "title",
+      "title": "Eigenvalues & Eigenvectors",
+      "subtitle": "First-year university students • 50 min • Intuition First",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Calibrate learner band (intermediate) before starting.",
+      "shareable_notes": "Learning objectives:\n- Trace a minimal example of Eigenvalues by hand and predict its result before running it.\n- Apply the formal definition of Eigenvalues and explain why a common misconception fails on an edge case.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s_question",
+      "layout": "title",
+      "title": "For A = [[3, 0], [0, 3]], which non-zero vectors are eigenvectors?",
+      "subtitle": "Make a guess before we start.",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Open with the question; let the room guess before anything is explained. By the end learners will be able to: Trace a minimal example of Eigenvalues by hand and predict its result before running it. | Apply the formal definition of Eigenvalues and explain why a common misconception fails on an edge case.",
+      "shareable_notes": "",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s2_contrast",
+      "layout": "two_column",
+      "title": "Impasse: When Existing Tools Break",
+      "subtitle": "",
+      "bullets": [
+        "Case A: Arbitrary vector (1, 1) rotates off its original span under A = [[2, 1], [1, 2]]."
+      ],
+      "right_bullets": [
+        "Case B: Special vector (1, 1) under A = [[2, 1], [1, 2]] lands on (3, 3) = 3*(1, 1): direction preserved!"
+      ],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Ask learners to predict why Case B behaves differently before advancing (Time for Telling).",
+      "shareable_notes": "Compare Case A and Case B to spot which single structural invariant changed.",
+      "builds": [
+        "Show Case A failure",
+        "Reveal Case B contrast"
+      ],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s3_notional",
+      "layout": "shapes_diagram",
+      "title": "Notional Machine: Eigenvalues",
+      "subtitle": "",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [
+        {
+          "kind": "roundRect",
+          "text": "1. Concrete Input",
+          "role": "card",
+          "x_pct": 0.08,
+          "y_pct": 0.3,
+          "w_pct": 0.24,
+          "h_pct": 0.22
+        },
+        {
+          "kind": "rightArrow",
+          "text": "map",
+          "role": "arrow",
+          "x_pct": 0.34,
+          "y_pct": 0.36,
+          "w_pct": 0.06,
+          "h_pct": 0.1
+        },
+        {
+          "kind": "ellipse",
+          "text": "2. Invariant Check",
+          "role": "warning",
+          "x_pct": 0.42,
+          "y_pct": 0.3,
+          "w_pct": 0.24,
+          "h_pct": 0.22
+        },
+        {
+          "kind": "rightArrow",
+          "text": "verify",
+          "role": "arrow",
+          "x_pct": 0.68,
+          "y_pct": 0.36,
+          "w_pct": 0.06,
+          "h_pct": 0.1
+        },
+        {
+          "kind": "roundRect",
+          "text": "3. Output",
+          "role": "accent",
+          "x_pct": 0.76,
+          "y_pct": 0.3,
+          "w_pct": 0.18,
+          "h_pct": 0.22
+        }
+      ],
+      "equations": [
+        "A v = \\lambda v"
+      ],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Walk left-to-right; switch to Whiteboard in Split View for live tracing.",
+      "shareable_notes": "Anchored left-to-right flow linking concrete input, invariant check, and output.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": [
+        {
+          "action": "switch_to_board",
+          "target": "whiteboards/concept_diagram.board.json",
+          "note": "Trace minimal example"
+        }
+      ]
+    },
+    {
+      "slide_id": "s4_code_compare",
+      "layout": "code_compare",
+      "title": "Live Code Comparison (Python vs C++)",
+      "subtitle": "",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [
+        {
+          "language": "python",
+          "code": "\"\"\"Power iteration demo for dominant eigenvalue of a symmetric matrix.\"\"\"\nimport math\nimport sys\n\ndef power_iteration(n: int, steps: int = 400) -> tuple[float, list[float]]:\n    # Tridiagonal symmetric stencil A: 2 on diag, -1 on off-diag.\n    # Its eigenvalues are 2 - 2cos(k*pi/(n+1)); the largest is 2 + 2cos(pi/(n+1)).\n    # Start from a NON-symmetric vector: the uniform vector is orthogonal to the\n    # dominant eigenvector (for even n) and would converge to the wrong eigenvalue.\n    v = [float(i + 1) for i in range(n)]\n    s = math.sqrt(sum(x * x for x in v))\n    v = [x / s for x in v]\n    lam = 0.0\n    for _ in range(steps):",
+          "caption": "power_iteration.py (python)",
+          "highlight_lines": []
+        },
+        {
+          "language": "cpp",
+          "code": "#include <cmath>\n#include <iomanip>\n#include <iostream>\n#include <vector>\n\nint main() {\n    int n = 8;\n    if (!(std::cin >> n) || n <= 0) n = 8;\n    // Non-symmetric start vector: the uniform one is orthogonal to the dominant eigenvector.\n    std::vector<double> v(n), w(n, 0.0);\n    double s = 0.0;\n    for (int i = 0; i < n; ++i) { v[i] = i + 1.0; s += v[i] * v[i]; }\n    s = std::sqrt(s);\n    for (int i = 0; i < n; ++i) v[i] /= s;",
+          "caption": "power_iteration.cpp (cpp)",
+          "highlight_lines": []
+        }
+      ],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Pause for pre-execution prediction before running either implementation.",
+      "shareable_notes": "Both implementations share the exact same input/output contract for Complexity Studio.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": [
+        {
+          "action": "switch_to_code",
+          "target": "src/power_iteration.py",
+          "note": "Run minimal input"
+        }
+      ]
+    },
+    {
+      "slide_id": "s5_chart_table",
+      "layout": "chart_table",
+      "title": "Scaling Intuition & Trade-Offs",
+      "subtitle": "",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": {
+        "headers": [
+          "Approach",
+          "Time",
+          "Space"
+        ],
+        "rows": [
+          [
+            "Naive Scan",
+            "O(n)",
+            "O(1)"
+          ],
+          [
+            "Invariant Method",
+            "O(log n)",
+            "O(1)"
+          ]
+        ],
+        "caption": ""
+      },
+      "chart": {
+        "title": "Illustrative Step Count by Input Size",
+        "kind": "line",
+        "categories": [
+          "N=16",
+          "N=64",
+          "N=256",
+          "N=1024"
+        ],
+        "series": [
+          {
+            "name": "Linear O(n)",
+            "values": [
+              16,
+              64,
+              256,
+              1024
+            ]
+          },
+          {
+            "name": "Logarithmic O(log n)",
+            "values": [
+              4,
+              6,
+              8,
+              10
+            ]
+          }
+        ],
+        "x_axis_label": "Input Size N",
+        "y_axis_label": "Operations"
+      },
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Separate theoretical Big-O curves here from measured Complexity Studio benchmarks.",
+      "shareable_notes": "Compare theoretical scaling before inspecting measured machine timings.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s6_poll",
+      "layout": "poll",
+      "title": "Misconception Check (ConcepTest)",
+      "subtitle": "For A = [[3, 0], [0, 3]], which non-zero vectors are eigenvectors?",
+      "bullets": [
+        "Every non-zero vector in R^2",
+        "Only the standard basis vectors (1,0) and (0,1)",
+        "No vectors, because off-diagonals are zero",
+        "Only (3, 3)"
+      ],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Mazur rule: <30% reteach lower tier; 30-70% peer defense + re-poll; >70% debrief (Every non-zero vector in R^2).",
+      "shareable_notes": "Question: For A = [[3, 0], [0, 3]], which non-zero vectors are eigenvectors?\nExplanation: An eigenvector is a non-zero direction a linear map only stretches by its eigenvalue, exposing the map's invariant axes.",
+      "builds": [
+        "Every non-zero vector in R^2",
+        "Only the standard basis vectors (1,0) and (0,1)",
+        "No vectors, because off-diagonals are zero",
+        "Only (3, 3)"
+      ],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": [
+        {
+          "action": "start_poll",
+          "target": "poll_1",
+          "note": "Open Classroom Share poll"
+        }
+      ]
+    },
+    {
+      "slide_id": "s7_hidden_backup",
+      "layout": "bullets",
+      "title": "Instructor Answer Key & Remediation (Hidden)",
+      "subtitle": "",
+      "bullets": [
+        "Misconception: Assuming v = 0 is a valid eigenvector or believing eigenvalues depend on basis choice.",
+        "Counterexample: Try A*0 = lambda*0: every scalar lambda satisfies it, which would make every number an eigenvalue.",
+        "Compression: An eigenvector is a non-zero direction a linear map only stretches by its eigenvalue, exposing the map's invariant axes."
+      ],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Hidden slide: reach explicitly with Go to Slide if class hits <30% on the poll.",
+      "shareable_notes": "",
+      "builds": [],
+      "hidden": true,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s_takeaway",
+      "layout": "title",
+      "title": "The one thing to remember",
+      "subtitle": "An eigenvector is a non-zero direction a linear map only stretches by its eigenvalue, exposing the map's invariant axes.",
+      "bullets": [],
+      "right_bullets": [],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Say the one sentence, then give the transfer question as the last thing they hear. Transfer question: Google PageRank / Markov steady state: why is the stationary probability vector an eigenvector with lambda = 1?",
+      "shareable_notes": "",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    },
+    {
+      "slide_id": "s9_citations",
+      "layout": "citations",
+      "title": "Sources & Far Transfer",
+      "subtitle": "",
+      "bullets": [
+        "[L1] Crouch, C. H. & Mazur, E. (2001)",
+        "[L2] Schwartz, D. L. & Bransford, J. D. (1998)",
+        "[L3] Roediger, H. L. & Karpicke, J. D. (2006)",
+        "+2 more in the notes",
+        "Unverified: check before citing"
+      ],
+      "right_bullets": [
+        "Transfer: Google PageRank / Markov steady state: why is the stationary probability vector an eigenvector with lambda = 1?"
+      ],
+      "code_blocks": [],
+      "table": null,
+      "chart": null,
+      "shapes": [],
+      "equations": [],
+      "image": null,
+      "media": null,
+      "speaker_notes": "Close with the one-sentence compression: An eigenvector is a non-zero direction a linear map only stretches by its eigenvalue, exposing the map's invariant axes.\nThen pose the far-transfer prompt.\n\nFull sources:\n- [L1] Peer Instruction: Ten years of experience and results https://doi.org/10.1119/1.1374249 (not independently verified)\n- [L2] A time for telling https://doi.org/10.1207/s1532690xci1604_4 (not independently verified)\n- [L3] Test-enhanced learning: Taking memory tests improves long-term retention https://doi.org/10.1111/j.1467-9280.2006.01693.x (not independently verified)\n- [L4] Cognitive architecture and instructional design https://doi.org/10.1023/A:1022193728205 (not independently verified)\n- [L5] Learning from examples: Instructional principles from the worked examples research https://doi.org/10.3102/00346543070002181 (not independently verified)",
+      "shareable_notes": "References and far-transfer prompt for post-class review.",
+      "builds": [],
+      "hidden": false,
+      "citations": [],
+      "presenter_cues": []
+    }
+  ]
+}

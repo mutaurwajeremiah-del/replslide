@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "id": "replslide.concept-explainer",
+  "name": "Concept Explainer",
+  "version": "1.0.0",
+  "description": "Intuition, formal definition, worked examples, counterexamples, visual reasoning, applications and misconception analysis, faded toward independent use.",
+  "stage": "pedagogy",
+  "activation_triggers": [
+    "concept_explanation",
+    "complete_teaching_bundle"
+  ],
+  "activation_keywords": [
+    "explain",
+    "explanation",
+    "intuition",
+    "worked example",
+    "worked examples",
+    "definition"
+  ],
+  "inputs": [
+    "LessonPlanSpec"
+  ],
+  "outputs": [
+    "notes/concept_explanation.md"
+  ],
+  "dependencies": [],
+  "required_tools": [
+    "pedagogy_engine"
+  ],
+  "optional_tools": [
+    "visual_explainer"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/concept-explainer/SKILL.md; docs/ai-studio/research/ (project dossier, not re-checked)",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [],
+  "validators": [
+    "concept.completeness"
+  ],
+  "settings": [
+    {
+      "key": "require_counterexample",
+      "label": "Require a counterexample",
+      "type": "bool",
+      "default": true
+    }
+  ],
+  "validation": {
+    "runs": [
+      "concept.completeness"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

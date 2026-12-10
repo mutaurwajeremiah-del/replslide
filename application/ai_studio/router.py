@@ -86,7 +86,12 @@ def _modules_for_intent(intent: IntentKind, prompt: str) -> Tuple[str, ...]:
             mods.append("research")
         return tuple(mods)
     if intent == IntentKind.INTERACTIVE_LESSON:
-        return ("pedagogy", "design", "deck", "diagram", "whiteboard", "poll", "assessment", "notes")
+        mods = ["pedagogy", "design", "deck", "diagram", "whiteboard", "poll", "assessment", "notes"]
+        if _has(p, "python", "c++", "cpp", "code", "coding", "live coding", "program", "programming"):
+            mods.insert(3, "code")  # "an interactive lesson ... with live coding" needs the code files
+        if wants_video:
+            mods.append("video_reference")
+        return tuple(mods)
     if intent == IntentKind.REVISE_EXISTING_ARTIFACT:
         return ("revise",)
     # COMPLETE_TEACHING_BUNDLE
@@ -184,13 +189,13 @@ def plan_from_request(request: StudioRequest, *, auto_route: bool = True) -> Stu
     objectives = [
         LearningObjective(
             id="obj_1",
-            statement=f"Build intuition and a concrete notional model for {topic_title}.",
+            statement=f"Trace a minimal example of {topic_title} by hand and predict its result before running it.",
             prerequisites=["Basic algebra and introductory programming"],
             evidence_tier="level_2_trace",
         ),
         LearningObjective(
             id="obj_2",
-            statement=f"Apply formal definitions and verify edge cases/misconceptions in {topic_title}.",
+            statement=f"Apply the formal definition of {topic_title} and explain why a common misconception fails on an edge case.",
             prerequisites=["obj_1"],
             evidence_tier="level_3_diagnosis_transfer",
         ),

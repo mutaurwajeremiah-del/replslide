@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "replslide.research-media-curator",
+  "name": "Research & Media Curator",
+  "version": "1.0.0",
+  "description": "Verifiable sources and media with provenance, citation and rights notes; separates original media from references; never fabricates sources or timestamps.",
+  "stage": "research",
+  "activation_triggers": [
+    "module:research",
+    "module:video_reference",
+    "research",
+    "video_reference"
+  ],
+  "activation_keywords": [
+    "sources",
+    "citations",
+    "references",
+    "video",
+    "videos",
+    "youtube",
+    "research",
+    "media",
+    "pictures"
+  ],
+  "inputs": [
+    "ResearchSource[]",
+    "VideoReference[]"
+  ],
+  "outputs": [
+    "notes/source_register.md"
+  ],
+  "dependencies": [],
+  "required_tools": [
+    "research_library"
+  ],
+  "optional_tools": [
+    "wikimedia_commons_search"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": true,
+  "license": "MIT",
+  "source": "resources/skills/research-media-curator/SKILL.md; docs/ai-studio/research/ (project dossier, not re-checked)",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [],
+  "validators": [
+    "research.provenance",
+    "research.video_timestamps"
+  ],
+  "settings": [
+    {
+      "key": "unverified_severity",
+      "label": "How to report unverified sources",
+      "type": "choice",
+      "default": "info",
+      "choices": [
+        "info",
+        "warning"
+      ]
+    }
+  ],
+  "validation": {
+    "runs": [
+      "research.provenance",
+      "research.video_timestamps"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true,
+  "transmission_note": "Only the optional Wikimedia Commons search sends data (the search words), and only after the teacher confirms the consent box. Everything else runs offline."
+}

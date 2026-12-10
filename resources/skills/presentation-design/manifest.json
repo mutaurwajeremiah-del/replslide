@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "id": "replslide.presentation-design",
+  "name": "Presentation Design",
+  "version": "1.0.0",
+  "description": "Audience, one point per slide, hierarchy, type, colour, density, chart and diagram choice, contrast, and variety without visual inconsistency.",
+  "stage": "design",
+  "activation_triggers": [
+    "module:deck",
+    "revise_existing_artifact"
+  ],
+  "activation_keywords": [
+    "design",
+    "slide design",
+    "layout"
+  ],
+  "inputs": [
+    "StudioRequest",
+    "DeckSpec"
+  ],
+  "outputs": [
+    "DeckSpec (design checks)",
+    "provider brief"
+  ],
+  "dependencies": [],
+  "required_tools": [
+    "deck_spec_validator"
+  ],
+  "optional_tools": [
+    "pptx_visual_qa"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/presentation-design/SKILL.md",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [
+    {
+      "url": "https://github.com/hunkim/slide-skill",
+      "commit": "beae7c4c8ec21241076411a49f7968f862154969",
+      "license": "MIT",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Read SKILL.md: one-point-per-slide and 'too complex' guidance. Ideas only.",
+      "copied": false
+    },
+    {
+      "url": "https://github.com/njh20030605-code/slidor-style-skill",
+      "commit": "cff22ae336565a8289f58b697ce8c7eb41fe5178",
+      "license": "MIT",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Skimmed SKILL.md and layout list for design-system ideas. Ideas only.",
+      "copied": false
+    }
+  ],
+  "validators": [
+    "design.slide_density",
+    "design.layout_variety",
+    "design.action_titles",
+    "design.theme_contrast"
+  ],
+  "settings": [
+    {
+      "key": "max_prose_words",
+      "label": "Most prose words on one slide",
+      "type": "int",
+      "default": 40,
+      "min": 15,
+      "max": 120
+    },
+    {
+      "key": "max_same_layout_run",
+      "label": "Most slides in a row with the same layout",
+      "type": "int",
+      "default": 2,
+      "min": 1,
+      "max": 6
+    },
+    {
+      "key": "max_bullet_share",
+      "label": "Largest share of bullet slides (0-1)",
+      "type": "float",
+      "default": 0.4,
+      "min": 0.1,
+      "max": 1.0
+    },
+    {
+      "key": "require_action_titles",
+      "label": "Ask for full-sentence titles",
+      "type": "bool",
+      "default": true
+    }
+  ],
+  "validation": {
+    "runs": [
+      "design.slide_density",
+      "design.layout_variety",
+      "design.action_titles",
+      "design.theme_contrast"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

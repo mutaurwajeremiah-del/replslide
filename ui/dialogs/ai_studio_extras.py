@@ -135,16 +135,18 @@ class AIStudioExtrasMixin:
             except Exception as exc:
                 done(None, str(exc) or type(exc).__name__)
             return
+        # Keep the worker referenced as well as the thread: the worker has no Qt parent, so
+        # without a Python reference it was collected before it ran and the call never ended
+        # (Ask AI stayed on "Choosing features..." in the live app). Finished pairs are dropped
+        # here, on the UI thread; the thread itself is a child of the dialog.
+        self._threads = [(t, w) for (t, w) in getattr(self, "_threads", []) if not t.isFinished()]
         thread = QThread(self)
         worker = _CallWorker(fn)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.finished.connect(done)
         worker.finished.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        self._threads = [t for t in getattr(self, "_threads", []) if t is not None]
-        self._threads.append(thread)
+        self._threads.append((thread, worker))
         thread.start()
 
     def _consent_for(self, manifest, provider_id: str) -> Optional[ConsentToken]:

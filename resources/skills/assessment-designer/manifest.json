@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "id": "replslide.assessment-designer",
+  "name": "Assessment Designer",
+  "version": "1.0.0",
+  "description": "Objective-aligned assessments with varied difficulty, misconception distractors, transfer tasks, answer keys, feedback and rubrics; generation kept separate from grading.",
+  "stage": "pedagogy",
+  "activation_triggers": [
+    "module:assessment",
+    "assessment"
+  ],
+  "activation_keywords": [
+    "quiz",
+    "assessment",
+    "exam",
+    "rubric",
+    "exercises",
+    "homework",
+    "exit ticket"
+  ],
+  "inputs": [
+    "LessonPlanSpec"
+  ],
+  "outputs": [
+    "assessment/assessment.md",
+    "assessment/answer_key.md"
+  ],
+  "dependencies": [],
+  "required_tools": [
+    "pedagogy_engine"
+  ],
+  "optional_tools": [
+    "poll_service"
+  ],
+  "permissions": [
+    "read_project",
+    "write_studio_artifacts"
+  ],
+  "external_transmission": false,
+  "license": "MIT",
+  "source": "resources/skills/assessment-designer/SKILL.md; docs/ai-studio/research/ (project dossier, not re-checked)",
+  "attribution": "ReplSlide AI Studio (original work)",
+  "provenance": [
+    {
+      "url": "https://github.com/learning-commons-org/agent-skills",
+      "commit": "1f65ee88457e27cabf81e01dbd41abcf7cd73764",
+      "license": "Apache-2.0",
+      "license_verified": true,
+      "verified_how": "GitHub API license field and LICENSE file, 2026-12-10",
+      "use": "Read k12-check-for-understanding SKILL.md: misconception-based distractors and response-to-next-step guides. Ideas only; no rubrics or data copied.",
+      "copied": false
+    }
+  ],
+  "validators": [
+    "assess.alignment",
+    "assess.answer_key"
+  ],
+  "settings": [
+    {
+      "key": "min_difficulty_levels",
+      "label": "Fewest distinct difficulty rungs",
+      "type": "int",
+      "default": 2,
+      "min": 1,
+      "max": 5
+    }
+  ],
+  "validation": {
+    "runs": [
+      "assess.alignment",
+      "assess.answer_key"
+    ],
+    "blocking_severity": "error"
+  },
+  "enabled": true
+}

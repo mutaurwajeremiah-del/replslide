@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReplSlide assessment item (FormativeQuestion)",
+  "type": "object",
+  "required": ["id", "rung", "kind", "prompt", "answer"],
+  "properties": {
+    "id": {"type": "string"},
+    "rung": {"type": "integer", "minimum": 1, "maximum": 5},
+    "kind": {"enum": ["predict_trace", "parsons_2d", "faded_completion", "modify_bughunt", "far_transfer"]},
+    "prompt": {"type": "string", "minLength": 5},
+    "starter_or_blocks": {"type": "array", "items": {"type": "string"}},
+    "answer": {"type": "string", "minLength": 1},
+    "explanation": {"type": "string"},
+    "rubric": {"type": "string"}
+  }
+}
