@@ -33,3 +33,92 @@ def _destroy_closed_windows():
             w.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     gc.collect()
+
+
+class _ErrorLog:
+    """Collects every ERROR log record (Qt slots log failures instead of raising)."""
+
+    def __init__(self) -> None:
+        import logging
+
+        class _H(logging.Handler):
+            def __init__(self, sink: list[str]) -> None:
+                super().__init__(logging.ERROR)
+                self.sink = sink
+
+            def emit(self, record: logging.LogRecord) -> None:
+                self.sink.append(self.format(record))
+
+        self.records: list[str] = []
+        self.handler = _H(self.records)
+
+
+@pytest.fixture
+def error_logs():
+    """Every ERROR log record written during the test."""
+    import logging
+
+    log = _ErrorLog()
+    logging.getLogger().addHandler(log.handler)
+    yield log.records
+    logging.getLogger().removeHandler(log.handler)
+
+
+@pytest.fixture
+def teacher_win(app, tmp_path, monkeypatch):
+    """The real main window, offscreen, outline-only slides, the sample project open.
+    ``teacher_win._seen`` records every warning, question and toast a teacher would see."""
+    import json
+    import stat
+
+    from PySide6.QtWidgets import QDialog, QMessageBox
+
+    from application.workspace_controller import WorkspacePaths
+    from bootstrap import create_application
+
+    seen: list[str] = []
+
+    def note(kind, ret):
+        def f(*a, **_k):
+            strs = [x for x in a if isinstance(x, str)]
+            seen.append(f"{kind}: {' | '.join(strs[:2])}")
+            return ret
+        return staticmethod(f)
+
+    monkeypatch.setattr(QDialog, "exec", lambda self, *a, **k: 0)
+    monkeypatch.setattr(QMessageBox, "exec", lambda self, *a, **k: 0)
+    for name in ("warning", "critical", "information"):
+        monkeypatch.setattr(QMessageBox, name, note(name, QMessageBox.StandardButton.Ok))
+    monkeypatch.setattr(QMessageBox, "question", note("question", QMessageBox.StandardButton.SaveAll))
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "settings.json").write_text(
+        json.dumps({"values": {"presentation.backend_order": "outline_only",
+                               "general.detect_math_tools": False}, "version": 1}),
+        encoding="utf-8",
+    )
+    paths = WorkspacePaths(config_dir=cfg, data_dir=tmp_path / "data", cache_dir=tmp_path / "cache",
+                           log_dir=tmp_path / "logs")
+    boot = create_application([], paths=paths)
+    w = boot.window
+    real_toast = w.toast.show_toast
+    monkeypatch.setattr(w.toast, "show_toast",
+                        lambda m, *a, **k: (seen.append(f"toast: {m}"), real_toast(m, *a, **k))[1])
+    w.show()
+    QApplication.processEvents()
+    w.home_view.btn_sample.click()
+    QApplication.processEvents()
+    w._seen = seen
+    w._boot = boot
+    try:
+        yield w
+    finally:
+        for p in tmp_path.rglob("*"):
+            if p.is_file():
+                try:
+                    os.chmod(p, stat.S_IWRITE | stat.S_IREAD)
+                except OSError:
+                    pass
+        w.controller.presentation.end_show()
+        w.close()
+        boot.uninstall_crash_hook()

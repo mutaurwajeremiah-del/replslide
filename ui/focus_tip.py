@@ -40,14 +40,8 @@ class FocusTipBanner(QFrame):
             self._open_url(self.uri)
         self.hide()
 
-    def show_tip(self, host: Optional[QWidget] = None) -> None:
-        """Show over ``host`` (default: the current parent), e.g. the Stage Mode window."""
-        old = self.parentWidget()
-        if host is not None and host is not old:
-            if old is not None:
-                old.removeEventFilter(self)
-            self.setParent(host)
-            self._watching = False
+    def show_tip(self) -> None:
+        """Show centred near the top of the window this banner belongs to."""
         p = self.parentWidget()
         if p is None:
             return
@@ -78,6 +72,20 @@ class MainWindowFocusTip:
         self.w = window
         self.safe_mode = safe_mode
         self.banner = FocusTipBanner(window)
+        self._hosted: dict[int, FocusTipBanner] = {}
+
+    def _banner_for(self, host: Optional[QWidget]) -> FocusTipBanner:
+        """One banner per window, created as that window's child. Moving one banner between
+        windows (setParent) left Qt with a dangling pointer that crashed ReplSlide on exit."""
+        if host is None or host is self.w:
+            return self.banner
+        b = self._hosted.get(id(host))
+        if b is None:
+            b = FocusTipBanner(host)
+            b._open_url = self.banner._open_url
+            self._hosted[id(host)] = b
+            host.destroyed.connect(lambda *_a, k=id(host): self._hosted.pop(k, None))
+        return b
 
     def maybe_show(self, host: Optional[QWidget] = None) -> bool:
         """Show once. ``host`` is the window the lecturer is looking at (Stage Mode covers
@@ -86,8 +94,8 @@ class MainWindowFocusTip:
         if not should_show(s.get, safe_mode=self.safe_mode):
             return False
         s.set(SETTING, True)  # one-time: never again unless reset in Settings
-        self.banner.show_tip(host or self.w)
+        self._banner_for(host).show_tip()
         return True
 
     def show_now(self) -> None:
-        self.banner.show_tip(self.w)
+        self.banner.show_tip()

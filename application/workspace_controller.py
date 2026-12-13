@@ -1813,6 +1813,21 @@ class WorkspaceController:
             return False
         return self.save_file(active)
 
+    def flush_recovery_snapshots(self) -> Optional[bool]:
+        """Copy every unsaved buffer to the recovery folder now, skipping the autosave wait.
+
+        Used by the crash handler so its message can say truthfully what was kept. Returns
+        True when the copy was made, False when it failed, and None when no project is open.
+        """
+        if self._autosave is None:
+            return None
+        try:
+            self._autosave.flush_snapshots()
+            return True
+        except Exception:
+            logger.exception("Could not copy unsaved work to the recovery folder")
+            return False
+
     def save_file(self, key: str) -> bool:
         root = self.projects.root
         buf = self._buffers.get(key)

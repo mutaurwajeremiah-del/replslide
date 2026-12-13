@@ -283,6 +283,10 @@ class MainWindow(QMainWindow):
         self.external_stage_overlay.raised_topmost.connect(self.stage_mode_window.lift_above_slideshow)
 
         self.toast = ToastBanner(self)
+        # A settings.json that OneDrive/antivirus holds open (or marks read-only) must give a
+        # plain message, never the crash dialog (HP-008 / HPB-004).
+        self.controller.settings.set_save_error_handler(
+            lambda msg: self.toast.show_toast(msg, duration_ms=8000))
         from ui.execution_lens import MainWindowLens
 
         self.lens_glue = MainWindowLens(self)  # P3-23 Execution Lens tab

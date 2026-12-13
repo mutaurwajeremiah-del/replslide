@@ -1,0 +1,99 @@
+"""Regression tests for the v1.1.3 hard-press findings that need the real main window."""
+from __future__ import annotations
+
+import os
+import stat
+import subprocess
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+
+# --- HPB-007: Focus Tip, then the projector, then quit -> native crash -----------------------
+
+
+def test_hpb007_focus_tip_then_projector_then_quit_exits_cleanly(tmp_path: Path) -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    script = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(repo_root)!r})\n"
+        "from PySide6.QtWidgets import QApplication\n"
+        "from application.workspace_controller import WorkspacePaths\n"
+        "from bootstrap import create_application\n"
+        f"d = Path({str(tmp_path)!r})\n"
+        "cfg = d / 'cfg'\n"
+        "cfg.mkdir(parents=True, exist_ok=True)\n"
+        "(cfg / 'settings.json').write_text(json.dumps({'values': {'presentation.backend_order': "
+        "'outline_only', 'general.detect_math_tools': False}, 'version': 1}))\n"
+        "boot = create_application([], paths=WorkspacePaths(cfg, d / 'd', d / 'k', d / 'l'))\n"
+        "w = boot.window\n"
+        "w.show(); QApplication.processEvents()\n"
+        "w.home_view.btn_sample.click(); QApplication.processEvents()\n"
+        "w.execute_command('help.focus_tip'); QApplication.processEvents()\n"
+        "w.execute_command('projector.next_source'); QApplication.processEvents()\n"
+        "w.close(); boot.uninstall_crash_hook(); QApplication.processEvents()\n"
+    )
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    proc = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, text=True,
+                          timeout=90)
+    assert proc.returncode == 0, f"exit code {proc.returncode}: {proc.stderr[-2000:]}"
+
+
+def test_hpb007_focus_tip_shows_on_the_stage_window(teacher_win) -> None:
+    from application.focus_tip import SETTING
+
+    w = teacher_win
+    w.controller.settings.set(SETTING, False)
+    w.focus_tip.show_now()
+    assert w.focus_tip.banner.parentWidget() is w
+    assert w.focus_tip.maybe_show(host=w.stage_mode_window)
+    stage_banner = w.focus_tip._banner_for(w.stage_mode_window)
+    assert stage_banner is not w.focus_tip.banner
+    assert stage_banner.parentWidget() is w.stage_mode_window
+    assert w.focus_tip.banner.parentWidget() is w, "the main window's banner is never moved"
+
+
+# --- HP-007: the crash dialog copies unsaved work first, then says so -----------------------
+
+
+def test_hp007_crash_dialog_flushes_unsaved_work_before_promising_it(teacher_win, tmp_path) -> None:
+    from contracts.commands import ProjectSpec
+
+    w = teacher_win
+    c = w.controller
+    c.create_project(ProjectSpec(name="CrashProj", location=str(tmp_path), language="python"))
+    rel = "src/main.py"
+    c.open_file(rel)
+    c.update_buffer(rel, "print('typed one second before the crash')\n")
+    # The autosave debounce has not fired yet: nothing is in the recovery folder.
+    try:
+        raise RuntimeError("simulated bug in a Qt slot")
+    except RuntimeError:
+        sys.excepthook(*sys.exc_info())
+    crash = [s for s in w._seen if s.startswith("critical:")]
+    assert crash and "copied to the recovery folder" in crash[-1], w._seen
+    journal = c._autosave._journal
+    latest = journal.latest(rel)
+    assert latest is not None
+    assert journal.read_snapshot(latest) == "print('typed one second before the crash')\n"
+
+
+# --- HPB-004 / HP-008: theme toggle with a read-only settings.json --------------------------
+
+
+def test_hpb004_read_only_settings_theme_toggle_shows_message_not_crash(teacher_win, error_logs) -> None:
+    w = teacher_win
+    settings_path = w.controller.config_dir / "settings.json"
+    before = w.controller.settings.get("appearance.theme")
+    os.chmod(settings_path, stat.S_IREAD)
+    try:
+        w.btn_theme_toggle.click()
+        QApplication.processEvents()
+    finally:
+        os.chmod(settings_path, stat.S_IWRITE | stat.S_IREAD)
+    assert not error_logs, error_logs
+    assert not any(s.startswith("critical:") for s in w._seen)
+    assert any(s.startswith("toast:") and "not changed" in s for s in w._seen), w._seen
+    assert w.controller.settings.get("appearance.theme") == before

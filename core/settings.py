@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Protocol, Sequence
 
 from contracts.enums import SettingScope
+from contracts.errors import AppError, PersistenceError
 from contracts.ports import StatePublisher
 from contracts.settings_schema import SETTINGS_TABLE, SettingSpec
 from contracts.view_states import SettingEntry, SettingsViewState
@@ -53,6 +54,44 @@ class SettingsStore:
         self._unknown_values: dict[str, Any] = {}
         self._project_memory: dict[str, Any] = {}
         self._subscribers: list[_Subscriber] = []
+        self._save_error_handler: Optional[Callable[[str], None]] = None
+
+    def set_save_error_handler(self, handler: Optional[Callable[[str], None]]) -> None:
+        """Tell the UI when a change could not be saved (file locked or read-only)."""
+        self._save_error_handler = handler
+
+    def _save_failed(self, exc: AppError) -> str:
+        """Report a failed save in plain words and return the message."""
+        msg = f"{exc.info.safe_message} The setting was not changed."
+        _logger.warning("Settings save failed: %s (%s)", exc.info.code, exc.info.detail)
+        if self._save_error_handler is not None:
+            try:
+                self._save_error_handler(msg)
+            except Exception:
+                _logger.exception("Settings save-error handler failed")
+        return msg
+
+    def _commit_app_values(self, previous: dict[str, Any]) -> Optional[str]:
+        """Write app values to disk; on failure restore ``previous`` so the screen never shows
+        a value that is not on disk, remove the abandoned temp file, and return the message."""
+        try:
+            self._save_app_file()
+            return None
+        except PersistenceError as exc:
+            self._app_values = previous
+            self._discard_temp_file(exc.info.detail)
+            return self._save_failed(exc)
+
+    def _discard_temp_file(self, detail: Optional[str]) -> None:
+        if not detail:
+            return
+        tmp = Path(detail)
+        if (tmp.parent == self._path.parent and tmp.name.startswith(f".{self._path.name}.")
+                and tmp.name.endswith(".tmp")):
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def load(self) -> list[str]:
         """Load app-scope settings from disk, recovering gracefully from invalid or corrupt data."""
@@ -125,46 +164,63 @@ class SettingsStore:
 
         if spec.scope == SettingScope.PROJECT:
             if self._project is not None:
-                self._project.write(key, normalized)
+                try:
+                    self._project.write(key, normalized)
+                except AppError as exc:
+                    return self._save_failed(exc)
             else:
                 self._project_memory[key] = normalized
         else:
+            previous = dict(self._app_values)
             self._app_values[key] = normalized
-            self._save_app_file()
+            failed = self._commit_app_values(previous)
+            if failed is not None:
+                return failed
 
         self._notify(key, normalized)
         self._publish()
         return None
 
-    def reset(self, key: str) -> None:
-        """Reset a single setting back to its fallback/default value."""
+    def reset(self, key: str) -> Optional[str]:
+        """Reset a single setting to its default; returns a message if it could not be saved."""
         spec = self._require_spec(key)
         if spec.scope == SettingScope.PROJECT:
             if self._project is not None:
-                self._project.clear(key)
+                try:
+                    self._project.clear(key)
+                except AppError as exc:
+                    return self._save_failed(exc)
             else:
                 self._project_memory.pop(key, None)
         else:
+            previous = dict(self._app_values)
             self._app_values.pop(key, None)
-            self._save_app_file()
+            failed = self._commit_app_values(previous)
+            if failed is not None:
+                return failed
 
         self._notify(key, self.get(key))
         self._publish()
+        return None
 
-    def reset_all(self) -> None:
+    def reset_all(self) -> Optional[str]:
         """Reset all app-scope settings to their defaults without touching project settings."""
         reset_keys = [
             key
             for key in list(self._app_values.keys())
             if self._specs.get(key) is not None and self._specs[key].scope == SettingScope.APP
         ]
+        previous = dict(self._app_values)
         for key in reset_keys:
             self._app_values.pop(key, None)
-        self._save_app_file()
+        failed = self._commit_app_values(previous)
+        if failed is not None:
+            return failed
 
         for key in reset_keys:
             self._notify(key, self.get(key))
         self._publish()
+        return None
 
     def subscribe(self, key_prefix: str, cb: Callable[[str, Any], None]) -> Subscription:
         """Subscribe to change notifications for keys starting with key_prefix."""

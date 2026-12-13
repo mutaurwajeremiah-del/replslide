@@ -189,7 +189,9 @@ class RecoveryJournal:
                 )
                 rebuilt.append((seq_num, utc_compact, entry))
 
-        rebuilt.sort(key=lambda item: (item[1], item[0]))
+        # Sequence numbers only ever grow, so they order edits correctly even when the
+        # wall clock stepped backwards between two snapshots (NTP fix, wrong BIOS clock).
+        rebuilt.sort(key=lambda item: (item[0], item[1]))
         self._entries = [item[2] for item in rebuilt]
         self._seq = max_seq
         if self._entries or self._index_path.is_file():

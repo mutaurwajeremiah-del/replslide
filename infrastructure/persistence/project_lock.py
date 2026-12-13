@@ -38,6 +38,10 @@ def default_pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
     if sys.platform == "win32":
+        if pid > 0xFFFFFFFF:
+            # A Windows PID is a 32-bit DWORD: anything larger can't be a live process
+            # (a corrupt or hand-edited lock file), and would overflow the ctypes call.
+            return False
         import ctypes
         from ctypes import wintypes
 
