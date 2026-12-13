@@ -341,3 +341,49 @@ def test_hp012_pagedown_from_the_code_editor_advances_a_running_show(teacher_win
     pump(300)
     after = w.controller.presentation.view_state()
     assert (after.slide_index, after.step_index) != (before.slide_index, before.step_index)
+
+
+# --- HP-022: renaming the open project folder never makes a phantom copy --------------------------
+
+
+def test_hp022_save_after_folder_rename_says_so_and_keeps_the_edit(teacher_win) -> None:
+    import shutil
+
+    c = teacher_win.controller
+    key = "src/main.c"
+    c.open_file(key, activate=True)
+    QApplication.processEvents()
+    old_root = c.projects.root
+    new_root = old_root.parent / (old_root.name + "_renamed")
+    shutil.move(str(old_root), str(new_root))
+
+    teacher_win.workbench.editor.setPlainText("// saved after the folder was renamed\n")
+    QApplication.processEvents()
+    assert c.save_active_file() is False
+    QApplication.processEvents()
+    assert not old_root.exists(), "the old folder must not be recreated"
+    assert c.tabs.is_dirty(key), "the edit stays unsaved in the tab"
+    assert "renamed" in c.last_save_error()
+
+
+# --- HP-021: a file another program holds open fails fast instead of freezing the window ----------
+
+
+def test_hp021_locked_file_save_fails_fast_and_plainly(teacher_win) -> None:
+    import time
+
+    c = teacher_win.controller
+    key = "src/main.c"
+    c.open_file(key, activate=True)
+    QApplication.processEvents()
+    target = c.projects.root / key
+    teacher_win.workbench.editor.setPlainText("int main(void){return 1;}\n")
+    QApplication.processEvents()
+    with open(target, "r+b"):  # another program has the file open (OneDrive / antivirus)
+        t0 = time.perf_counter()
+        ok = c.save_file(key)
+        took = time.perf_counter() - t0
+    assert ok is False
+    assert "another program" in (c.last_save_error() or "")
+    assert took < 0.5, f"the window was blocked for {took:.2f}s"
+    assert c.save_file(key) is True, "once the other program lets go, saving works"
