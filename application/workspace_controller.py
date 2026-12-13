@@ -930,7 +930,14 @@ class WorkspaceController:
         return qr_matrix(text)
 
     def _share_snapshot(self, opts):
-        from domain.classroom_share import MAX_CODE_CHARS, ShareSnapshot, equations_in, fmt_ns, shared_notes
+        from domain.classroom_share import (
+            ShareSnapshot,
+            equations_in,
+            equations_note,
+            fmt_ns,
+            shared_code,
+            shared_notes,
+        )
 
         st = self.presentation.view_state()
         title = st.slides[st.slide_index - 1].title if 1 <= st.slide_index <= len(st.slides) else ""
@@ -938,11 +945,14 @@ class WorkspaceController:
         code = ""
         # Code goes out only while the lecturer is actually showing it (main or second view).
         if opts.code and key in self._buffers and "code" in self.share.presenting:
-            code = self._buffers[key].text[:MAX_CODE_CHARS]
+            code = shared_code(self._buffers[key].text)
         notes = ""
         if opts.notes and self.projects.root is not None:
             try:
                 notes = shared_notes(self.load_notes())
+                eq_note = equations_note(notes)
+                if eq_note:
+                    notes = f"{notes}\n\n{eq_note}"
             except Exception:
                 logger.debug("shared notes unavailable", exc_info=True)
         bench = ()

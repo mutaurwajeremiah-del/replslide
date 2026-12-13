@@ -618,3 +618,53 @@ def test_hp017_srt_parsers_read_back_every_cue() -> None:
     parsed = list(srt_lib.parse(to_srt(cues)))
     assert len(parsed) == len(cues)
     assert "\u2192" in parsed[0].content and "-->" not in parsed[0].content
+
+
+# --- HP-006: two prices in one sentence are not an equation -------------------------
+
+@pytest.mark.parametrize("text", [
+    "price is $5 and $6",
+    "I have $5 and $6 please",
+    "I paid $5, you paid $6",
+    "It is $5 or $6",
+    "costs $ 5 and $ 6",
+])
+def test_hp006_prices_are_not_equations(text) -> None:
+    from domain.classroom_share import equations_in
+    assert equations_in(text) == ()
+
+
+def test_hp006_real_equations_still_found() -> None:
+    from domain.classroom_share import equations_in
+    assert equations_in("Area is $\\pi r^2$ here.") == ("\\pi r^2",)
+    assert equations_in("$$E = mc^2$$") == ("E = mc^2",)
+    assert equations_in("$x$ and $y$") == ("x", "y")
+
+
+# --- HP-014: shared notes, code and equations say when they were shortened ----------
+
+OPEN_SHARE, CLOSE_SHARE = "<!-- share -->", "<!-- /share -->"
+
+
+def test_hp014_long_notes_say_they_were_shortened() -> None:
+    from domain.classroom_share import MAX_NOTES_CHARS, NOTES_SHORTENED, shared_notes
+    out = shared_notes(OPEN_SHARE + "x" * 500_000 + CLOSE_SHARE)
+    assert len(out) <= MAX_NOTES_CHARS
+    assert out.endswith(NOTES_SHORTENED)
+    assert shared_notes(OPEN_SHARE + "hello class" + CLOSE_SHARE) == "hello class"
+
+
+def test_hp014_long_code_says_it_was_shortened() -> None:
+    from domain.classroom_share import CODE_SHORTENED, MAX_CODE_CHARS, shared_code
+    out = shared_code("y" * 300_000)
+    assert len(out) <= MAX_CODE_CHARS
+    assert out.endswith(CODE_SHORTENED)
+    assert shared_code("print(1)") == "print(1)"
+
+
+def test_hp014_equation_list_says_how_many_were_left_out() -> None:
+    from domain.classroom_share import MAX_EQUATIONS, equations_in, equations_note
+    text = " ".join(f"${i}$" for i in range(200))
+    assert len(equations_in(text)) == MAX_EQUATIONS
+    assert "first 50 of 200" in equations_note(text)
+    assert equations_note("$x$") == ""
