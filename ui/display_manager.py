@@ -128,9 +128,17 @@ class DisplayManager(QObject):
         primary = QGuiApplication.primaryScreen() or screens[0]
 
         if preferred_name and preferred_name not in ("primary", "auto"):
-            for scr in screens:
-                if scr.name() == preferred_name:
-                    return scr
+            matches = [scr for scr in screens if scr.name() == preferred_name]
+            if len(matches) == 1:
+                return matches[0]
+            if matches:
+                # Several screens share the name (laptop and projector both "Generic PnP
+                # Monitor"): the name can't pick one, so follow stage_on_external (HP-002b).
+                if stage_on_external:
+                    external = [scr for scr in matches if scr != primary]
+                    if external:
+                        return external[0]
+                return primary if primary in matches else matches[0]
 
         if stage_on_external and len(screens) >= 2:
             for scr in screens:

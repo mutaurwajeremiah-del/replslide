@@ -97,3 +97,48 @@ def test_hpb004_read_only_settings_theme_toggle_shows_message_not_crash(teacher_
     assert not any(s.startswith("critical:") for s in w._seen)
     assert any(s.startswith("toast:") and "not changed" in s for s in w._seen), w._seen
     assert w.controller.settings.get("appearance.theme") == before
+
+
+# --- HP-002b / HPB-020: Stage preference with monitors that share a name ----------------------
+
+
+class _Sig:
+    def connect(self, *_a, **_k) -> None:
+        pass
+
+
+class _FakeScreen:
+    def __init__(self, name: str, rect) -> None:
+        self._name, self._rect = name, rect
+        self.logicalDotsPerInchChanged = _Sig()
+        self.geometryChanged = _Sig()
+
+    def name(self) -> str:
+        return self._name
+
+    def geometry(self):
+        return self._rect
+
+    def availableGeometry(self):
+        return self._rect
+
+    def devicePixelRatio(self) -> float:
+        return 1.0
+
+
+def test_hp002b_stage_goes_to_the_projector_when_names_are_shared(app, monkeypatch) -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QGuiApplication
+
+    from ui.display_manager import DisplayManager
+
+    laptop = _FakeScreen("Generic PnP Monitor", QRect(0, 0, 1920, 1080))
+    projector = _FakeScreen("Generic PnP Monitor", QRect(1920, 0, 1280, 720))
+    monkeypatch.setattr(QGuiApplication, "screens", staticmethod(lambda: [laptop, projector]))
+    monkeypatch.setattr(QGuiApplication, "primaryScreen", staticmethod(lambda: laptop))
+    dm = DisplayManager()
+    assert dm.select_stage_screen(preferred_name="Generic PnP Monitor", stage_on_external=True) is projector
+    assert dm.select_stage_screen(preferred_name="Generic PnP Monitor", stage_on_external=False) is laptop
+    # A unique name still wins outright.
+    projector._name = "Epson"
+    assert dm.select_stage_screen(preferred_name="Epson", stage_on_external=False) is projector

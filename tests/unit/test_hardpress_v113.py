@@ -133,3 +133,58 @@ def test_hp008_unlocked_save_still_persists(tmp_path: Path) -> None:
     assert store.set("appearance.theme", "light") is None
     assert '"light"' in path.read_text(encoding="utf-8")
     assert store.reset_all() is None
+
+
+# --- HP-002a / HPB-019: presenter window with monitors that share a name ---------------------
+
+
+def test_hp002a_presenter_screen_found_when_both_monitors_share_a_name() -> None:
+    from application.presenter_view import ScreenInfo, choose_presenter_screen
+
+    laptop = ScreenInfo("Generic PnP Monitor", True, (0, 0, 1920, 1080))
+    proj = ScreenInfo("Generic PnP Monitor", False, (1920, 0, 1280, 720))
+    assert choose_presenter_screen([laptop, proj], "Generic PnP Monitor") == laptop
+    # Matched by position, so even the "wrong" way round is answered exactly.
+    assert choose_presenter_screen([laptop, proj], proj) == laptop
+    assert choose_presenter_screen([laptop, proj], laptop) == proj
+
+
+def test_hpb019_presenter_screen_found_when_projector_has_no_name() -> None:
+    from application.presenter_view import ScreenInfo, choose_presenter_screen
+
+    laptop = ScreenInfo("Laptop", True, (0, 0, 1920, 1080))
+    proj = ScreenInfo("", False, (1920, 0, 1920, 1080))
+    assert choose_presenter_screen([laptop, proj], "") == laptop
+    assert choose_presenter_screen([laptop, proj], None) is None
+    unplugged = ScreenInfo("", False, (5000, 0, 800, 600))
+    assert choose_presenter_screen([laptop, proj], unplugged) is None
+
+
+# --- HP-001: a project file from a newer version is still validated ---------------------------
+
+_MANIFEST = {
+    "schema_version": 2,
+    "project_id": "c2f0f4b0-1234-4c56-9abc-def012345678",
+    "name": "Algorithms",
+    "created_utc": "2026-01-01T00:00:00Z",
+    "last_opened_utc": "2026-01-01T00:00:00Z",
+    "files": {"open": ["src/main.c"], "active": "src/main.c"},
+}
+
+
+def test_hp001_newer_schema_manifest_with_bad_fields_is_refused() -> None:
+    from contracts.errors import ValidationError
+    from domain.manifest_schema import parse_manifest
+
+    bad = dict(_MANIFEST, schema_version=3, name=12345, files="not-a-dict")
+    with pytest.raises(ValidationError):
+        parse_manifest(json.dumps(bad))
+
+
+def test_hp001_newer_schema_manifest_with_new_keys_still_opens() -> None:
+    from domain.manifest_schema import SchemaCompat, parse_manifest
+
+    newer = dict(_MANIFEST, schema_version=3, some_future_feature={"x": 1})
+    manifest, compat = parse_manifest(json.dumps(newer))
+    assert compat == SchemaCompat.NEWER
+    assert manifest.name == "Algorithms"

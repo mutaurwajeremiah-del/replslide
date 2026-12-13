@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Sequence
+from typing import Optional, Sequence, Union
 
 from contracts.view_states import PresentationViewState, SlideSummary, TimerState
 
@@ -130,12 +130,26 @@ class ScreenInfo:
     geometry: tuple[int, int, int, int]
 
 
-def choose_presenter_screen(screens: Sequence[ScreenInfo], stage_screen: Optional[str]) -> Optional[ScreenInfo]:
+def choose_presenter_screen(
+    screens: Sequence[ScreenInfo], stage_screen: Optional[Union[str, ScreenInfo]]
+) -> Optional[ScreenInfo]:
     """The laptop screen for the presenter window, or None on a single display (or when
-    Stage Mode isn't on a separate screen). Prefers the primary screen."""
-    if len(screens) < 2 or not stage_screen:
+    Stage Mode isn't on a separate screen). Prefers the primary screen.
+
+    ``stage_screen`` is the screen Stage Mode is on: a ``ScreenInfo`` (matched by position, so
+    two monitors that both call themselves "Generic PnP Monitor" are still told apart) or a
+    screen name. When a name matches several screens the Stage is taken to be on the
+    non-primary one, so the presenter window goes to the primary (laptop) screen."""
+    if len(screens) < 2 or stage_screen is None:
         return None
-    others = [s for s in screens if s.name != stage_screen]
-    if len(others) == len(screens):  # stage screen unknown (unplugged)
+    if isinstance(stage_screen, ScreenInfo):
+        stage = [s for s in screens if s.geometry == stage_screen.geometry]
+    else:
+        stage = [s for s in screens if s.name == stage_screen]
+    if not stage:  # stage screen unknown (unplugged)
         return None
+    if len(stage) == 1:
+        others = [s for s in screens if s is not stage[0]]
+    else:
+        others = [s for s in screens if s.is_primary] or [s for s in screens if s is not stage[-1]]
     return next((s for s in others if s.is_primary), others[0] if others else None)
