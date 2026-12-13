@@ -218,3 +218,24 @@ def test_hp016_find_dialog_says_when_results_are_cut_off(app, tmp_path) -> None:
     assert dlg3.lbl_summary.text() == "1 match(es) found."
     for d in (dlg, dlg2, dlg3):
         d.close()
+
+
+# --- HPB-017: one 250 KB line froze the window while it was coloured -------------------------------
+
+
+def test_hpb017_very_long_line_is_left_plain_and_later_lines_are_coloured(app) -> None:
+    from domain.language_profile import PYTHON_PROFILE
+    from ui.widgets.code_editor import CodeEditor
+
+    ed = CodeEditor(PYTHON_PROFILE)
+    try:
+        ed.setPlainText("x = " + ("a+" * 125_000) + "1\nif True:\n    pass\n")
+        QApplication.processEvents()
+        doc = ed.document()
+        long_block, next_block = doc.findBlockByNumber(0), doc.findBlockByNumber(1)
+        assert len(long_block.text()) > 200_000
+        assert list(long_block.layout().formats()) == [], "the long line is not coloured token by token"
+        assert list(next_block.layout().formats()), "the lines after it are still coloured"
+    finally:
+        ed.deleteLater()
+        QApplication.processEvents()
