@@ -459,3 +459,60 @@ def test_hpb010_repair_copied_json_leaves_valid_json_alone() -> None:
     # The repair still fixes what a chatbot's Copy button does.
     damaged = '{\\\n&#x20;&#x20;"objectives": ["Explain https\\://x.org links"]\\\n}'
     assert payload_from_text(damaged) == {"objectives": ["Explain https://x.org links"]}
+
+
+# --- HP-013 / HPB-009: terminal colour codes in program output ----------------------------------
+
+
+@pytest.mark.parametrize("text", ["\x1b(Bhello\x1b", "\x1b\x1b[31mred\x1b[0m", "prefix\x1b", "progress \x1b"])
+def test_hpb009_strip_ansi_leaves_no_escape_bytes(text: str) -> None:
+    from infrastructure.execution.output_pipeline import strip_ansi
+
+    assert "\x1b" not in strip_ansi(text)
+
+
+@pytest.mark.parametrize("cut", range(1, len("\x1b[31mRED\x1b[0m\r\nok\x1b]0;t\x07!\n")))
+def test_hp013_sequence_split_at_any_byte_is_still_removed(cut: int) -> None:
+    from infrastructure.execution.output_pipeline import AnsiStripper, strip_ansi
+
+    raw = "\x1b[31mRED\x1b[0m\r\nok\x1b]0;t\x07!\n"
+    s = AnsiStripper()
+    out = s.feed(raw[:cut]) + s.feed(raw[cut:]) + s.feed("", final=True)
+    assert out == strip_ansi(raw) == "RED\nok!\n"
+
+
+def test_hp013_unfinished_sequence_at_end_of_stream_is_dropped() -> None:
+    from infrastructure.execution.output_pipeline import AnsiStripper
+
+    s = AnsiStripper()
+    assert s.feed("done \x1b[3") == "done "
+    assert s.feed("", final=True) == ""
+    assert s.feed("a\r") == "a" and s.feed("", final=True) == "\n"
+
+
+def test_hp013_run_pane_gets_clean_text_when_a_sequence_spans_two_reads() -> None:
+    from contracts.enums import StreamTag
+    from infrastructure.execution.output_pipeline import AnsiStripper, OutputRingBuffer
+
+    buf, s = OutputRingBuffer(), AnsiStripper()
+    for chunk in ("\x1b[3", "1mRED\x1b[0m\n"):
+        buf.append(StreamTag.STDOUT, s.feed(chunk))
+    assert [ln.text for ln in buf.lines_since(0)] == ["RED"]
+
+
+# --- HPB-008: one line bigger than the whole output budget ---------------------------------------
+
+
+def test_hpb008_ring_buffer_keeps_the_newest_line_within_the_limit() -> None:
+    from contracts.enums import StreamTag
+    from infrastructure.execution.output_pipeline import OutputRingBuffer
+
+    buf = OutputRingBuffer(max_lines=100, max_bytes=10)
+    buf.append(StreamTag.STDOUT, "prev\n")
+    buf.append(StreamTag.STDOUT, "0123456789ABCDEFGH\n")
+    lines = [ln.text for ln in buf.lines_since(0)]
+    assert len(lines) == 1 and lines[0].startswith("0123456")
+    assert len(lines[0].encode("utf-8")) <= 10
+    assert buf.truncated
+    buf.append(StreamTag.STDOUT, "é" * 20 + "\n")  # never cuts a character in half
+    assert [ln.text for ln in buf.lines_since(0)][-1].encode("utf-8").decode("utf-8")

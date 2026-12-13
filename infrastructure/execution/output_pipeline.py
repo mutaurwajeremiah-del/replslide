@@ -15,10 +15,40 @@ _ANSI_PATTERN = re.compile(
     r"|\x1b(?:[@-_]|[ -/]+[@-~])"
 )
 
+# An escape sequence (or a CR) cut off at the very end of a chunk: the rest is in the next read.
+_ANSI_PARTIAL = re.compile(
+    r"(?:\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[ -/]*)?|\r)$"
+)
+_MAX_CARRY = 256  # a real escape sequence is short; anything longer is just text
+
+
 def strip_ansi(text: str) -> str:
-    """Remove terminal escape sequences without interpreting terminal controls."""
-    cleaned = _ANSI_PATTERN.sub("", text)
+    """Remove terminal escape sequences without interpreting terminal controls.
+    A stray ESC that starts no complete sequence is dropped too (HPB-009)."""
+    cleaned = _ANSI_PATTERN.sub("", text).replace("\x1b", "")
     return cleaned.replace("\r\n", "\n").replace("\r", "\n")
+
+
+class AnsiStripper:
+    """strip_ansi for a stream that arrives in chunks: an escape sequence (or a CR before its
+    LF) split across two reads is held back and joined to the next chunk, so its parameters
+    never show up as text like ``31m`` in the output (HP-013)."""
+
+    def __init__(self) -> None:
+        self._carry = ""
+
+    def feed(self, text: str, *, final: bool = False) -> str:
+        text = self._carry + text
+        self._carry = ""
+        m = _ANSI_PARTIAL.search(text)
+        if m is not None and len(text) - m.start() <= _MAX_CARRY:
+            if final:
+                if m.group(0) != "\r":
+                    text = text[: m.start()]  # an unfinished sequence at the very end is junk
+            else:
+                self._carry = text[m.start():]
+                text = text[: m.start()]
+        return strip_ansi(text)
 
 class IncrementalDecoder:
     """Decode byte chunks while preserving incomplete multibyte sequences."""
@@ -66,6 +96,15 @@ class OutputRingBuffer:
         text: str,
     ) -> OutputLine:
         bounded = self._bound_line(text)
+        encoded = bounded.encode("utf-8")
+        if len(encoded) > self._max_bytes:
+            # One line larger than the whole budget: keep its start rather than losing the
+            # newest output entirely (HPB-008).
+            keep = max(0, self._max_bytes - len("…".encode("utf-8")))
+            bounded = encoded[:keep].decode("utf-8", errors="ignore") + ("…" if keep else "")
+            if len(bounded.encode("utf-8")) > self._max_bytes:
+                bounded = encoded[: self._max_bytes].decode("utf-8", errors="ignore")
+            self._truncated = True
         self._seq += 1
 
         line = OutputLine(
@@ -80,7 +119,7 @@ class OutputRingBuffer:
 
     def _enforce_limits(self) -> None:
         """Drop oldest completed lines until both limits are satisfied."""
-        while (
+        while len(self._lines) > 1 and (
             len(self._lines) > self._max_lines
             or self._byte_count > self._max_bytes
         ):

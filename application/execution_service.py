@@ -32,7 +32,7 @@ from infrastructure.execution.output_pipeline import (
     IdleHint,
     IncrementalDecoder,
     OutputRingBuffer,
-    strip_ansi,
+    AnsiStripper,
 )
 from infrastructure.execution.run_plan import (
     CompilerInfo,
@@ -163,6 +163,7 @@ class ExecutionService:
         self._throttle: Optional[BatchThrottle] = None
         self._idle = IdleHint(clock)
         self._decoders: dict[StreamTag, IncrementalDecoder] = {}
+        self._strippers: dict[StreamTag, AnsiStripper] = {}
         self._last_published_seq = 0
         self._command_preview = ""
 
@@ -227,6 +228,7 @@ class ExecutionService:
             StreamTag.STDOUT: IncrementalDecoder(settings.encoding),
             StreamTag.STDERR: IncrementalDecoder(settings.encoding),
         }
+        self._strippers = {StreamTag.STDOUT: AnsiStripper(), StreamTag.STDERR: AnsiStripper()}
         self._last_published_seq = 0
         self._command_preview = ""
         self._last_summary = None
@@ -470,6 +472,7 @@ class ExecutionService:
             StreamTag.STDOUT: IncrementalDecoder(encoding),
             StreamTag.STDERR: IncrementalDecoder(encoding),
         }
+        self._strippers = {StreamTag.STDOUT: AnsiStripper(), StreamTag.STDERR: AnsiStripper()}
         self._command_preview = command_preview(plan)
         self._launch(plan)
 
@@ -553,7 +556,8 @@ class ExecutionService:
             return
 
         decoded = decoder.decode(data)
-        cleaned = strip_ansi(decoded)
+        stripper = self._strippers.setdefault(stream, AnsiStripper())
+        cleaned = stripper.feed(decoded)
 
         if not cleaned:
             return
@@ -569,7 +573,8 @@ class ExecutionService:
             return
 
         for stream, decoder in self._decoders.items():
-            remainder = strip_ansi(decoder.decode(b"", final=True))
+            stripper = self._strippers.setdefault(stream, AnsiStripper())
+            remainder = stripper.feed(decoder.decode(b"", final=True), final=True)
             if remainder:
                 self._throttle.add(
                     self._buffer.append(stream, remainder)
