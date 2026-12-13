@@ -546,3 +546,41 @@ def test_hpb005_file_cap_is_recorded_on_the_results(tmp_path: Path) -> None:
     root = _find_project(tmp_path, files=30, per_file=1, needle_file=25)
     hits = search_project(root, "needle", max_files=20)
     assert hits == [] and hits.limit == "files"
+
+
+# --- HPB-018: a C file with an emoji or accent in its name -------------------------------------------
+
+
+def test_hpb018_build_output_name_is_ascii_and_unique(tmp_path: Path) -> None:
+    from infrastructure.execution.run_plan import build_output_path
+
+    src = tmp_path / "src"
+    src.mkdir()
+    a, b, plain = src / "lesson_\U0001f393.c", src / "lesson_é.c", src / "space & name.c"
+    for p in (a, b, plain):
+        p.write_text("int main(void){return 0;}\n", encoding="utf-8")
+    out_a, out_b = build_output_path(tmp_path, a, exe_suffix=".exe"), build_output_path(tmp_path, b, exe_suffix=".exe")
+    assert out_a.name.isascii() and out_b.name.isascii()
+    assert out_a != out_b and out_a.name.startswith("lesson_")
+    assert out_a.parent == tmp_path.resolve() / ".build"
+    assert build_output_path(tmp_path, plain, exe_suffix=".exe").name == "space & name.exe"
+
+
+@pytest.mark.requires_gcc
+def test_hpb018_unicode_named_c_file_compiles(tmp_path: Path) -> None:
+    import shutil
+    import subprocess
+
+    from infrastructure.execution.run_plan import CompilerInfo, build_c_compile_plan, build_output_path
+
+    gcc = shutil.which("gcc")
+    if not gcc:
+        pytest.skip("gcc not available")
+    src = tmp_path / "src" / "lesson_emoji_\U0001f393.c"
+    src.parent.mkdir(parents=True)
+    src.write_text('#include <stdio.h>\nint main(void){ puts("OK"); return 0; }\n', encoding="utf-8")
+    (tmp_path / ".build").mkdir()
+    out = build_output_path(tmp_path, src, exe_suffix=".exe")
+    plan = build_c_compile_plan(CompilerInfo("gcc", gcc, ""), src, out, cwd=tmp_path)
+    res = subprocess.run(plan.argv, cwd=plan.cwd, capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
