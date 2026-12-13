@@ -584,3 +584,37 @@ def test_hpb018_unicode_named_c_file_compiles(tmp_path: Path) -> None:
     plan = build_c_compile_plan(CompilerInfo("gcc", gcc, ""), src, out, cwd=tmp_path)
     res = subprocess.run(plan.argv, cwd=plan.cwd, capture_output=True, text=True)
     assert res.returncode == 0, res.stderr
+
+
+# --- HP-017: an arrow in Clip Studio narration broke the caption files ------------------------------
+
+
+@pytest.mark.parametrize("narration", ["int *p; /* p --> value */", "--> device", "a --> b\n\nc --> d", "if (a < b && c)"])
+def test_hp017_captions_keep_one_timing_line_per_cue(narration: str) -> None:
+    import re
+
+    from domain.clip_studio import Scene, captions, timeline, to_srt, to_vtt
+
+    scenes = [Scene(kind="notes", title="one", narration="The first sentence."),
+              Scene(kind="notes", title="two", narration=narration),
+              Scene(kind="notes", title="three", narration="The last sentence.")]
+    cues = captions(timeline(scenes))
+    srt_text, vtt_text = to_srt(cues), to_vtt(cues)
+    timing = re.compile(r"^\d\d:\d\d:\d\d[,.]\d{3} --> \d\d:\d\d:\d\d[,.]\d{3}$")
+    for text in (srt_text, vtt_text):
+        arrow_lines = [ln for ln in text.splitlines() if "-->" in ln]
+        assert len(arrow_lines) == len(cues) and all(timing.match(ln) for ln in arrow_lines)
+    blocks = [b for b in srt_text.strip().split("\n\n") if b]
+    assert len(blocks) == len(cues), "no blank line inside a cue"
+    assert "<" not in vtt_text.split("\n", 2)[2] or "&lt;" in vtt_text
+
+
+def test_hp017_srt_parsers_read_back_every_cue() -> None:
+    srt_lib = pytest.importorskip("srt")
+    from domain.clip_studio import Scene, captions, timeline, to_srt
+
+    scenes = [Scene(kind="notes", title="t", narration="The arrow --> means becomes.")]
+    cues = captions(timeline(scenes))
+    parsed = list(srt_lib.parse(to_srt(cues)))
+    assert len(parsed) == len(cues)
+    assert "\u2192" in parsed[0].content and "-->" not in parsed[0].content

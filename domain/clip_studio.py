@@ -141,12 +141,26 @@ def _ts(t: float, sep: str) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}{sep}{ms:03d}"
 
 
+def _cue_text(text: str) -> str:
+    """Narration as caption text. A "-->" inside it would be read as a second timing line and
+    a blank line would end the cue early, shifting every caption after it (HP-017); the
+    arrow is written as →, which reads the same."""
+    lines = [ln.rstrip() for ln in text.replace("-->", "→").splitlines()]
+    return "\n".join(ln for ln in lines if ln.strip()) or " "
+
+
 def to_srt(cues: Sequence[Cue]) -> str:
-    return "".join(f"{i}\n{_ts(c.start, ',')} --> {_ts(c.end, ',')}\n{c.text}\n\n" for i, c in enumerate(cues, 1))
+    return "".join(
+        f"{i}\n{_ts(c.start, ',')} --> {_ts(c.end, ',')}\n{_cue_text(c.text)}\n\n" for i, c in enumerate(cues, 1)
+    )
 
 
 def to_vtt(cues: Sequence[Cue]) -> str:
-    return "WEBVTT\n\n" + "".join(f"{_ts(c.start, '.')} --> {_ts(c.end, '.')}\n{c.text}\n\n" for c in cues)
+    # WebVTT reads '<' and '&' as markup, so "a < b" in a C lesson must be escaped there.
+    def vtt(text: str) -> str:
+        return _cue_text(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    return "WEBVTT\n\n" + "".join(f"{_ts(c.start, '.')} --> {_ts(c.end, '.')}\n{vtt(c.text)}\n\n" for c in cues)
 
 
 def code_excerpt(text: str, max_lines: int = 18, max_cols: int = 60) -> str:

@@ -308,3 +308,36 @@ def test_hpb021_win32_path_maps_the_100_percent_projector_at_full_size(app, monk
     assert (r.x(), r.width(), r.height()) == (projector_logical_x, 1280, 720)
     laptop = _physical_to_logical_rect((0, 0, 3840, 2160))
     assert (laptop.width(), laptop.height()) == (1920, 1080)
+
+
+# --- HP-012 (not a bug): PageDown drives a running show even from the code editor ------------------
+
+
+def test_hp012_pagedown_from_the_code_editor_advances_a_running_show(teacher_win) -> None:
+    import time
+
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+
+    w = teacher_win
+
+    def pump(ms: int) -> None:
+        end = time.monotonic() + ms / 1000
+        while time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.01)
+
+    w.btn_present.click()
+    for _ in range(120):
+        pump(50)
+        if w.controller.presentation.view_state().session_state.value == "running":
+            break
+    before = w.controller.presentation.view_state()
+    ed = w.workbench.editor
+    ed.setFocus()
+    pump(100)
+    assert QApplication.focusWidget() is ed
+    QApplication.sendEvent(ed, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_PageDown, Qt.KeyboardModifier.NoModifier, ""))
+    pump(300)
+    after = w.controller.presentation.view_state()
+    assert (after.slide_index, after.step_index) != (before.slide_index, before.step_index)
