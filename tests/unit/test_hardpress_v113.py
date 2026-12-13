@@ -516,3 +516,33 @@ def test_hpb008_ring_buffer_keeps_the_newest_line_within_the_limit() -> None:
     assert buf.truncated
     buf.append(StreamTag.STDOUT, "é" * 20 + "\n")  # never cuts a character in half
     assert [ln.text for ln in buf.lines_since(0)][-1].encode("utf-8").decode("utf-8")
+
+
+# --- HP-016 / HPB-005: Find in Project limits are reported -----------------------------------------
+
+
+def _find_project(tmp_path: Path, files: int, per_file: int, needle_file: int = -1) -> Path:
+    root = tmp_path / "proj"
+    root.mkdir()
+    for i in range(files):
+        body = "needle\n" * per_file if needle_file < 0 or i == needle_file else "hay\n"
+        (root / f"f{i:04d}.py").write_text(body, encoding="utf-8")
+    return root
+
+
+def test_hp016_hit_cap_is_recorded_on_the_results(tmp_path: Path) -> None:
+    from application.find_in_project import search_project
+
+    root = _find_project(tmp_path, files=6, per_file=20)
+    capped = search_project(root, "needle", max_hits=50)
+    assert len(capped) == 50 and capped.limit == "hits"
+    full = search_project(root, "needle", max_hits=500)
+    assert len(full) == 120 and full.limit == ""
+
+
+def test_hpb005_file_cap_is_recorded_on_the_results(tmp_path: Path) -> None:
+    from application.find_in_project import search_project
+
+    root = _find_project(tmp_path, files=30, per_file=1, needle_file=25)
+    hits = search_project(root, "needle", max_files=20)
+    assert hits == [] and hits.limit == "files"

@@ -187,3 +187,34 @@ def test_hpb006_save_after_project_folder_moved_fails_plainly_and_makes_no_ghost
     assert "moved, renamed or deleted" in c.last_save_error()
     assert c.flush_recovery_snapshots() is False
     assert not proot.exists(), "no empty ghost folder is recreated at the old path"
+
+
+# --- HP-016 / HPB-005: the Find in Project dialog says when it stopped early -----------------------
+
+
+def test_hp016_find_dialog_says_when_results_are_cut_off(app, tmp_path) -> None:
+    from application.find_in_project import search_project
+    from ui.dialogs.system_dialogs import FindInProjectDialog
+
+    root = tmp_path / "proj"
+    root.mkdir()
+    for i in range(30):
+        (root / f"f{i:03d}.py").write_text("needle\n" * 3 if i != 29 else "late needle\n", encoding="utf-8")
+
+    dlg = FindInProjectDialog(lambda q, cs, ww: search_project(root, q, max_hits=10))
+    dlg.query_edit.setText("needle")
+    dlg.run_search()
+    assert dlg.table.rowCount() == 10
+    assert "first 10 matches; there are more" in dlg.lbl_summary.text()
+
+    dlg2 = FindInProjectDialog(lambda q, cs, ww: search_project(root, q, max_files=20))
+    dlg2.query_edit.setText("late")
+    dlg2.run_search()
+    assert "first 20 files" in dlg2.lbl_summary.text() and "may be missing" in dlg2.lbl_summary.text()
+
+    dlg3 = FindInProjectDialog(lambda q, cs, ww: search_project(root, q))
+    dlg3.query_edit.setText("late")
+    dlg3.run_search()
+    assert dlg3.lbl_summary.text() == "1 match(es) found."
+    for d in (dlg, dlg2, dlg3):
+        d.close()

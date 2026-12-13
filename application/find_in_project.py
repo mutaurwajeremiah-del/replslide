@@ -24,6 +24,18 @@ class SearchHit:
     text: str
 
 
+class SearchResults(list):
+    """The hits of a search (a plain list), plus why it stopped early, if it did:
+    ``limit`` is "" (searched everything), "hits" (max_hits reached) or "files"
+    (max_files reached), so the dialog never presents a cut-off list as complete."""
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+        self.limit: str = ""
+        self.max_hits: int = 0
+        self.max_files: int = 0
+
+
 def _matches_any_glob(filename: str, globs: Sequence[str]) -> bool:
     """Return True if filename matches at least one glob pattern case-insensitively."""
     lower_name = filename.lower()
@@ -50,9 +62,10 @@ def search_project(
     max_file_bytes: int = 1_000_000,
     is_cancelled: Callable[[], bool] = lambda: False,
 ) -> list[SearchHit]:
-    """Search files under root matching include_globs and return bounded SearchHits."""
+    """Search files under root matching include_globs and return bounded SearchHits
+    (a ``SearchResults`` list saying whether a limit cut the search short)."""
     if not query or max_hits <= 0 or max_files <= 0:
-        return []
+        return SearchResults()
 
     raw_pattern = query if regex else re.escape(query)
     if whole_word:
@@ -71,10 +84,11 @@ def search_project(
 
     resolved_root = root.resolve()
     if not resolved_root.is_dir():
-        return []
+        return SearchResults()
 
     excluded = {d.lower() for d in exclude_dirs}
-    hits: list[SearchHit] = []
+    hits = SearchResults()
+    hits.max_hits, hits.max_files = max_hits, max_files
     files_inspected = 0
 
     for dirpath, dirnames, filenames in os.walk(
@@ -104,6 +118,7 @@ def search_project(
 
             files_inspected += 1
             if files_inspected > max_files:
+                hits.limit = "files"
                 return hits
 
             try:
@@ -132,6 +147,7 @@ def search_project(
                         )
                     )
                     if len(hits) >= max_hits:
+                        hits.limit = "hits"
                         return hits
 
     return hits
