@@ -9,12 +9,13 @@ Every finding was reproduced on this branch before it was touched. Each fix has 
 regression test (no xfail) in `tests/unit/test_hardpress_v113.py` (**U**) or
 `tests/ui/test_hardpress_v113_ui.py` (**UI**), unless the row says otherwise.
 
-**Totals: 45 finding IDs. Fixed 35 (5 of these still need a live check), duplicates 7, not a bug 3, deferred 0.**
+**Totals: 45 finding IDs. Fixed 35 (2 checked in real PowerPoint, 3 still need a live check on real screens), duplicates 7, not a bug 3, deferred 0.**
 
 | Verdict | Count |
 |---|---|
 | Fixed | 30 |
-| Fixed, needs a live check (real PowerPoint or real screens) | 5 |
+| Fixed and checked in real PowerPoint | 2 |
+| Fixed, needs a live check (real screens) | 3 |
 | Duplicate (fixed under the other ID) | 7 |
 | Not a bug | 3 |
 | Deferred | 0 |
@@ -32,8 +33,8 @@ regression test (no xfail) in `tests/unit/test_hardpress_v113.py` (**U**) or
 | HP-007 | After a crash the message said "your work was saved" even when nothing had been saved. | Fixed | U `test_hp007_crash_recovery_note_matches_what_happened`; UI `test_hp007_crash_dialog_flushes_unsaved_work_before_promising_it` |
 | HP-008 | If OneDrive or another program locked the settings file, a changed setting was silently lost and a crash box appeared. | Fixed | U `test_hp008_read_only_settings_file_rolls_back_and_reports`, `test_hp008_locked_settings_file_rolls_back` |
 | HP-009 | A student could send unlimited broken requests to the class share page without being slowed down. | Fixed | U `test_hp009_malformed_requests_use_up_the_budget`, `test_hp009_bad_request_answers_in_json` |
-| HP-010 | An AI Studio chart with a missing or infinite number made a deck PowerPoint refused to open. | Fixed, needs live check (open a generated deck in PowerPoint) | U `test_hp010_non_finite_chart_values_are_written_as_zero` |
-| HP-011 | A hidden control character in a title or bullet made a deck PowerPoint refused to open. | Fixed, needs live check (open a generated deck in PowerPoint) | U `test_hp011_hpb012_control_characters_never_reach_the_deck` |
+| HP-010 | An AI Studio chart with a missing or infinite number made a deck PowerPoint refused to open. | Fixed, checked in real PowerPoint 2026-12-13 | U `test_hp010_non_finite_chart_values_are_written_as_zero` |
+| HP-011 | A hidden control character in a title or bullet made a deck PowerPoint refused to open. | Fixed, checked in real PowerPoint 2026-12-13 | U `test_hp011_hpb012_control_characters_never_reach_the_deck` |
 | HP-012 | PageDown seemed to work only inside the Stage. | Not a bug: PageDown already advances the show from the code editor; the repro looked for a widget that doesn't exist. Locked in with a test. | UI `test_hp012_pagedown_from_the_code_editor_advances_a_running_show` |
 | HP-013 | Coloured program output sometimes showed junk like `31m` when a colour code was split across two reads. | Fixed | U `test_hp013_sequence_split_at_any_byte_is_still_removed`, `test_hp013_run_pane_gets_clean_text_when_a_sequence_spans_two_reads` |
 | HP-014 | Very long shared notes, code or equation lists were cut off with no message. | Fixed (the class now sees a short "shortened" note) | U `test_hp014_long_notes_say_they_were_shortened`, `test_hp014_long_code_says_it_was_shortened`, `test_hp014_equation_list_says_how_many_were_left_out` |
@@ -69,16 +70,27 @@ regression test (no xfail) in `tests/unit/test_hardpress_v113.py` (**U**) or
 
 ## Needs a live check
 
-These were fixed from what the code shows and tested with simulated screens or files, but
-were **not** observed on real hardware or in real PowerPoint (no PowerPoint or COM was used):
+These were fixed from what the code shows and tested with simulated screens, but were
+**not** observed on real hardware (on 2026-12-13 only the laptop screen was connected):
 
-* **HP-010, HP-011** - open an AI Studio deck containing a chart with a blank value and a title
-  with a pasted control character in real PowerPoint; it should open without a repair prompt.
 * **HP-002a, HP-002b (and HPB-019, HPB-020)** - two monitors that report the same name (for
   example two Spacedesk displays): the presenter window and the Stage should each go to the
   right screen.
 * **HPB-021** - laptop at 150% scaling with a projector at 100%: the pen and Spotlight overlays
   should cover exactly the projected slide.
+
+## Checked in real PowerPoint (2026-12-13, after the merge)
+
+PowerPoint 16 (installed in Office16) was started just for this check. Each deck was opened read-only, inspected, then closed:
+
+| Deck | v1.1.1 code (before) | Fixed code (after) |
+|---|---|---|
+| Normal deck (control) | opens | opens |
+| HP-010: chart with a blank (NaN) value | **PowerPoint refuses to open it** | opens; chart shows 0 and 2.5 |
+| HP-010: chart with an infinite value | **PowerPoint refuses to open it** | opens; chart shows 0 and 2.5 |
+| HP-011: title, bullet and notes with hidden control characters | **PowerPoint refuses to open it** | opens; title reads "BinarySearch end" |
+
+So HP-010 and HP-011 (and HPB-012) are confirmed fixed in real PowerPoint.
 
 ## Added by Hunter A after this work started
 
