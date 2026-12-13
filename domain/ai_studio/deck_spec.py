@@ -1,6 +1,7 @@
 """Versioned DeckSpec contract separating presentation content from PPTX geometry."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
@@ -17,10 +18,39 @@ def _hex_to_rgb(hex_color: str) -> tuple[float, float, float]:
     s = hex_color.strip().lstrip("#")
     if len(s) != 6:
         return (0.0, 0.0, 0.0)
-    r = int(s[0:2], 16) / 255.0
-    g = int(s[2:4], 16) / 255.0
-    b = int(s[4:6], 16) / 255.0
+    try:
+        r = int(s[0:2], 16) / 255.0
+        g = int(s[2:4], 16) / 255.0
+        b = int(s[4:6], 16) / 255.0
+    except ValueError:
+        return (0.0, 0.0, 0.0)
     return (r, g, b)
+
+
+# A deck spec comes from a chatbot reply or a hand-edited file: a field of the wrong type falls
+# back to its default (the validators then report anything that matters, in plain words)
+# instead of raising a Python error at the teacher (HPB-011 / HP-018).
+
+
+def _as_list(value: Any) -> list:
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _as_float(value: Any, default: float) -> float:
+    if isinstance(value, bool):
+        return default
+    try:
+        num = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return num if math.isfinite(num) else default
+
+
+def _as_int(value: Any, default: int) -> int:
+    num = _as_float(value, float("nan"))
+    if not math.isfinite(num) or abs(num) > 1_000_000:
+        return default
+    return int(round(num))
 
 
 def _rel_luminance(hex_color: str) -> float:
@@ -113,9 +143,9 @@ class DeckThemeTokens:
             heading_font=str(raw.get("heading_font", "Segoe UI")),
             body_font=str(raw.get("body_font", "Segoe UI")),
             code_font=str(raw.get("code_font", "Cascadia Mono")),
-            title_size_pt=int(raw.get("title_size_pt", 30)),
-            body_size_pt=int(raw.get("body_size_pt", 20)),
-            code_size_pt=int(raw.get("code_size_pt", 14)),
+            title_size_pt=_as_int(raw.get("title_size_pt", 30), 30),
+            body_size_pt=_as_int(raw.get("body_size_pt", 20), 20),
+            code_size_pt=_as_int(raw.get("code_size_pt", 14), 14),
             extra=_split_extra(raw, known),
         )
 
@@ -378,16 +408,18 @@ class SlideSpec:
                 language=str(cb.get("language", "python")),
                 code=str(cb.get("code", "")),
                 caption=str(cb.get("caption", "")),
-                highlight_lines=[int(x) for x in cb.get("highlight_lines", [])],
+                highlight_lines=[
+                    _as_int(x, 0) for x in _as_list(cb.get("highlight_lines")) if _as_int(x, 0) > 0
+                ],
             )
-            for cb in raw.get("code_blocks", [])
+            for cb in _as_list(raw.get("code_blocks"))
             if isinstance(cb, Mapping)
         ]
         tbl_raw = raw.get("table")
         table = (
             TableSpec(
-                headers=[str(h) for h in tbl_raw.get("headers", [])],
-                rows=[[str(c) for c in r] for r in tbl_raw.get("rows", [])],
+                headers=[str(h) for h in _as_list(tbl_raw.get("headers"))],
+                rows=[[str(c) for c in _as_list(r)] for r in _as_list(tbl_raw.get("rows"))],
                 caption=str(tbl_raw.get("caption", "")),
             )
             if isinstance(tbl_raw, Mapping)
@@ -398,10 +430,13 @@ class SlideSpec:
             ChartSpec(
                 title=str(ch_raw.get("title", "")),
                 kind=str(ch_raw.get("kind", "bar")),
-                categories=[str(c) for c in ch_raw.get("categories", [])],
+                categories=[str(c) for c in _as_list(ch_raw.get("categories"))],
                 series=[
-                    ChartSeries(name=str(s.get("name", "")), values=[float(v) for v in s.get("values", [])])
-                    for s in ch_raw.get("series", [])
+                    ChartSeries(
+                        name=str(s.get("name", "")),
+                        values=[_as_float(v, 0.0) for v in _as_list(s.get("values"))],
+                    )
+                    for s in _as_list(ch_raw.get("series"))
                     if isinstance(s, Mapping)
                 ],
                 x_axis_label=str(ch_raw.get("x_axis_label", "")),
@@ -415,13 +450,13 @@ class SlideSpec:
                 kind=str(sh.get("kind", "roundRect")),
                 text=str(sh.get("text", "")),
                 role=str(sh.get("role", "card")),
-                x_pct=float(sh.get("x_pct", 0.08)),
-                y_pct=float(sh.get("y_pct", 0.25)),
-                w_pct=float(sh.get("w_pct", 0.26)),
-                h_pct=float(sh.get("h_pct", 0.22)),
+                x_pct=_as_float(sh.get("x_pct", 0.08), 0.08),
+                y_pct=_as_float(sh.get("y_pct", 0.25), 0.25),
+                w_pct=_as_float(sh.get("w_pct", 0.26), 0.26),
+                h_pct=_as_float(sh.get("h_pct", 0.22), 0.22),
                 flip=str(sh.get("flip", "")),
             )
-            for sh in raw.get("shapes", [])
+            for sh in _as_list(raw.get("shapes"))
             if isinstance(sh, Mapping)
         ]
         img_raw = raw.get("image")
@@ -458,7 +493,7 @@ class SlideSpec:
                 target=str(c.get("target", "")),
                 note=str(c.get("note", "")),
             )
-            for c in raw.get("presenter_cues", [])
+            for c in _as_list(raw.get("presenter_cues"))
             if isinstance(c, Mapping)
         ]
         return cls(
@@ -517,9 +552,9 @@ class DeckSpec:
         known = {"schema_version", "deck_id", "title", "audience", "author", "theme", "slides"}
         theme_raw = migrated.get("theme")
         theme = DeckThemeTokens.from_dict(theme_raw) if isinstance(theme_raw, Mapping) else DeckThemeTokens()
-        slides = [SlideSpec.from_dict(s) for s in migrated.get("slides", []) if isinstance(s, Mapping)]
+        slides = [SlideSpec.from_dict(s) for s in _as_list(migrated.get("slides")) if isinstance(s, Mapping)]
         return cls(
-            schema_version=int(migrated.get("schema_version", DECK_SPEC_SCHEMA_VERSION)),
+            schema_version=_as_int(migrated.get("schema_version"), DECK_SPEC_SCHEMA_VERSION),
             deck_id=str(migrated.get("deck_id", "")),
             title=str(migrated.get("title", "")),
             audience=str(migrated.get("audience", "")),

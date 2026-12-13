@@ -188,3 +188,93 @@ def test_hp001_newer_schema_manifest_with_new_keys_still_opens() -> None:
     manifest, compat = parse_manifest(json.dumps(newer))
     assert compat == SchemaCompat.NEWER
     assert manifest.name == "Algorithms"
+
+
+# --- HP-010 / HP-011 / HPB-012: generated decks PowerPoint would refuse -----------------------
+
+
+def _parts_parse(pptx: Path) -> dict[str, bytes]:
+    import xml.etree.ElementTree as ET
+    import zipfile
+
+    out: dict[str, bytes] = {}
+    with zipfile.ZipFile(pptx) as zf:
+        for name in zf.namelist():
+            if name.endswith((".xml", ".rels")):
+                data = zf.read(name)
+                ET.fromstring(data)  # every part must be well-formed XML
+                out[name] = data
+    return out
+
+
+def test_hp011_hpb012_control_characters_never_reach_the_deck(tmp_path: Path) -> None:
+    from domain.ai_studio.deck_spec import DeckSpec, SlideSpec
+    from infrastructure.powerpoint.pptx_builder import build_pptx_from_deck_spec
+
+    evil = "Binary\x0bSearch\x0c\x00\x01\x1f end"
+    ds = DeckSpec(deck_id="d", title=evil, author=evil, slides=[
+        SlideSpec(slide_id="s1", layout="bullets", title=evil, bullets=[evil], speaker_notes=evil)])
+    parts = _parts_parse(build_pptx_from_deck_spec(ds, tmp_path / "x.pptx").pptx_path)
+    slide = parts["ppt/slides/slide1.xml"].decode("utf-8")
+    assert "BinarySearch" in slide, "the text itself is kept, only the illegal characters go"
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_hp010_non_finite_chart_values_are_written_as_zero(tmp_path: Path, bad: float) -> None:
+    from domain.ai_studio.deck_spec import ChartSeries, ChartSpec, DeckSpec, SlideSpec
+    from infrastructure.powerpoint.pptx_builder import build_pptx_from_deck_spec
+
+    chart = ChartSpec(title="t", kind="bar", categories=["a", "b"],
+                      series=[ChartSeries(name="s", values=[bad, 2.5])])
+    ds = DeckSpec(deck_id="d", title="Deck", slides=[
+        SlideSpec(slide_id="s1", layout="chart", title="Chart", chart=chart)])
+    parts = _parts_parse(build_pptx_from_deck_spec(ds, tmp_path / "c.pptx").pptx_path)
+    charts = [v.decode("utf-8") for k, v in parts.items() if k.startswith("ppt/charts/chart")]
+    assert charts, "the chart part was written"
+    text = "".join(charts)
+    assert "nan" not in text.lower() and "inf" not in text.lower()
+    assert "<c:v>2.5</c:v>" in text
+
+
+def test_xml_escape_helper_keeps_tabs_and_newlines() -> None:
+    from core.xmltext import xml_escape, xml_number
+
+    assert xml_escape("a\tb\nc\rd<&>\x0b") == "a\tb\nc\rd&lt;&amp;&gt;"
+    assert xml_number("3") == "3.0" and xml_number(None) == "0" and xml_number(float("nan")) == "0"
+
+
+# --- HPB-011 / HP-018: deck spec fields of the wrong type --------------------------------------
+
+
+def test_hpb011_deck_spec_from_dict_tolerates_malformed_fields() -> None:
+    from domain.ai_studio.deck_spec import DeckSpec, DeckThemeTokens, SlideSpec
+
+    t = DeckThemeTokens.from_dict({"title_size_pt": "bad", "body_size_pt": None, "code_size_pt": float("nan")})
+    assert (t.title_size_pt, t.body_size_pt, t.code_size_pt) == (30, 20, 14)
+    assert SlideSpec.from_dict({"slide_id": "s1", "bullets": None}).bullets == []
+    shape = SlideSpec.from_dict({"slide_id": "s2", "shapes": [{"x_pct": "abc"}]}).shapes[0]
+    assert shape.x_pct == 0.08
+    chart = SlideSpec.from_dict({"chart": {"series": [{"values": ["x", None, 3, float("inf")]}],
+                                           "categories": 5}}).chart
+    assert chart is not None and chart.series[0].values == [0.0, 0.0, 3.0, 0.0] and chart.categories == []
+    deck = DeckSpec.from_dict({"schema_version": None, "title": ["list"], "slides": 1.5})
+    assert deck.slides == [] and deck.schema_version >= 1
+
+
+@pytest.mark.parametrize("value", ["big", None, [], float("inf"), True])
+def test_hp018_bad_font_size_falls_back_and_never_shows_a_python_error(value) -> None:
+    from domain.ai_studio.deck_spec import DeckSpec
+
+    raw = {"deck_id": "d1", "title": "Sorting", "theme": {"body_size_pt": value},
+           "slides": [{"slide_id": "s1", "title": "Why", "bullets": ["Faster"]}]}
+    assert DeckSpec.from_dict(raw).theme.body_size_pt == 20
+
+
+def test_hp018_fractional_font_size_is_rounded_not_truncated() -> None:
+    from domain.ai_studio.deck_spec import DeckSpec, validate_deck_spec
+
+    spec = DeckSpec.from_dict({"deck_id": "d", "title": "T", "theme": {"body_size_pt": 1.7},
+                               "slides": [{"slide_id": "s1", "title": "x"}]})
+    assert spec.theme.body_size_pt == 2
+    # The validator then reports the tiny font in plain words.
+    assert any(i.code == "DECK_FONT_TOO_SMALL" for i in validate_deck_spec(spec))

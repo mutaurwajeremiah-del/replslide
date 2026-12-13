@@ -11,7 +11,7 @@ import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
-from xml.sax.saxutils import escape as xml_escape
+from core.xmltext import xml_escape
 
 from application.autosave_service import AutosaveService
 from application.backend_selector import BackendChoice, select_backend
