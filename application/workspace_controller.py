@@ -649,8 +649,8 @@ class WorkspaceController:
 
         self.extensions = ExtensionService(
             extensions_dir=self._paths.config_dir / "extensions",
-            disabled_ids=() if not self._safe_mode else ("pw.cpp-classroom", "pw.teaching-snippets", "pw.classroom-hints"),
             on_disabled_changed=lambda ids: self.settings.set("extensions.disabled_ids", list(ids)),
+            safe_mode=self._safe_mode,
         )
         if not self._safe_mode:
             saved_disabled = self.settings.get("extensions.disabled_ids")

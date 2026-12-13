@@ -55,13 +55,17 @@ class ExtensionService:
         extensions_dir: Optional[Path] = None,
         disabled_ids: Sequence[str] = (),
         on_disabled_changed: Callable[[Tuple[str, ...]], None] = lambda ids: None,
+        safe_mode: bool = False,
     ) -> None:
         self._extensions_dir = extensions_dir
+        self._safe_mode = safe_mode
         self._disabled: set[str] = {str(x).strip().lower() for x in disabled_ids if str(x).strip()}
         self._on_disabled_changed = on_disabled_changed
         self._builtins: dict[str, ExtensionManifest] = {
             ext.id: ext for ext in builtin_extensions()
         }
+        if safe_mode:
+            self._disabled.update(self._builtins)
         self._user: dict[str, ExtensionManifest] = {}
         self._load_faults: dict[str, str] = {}
         self._runtime_faults: dict[str, str] = {}
@@ -94,6 +98,10 @@ class ExtensionService:
                     )
                     continue
                 self._user[manifest.id] = manifest
+                if self._safe_mode:
+                    # --safe promises "all extensions disabled": the teacher's own ones too,
+                    # since a broken one is exactly why safe mode is used (HPB-016).
+                    self._disabled.update({manifest.id, manifest.id.strip().lower()})
             except Exception as exc:
                 logger.warning("Failed to load user extension %s: %s", candidate, exc)
                 self._load_faults[str(candidate)] = str(exc)

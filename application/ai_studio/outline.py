@@ -88,6 +88,11 @@ def repair_copied_json(text: str) -> str:
     end of every line, and Markdown escapes such as ``https\\://``. Valid JSON has none of these
     (no raw newline can follow a backslash, and only ``"\\/bfnrtu`` may), so a reply that already
     parses never reaches this."""
+    try:
+        json.loads(text)
+        return text  # already valid JSON: never touch its strings (HPB-010)
+    except ValueError:
+        pass
     t = html.unescape(text).replace("\u00a0", " ")
     t = re.sub(r"\\[ \t]*(\r?\n)", r"\1", t)
     # Walk escape pairs left to right so an escaped backslash (two backslashes) is kept whole.
@@ -146,13 +151,23 @@ def parse_outline(payload: Mapping[str, Any]) -> Tuple[OutlineDraft, List[Valida
             )
         )
         return draft, issues
-    for i, o in enumerate(payload.get("objectives") or []):
+    def items(key: str, what: str) -> List[Any]:
+        """The list under ``key``; any other type is reported, never iterated (HP-004)."""
+        value = payload.get(key)
+        if value is None:
+            return []
+        if isinstance(value, list):
+            return value
+        bad(what, f"'{key}' should be a list")
+        return []
+
+    for i, o in enumerate(items("objectives", "objectives")):
         t = _text(o, 240)
         if len(t) >= 8:
             draft.objectives.append(t)
         else:
             bad(f"objective {i + 1}", "empty or too short")
-    for i, m in enumerate(payload.get("misconceptions") or []):
+    for i, m in enumerate(items("misconceptions", "misconceptions")):
         if not isinstance(m, Mapping) or not _text(m.get("misconception")):
             bad(f"misconception {i + 1}", "missing 'misconception'")
             continue
@@ -166,11 +181,13 @@ def parse_outline(payload: Mapping[str, Any]) -> Tuple[OutlineDraft, List[Valida
                 repair_explanation=_text(m.get("repair_explanation")),
             )
         )
-    for i, p in enumerate(payload.get("polls") or []):
+    for i, p in enumerate(items("polls", "polls")):
         if not isinstance(p, Mapping):
             bad(f"poll {i + 1}", "not an object")
             continue
-        opts = [_text(x, 120) for x in (p.get("options") or []) if _text(x, 120)]
+        raw_opts = p.get("options")
+        # A string is not a list of options: "yes" must not become the poll y / e / s.
+        opts = [_text(x, 120) for x in raw_opts if _text(x, 120)] if isinstance(raw_opts, list) else []
         q, correct = _text(p.get("question"), 300), _text(p.get("correct_option"), 120)
         if not q or not 2 <= len(opts) <= 6:
             bad(f"poll {i + 1}", "needs a question and 2-6 options")
@@ -197,7 +214,7 @@ def parse_outline(payload: Mapping[str, Any]) -> Tuple[OutlineDraft, List[Valida
                 explanation=_text(p.get("explanation")),
             )
         )
-    for i, s in enumerate(payload.get("sources") or []):
+    for i, s in enumerate(items("sources", "sources")):
         if not isinstance(s, Mapping) or not _text(s.get("title")):
             bad(f"source {i + 1}", "missing 'title'")
             continue

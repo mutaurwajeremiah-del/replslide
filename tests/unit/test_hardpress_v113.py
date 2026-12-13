@@ -395,3 +395,67 @@ def test_hp019_member_name_with_a_nul_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValidationError):
         import_project(zp, tmp_path / "dest", name="Imported")
     assert not (tmp_path / "dest" / "Imported").exists()
+
+
+# --- HPB-016: --safe disables the teacher's own extensions too ---------------------------------
+
+
+def test_hpb016_safe_mode_disables_user_extensions(tmp_path: Path) -> None:
+    from application.extension_service import ExtensionService
+
+    ext_dir = tmp_path / "extensions"
+    ext_dir.mkdir()
+    (ext_dir / "custom.pwext.json").write_text(json.dumps({
+        "id": "teacher.custom-ext", "name": "Custom", "version": "1.0.0",
+        "snippets": {"python": [{"prefix": "s", "body": ["print('hi')"], "description": "d"}]},
+    }), encoding="utf-8")
+    normal = ExtensionService(extensions_dir=ext_dir)
+    assert "teacher.custom-ext" in [m.id for m in normal.enabled_manifests()]
+    safe = ExtensionService(extensions_dir=ext_dir, safe_mode=True)
+    assert safe.enabled_manifests() == ()
+    assert "teacher.custom-ext" in [m.id for m in safe.all_manifests()], "listed, just not running"
+
+
+# --- HP-004: a chatbot reply with fields of the wrong type -----------------------------------------
+
+
+@pytest.mark.parametrize("value", [5, True, 3.5, 0, "", False, "text", {"a": 1}])
+@pytest.mark.parametrize("field", ["objectives", "misconceptions", "polls", "sources"])
+def test_hp004_non_list_field_is_reported_not_raised(field: str, value) -> None:
+    from application.ai_studio.outline import parse_outline
+
+    draft, issues = parse_outline({field: value})
+    assert getattr(draft, field) == []
+    assert any(f"'{field}' should be a list" in i.message for i in issues), issues
+
+
+def test_hp004_poll_options_must_be_a_list() -> None:
+    from application.ai_studio.outline import parse_outline
+
+    for options in ("yes", 5):
+        draft, issues = parse_outline({"polls": [{"question": "Pick one", "options": options}]})
+        assert draft.polls == [], "a string must not become one option per letter"
+        assert any("2-6 options" in i.message for i in issues)
+    draft, _ = parse_outline({"polls": [{"question": "Pick one", "options": ["yes", "no"]}]})
+    assert draft.polls[0].options == ["yes", "no"]
+
+
+def test_hp004_end_to_end_from_pasted_text_never_raises() -> None:
+    from application.ai_studio.outline import parse_outline, payload_from_text
+
+    draft, issues = parse_outline(payload_from_text('{"objectives": 5, "polls": true}'))
+    assert draft.empty and len(issues) == 2
+
+
+# --- HPB-010: valid JSON is never rewritten by the copy-damage repair --------------------------------
+
+
+def test_hpb010_repair_copied_json_leaves_valid_json_alone() -> None:
+    from application.ai_studio.outline import payload_from_text, repair_copied_json
+
+    obj = {"schema": 1, "code": "a && b", "entity": "&#x20;&amp;lt;div&gt;", "path": "C:\\\\x"}
+    raw = json.dumps(obj, ensure_ascii=False)
+    assert repair_copied_json(raw) == raw
+    # The repair still fixes what a chatbot's Copy button does.
+    damaged = '{\\\n&#x20;&#x20;"objectives": ["Explain https\\://x.org links"]\\\n}'
+    assert payload_from_text(damaged) == {"objectives": ["Explain https://x.org links"]}
