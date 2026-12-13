@@ -668,3 +668,57 @@ def test_hp014_equation_list_says_how_many_were_left_out() -> None:
     assert len(equations_in(text)) == MAX_EQUATIONS
     assert "first 50 of 200" in equations_note(text)
     assert equations_note("$x$") == ""
+
+
+# --- HP-009: requests http.server rejects still count against the share's limit ------
+
+def _hp009_raw(host, port, data, wait=0.3):
+    import socket
+    s = socket.create_connection((host, port), timeout=5)
+    s.sendall(data)
+    s.settimeout(wait)
+    out = b""
+    try:
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            out += chunk
+    except socket.timeout:
+        pass
+    finally:
+        s.close()
+    return out
+
+
+@pytest.fixture()
+def hp009_server():
+    from domain.classroom_share import ShareSnapshot
+    from infrastructure.network.lan_server import ClassroomServer
+    srv = ClassroomServer("127.0.0.1", 0, "123456",
+                          lambda: ShareSnapshot(version=1).to_public_dict(),
+                          "<html></html>", clock=lambda: 0.0)
+    srv.start()
+    try:
+        yield srv
+    finally:
+        srv.stop()
+
+
+def test_hp009_malformed_requests_use_up_the_budget(hp009_server) -> None:
+    host, port = hp009_server.address
+    flood = b"GET / HTTP/1.0\r\n" + b"X: y\r\n" * 600 + b"\r\n"
+    for _ in range(70):
+        _hp009_raw(host, port, flood, wait=0.05)
+    after = _hp009_raw(host, port, b"GET / HTTP/1.0\r\n\r\n")
+    assert b"429" in after.split(b"\r\n")[0]
+
+
+def test_hp009_bad_request_answers_in_json(hp009_server) -> None:
+    import json
+    host, port = hp009_server.address
+    out = _hp009_raw(host, port, b"GET / NOT-HTTP\r\n\r\n")
+    head, _, body = out.partition(b"\r\n\r\n")
+    assert head.split(b"\r\n")[0].split(b" ")[1] == b"400"
+    assert b"application/json" in head
+    assert "error" in json.loads(body.decode("utf-8"))
