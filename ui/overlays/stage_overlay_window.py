@@ -128,6 +128,22 @@ def _query_external_hwnd_client_rect(hwnd: int) -> Optional[tuple[int, int, int,
         return None
 
 
+def _screen_for_physical_rect(px_rect: tuple[int, int, int, int]):
+    """The screen that holds most of a rectangle given in physical pixels. QScreen geometry is
+    logical, so asking screenAt() with a physical point picked the wrong screen at 200 %
+    scaling (HPB-021). Qt 6 keeps a screen's origin native and scales only its size."""
+    px, py, pw, ph = px_rect
+    best, best_area = None, 0
+    for scr in QGuiApplication.screens():
+        dpr_s = max(1.0, float(scr.devicePixelRatio()))
+        sg = scr.geometry()
+        w = min(px + pw, sg.x() + round(sg.width() * dpr_s)) - max(px, sg.x())
+        h = min(py + ph, sg.y() + round(sg.height() * dpr_s)) - max(py, sg.y())
+        if w > 0 and h > 0 and w * h > best_area:
+            best, best_area = scr, w * h
+    return best
+
+
 def _physical_to_logical_rect(px_rect: tuple[int, int, int, int]) -> QRect:
     """Convert physical Win32 screen coordinates into Qt logical geometry across mixed-DPI displays."""
     px, py, pw, ph = px_rect
@@ -153,19 +169,27 @@ def _physical_to_logical_rect(px_rect: tuple[int, int, int, int]) -> QRect:
             if hmon and user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
                 mon_left, mon_top = int(mi.rcMonitor.left), int(mi.rcMonitor.top)
                 mon_w = max(1, int(mi.rcMonitor.right - mi.rcMonitor.left))
+                mon_h = max(1, int(mi.rcMonitor.bottom - mi.rcMonitor.top))
+                # Match the monitor by its native size first; the logical origin of a screen on
+                # a mixed-DPI desktop need not equal (or scale to) its native origin (HPB-021).
+                sized = []
                 for scr in QGuiApplication.screens():
                     dpr_s = max(1.0, float(scr.devicePixelRatio()))
                     sg = scr.geometry()
-                    if abs(round(sg.width() * dpr_s) - mon_w) <= 4 and (
-                        abs(sg.x() - mon_left) <= 4 or abs(round(sg.x() * dpr_s) - mon_left) <= 4
-                    ):
-                        best_screen = scr
-                        best_nat_origin = (mon_left, mon_top)
-                        break
+                    if abs(round(sg.width() * dpr_s) - mon_w) <= 4 and abs(round(sg.height() * dpr_s) - mon_h) <= 4:
+                        sized.append(scr)
+                if sized:
+                    def _origin_gap(scr) -> int:
+                        dpr_s = max(1.0, float(scr.devicePixelRatio()))
+                        sg = scr.geometry()
+                        return min(abs(sg.x() - mon_left) + abs(sg.y() - mon_top),
+                                   abs(round(sg.x() * dpr_s) - mon_left) + abs(round(sg.y() * dpr_s) - mon_top))
+                    best_screen = min(sized, key=_origin_gap)
+                    best_nat_origin = (mon_left, mon_top)
         except Exception:
             best_screen = None
 
-    screen = best_screen or QGuiApplication.screenAt(QPoint(cx, cy)) or QGuiApplication.primaryScreen()
+    screen = best_screen or _screen_for_physical_rect(px_rect) or QGuiApplication.primaryScreen()
     if screen is None:
         return QRect(px, py, pw, ph)
     dpr = max(1.0, float(screen.devicePixelRatio()))

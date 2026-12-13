@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from PySide6.QtWidgets import QApplication
 
 
@@ -239,3 +240,71 @@ def test_hpb017_very_long_line_is_left_plain_and_later_lines_are_coloured(app) -
     finally:
         ed.deleteLater()
         QApplication.processEvents()
+
+
+# --- HPB-021: overlay geometry on a mixed-DPI desktop (200 % laptop + 100 % projector) -------------
+
+
+class _DpiScreen(_FakeScreen):
+    def __init__(self, name: str, rect, dpr: float) -> None:
+        super().__init__(name, rect)
+        self._dpr = dpr
+
+    def devicePixelRatio(self) -> float:
+        return self._dpr
+
+
+def test_hpb021_qt_path_picks_the_screen_holding_the_physical_rect(app, monkeypatch) -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QGuiApplication
+
+    import ui.overlays.stage_overlay_window as sow
+
+    s0 = _DpiScreen("Laptop", QRect(0, 0, 960, 540), 2.0)
+    s1 = _DpiScreen("Projector", QRect(960, 0, 1920, 1080), 1.0)
+    monkeypatch.setattr(QGuiApplication, "screens", staticmethod(lambda: [s0, s1]))
+    monkeypatch.setattr(QGuiApplication, "primaryScreen", staticmethod(lambda: s0))
+    monkeypatch.setattr(sow.sys, "platform", "linux")
+    r = sow._physical_to_logical_rect((0, 0, 1920, 1080))
+    assert (r.width(), r.height()) == (960, 540)
+
+
+def _patch_win32_monitors(monkeypatch, phys: dict) -> None:
+    import ctypes
+
+    def fake_mfp(pt, _flags):
+        x, y = int(pt.x), int(pt.y)
+        for idx, (px, py, pw, ph) in phys.items():
+            if px <= x < px + pw and py <= y < py + ph:
+                return idx
+        return 1
+
+    def fake_gmi(hmon, lpmi):
+        px, py, pw, ph = phys[int(hmon)]
+        mi = ctypes.cast(lpmi, ctypes.POINTER(ctypes.c_long))
+        mi[1], mi[2], mi[3], mi[4] = px, py, px + pw, py + ph
+        mi[5], mi[6], mi[7], mi[8] = px, py, px + pw, py + ph
+        return 1
+
+    user32 = ctypes.windll.user32
+    monkeypatch.setattr(user32, "MonitorFromPoint", fake_mfp)
+    monkeypatch.setattr(user32, "GetMonitorInfoW", fake_gmi)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Win32 monitor path only runs on Windows")
+@pytest.mark.parametrize("projector_logical_x", [1920, 3840])  # contiguous layout, Qt 6 native origin
+def test_hpb021_win32_path_maps_the_100_percent_projector_at_full_size(app, monkeypatch, projector_logical_x) -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QGuiApplication
+
+    from ui.overlays.stage_overlay_window import _physical_to_logical_rect
+
+    s0 = _DpiScreen("Laptop", QRect(0, 0, 1920, 1080), 2.0)
+    s1 = _DpiScreen("Projector", QRect(projector_logical_x, 0, 1280, 720), 1.0)
+    _patch_win32_monitors(monkeypatch, {1: (0, 0, 3840, 2160), 2: (3840, 0, 1280, 720)})
+    monkeypatch.setattr(QGuiApplication, "screens", staticmethod(lambda: [s0, s1]))
+    monkeypatch.setattr(QGuiApplication, "primaryScreen", staticmethod(lambda: s0))
+    r = _physical_to_logical_rect((3840, 0, 1280, 720))
+    assert (r.x(), r.width(), r.height()) == (projector_logical_x, 1280, 720)
+    laptop = _physical_to_logical_rect((0, 0, 3840, 2160))
+    assert (laptop.width(), laptop.height()) == (1920, 1080)
