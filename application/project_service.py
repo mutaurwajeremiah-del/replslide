@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 # NOTE: In attach_reference(..., copy=False), if path is inside root its project-relative path is stored, otherwise its resolved path is stored with link=True.
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -35,6 +37,8 @@ _EXT_TO_LANGUAGE: dict[str, str] = {
     ".md": "markdown",
     ".txt": "text",
 }
+
+logger = logging.getLogger(__name__)
 
 
 class _ManifestSettingsPort:
@@ -245,11 +249,31 @@ class ProjectService:
         candidates = self._compute_pending_recovery()
         self._recovery_available = stale_detected or (len(candidates) > 0)
 
-        if not read_only and not is_create:
-            self._repo.touch_last_opened(root)
-            manifest.last_opened_utc = self._clock.utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            if not read_only and not is_create:
+                try:
+                    self._repo.touch_last_opened(root)
+                    manifest.last_opened_utc = self._clock.utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
+                except PersistenceError as exc:
+                    # project.pw.json is read-only or held open by another program: open the
+                    # project read-only and say why, rather than failing half-open (HPB-002).
+                    read_only = True
+                    read_only_reason = (
+                        "ReplSlide can't write this project's file (project.pw.json): it is "
+                        "read-only, or another program has it open. The project is open "
+                        "read-only; close it and open it again once the file can be written."
+                    )
+                    logger.warning("Opening read-only: %s (%s)", exc.info.code, exc.info.detail)
+                    self._read_only = True
+                    self._read_only_reason = read_only_reason
 
-        self._recents.add(str(root), manifest.name)
+            try:
+                self._recents.add(str(root), manifest.name)
+            except PersistenceError as exc:  # the recent-projects list is a convenience only
+                logger.warning("Could not update recent projects: %s", exc.info.detail)
+        except BaseException:
+            self.close()  # never leave a half-open project holding the lock
+            raise
         vs = self.view_state()
         self._publisher.publish(vs)
         return OpenResult(

@@ -142,3 +142,48 @@ def test_hp002b_stage_goes_to_the_projector_when_names_are_shared(app, monkeypat
     # A unique name still wins outright.
     projector._name = "Epson"
     assert dm.select_stage_screen(preferred_name="Epson", stage_on_external=False) is projector
+
+
+# --- HPB-002: a read-only project.pw.json -------------------------------------------------------
+
+
+def test_hpb002_read_only_project_file_opens_read_only_with_a_reason(teacher_win, tmp_path) -> None:
+    from contracts.commands import ProjectSpec
+
+    w = teacher_win
+    w.controller.create_project(ProjectSpec(name="ROManifest", location=str(tmp_path), language="python"))
+    proot = w.controller.projects.root
+    w._close_current_project()
+    QApplication.processEvents()
+    manifest = proot / "project.pw.json"
+    os.chmod(manifest, stat.S_IREAD)
+    try:
+        w._open_project_folder(proot)
+        QApplication.processEvents()
+        projects = w.controller.projects
+        assert projects.root == proot
+        assert projects.read_only is True
+        assert "project.pw.json" in (projects.view_state().read_only_reason or "")
+        assert w.pages.currentIndex() == 1
+        assert not any("Cannot Open Project" in s for s in w._seen), w._seen
+    finally:
+        os.chmod(manifest, stat.S_IWRITE | stat.S_IREAD)
+
+
+# --- HPB-006: the project folder disappears while open -----------------------------------------
+
+
+def test_hpb006_save_after_project_folder_moved_fails_plainly_and_makes_no_ghost(teacher_win, tmp_path) -> None:
+    from contracts.commands import ProjectSpec
+
+    c = teacher_win.controller
+    c.create_project(ProjectSpec(name="VanishProj", location=str(tmp_path), language="python"))
+    proot = c.projects.root
+    c.open_file("src/main.py")
+    c.update_buffer("src/main.py", "print('edited after vanish')\n")
+    proot.rename(tmp_path / "VanishProj_Moved")
+
+    assert c.save_file("src/main.py") is False
+    assert "moved, renamed or deleted" in c.last_save_error()
+    assert c.flush_recovery_snapshots() is False
+    assert not proot.exists(), "no empty ghost folder is recreated at the old path"

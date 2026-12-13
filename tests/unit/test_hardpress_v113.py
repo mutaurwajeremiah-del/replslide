@@ -278,3 +278,32 @@ def test_hp018_fractional_font_size_is_rounded_not_truncated() -> None:
     assert spec.theme.body_size_pt == 2
     # The validator then reports the tiny font in plain words.
     assert any(i.code == "DECK_FONT_TOO_SMALL" for i in validate_deck_spec(spec))
+
+
+# --- HP-020 / HPB-015: a damaged checkpoint ----------------------------------------------------
+
+
+@pytest.mark.parametrize("damage", [b"\xff\xfe\x00corrupt", "print('é')".encode("utf-8")[:8]])
+def test_hp020_damaged_checkpoint_is_refused_in_plain_words(tmp_path: Path, damage: bytes) -> None:
+    from application.checkpoint_service import CheckpointService
+    from contracts.errors import AppError
+
+    svc = CheckpointService(FakeClock())
+    entry = svc.create(tmp_path, rel_path="src/main.py", label="cp1", content="print('ok')\n")
+    (tmp_path / ".pw" / "checkpoints" / f"{entry.id}.snap").write_bytes(damage)
+    with pytest.raises(AppError) as info:
+        svc.restore(tmp_path, entry.id, current_content="current\n")
+    msg = info.value.info.safe_message
+    assert "cp1" in msg and "damaged" in msg and "codec" not in msg
+
+
+def test_hp020_infinite_line_count_in_index_skips_only_that_entry(tmp_path: Path) -> None:
+    from application.checkpoint_service import CheckpointService
+
+    svc = CheckpointService(FakeClock())
+    good = svc.create(tmp_path, rel_path="a.py", label="one", content="body")
+    idx = tmp_path / ".pw" / "checkpoints" / "index.json"
+    entries = json.loads(idx.read_text(encoding="utf-8"))
+    entries.append({"id": "bad", "rel_path": "a.py", "label": "x", "line_count": float("inf")})
+    idx.write_text(json.dumps(entries), encoding="utf-8")
+    assert [e.id for e in svc.list_checkpoints(tmp_path)] == [good.id]

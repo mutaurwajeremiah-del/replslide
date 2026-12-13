@@ -23,6 +23,17 @@ class AtomicFileStore:
     def write_text(self, rel: str, text: str, *, keep_backup: bool = True) -> Path:
         """Write text atomically to rel inside root, saving previous non-empty content to .bak first."""
         target = resolve_inside(self._root, rel)
+        if not self._root.is_dir():
+            # Never recreate the project folder itself: if it was moved, renamed or deleted
+            # while open, a save would otherwise rebuild an empty ghost folder (HPB-006).
+            raise PersistenceError(
+                "PROJECT_FOLDER_MISSING",
+                f"Couldn't save {PurePath(rel).name}: the project folder was moved, renamed or "
+                "deleted while it was open. Your changes are still in the editor; put the "
+                "folder back, or copy your work somewhere safe.",
+                recovery_action="retry",
+                detail=str(self._root),
+            )
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             if keep_backup and target.is_file():

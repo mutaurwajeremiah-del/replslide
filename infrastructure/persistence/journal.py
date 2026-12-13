@@ -216,6 +216,16 @@ class RecoveryJournal:
         if current_latest is not None and current_latest.sha256 == digest:
             return current_latest
 
+        project_root = self._dir.parent.parent  # <root>/.pw/journal
+        if not self._dir.is_dir() and not project_root.is_dir():
+            # The project folder was moved or deleted while open: don't rebuild it (HPB-006).
+            raise PersistenceError(
+                "PROJECT_FOLDER_MISSING",
+                "Couldn't keep a recovery copy: the project folder was moved, renamed or "
+                "deleted while it was open. Your changes are still in the editor.",
+                recovery_action="retry",
+                detail=str(project_root),
+            )
         self._dir.mkdir(parents=True, exist_ok=True)
         now = self._clock.utc_now()
         iso_utc = now.strftime("%Y-%m-%dT%H:%M:%SZ")
