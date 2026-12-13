@@ -307,3 +307,91 @@ def test_hp020_infinite_line_count_in_index_skips_only_that_entry(tmp_path: Path
     entries.append({"id": "bad", "rel_path": "a.py", "label": "x", "line_count": float("inf")})
     idx.write_text(json.dumps(entries), encoding="utf-8")
     assert [e.id for e in svc.list_checkpoints(tmp_path)] == [good.id]
+
+
+# --- HPB-014: NTFS alternate data streams in a project path ------------------------------------
+
+
+@pytest.mark.parametrize("rel", ["file.txt:stream", "src/a.py:hidden:$DATA", "dir:x/file.py"])
+def test_hpb014_resolve_inside_refuses_alternate_data_streams(tmp_path: Path, rel: str) -> None:
+    from contracts.errors import ValidationError
+    from core.pathsafe import check_archive_member, resolve_inside
+
+    with pytest.raises(ValidationError):
+        resolve_inside(tmp_path, rel)
+    with pytest.raises(ValidationError):
+        check_archive_member(rel)
+    assert resolve_inside(tmp_path, "src/file.txt") == (tmp_path / "src" / "file.txt").resolve()
+
+
+# --- HPB-013 / HP-019: archive member names ------------------------------------------------------
+
+
+def _project_manifest(tmp_path: Path) -> str:
+    from contracts.commands import ProjectSpec
+    from infrastructure.persistence.project_repository import JsonProjectRepository
+
+    src = JsonProjectRepository(FakeClock()).create(
+        ProjectSpec(name="SrcProj", location=str(tmp_path / "src"), language="python"))
+    return (src.root / "project.pw.json").read_text(encoding="utf-8")
+
+
+def test_hpb013_import_refuses_names_that_differ_only_in_case(tmp_path: Path) -> None:
+    import zipfile
+
+    from contracts.errors import ValidationError
+    from infrastructure.persistence.project_archive import import_project
+
+    zp = tmp_path / "case.zip"
+    with zipfile.ZipFile(zp, "w") as zf:
+        zf.writestr("project.pw.json", _project_manifest(tmp_path))
+        zf.writestr("src/Main.py", "# upper\n")
+        zf.writestr("src/main.py", "# lower\n")
+    with pytest.raises(ValidationError) as info:
+        import_project(zp, tmp_path / "dest", name="Imported")
+    assert "same file" in info.value.info.safe_message
+    assert not (tmp_path / "dest" / "Imported").exists()
+
+
+def test_hpb013_folder_entries_and_distinct_names_still_import(tmp_path: Path) -> None:
+    import zipfile
+
+    from infrastructure.persistence.project_archive import import_project
+
+    zp = tmp_path / "ok.zip"
+    with zipfile.ZipFile(zp, "w") as zf:
+        zf.writestr("project.pw.json", _project_manifest(tmp_path))
+        zf.writestr("src/", "")
+        zf.writestr("src/main.py", "print(1)\n")
+        zf.writestr("src/helper.py", "x = 1\n")
+    import_project(zp, tmp_path / "dest", name="Imported")
+
+
+def _raw_zip(members: list[tuple[bytes, bytes]]) -> bytes:
+    """A stored ZIP written byte by byte, so member names are exactly what we write."""
+    import struct
+    import zlib
+
+    local, central = bytearray(), bytearray()
+    for name, data in members:
+        crc = zlib.crc32(data) & 0xFFFFFFFF
+        offset = len(local)
+        local += struct.pack("<IHHHHHIIIHH", 0x04034B50, 20, 0, 0, 0, 0,
+                             crc, len(data), len(data), len(name), 0) + name + data
+        central += struct.pack("<IHHHHHHIIIHHHHHII", 0x02014B50, 20, 20, 0, 0, 0, 0, crc,
+                               len(data), len(data), len(name), 0, 0, 0, 0, 0, offset) + name
+    off = len(local)
+    return bytes(local + central + struct.pack("<IHHHHIIH", 0x06054B50, 0, 0, len(members),
+                                              len(members), len(central), off, 0))
+
+
+def test_hp019_member_name_with_a_nul_is_refused(tmp_path: Path) -> None:
+    from contracts.errors import ValidationError
+    from infrastructure.persistence.project_archive import import_project
+
+    manifest = _project_manifest(tmp_path).encode("utf-8")
+    zp = tmp_path / "nul.zip"
+    zp.write_bytes(_raw_zip([(b"proj/project.pw.json", manifest), (b"proj/evil.txt\x00.exe", b"x")]))
+    with pytest.raises(ValidationError):
+        import_project(zp, tmp_path / "dest", name="Imported")
+    assert not (tmp_path / "dest" / "Imported").exists()
