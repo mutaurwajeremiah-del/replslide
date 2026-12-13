@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shlex
@@ -109,6 +110,17 @@ def default_c_flags(
         recovery_action="choose_another_compiler",
     )
 
+def _ascii_build_stem(stem: str) -> str:
+    """The program's file name inside .build. MinGW's linker can read a source called
+    "lesson_🎓.c" but cannot write "lesson_🎓.exe" (HPB-018), so a non-ASCII name is
+    spelled in ASCII, with a short hash so two such files never share one program."""
+    if stem.isascii():
+        return stem
+    safe = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "-_ ") else "_" for ch in stem)
+    digest = hashlib.sha1(stem.encode("utf-8")).hexdigest()[:8]
+    return f"{safe.strip() or 'program'}_{digest}"
+
+
 def build_output_path(
     project_root: Path,
     source: Path,
@@ -146,7 +158,7 @@ def build_output_path(
             recovery_action="choose_another_file",
         )
 
-    output = root / ".build" / f"{source_path.stem}{exe_suffix}"
+    output = root / ".build" / f"{_ascii_build_stem(source_path.stem)}{exe_suffix}"
 
     if output.resolve() == source_path:
         raise ValidationError(

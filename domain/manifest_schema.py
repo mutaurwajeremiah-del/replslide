@@ -327,6 +327,14 @@ def migrate(raw: Mapping[str, Any]) -> dict[str, Any]:
     return data
 
 
+_NEWER_TOLERATED: tuple[str, ...] = (
+    "project_id:",
+    "created_utc:",
+    "last_opened_utc:",
+    "presentation.last_modified_utc:",
+)
+
+
 def parse_manifest(text: str) -> tuple[Manifest, SchemaCompat]:
     """Parse, classify, migrate (if older), and validate a project manifest JSON string."""
     encoded_len = len(text.encode("utf-8"))
@@ -365,14 +373,16 @@ def parse_manifest(text: str) -> tuple[Manifest, SchemaCompat]:
             detail="; ".join(problems) if problems else "schema_version: invalid",
         )
 
-    if compat == SchemaCompat.NEWER:
-        return Manifest.from_dict(raw), SchemaCompat.NEWER
-
+    # A file from a newer release is still checked field by field: forward compatibility only
+    # needs its unknown keys kept (they survive in ``extra``), not bad known fields (HP-001).
     working: Mapping[str, Any] = raw
     if compat == SchemaCompat.OLDER:
         working = migrate(raw)
 
     problems = validate(working)
+    if compat == SchemaCompat.NEWER:
+        # A newer release may change how ids and timestamps are written; tolerate only those.
+        problems = [p for p in problems if not p.startswith(_NEWER_TOLERATED)]
     if problems:
         raise ValidationError(
             "MANIFEST_INVALID",

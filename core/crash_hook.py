@@ -11,7 +11,9 @@ from contracts.enums import ErrorClass
 from contracts.errors import ErrorInfo
 from core.logging_config import redact
 
-_SAFE_CRASH_MESSAGE: str = "Something went wrong. Your work was saved to the recovery folder."
+# Deliberately promises nothing about saved work: the hook cannot know whether the recovery
+# folder is up to date. The app's crash handler adds what it actually managed to save.
+_SAFE_CRASH_MESSAGE: str = "Something went wrong."
 
 
 def install_crash_hook(

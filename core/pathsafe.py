@@ -102,7 +102,8 @@ def resolve_inside(root: Path, rel: PathLike) -> Path:
         )
     parts = [seg for seg in raw.replace("\\", "/").split("/") if seg not in ("", ".")]
     for seg in parts:
-        if seg == ".." or is_reserved_name(seg):
+        # ':' inside a name addresses a hidden NTFS alternate data stream ("file.txt:x").
+        if seg == ".." or ":" in seg or is_reserved_name(seg):
             raise ValidationError(
                 "PATH_ESCAPES_ROOT",
                 f"The path '{raw}' is not allowed inside '{root.name}'.",
@@ -186,7 +187,7 @@ def check_archive_member(name: str) -> None:
             f"Archive entry '{name}' does not name a valid file.",
         )
     for seg in segments:
-        if seg == ".." or is_reserved_name(seg):
+        if seg == ".." or ":" in seg or is_reserved_name(seg):
             raise ValidationError(
                 "ARCHIVE_UNSAFE_PATH",
                 f"Archive entry '{name}' contains an unsafe path segment.",
@@ -216,8 +217,29 @@ def safe_extract_zip(
         )
 
     declared_total = 0
+    seen: dict[str, str] = {}
     for info in infos:
+        # zipfile cuts a name at its first NUL, so check what the archive really declares
+        # (HP-019): "evil.txt\0.exe" must not be checked as "evil.txt".
+        declared = getattr(info, "orig_filename", info.filename)
+        if "\x00" in declared:
+            raise ValidationError(
+                "ARCHIVE_UNSAFE_PATH",
+                f"Archive entry '{info.filename}' has an invalid name, so the archive was not opened.",
+            )
         check_archive_member(info.filename)
+        # Windows folders ignore capital letters: "Main.py" and "main.py" are one file, and
+        # extracting both would silently overwrite one with the other (HPB-013).
+        key = info.filename.replace("\\", "/").strip("/").casefold()
+        other = seen.get(key)
+        if other is not None and not (info.is_dir() and other.endswith("/")):
+            raise ValidationError(
+                "ARCHIVE_NAME_CLASH",
+                f"The archive holds both '{other}' and '{info.filename}'. Windows treats these "
+                "as the same file, so the archive was not opened (nothing was overwritten).",
+                recovery_action="choose_another_file",
+            )
+        seen[key] = info.filename
         if _is_zip_symlink(info):
             raise ValidationError(
                 "ARCHIVE_UNSAFE_PATH",

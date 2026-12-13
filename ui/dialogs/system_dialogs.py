@@ -478,6 +478,20 @@ class RecoveryDialog(QDialog):
         self.accept()
 
 
+def find_summary(hits: Sequence[SearchHit]) -> str:
+    """The result line of Find in Project; says so when a limit stopped the search early
+    (HP-016 / HPB-005), so a cut-off list is never presented as all the matches."""
+    limit = getattr(hits, "limit", "")
+    if limit == "hits":
+        return (f"Showing the first {len(hits)} matches; there are more. "
+                "Tick Case or Whole word, or search for something longer, to narrow it down.")
+    if limit == "files":
+        files = getattr(hits, "max_files", 0)
+        return (f"{len(hits)} match(es) found in the first {files:,} files. This project has more "
+                "files than Find in Project searches, so some matches may be missing.")
+    return f"{len(hits)} match(es) found."
+
+
 class FindInProjectDialog(QDialog):
     """Search across all project text files and jump directly to file:line."""
 
@@ -550,7 +564,7 @@ class FindInProjectDialog(QDialog):
             self.table.setItem(row, 2, p_it)
         self.table.resizeColumnToContents(0)
         self.table.resizeColumnToContents(1)
-        self.lbl_summary.setText(f"{len(hits)} match(es) found.")
+        self.lbl_summary.setText(find_summary(hits))
 
     def _on_item_activated(self, item: QTableWidgetItem) -> None:
         first = self.table.item(item.row(), 0)

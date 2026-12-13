@@ -4,6 +4,7 @@ import argparse
 import logging
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -185,6 +186,17 @@ def parse_cli_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     return parser.parse_args(list(argv) if argv is not None else sys.argv[1:])
 
 
+def crash_recovery_note(saved: Optional[bool]) -> str:
+    """The sentence the crash dialog adds about unsaved work: only what is actually true."""
+    if saved is True:
+        return ("Your unsaved work was copied to the recovery folder; ReplSlide will offer it "
+                "back when you open the project again.")
+    if saved is False:
+        return ("ReplSlide could not copy your unsaved work to the recovery folder. "
+                "If the window still responds, save your files now with Ctrl+S.")
+    return "If the window still responds, save your work now with Ctrl+S."
+
+
 def _detect_system_dark() -> bool:
     try:
         hints = QGuiApplication.styleHints()
@@ -210,13 +222,22 @@ def create_application(
     qapp.setApplicationName("ReplSlide")
     qapp.setOrganizationName("ReplSlide")
 
+    crash_flush: list[Callable[[], Optional[bool]]] = []  # filled once the controller exists
+
     def _on_unhandled_crash(info: ErrorInfo, redacted_tb: str) -> None:
         logger.critical("Crash hook invoked: %s\n%s", info.code, redacted_tb)
+        saved: Optional[bool] = None
+        # Flush only on the GUI thread: the buffers live in Qt editors.
+        if crash_flush and threading.current_thread() is threading.main_thread():
+            try:
+                saved = crash_flush[0]()
+            except Exception:
+                saved = False
         try:
             QMessageBox.critical(
                 None,
                 "ReplSlide — Unexpected Error",
-                f"{info.safe_message}\n\nError code: {info.code}",
+                f"{info.safe_message} {crash_recovery_note(saved)}\n\nError code: {info.code}",
             )
         except Exception as exc:
             logger.debug("Could not display crash QMessageBox: %s", exc)
@@ -262,6 +283,7 @@ def create_application(
         gui_dispatch=dispatch,
         pdf_renderer=make_qtpdf_page_renderer(),
     )
+    crash_flush.append(controller.flush_recovery_snapshots)
 
     if demo_obj is None:
         controller.probe_environment(run_com_probe=run_com_probe)

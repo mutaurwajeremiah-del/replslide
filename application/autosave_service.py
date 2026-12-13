@@ -3,6 +3,7 @@ from __future__ import annotations
 # NOTE: last_autosave_time() updates whenever a recovery snapshot or file autosave completes through clock.utc_now().
 from datetime import datetime
 import hashlib
+import logging
 from typing import Callable, Optional, Protocol, Tuple
 
 from contracts.enums import SaveState
@@ -10,6 +11,8 @@ from contracts.errors import PersistenceError
 from contracts.ports import Clock, Scheduler, StatePublisher, TimerHandle
 from contracts.view_states import ProjectViewState
 from infrastructure.persistence.journal import RecoveryJournal
+
+logger = logging.getLogger(__name__)
 
 
 class BufferProvider(Protocol):
@@ -99,7 +102,12 @@ class AutosaveService:
         self._snapshot_timer = None
         if self._disposed:
             return
-        self.flush_snapshots()
+        try:
+            self.flush_snapshots()
+        except PersistenceError as exc:
+            # A timer callback must never raise into Qt (that is the crash dialog); the next
+            # save reports the problem in plain words.
+            logger.warning("Recovery snapshot failed: %s", exc.info.detail or exc.info.code)
 
     def _on_file_timer(self) -> None:
         """Timer callback to autosave all dirty files and re-arm only if files remain dirty."""

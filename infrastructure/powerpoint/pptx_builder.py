@@ -9,7 +9,7 @@ import struct
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
-from xml.sax.saxutils import escape as xml_escape
+from core.xmltext import xml_escape, xml_number
 
 from core.atomicio import atomic_write_text, replace_with_retry
 from domain.ai_studio.deck_spec import (
@@ -271,7 +271,7 @@ def _chart_xml(chart: ChartSpec, theme: DeckThemeTokens) -> str:
     for s_idx, ser in enumerate(chart.series):
         clr = palette[s_idx % len(palette)]
         vals = [ser.values[i] if i < len(ser.values) else 0.0 for i in range(len(cats))]
-        val_pts = "".join(f'<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>' for i, v in enumerate(vals))
+        val_pts = "".join(f'<c:pt idx="{i}"><c:v>{xml_number(v)}</c:v></c:pt>' for i, v in enumerate(vals))
         col_letter = chr(ord("B") + s_idx)
         series_xml.append(
             "<c:ser>"

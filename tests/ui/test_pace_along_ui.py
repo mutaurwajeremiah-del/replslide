@@ -39,7 +39,12 @@ def test_pace_along_types_interrupts_and_undoes(tmp_path: Path) -> None:
         ed.setTextCursor(cur)
         w.pace_along._base_ms = lambda: 10
         assert w.execute_command("edit.pace_along")
-        _wait(600)
+        # Wait for typing to finish rather than a fixed 600 ms: on a busy machine the
+        # 10 ms timer ticks run late (HP-005).
+        for _ in range(100):
+            _wait(50)
+            if not w.pace_along.active:
+                break
         assert ed.toPlainText().endswith("int total = 0;")
         assert not w.pace_along.active
         ed.undo()

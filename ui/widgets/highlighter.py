@@ -22,6 +22,7 @@ _PY_CONSTANTS = frozenset({"None", "True", "False", "NULL", "nullptr", "true", "
 _ESCAPE = re.compile(r"\\(?:[abfnrtv\\'\"0?]|x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|u[0-9A-Fa-f]{4})|%[-+ #0]*\d*(?:\.\d+)?[hlLzjt]*[diouxXeEfFgGcspn%]")
 _BRACKET_OPEN = "([{"
 _BRACKET_CLOSE = ")]}"
+_MAX_HIGHLIGHT_LINE = 20_000  # characters; longer lines are shown uncoloured
 _STATE_STRIDE = 4  # low bits: comment/string state (0..3); the rest: bracket depth
 
 
@@ -215,8 +216,14 @@ class RuleHighlighter(QSyntaxHighlighter):
     def highlightBlock(self, text: str) -> None:
         """Highlight one block (VS Code token colours) carrying comment state and bracket depth."""
         length = len(text)
-        occupied = [False] * length
         raw_prev = super().previousBlockState()
+        if length > _MAX_HIGHLIGHT_LINE:
+            # A minified or generated line (tens of KB on one line): colouring it token by
+            # token froze the window for seconds (HPB-017). Leave it plain, like VS Code does,
+            # and carry the previous line's state so the lines after it are coloured right.
+            self.setCurrentBlockState(raw_prev)
+            return
+        occupied = [False] * length
         depth = 0 if raw_prev < 0 else raw_prev // _STATE_STRIDE
 
         prefix_match = self._patterns["preprocessor"].search(text)

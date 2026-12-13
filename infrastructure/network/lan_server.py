@@ -107,6 +107,17 @@ class ClassroomServer:
             def _json(self, code: int, obj: dict) -> None:
                 self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
+            def send_error(self, code, message=None, explain=None):
+                # http.server answers a request it cannot parse (bad request line, too many or
+                # too long headers, a huge URL) here, before do_GET/_gate runs. Count it against
+                # the same per-address budget and answer in the server's own JSON shape.
+                self.close_connection = True
+                if getattr(self, "request_version", "") == "HTTP/0.9":
+                    self.request_version = "HTTP/1.0"  # a garbage line still gets a status line
+                if not server.req_limit.allow(self.client_address[0]):
+                    code, message = 429, "Too many requests. Wait a moment."
+                self._json(code, {"error": message or "Bad request"})
+
             def _gate(self, method: str) -> Optional[str]:
                 if not server.req_limit.allow(self.client_address[0]):
                     self._json(429, {"error": "Too many requests. Wait a moment."})

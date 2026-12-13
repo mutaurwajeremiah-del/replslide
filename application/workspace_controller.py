@@ -11,7 +11,7 @@ import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
-from xml.sax.saxutils import escape as xml_escape
+from core.xmltext import xml_escape
 
 from application.autosave_service import AutosaveService
 from application.backend_selector import BackendChoice, select_backend
@@ -649,8 +649,8 @@ class WorkspaceController:
 
         self.extensions = ExtensionService(
             extensions_dir=self._paths.config_dir / "extensions",
-            disabled_ids=() if not self._safe_mode else ("pw.cpp-classroom", "pw.teaching-snippets", "pw.classroom-hints"),
             on_disabled_changed=lambda ids: self.settings.set("extensions.disabled_ids", list(ids)),
+            safe_mode=self._safe_mode,
         )
         if not self._safe_mode:
             saved_disabled = self.settings.get("extensions.disabled_ids")
@@ -930,7 +930,14 @@ class WorkspaceController:
         return qr_matrix(text)
 
     def _share_snapshot(self, opts):
-        from domain.classroom_share import MAX_CODE_CHARS, ShareSnapshot, equations_in, fmt_ns, shared_notes
+        from domain.classroom_share import (
+            ShareSnapshot,
+            equations_in,
+            equations_note,
+            fmt_ns,
+            shared_code,
+            shared_notes,
+        )
 
         st = self.presentation.view_state()
         title = st.slides[st.slide_index - 1].title if 1 <= st.slide_index <= len(st.slides) else ""
@@ -938,11 +945,14 @@ class WorkspaceController:
         code = ""
         # Code goes out only while the lecturer is actually showing it (main or second view).
         if opts.code and key in self._buffers and "code" in self.share.presenting:
-            code = self._buffers[key].text[:MAX_CODE_CHARS]
+            code = shared_code(self._buffers[key].text)
         notes = ""
         if opts.notes and self.projects.root is not None:
             try:
                 notes = shared_notes(self.load_notes())
+                eq_note = equations_note(notes)
+                if eq_note:
+                    notes = f"{notes}\n\n{eq_note}"
             except Exception:
                 logger.debug("shared notes unavailable", exc_info=True)
         bench = ()
@@ -1812,6 +1822,21 @@ class WorkspaceController:
         if active is None:
             return False
         return self.save_file(active)
+
+    def flush_recovery_snapshots(self) -> Optional[bool]:
+        """Copy every unsaved buffer to the recovery folder now, skipping the autosave wait.
+
+        Used by the crash handler so its message can say truthfully what was kept. Returns
+        True when the copy was made, False when it failed, and None when no project is open.
+        """
+        if self._autosave is None:
+            return None
+        try:
+            self._autosave.flush_snapshots()
+            return True
+        except Exception:
+            logger.exception("Could not copy unsaved work to the recovery folder")
+            return False
 
     def save_file(self, key: str) -> bool:
         root = self.projects.root

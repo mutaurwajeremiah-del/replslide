@@ -21,6 +21,9 @@ SHARE_OPEN = "<!-- share -->"
 SHARE_CLOSE = "<!-- /share -->"
 MAX_CODE_CHARS = 200_000
 MAX_NOTES_CHARS = 50_000
+MAX_EQUATIONS = 50
+NOTES_SHORTENED = "(Notes shortened: only the first 50,000 characters are shared.)"
+CODE_SHORTENED = "… (Code shortened: only the first 200,000 characters are shared.)"
 
 
 @dataclass(frozen=True)
@@ -73,14 +76,39 @@ def shared_notes(markdown: str) -> str:
             break
         out.append(markdown[a + len(SHARE_OPEN):b].strip("\n"))
         pos = b + len(SHARE_CLOSE)
-    return "\n\n".join(p for p in out if p.strip())[:MAX_NOTES_CHARS]
+    joined = "\n\n".join(p for p in out if p.strip())
+    if len(joined) > MAX_NOTES_CHARS:
+        # Say so on the class page instead of stopping mid-sentence with no hint (HP-014).
+        joined = joined[: MAX_NOTES_CHARS - len(NOTES_SHORTENED) - 2].rstrip() + "\n\n" + NOTES_SHORTENED
+    return joined
 
 
-_EQ = re.compile(r"\$\$(.+?)\$\$|(?<![\\$])\$([^$\n]+?)\$", re.S)
+def shared_code(text: str) -> str:
+    """The code a class sees, with a closing line when it had to be shortened (HP-014)."""
+    if len(text) <= MAX_CODE_CHARS:
+        return text
+    return text[: MAX_CODE_CHARS - len(CODE_SHORTENED) - 1] + "\n" + CODE_SHORTENED
+
+
+# Inline maths follows the Pandoc rule: no space just inside either "$", and the closing "$"
+# is not followed by a digit, so "costs $5 and $6" stays prose (HP-006).
+_EQ = re.compile(r"\$\$(.+?)\$\$|(?<![\\$])\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?!\d)", re.S)
+
+
+def all_equations_in(text: str) -> Tuple[str, ...]:
+    return tuple((m.group(1) or m.group(2)).strip() for m in _EQ.finditer(text))
 
 
 def equations_in(text: str) -> Tuple[str, ...]:
-    return tuple((m.group(1) or m.group(2)).strip() for m in _EQ.finditer(text))[:50]
+    return all_equations_in(text)[:MAX_EQUATIONS]
+
+
+def equations_note(text: str) -> str:
+    """A line for the notes when the equation list had to be cut (HP-014), else ''."""
+    total = len(all_equations_in(text))
+    if total <= MAX_EQUATIONS:
+        return ""
+    return f"(The equation list shows the first {MAX_EQUATIONS} of {total} equations.)"
 
 
 def fmt_ns(ns: Optional[int]) -> str:

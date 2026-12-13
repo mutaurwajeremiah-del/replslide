@@ -82,7 +82,7 @@ class CheckpointService:
                 continue
             try:
                 line_count = max(0, int(raw_lc))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             out.append(
                 CheckpointEntry(
@@ -179,7 +179,16 @@ class CheckpointService:
                 "CHECKPOINT_MISSING_DATA",
                 f"Snapshot file for checkpoint '{entry.label}' is missing.",
             )
-        restored_text = snap_path.read_text(encoding="utf-8")
+        try:
+            restored_text = snap_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            # A killed save, a full disk or a sync client can leave a half-written file.
+            raise ValidationError(
+                "CHECKPOINT_UNREADABLE",
+                f"The checkpoint '{entry.label}' is damaged and can't be restored. "
+                "Your file and your other checkpoints are unchanged.",
+                detail=str(exc),
+            ) from exc
         if journal is not None:
             journal.snapshot(entry.rel_path, current_content)
         return entry, restored_text

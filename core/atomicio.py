@@ -50,13 +50,17 @@ def atomic_write_bytes(
     path: Path,
     data: bytes,
     *,
-    retries: int = 5,
-    backoff_s: float = 0.05,
+    retries: int = 3,
+    backoff_s: float = 0.02,
     sleep: Callable[[float], None] = time.sleep,
     replace: Callable[[Union[str, Path], Union[str, Path]], None] = os.replace,
     fsync: bool = True,
 ) -> None:
-    """Atomically write bytes to path via a sibling temporary file with retry on lock errors."""
+    """Atomically write bytes to path via a sibling temporary file with retry on lock errors.
+
+    Saves run on the window's thread, so the retry wait is kept short (0.02+0.04+0.08 s at
+    most): a file another program keeps open fails fast with a plain "try again" message
+    instead of freezing the window for seconds (HP-021)."""
     tmp_path = path.parent / f".{path.name}.{secrets.token_hex(6)}.tmp"
     try:
         with open(tmp_path, "xb") as handle:

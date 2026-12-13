@@ -206,15 +206,19 @@ def test_every_enabled_command_answers_the_first_press(win) -> None:
 
 def test_projector_preset_switches_quickly_and_still_resizes(win) -> None:
     before = win.workbench.editor.font().pixelSize()
-    t0 = time.perf_counter()
-    win.execute_command("view.projector_preset")
-    QApplication.processEvents()
-    ms = (time.perf_counter() - t0) * 1000
-    assert win.workbench.editor.font().pixelSize() > before
+    # Best of three, so a busy machine (the full suite) can't fail it on one slow switch (HP-005).
+    times = []
+    for _ in range(3):
+        t0 = time.perf_counter()
+        win.execute_command("view.projector_preset")
+        QApplication.processEvents()
+        times.append((time.perf_counter() - t0) * 1000)
+        assert win.workbench.editor.font().pixelSize() > before
+        win.execute_command("view.projector_preset")
+        QApplication.processEvents()
+        assert win.workbench.editor.font().pixelSize() == before
+    ms = min(times)
     assert ms < 1000, f"Projector Preset took {ms:.0f} ms (it re-styled every widget: 3.8 s before the fix)"
-    win.execute_command("view.projector_preset")
-    QApplication.processEvents()
-    assert win.workbench.editor.font().pixelSize() == before
 
 
 @pytest.mark.parametrize("cmd, words", [

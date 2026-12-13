@@ -11,7 +11,7 @@ screen (``MainWindow._on_screens_changed``).
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Optional, Sequence
+from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
 
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QGuiApplication, QPalette, QPixmap
@@ -306,7 +306,7 @@ class PresenterCoordinator(QObject):
         window: "MainWindow",
         *,
         screens: Callable[[], Sequence[ScreenInfo]] = qt_screens,
-        stage_screen: Optional[Callable[[], Optional[str]]] = None,
+        stage_screen: Optional[Callable[[], Optional[Union[str, ScreenInfo]]]] = None,
     ) -> None:
         super().__init__(window)
         self._w = window
@@ -401,10 +401,16 @@ class PresenterCoordinator(QObject):
         if callable(hook):
             hook(self._shown, self.mode)
 
-    def _qt_stage_screen(self) -> Optional[str]:
+    def _qt_stage_screen(self) -> Optional[ScreenInfo]:
         smw = self._w.stage_mode_window
         scr = smw.screen() if smw.isVisible() else None
-        return scr.name() if scr is not None else None
+        if scr is None:
+            return None
+        # Identify the screen by position, not name: a laptop panel and a projector often both
+        # report "Generic PnP Monitor" (HP-002 / HPB-019).
+        g = scr.availableGeometry()
+        return ScreenInfo(scr.name(), scr is QGuiApplication.primaryScreen(),
+                          (g.x(), g.y(), g.width(), g.height()))
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt naming
         if obj is self._w.stage_mode_window:
