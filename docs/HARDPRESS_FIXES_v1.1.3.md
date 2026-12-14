@@ -9,13 +9,14 @@ Every finding was reproduced on this branch before it was touched. Each fix has 
 regression test (no xfail) in `tests/unit/test_hardpress_v113.py` (**U**) or
 `tests/ui/test_hardpress_v113_ui.py` (**UI**), unless the row says otherwise.
 
-**Totals: 45 finding IDs. Fixed 35 (2 checked in real PowerPoint, 3 still need a live check on real screens), duplicates 7, not a bug 3, deferred 0.**
+**Totals: 45 finding IDs. Fixed 35 (2 checked in real PowerPoint, 1 checked live on real screens, 2 still need a live check on real screens), duplicates 7, not a bug 3, deferred 0.**
 
 | Verdict | Count |
 |---|---|
 | Fixed | 30 |
 | Fixed and checked in real PowerPoint | 2 |
-| Fixed, needs a live check (real screens) | 3 |
+| Fixed and checked live on real screens | 1 |
+| Fixed, needs a live check (real screens) | 2 |
 | Duplicate (fixed under the other ID) | 7 |
 | Not a bug | 3 |
 | Deferred | 0 |
@@ -64,20 +65,37 @@ regression test (no xfail) in `tests/unit/test_hardpress_v113.py` (**U**) or
 | HPB-016 | Safe mode (`--safe`) still loaded your own extensions. | Fixed | U `test_hpb016_safe_mode_disables_user_extensions` |
 | HPB-017 | Opening a file with one enormous line froze the editor for several seconds. | Fixed (that line is left uncoloured) | UI `test_hpb017_very_long_line_is_left_plain_and_later_lines_are_coloured` |
 | HPB-018 | C or C++ files with emoji or accents in the name would not build. | Fixed | U `test_hpb018_build_output_name_is_ascii_and_unique`, `test_hpb018_unicode_named_c_file_compiles` |
-| HPB-019 | With an unnamed or same-named projector, the presenter window never opened. | Duplicate of HP-002a | U `test_hpb019_presenter_screen_found_when_projector_has_no_name` |
+| HPB-019 | With an unnamed or same-named projector, the presenter window never opened. | Duplicate of HP-002a; the no-name case checked live on Spacedesk 2026-12-14 | U `test_hpb019_presenter_screen_found_when_projector_has_no_name` |
 | HPB-020 | The Stage landed on the laptop when the projector shared its name. | Duplicate of HP-002b | UI `test_hp002b_stage_goes_to_the_projector_when_names_are_shared` |
-| HPB-021 | On a laptop at 150% with a projector at 100%, overlays (pen, Spotlight) were the wrong size or on the wrong screen. | Fixed, needs live check (real mixed-scaling screens) | UI `test_hpb021_qt_path_picks_the_screen_holding_the_physical_rect`, `test_hpb021_win32_path_maps_the_100_percent_projector_at_full_size` |
+| HPB-021 | On a laptop at 150% with a projector at 100%, overlays (pen, Spotlight) were the wrong size or on the wrong screen. | Fixed, checked live on Spacedesk 2026-12-14 (see below) | UI `test_hpb021_qt_path_picks_the_screen_holding_the_physical_rect`, `test_hpb021_win32_path_maps_the_100_percent_projector_at_full_size` |
 
 ## Needs a live check
 
 These were fixed from what the code shows and tested with simulated screens, but were
-**not** observed on real hardware (on 2026-12-13 only the laptop screen was connected):
+**not** observed on real hardware:
 
-* **HP-002a, HP-002b (and HPB-019, HPB-020)** - two monitors that report the same name (for
-  example two Spacedesk displays): the presenter window and the Stage should each go to the
-  right screen.
-* **HPB-021** - laptop at 150% scaling with a projector at 100%: the pen and Spotlight overlays
-  should cover exactly the projected slide.
+* **HP-002a, HP-002b** - two monitors that report the same name. This cannot happen on the
+  teacher's PC: Qt names each Windows screen by its device (`\\.\DISPLAY1`, `\\.\DISPLAY4`), so
+  even two Spacedesk screens get different names. It needs a machine where Qt reports two
+  screens with one name. The no-name case (HPB-019) was checked live, see below.
+
+## Checked live on real screens (2026-12-14, Spacedesk)
+
+Laptop `\\.\DISPLAY1` 1920x1080 at 150%, Spacedesk `\\.\DISPLAY4` 1600x720 at 100% to its right
+(x=1920). The Spacedesk screen reports no maker and no model. App run from source (master
+e8939bc6) with the Sorting_Algorithms_Lesson sample and Live PowerPoint, driven in the
+background so the teacher could keep working. Positions are physical pixels read from Windows.
+
+| Check | Result | What was seen |
+|---|---|---|
+| HPB-019 Stage + Presenter View, projector with no name | PASS | F11: the Stage filled the Spacedesk screen exactly (1920,0 1600x720); the Presenter View opened on the laptop with current/next slide, notes and timer. Same result in both runs below. |
+| HPB-021 pen / Spotlight layer over the live show, as the PC is set up (`QT_FONT_DPI=120` is set machine-wide, so Qt sees both screens at 125%) | PASS | PowerPoint show on the projector at 2120,23 1200x675; the on-top ink layer at 2120,23 1200x675. |
+| HPB-021 same, true mixed scaling (`QT_FONT_DPI` removed for the app only: Qt sees 150% and 100%) | PASS | PowerPoint show at 2112,18 1216x684; ink layer at 2112,18 1216x684. |
+| HPB-021 before/after on the same screens | Both place it right | The v1.1.1 mapping also lands at 2112,18 1216x684 here: with the projector to the right of a 1920-pixel-wide laptop, Qt's and Windows' origins agree, which the old code handled. The fix matters when they differ (e.g. a 200% laptop, as in the tests); that layout was not available. |
+
+Not seen live: a real pen stroke and the Spotlight circle on the projector (both need the real
+mouse over the Spacedesk screen; a background-posted stroke was not taken as ink). The layer's
+size and position, which is what HPB-021 was about, were measured directly.
 
 ## Checked in real PowerPoint (2026-12-13, after the merge)
 
