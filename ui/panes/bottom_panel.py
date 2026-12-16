@@ -74,6 +74,13 @@ def benchmark_live_text(state: BenchmarkViewState) -> str:
         parts.append(f"about {mmss(state.eta_s)} left")
     return " · ".join(parts)
 
+def problems_total(state: ProblemsViewState) -> int:
+    """The one problem count shown by both the Problems tab and the status bar."""
+    if state.counts_by_category:
+        return sum(state.counts_by_category.values())
+    return sum(1 for it in state.items if not it.dismissed and not it.intentional)
+
+
 class BottomPanel(QWidget):
     """Collapsible bottom panel with Terminal, Output, Problems, and Benchmark Results (D5.6)."""
 
@@ -639,7 +646,7 @@ class BottomPanel(QWidget):
     def apply_problems_state(self, state: ProblemsViewState) -> None:
         self.problems_model.update_state(state)
         self.problems_tree.expandAll()
-        total = sum(state.counts_by_category.values())
+        total = problems_total(state)
         self.lbl_problems_badge.setText(f"Problems: {total}")
         self._set_tab_label(2, f"Problems  {total}" if total else "Problems")
         for cat, btn in self._cat_buttons.items():

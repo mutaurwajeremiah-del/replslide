@@ -1345,10 +1345,14 @@ class MainWindow(QMainWindow):
                 self.stage.btn_notes.setChecked(not self.stage.btn_notes.isChecked())
 
             elif cmd_id == "present.start":
+                # U5: Present (button or F5) opens Presenter View; other show starts don't.
+                self._present_command_pending = True
                 self.controller.presentation.start_show(from_current=False)
                 self._hint_projector()
                 self.focus_tip.maybe_show()
             elif cmd_id == "present.start_current":
+                # U5: Present (button or F5) opens Presenter View; other show starts don't.
+                self._present_command_pending = True
                 self.controller.presentation.start_show(from_current=True)
                 self._hint_projector()
                 self.focus_tip.maybe_show()
@@ -1772,7 +1776,9 @@ class MainWindow(QMainWindow):
         self.bottom_panel.apply_problems_state(state)
         self.workbench.update_gutter_diagnostics(state.items)
         if hasattr(self, "btn_problems"):
-            total = sum(state.counts_by_category.values())
+            from ui.panes.bottom_panel import problems_total
+
+            total = problems_total(state)
             active = [it for it in state.items if not it.dismissed and not it.intentional]
             errs = sum(1 for it in active if it.category.value == "compiler_error")
             warns = sum(1 for it in active if it.category.value in ("warning", "incomplete"))
@@ -2341,9 +2347,15 @@ class MainWindow(QMainWindow):
             and bool(self.controller.settings.get("display.stage_on_external"))
             and len(self.display_manager.descriptors()) >= 2
         ):
+            self._present_command_pending = False
             self._toggle_stage_mode()
             return
-        if not self.stage_mode_window.isVisible():
+        # One screen: only an explicit Present opens Presenter View. A show started any other
+        # way stays in the Stage pane, so the lecturer can keep coding with PageDown driving the
+        # slides (the mirrored-projector classroom flow).
+        requested = getattr(self, "_present_command_pending", False)
+        self._present_command_pending = False
+        if requested and not self.stage_mode_window.isVisible():
             self.presenter.open_for_present()
 
     def _end_show_from_presenter(self) -> None:
