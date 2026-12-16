@@ -41,7 +41,7 @@ from application.presenter_view import (
     private_notes,
 )
 from contracts.commands import COMMAND_BY_ID
-from contracts.enums import BlankKind
+from contracts.enums import BlankKind, SessionState
 from contracts.view_states import PresentationViewState
 from ui import chrome
 
@@ -436,7 +436,9 @@ class PresenterCoordinator(QObject):
         self.view.spotlight_requested.connect(lambda: window.execute_command("annot.spotlight_toggle"))
         self.view.apply_cue_requested.connect(lambda: window.execute_command("cue.apply"))
         self.view.annotate_requested.connect(self._toggle_annotation)
-        self.view.end_show_requested.connect(window._exit_stage_mode)
+        self.view.end_show_requested.connect(
+            getattr(window, "_end_show_from_presenter", window._exit_stage_mode)
+        )
         self.view.control_mode_requested.connect(self.set_mode)
         self.view.join_slide_requested.connect(lambda: window.execute_command("share.join_slide"))
         self.view.timer_toggle_requested.connect(lambda: window.execute_command("present.timer_toggle"))
@@ -445,6 +447,7 @@ class PresenterCoordinator(QObject):
         # One "Projector shows" menu, shared with the projector's pill.
         self.view.btn_source.setMenu(window.stage_mode_window.source_menu)
         self._shown = False  # the projector is on another screen: controls are on the laptop
+        self._present_single_screen = False
         self.mode = SLIDES
         self._target: Optional[QRect] = None  # the laptop's free area the view should fill
         window.stage_mode_window.installEventFilter(self)
@@ -544,11 +547,47 @@ class PresenterCoordinator(QObject):
                 self._set_shown(False)
         return False
 
+    def open_for_present(self) -> None:
+        """Open Presenter View directly for a running show (even on a single display)."""
+        self._present_single_screen = True
+        self.mode = SLIDES
+        act = self.view.control_actions.get(SLIDES)
+        if act is not None and not act.isChecked():
+            act.setChecked(True)
+        self.refresh_placement()
+        if self.view.isVisible():
+            self.view.raise_()
+            self.view.activateWindow()
+
     def refresh_placement(self) -> None:
-        """Show on the laptop screen while Stage Mode is on another one; hide otherwise."""
+        """Show on the laptop screen while Stage Mode is on another one, or on Present."""
         if not self._w.stage_mode_window.isVisible():
+            st = self._w.controller.presentation.view_state()
+            if self._present_single_screen and st.session_state is SessionState.RUNNING:
+                screens = list(self._screens())
+                primary = next((s for s in screens if s.is_primary), screens[0] if screens else None)
+                if primary is not None:
+                    x, y, w, h = primary.geometry
+                    self._target = QRect(x, y, w, h)
+                else:
+                    scr = QGuiApplication.primaryScreen()
+                    self._target = scr.availableGeometry() if scr is not None else QRect(0, 0, 1280, 720)
+                self._place_view()
+                if self.mode != SLIDES:
+                    self._set_shown(True)
+                    return
+                self._on_state(st)
+                if not self.view.isVisible():
+                    self._set_shown(True)
+                    self.view.current._shown = None
+                    self.view.next._shown = None
+                    self._on_state(st)
+                self._tick.start()
+                return
+            self._present_single_screen = False
             self._set_shown(False)
             return
+        self._present_single_screen = False
         target = choose_presenter_screen(list(self._screens()), self._stage_screen())
         if target is None:
             self._set_shown(False)  # single display or projector unplugged: pill on the projector
@@ -577,6 +616,10 @@ class PresenterCoordinator(QObject):
             view.setGeometry(rect)
 
     def _on_state(self, st: PresentationViewState) -> None:
+        if self._present_single_screen and st.session_state is not SessionState.RUNNING and not self._w.stage_mode_window.isVisible():
+            self._present_single_screen = False
+            self._set_shown(False)
+            return
         if not self.view.isVisible() and not self._w.stage_mode_window.isVisible():
             return
         try:

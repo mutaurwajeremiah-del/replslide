@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, List, Optional
 
 from contracts.errors import AppError, ValidationError
+from infrastructure.ai_studio.provider_http import friendly_network_error, urlopen_with_connect_timeout
 
 OPENALEX_API = "https://api.openalex.org/works"
 OPENALEX_HOST = "api.openalex.org"
@@ -105,12 +106,12 @@ def _https_get(url: str, *, timeout_s: float, opener: Optional[Callable[..., Any
         raise ValidationError("INSECURE_ENDPOINT", "Source search only uses https.")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout_s) as resp:
+        with urlopen_with_connect_timeout(req, read_timeout_s=timeout_s, opener=opener) as resp:
             data = resp.read(max_bytes + 1)
     except urllib.error.HTTPError as exc:
         raise AppError("SOURCE_HTTP_ERROR", f"{host} returned HTTP {exc.code}.") from exc
     except urllib.error.URLError as exc:
-        raise AppError("SOURCE_UNREACHABLE", f"Could not reach {host} ({exc.reason}).") from exc
+        raise AppError("SOURCE_UNREACHABLE", friendly_network_error(exc, host)) from exc
     except TimeoutError as exc:
         raise AppError("SOURCE_TIMEOUT", f"{host} did not answer in time.") from exc
     if len(data) > max_bytes:

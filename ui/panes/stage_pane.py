@@ -628,6 +628,8 @@ class StagePane(QWidget):
         hdr.insert_after_title(self.btn_close_temp)
 
         self.mode_combo = QComboBox(hdr)
+        self.mode_combo.setObjectName("headerCombo")
+        self.mode_combo.setFixedHeight(26)
         self.mode_combo.setAccessibleName("Presentation backend mode")
         self.mode_combo.setToolTip("How slides are shown: live PowerPoint, exported slide images, or text outline")
         self.mode_combo.addItem("Live PowerPoint", BackendMode.COM_LIVE)

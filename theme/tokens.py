@@ -208,6 +208,11 @@ class ThemeTokens:
                 ("text", "surface-elevated", 4.5),
                 ("text-muted", "surface-elevated", 4.5),
                 ("accent", "surface-elevated", 3.0),
+                ("on-accent", "accent", 4.5),
+                ("on-accent", "accent-hover", 4.5),
+                ("accent", "chrome-bg", 4.5),
+                ("accent", "surface-active", 4.5),
+                ("accent", "accent-subtle", 4.5),
             )
             for foreground, background, required in checks:
                 if foreground not in values or background not in values:

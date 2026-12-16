@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from application.checkpoint_service import RunHistoryEntry
-from contracts.enums import DiagnosticCategory, RunState
+from contracts.enums import DiagnosticCategory, RunState, StreamTag
 from contracts.view_states import WAITING_FOR_INPUT_HINT
 from core.units import format_bytes, format_duration
 from contracts.view_states import (
@@ -73,6 +73,13 @@ def benchmark_live_text(state: BenchmarkViewState) -> str:
     if state.eta_s is not None:
         parts.append(f"about {mmss(state.eta_s)} left")
     return " · ".join(parts)
+
+def problems_total(state: ProblemsViewState) -> int:
+    """The one problem count shown by both the Problems tab and the status bar."""
+    if state.counts_by_category:
+        return sum(state.counts_by_category.values())
+    return sum(1 for it in state.items if not it.dismissed and not it.intentional)
+
 
 class BottomPanel(QWidget):
     """Collapsible bottom panel with Terminal, Output, Problems, and Benchmark Results (D5.6)."""
@@ -167,6 +174,7 @@ class BottomPanel(QWidget):
         self.tabs.setAccessibleName("Bottom panel tabs")
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().hide()
+        self.tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._build_terminal_tab()
         self._build_output_tab()
         self._build_problems_tab()
@@ -568,9 +576,13 @@ class BottomPanel(QWidget):
             self.visualizer.reset()
         state = self._route_viz_lines(state)
         self.console.apply_run_state(state)
-        for line in state.output_stream:
-            if line.stream.value in ("stderr", "system"):
-                self.build_log.appendPlainText(line.text)
+        build_lines = [
+            line.text
+            for line in state.output_stream
+            if line.stream is StreamTag.STDERR or line.stream is StreamTag.SYSTEM
+        ]
+        if build_lines:
+            self.build_log.appendPlainText("\n".join(build_lines))
 
         active = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
         self._run_active = active
@@ -603,10 +615,12 @@ class BottomPanel(QWidget):
         from the Terminal; everything else passes through untouched."""
         if not self.viz_enabled or not state.output_stream:
             return state
+        if not any(line.stream is StreamTag.STDOUT and "@viz" in line.text for line in state.output_stream):
+            return state
         kept = []
         had_frames = bool(self.visualizer.timeline.frames)
         for line in state.output_stream:
-            if line.stream.value == "stdout" and is_viz_line(line.text):
+            if line.stream is StreamTag.STDOUT and "@viz" in line.text and is_viz_line(line.text):
                 self.visualizer.feed(line.text)
             else:
                 kept.append(line)
@@ -632,7 +646,7 @@ class BottomPanel(QWidget):
     def apply_problems_state(self, state: ProblemsViewState) -> None:
         self.problems_model.update_state(state)
         self.problems_tree.expandAll()
-        total = sum(state.counts_by_category.values())
+        total = problems_total(state)
         self.lbl_problems_badge.setText(f"Problems: {total}")
         self._set_tab_label(2, f"Problems  {total}" if total else "Problems")
         for cat, btn in self._cat_buttons.items():

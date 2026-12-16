@@ -140,8 +140,6 @@ class LanguageRegistry:
 _C_MAIN_TEMPLATE = (
     "#include <stdio.h>\n\n"
     "int main(void) {\n"
-    "    /* If prompts do not appear when output is piped, uncomment: */\n"
-    "    /* setvbuf(stdout, NULL, _IONBF, 0); */\n"
     '    printf("Hello\\n");\n'
     "    return 0;\n"
     "}\n"

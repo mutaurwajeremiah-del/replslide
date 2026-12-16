@@ -43,12 +43,11 @@ def test_block_opener_handles_trailing_comments_and_strings() -> None:
 
 
 def test_starter_templates_setvbuf_only_in_c() -> None:
-    """C starter template includes the setvbuf hint comment; Python starter does not."""
+    """Neither starter template needs manual setvbuf boilerplate anymore."""
     c_file, c_src = starter_template("c")
     assert c_file == "main.c"
     assert "#include <stdio.h>" in c_src
-    assert "/* If prompts do not appear when output is piped, uncomment: */" in c_src
-    assert "/* setvbuf(stdout, NULL, _IONBF, 0); */" in c_src
+    assert "setvbuf" not in c_src
     assert 'printf("Hello\\n");' in c_src
 
     py_file, py_src = starter_template("python")

@@ -333,6 +333,9 @@ def test_hp012_pagedown_from_the_code_editor_advances_a_running_show(teacher_win
         if w.controller.presentation.view_state().session_state.value == "running":
             break
     before = w.controller.presentation.view_state()
+    w.presenter.set_mode("app")
+    w.activateWindow()
+    pump(50)
     ed = w.workbench.editor
     ed.setFocus()
     pump(100)

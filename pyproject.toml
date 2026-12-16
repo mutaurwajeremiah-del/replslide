@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "replslide"
-version = "2.0.0"
+version = "2.0.1"
 description = "ReplSlide: an offline Windows desktop app for presentations that involve live coding."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -25,6 +25,7 @@ dev = [
     "ruff>=0.4.0",
     "mypy>=1.10.0",
     "pyinstaller>=6.0.0",
+    "py-spy>=0.3.14",
 ]
 
 [project.gui-scripts]

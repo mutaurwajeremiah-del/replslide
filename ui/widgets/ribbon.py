@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Callable, Mapping, Optional, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, QVariantAnimation, Signal
-from PySide6.QtGui import QKeyEvent, QMouseEvent
+from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 from application import ribbon_map as rm
 from contracts.commands import COMMAND_BY_ID
 from ui import chrome
-from ui.widgets.shared_chrome import PopoverItem, RibbonCardShell, StudioPopover, motion_duration
+from ui.widgets.shared_chrome import PopoverItem, RibbonCardShell, StudioPopover, motion_duration, token_qcolor
 
 Invoke = Callable[[str], object]
 
@@ -55,6 +55,7 @@ class RibbonButton(QToolButton):
         self._shortcut = shortcut
         self._label = item.label or (COMMAND_BY_ID[item.command_id].label if item.command_id in COMMAND_BY_ID else item.command_id)
         self._reason = ""
+        self._last_tooltip: str = ""
         self.setText(self._label.replace("&", "&&"))
         self.setAutoRaise(True)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -117,16 +118,22 @@ class RibbonButton(QToolButton):
         self._refresh_tooltip()
 
     def apply_state(self, *, enabled: bool, reason: str = "", checked: Optional[bool] = None) -> None:
-        self.setEnabled(enabled)
+        changed = (self.isEnabled() != enabled) or (self._reason != reason)
+        if self.isEnabled() != enabled:
+            self.setEnabled(enabled)
         self._reason = reason
         if checked is not None and self.isCheckable() and self.isChecked() != checked:
             self.blockSignals(True)
             self.setChecked(checked)
             self.blockSignals(False)
-        self._refresh_tooltip()
+        if changed:
+            self._refresh_tooltip()
 
     def _refresh_tooltip(self) -> None:
-        self.setToolTip(command_tooltip(self.command_id, self._label, self._shortcut, enabled=self.isEnabled(), reason=self._reason))
+        tip = command_tooltip(self.command_id, self._label, self._shortcut, enabled=self.isEnabled(), reason=self._reason)
+        if tip != self._last_tooltip:
+            self.setToolTip(tip)
+            self._last_tooltip = tip
 
 
 class RibbonGroupWidget(QFrame):
@@ -314,7 +321,7 @@ class RibbonTabPage(QWidget):
         self.tab = tab
         self.setObjectName("ribbonTabPage")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(6, 4, 30, 2)
+        lay.setContentsMargins(0, 4, 24, 2)
         lay.setSpacing(4)
         self.groups: dict[str, RibbonGroupWidget] = {}
         self._dividers: dict[str, QFrame] = {}
@@ -336,6 +343,20 @@ class RibbonTabPage(QWidget):
             w.hide()
             d.hide()
         self._single = False
+        self._last_fit_key: Optional[tuple] = None
+
+    def invalidate_fit_cache(self) -> None:
+        self._last_fit_key = None
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() in (
+            QEvent.Type.FontChange,
+            QEvent.Type.StyleChange,
+            QEvent.Type.ApplicationFontChange,
+            QEvent.Type.PaletteChange,
+        ):
+            self._last_fit_key = None
 
     def _divider(self) -> QFrame:
         d = QFrame(self)
@@ -366,12 +387,28 @@ class RibbonTabPage(QWidget):
             g.set_single_line(single)
         self.fit()
 
-    def fit(self) -> None:
+    def fit(self, *, force: bool = False) -> None:
         """Drop labels (Office-style) when the groups don't fit the card's width."""
         host = self.parentWidget()
         avail = host.width() if host is not None else self.width()  # stacked pages may lag behind
         if avail <= 0:
             return
+        fit_key = (
+            avail,
+            self._single,
+            tuple(
+                (
+                    gid,
+                    not g.isHidden(),
+                    g.caption.text(),
+                    tuple((id(w), not w.isHidden()) for w in g.hosted),
+                )
+                for gid, g in self.groups.items()
+            ),
+        )
+        if not force and fit_key == self._last_fit_key:
+            return
+        self._last_fit_key = fit_key
         # Office-style: drop labels group by group from the right until the row fits.
         groups = [g for g in self.groups.values() if not g.isHidden()]
         for g in groups:
@@ -468,43 +505,48 @@ class CommandRow(QFrame):
     tab_clicked = Signal(str)
     tab_double_clicked = Signal(str)
 
-    def __init__(self, invoke: Invoke, parent: QWidget, *, height: int = 36) -> None:
+    def __init__(self, invoke: Invoke, parent: QWidget, *, height: int = 42) -> None:
         super().__init__(parent)
         self.setObjectName("commandRow")
         self.setFixedHeight(height)
         self._invoke = invoke
+        btn_h = max(26, height - 12)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 2, 8, 2)
+        lay.setContentsMargins(10, 5, 10, 5)
         lay.setSpacing(4)
 
         self.btn_file = QToolButton(self)
         self.btn_file.setObjectName("commandRowFile")
         self.btn_file.setText("File")
+        self.btn_file.setFixedHeight(btn_h)
         self.btn_file.setAccessibleName("File menu")
         self.btn_file.setToolTip("File")
-        lay.addWidget(self.btn_file)
+        lay.addWidget(self.btn_file, 0, Qt.AlignmentFlag.AlignVCenter)
 
         run_box = QFrame(self)
         run_box.setObjectName("runSplit")
+        run_box.setFixedHeight(btn_h)
         rl = QHBoxLayout(run_box)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
         self.btn_run = QToolButton(run_box)
         self.btn_run.setObjectName("runSplitMain")
         self.btn_run.setText("Run")
+        self.btn_run.setFixedHeight(btn_h - 2)
         self.btn_run.setAccessibleName("Run active file")
         self.btn_run.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         chrome.bind_icon(self.btn_run, "play", role="success", size=14)
         self.btn_run.clicked.connect(lambda: self._invoke("run.run"))
         self.btn_run_menu = QToolButton(run_box)
         self.btn_run_menu.setObjectName("runSplitChevron")
+        self.btn_run_menu.setFixedHeight(btn_h - 2)
         self.btn_run_menu.setAccessibleName("Run options")
         self.btn_run_menu.setToolTip("Run options")
         chrome.bind_icon(self.btn_run_menu, "chevron-down", size=12)
-        rl.addWidget(self.btn_run)
-        rl.addWidget(self.btn_run_menu)
-        lay.addWidget(run_box)
-        lay.addSpacing(10)
+        rl.addWidget(self.btn_run, 0, Qt.AlignmentFlag.AlignVCenter)
+        rl.addWidget(self.btn_run_menu, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(run_box, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addSpacing(8)
 
         self.tab_group = QButtonGroup(self)
         self.tab_group.setExclusive(True)
@@ -513,6 +555,7 @@ class CommandRow(QFrame):
             b = _TabLabel(self)
             b.setObjectName("ribbonTab")
             b.setText(tab.label.replace("&", "&&"))
+            b.setFixedHeight(btn_h)
             b.setCheckable(True)
             b.setAccessibleName(f"{tab.label} ribbon tab")
             b.setToolTip(f"{tab.label} (double-click to pin or collapse the ribbon · Ctrl+F1)")
@@ -520,39 +563,43 @@ class CommandRow(QFrame):
             b.double_clicked.connect(lambda t=tab.id: self.tab_double_clicked.emit(t))
             self.tab_group.addButton(b)
             self.tab_buttons[tab.id] = b
-            lay.addWidget(b)
+            lay.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
         lay.addStretch(1)
 
         self.lbl_project = QLabel("", self)
         self.lbl_project.setObjectName("commandRowProject")
-        lay.addWidget(self.lbl_project)
-        lay.addSpacing(6)
+        self.lbl_project.hide()  # Project name is displayed beside LAB / Code
 
         self.btn_command_palette = QToolButton(self)
         self.btn_command_palette.setObjectName("outlineButton")
         self.btn_command_palette.setText("Search… (Alt+Q)")
+        self.btn_command_palette.setFixedHeight(btn_h)
+        self.btn_command_palette.setMinimumWidth(160)
         self.btn_command_palette.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         chrome.bind_icon(self.btn_command_palette, "search", size=13)
         self.btn_command_palette.setAccessibleName("Open Command Palette")
         self.btn_command_palette.setToolTip("Search commands, files, and slides (Alt+Q / Ctrl+Shift+P)")
         self.btn_command_palette.clicked.connect(lambda: self._invoke("view.command_palette"))
-        lay.addWidget(self.btn_command_palette)
-        lay.addSpacing(6)
+        lay.addWidget(self.btn_command_palette, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addStretch(1)
 
         self.btn_present = QPushButton("Present", self)
         self.btn_present.setObjectName("primaryButton")
+        self.btn_present.setFixedHeight(btn_h)
         self.btn_present.setToolTip("Start slide show from the current slide (F5) · End with Esc")
         self.btn_present.setAccessibleName("Start or end slide show")
         self.btn_present.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         chrome.decorate(self.btn_present, "presentation", role="on-accent")
-        lay.addWidget(self.btn_present)
+        lay.addWidget(self.btn_present, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addSpacing(4)
 
         self.btn_help = QToolButton(self)
         self.btn_help.setObjectName("commandRowHelp")
+        self.btn_help.setFixedSize(btn_h, btn_h)
         self.btn_help.setAccessibleName("Help menu")
         self.btn_help.setToolTip("Help")
         chrome.bind_icon(self.btn_help, "help-circle", size=16)
-        lay.addWidget(self.btn_help)
+        lay.addWidget(self.btn_help, 0, Qt.AlignmentFlag.AlignVCenter)
 
     def focusable_order(self) -> list[QWidget]:
         return [
@@ -575,6 +622,19 @@ class CommandRow(QFrame):
                 event.accept()
                 return
         super().keyPressEvent(event)
+
+
+class _OpaqueRibbonStack(QStackedWidget):
+    """Opaque interior stack so switching ribbon tabs in overlay mode does not repaint the window underneath."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        painter = QPainter(self)
+        painter.fillRect(event.rect(), token_qcolor("surface-elevated", chrome.current_colors()))
+        painter.end()
 
 
 class WorkspaceChrome(QWidget):
@@ -607,6 +667,7 @@ class WorkspaceChrome(QWidget):
         self._current_tab = "home"
         self._recent_provider: Callable[[], Sequence[tuple[str, Callable[[], None]]]] = lambda: ()
         self._toolchain_provider: Callable[[], str] = lambda: ""
+        self._toolchain_tooltip_provider: Callable[[], str] = lambda: ""
         self._trash_handler: Callable[[], None] = lambda: None
         self._trash_enabled = False
         self._trash_reason = ""
@@ -619,7 +680,7 @@ class WorkspaceChrome(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        self.command_row = CommandRow(invoke, self, height=int(sizes.get("command_row", 36)))
+        self.command_row = CommandRow(invoke, self, height=int(sizes.get("command_row", 42)))
         lay.addWidget(self.command_row)
 
         self.card_holder = QWidget(self)
@@ -633,9 +694,9 @@ class WorkspaceChrome(QWidget):
             single_height=int(sizes.get("ribbon_single", 40)),
         )
         cl = QVBoxLayout(self.card)
-        cl.setContentsMargins(2, 2, 2, 2)
+        cl.setContentsMargins(8, 2, 8, 2)
         cl.setSpacing(0)
-        self.stack = QStackedWidget(self.card)
+        self.stack = _OpaqueRibbonStack(self.card)
         cl.addWidget(self.stack)
         self.pages: dict[str, RibbonTabPage] = {}
         for tab in rm.TABS:
@@ -671,6 +732,7 @@ class WorkspaceChrome(QWidget):
         *,
         recents: Optional[Callable[[], Sequence[tuple[str, Callable[[], None]]]]] = None,
         toolchain: Optional[Callable[[], str]] = None,
+        toolchain_tooltip: Optional[Callable[[], str]] = None,
         trash: Optional[Callable[[], None]] = None,
         theme: Optional[Callable[[], None]] = None,
     ) -> None:
@@ -678,6 +740,8 @@ class WorkspaceChrome(QWidget):
             self._recent_provider = recents
         if toolchain is not None:
             self._toolchain_provider = toolchain
+        if toolchain_tooltip is not None:
+            self._toolchain_tooltip_provider = toolchain_tooltip
         if trash is not None:
             self._trash_handler = trash
         if theme is not None:
@@ -717,6 +781,11 @@ class WorkspaceChrome(QWidget):
 
     def host_in_group(self, tab_id: str, group_id: str, widget: QWidget, *, replace_buttons: bool = False) -> None:
         self.pages[tab_id].groups[group_id].host(widget, replace_buttons=replace_buttons)
+        self.pages[tab_id].invalidate_fit_cache()
+
+    def invalidate_fit_cache(self) -> None:
+        for page in self.pages.values():
+            page.invalidate_fit_cache()
 
     def refit(self) -> None:
         """Re-run the label-dropping pass after hosted controls were shown or hidden."""
@@ -794,6 +863,8 @@ class WorkspaceChrome(QWidget):
         if tab_id not in self.pages:
             return
         self._current_tab = tab_id
+        if self._overlay_open and (self._anim is None or self._anim.state() != QVariantAnimation.State.Running):
+            self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         self.stack.setCurrentWidget(self.pages[tab_id])
         self.command_row.tab_buttons[tab_id].setChecked(True)
         self.pages[tab_id].fit()
@@ -841,6 +912,7 @@ class WorkspaceChrome(QWidget):
         self._place_chevron()
 
     def _dock_card(self) -> None:
+        self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
         if self.card.parentWidget() is not self.card_holder:
             self.card.setParent(self.card_holder)
             self.card_holder.layout().addWidget(self.card)
@@ -852,9 +924,15 @@ class WorkspaceChrome(QWidget):
         self.btn_display.raise_()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        if watched is self.card and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+        if not self._overlay_open and watched is not self.card:
+            return False
+        etype = event.type()
+        if watched is self.card and (etype == QEvent.Type.Resize or etype == QEvent.Type.Show):
             self._place_chevron()
-        if self._overlay_open and event.type() == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
+            return False
+        if not self._overlay_open:
+            return False
+        if etype == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
             gp = event.globalPosition().toPoint()
             inside = QRect(self.card.mapToGlobal(QPoint(0, 0)), self.card.size()).contains(gp) or QRect(
                 self.command_row.mapToGlobal(QPoint(0, 0)), self.command_row.size()
@@ -864,7 +942,7 @@ class WorkspaceChrome(QWidget):
             )
             if not inside and not popup_open:
                 self.close_overlay()
-        if self._overlay_open and event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+        elif etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if event.key() == Qt.Key.Key_Escape:
                 self.close_overlay()
                 return True
@@ -883,23 +961,37 @@ class WorkspaceChrome(QWidget):
         x = top_left.x() + 8
         w = max(200, self.command_row.width() - 16)
         self.card.setGeometry(x, top_left.y(), w, full_h)
+        self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
         self.card.show()
         self.card.raise_()
         self._place_chevron()
         dur = motion_duration(180)
         if dur > 0:
+            if self._anim is not None:
+                self._anim.stop()
+                self._anim.deleteLater()
+                self._anim = None
             self.card.setMinimumHeight(0)
             anim = QVariantAnimation(self)
             anim.setStartValue(max(1, full_h // 3))
             anim.setEndValue(full_h)
             anim.setDuration(dur)
             anim.valueChanged.connect(lambda v: self.card.setFixedHeight(int(v)) if self._overlay_open else None)
-            anim.finished.connect(lambda: self.card.setFixedHeight(full_h))
+            anim.finished.connect(lambda h=full_h: self._finish_overlay_open(h))
             self._anim = anim
             anim.start()
         if not self._app_filter:
             QApplication.instance().installEventFilter(self)
             self._app_filter = True
+
+    def _finish_overlay_open(self, full_h: int) -> None:
+        self.card.setFixedHeight(full_h)
+        if self._overlay_open:
+            self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
+        anim = self._anim
+        self._anim = None
+        if anim is not None:
+            anim.deleteLater()
 
     def close_overlay(self, *, animate: bool = True) -> None:  # noqa: ARG002 - closing is instant (t-fast)
         if not self._overlay_open:
@@ -907,10 +999,12 @@ class WorkspaceChrome(QWidget):
         self._overlay_open = False
         if self._anim is not None:
             self._anim.stop()
+            self._anim.deleteLater()
             self._anim = None
         if self._app_filter:
             QApplication.instance().removeEventFilter(self)
             self._app_filter = False
+        self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
         self.card.hide()
         self.card.set_layout_mode(self._layout_mode)
         self._dock_card()
@@ -919,11 +1013,11 @@ class WorkspaceChrome(QWidget):
 
     # -- dropdowns ----------------------------------------------------------------------------
 
-    def _popover(self, anchor: QWidget, *, min_width: int = 260) -> StudioPopover:
+    def _popover(self, anchor: QWidget, *, min_width: int = 260, max_width: int = 420) -> StudioPopover:
         if self.popover is not None:
             self.popover.close_popover(restore_focus=False)
             self.popover.deleteLater()
-        pop = StudioPopover(self.window(), anchor=anchor, min_width=min_width, max_width=420)
+        pop = StudioPopover(self.window(), anchor=anchor, min_width=min_width, max_width=max_width)
         pop.setObjectName("commandRowPopover")
         self.popover = pop
         return pop
@@ -976,10 +1070,13 @@ class WorkspaceChrome(QWidget):
         return pop
 
     def show_run_menu(self) -> StudioPopover:
-        pop = self._popover(self.command_row.btn_run_menu, min_width=300)
+        pop = self._popover(self.command_row.btn_run_menu, min_width=260, max_width=340)
         status = self._toolchain_provider() or "No toolchain detected"
+        full_status = self._toolchain_tooltip_provider() or status
         lbl = QLabel(status, pop.header_bar)
         lbl.setObjectName("runToolchainStatus")
+        lbl.setToolTip(full_status)
+        lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         pop.header_layout.addWidget(lbl, 1)
         pop.header_bar.show()
         self.lbl_toolchain = lbl

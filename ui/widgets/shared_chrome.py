@@ -239,6 +239,11 @@ def install_press_feedback(button: QAbstractButton, *, duration_ms: int = 120) -
     base = button.iconSize()
     if base.width() <= 0:
         base = QSize(16, 16)
+    prev = getattr(button, "_press_feedback_filter", None)
+    if isinstance(prev, _PressFeedbackFilter):
+        prev._base = QSize(base)
+        prev._duration_ms = duration_ms
+        return button
     filt = _PressFeedbackFilter(button, base, duration_ms=duration_ms)
     button._press_feedback_filter = filt  # type: ignore[attr-defined]
     button.installEventFilter(filt)
@@ -390,20 +395,25 @@ class _PopoverRowWidget(QFrame):
         lay.setSpacing(10)
 
         self.icon_btn = QToolButton(self)
+        self.icon_btn.setObjectName("popoverIcon")
         self.icon_btn.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.icon_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.icon_btn.setFixedSize(18, 18)
-        self.icon_btn.setStyleSheet("background: transparent; border: none; padding: 0;")
+        self.icon_btn.setStyleSheet(
+            "background: transparent; border: none; padding: 0; "
+            "min-width: 18px; max-width: 18px; min-height: 18px; max-height: 18px;"
+        )
         if item.icon:
-            role = "error" if item.danger else ("muted" if item.enabled else "muted")
+            role = "error" if item.danger else "muted"
             chrome.bind_icon(self.icon_btn, item.icon, role=role, size=16)
             self.icon_btn.setEnabled(item.enabled)
-        lay.addWidget(self.icon_btn)
+        lay.addWidget(self.icon_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         text_col = QVBoxLayout()
         text_col.setContentsMargins(0, 0, 0, 0)
         text_col.setSpacing(1)
         self.lbl_title = QLabel(item.title, self)
+        self.lbl_title.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
         self.lbl_title.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         text_col.addWidget(self.lbl_title)
         if item.description:
@@ -419,29 +429,38 @@ class _PopoverRowWidget(QFrame):
         if item.shortcut:
             self.lbl_shortcut = QLabel(item.shortcut, self)
             self.lbl_shortcut.setObjectName("captionLabel")
+            self.lbl_shortcut.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
             self.lbl_shortcut.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-            lay.addWidget(self.lbl_shortcut)
+            lay.addWidget(self.lbl_shortcut, 0, Qt.AlignmentFlag.AlignVCenter)
         else:
             self.lbl_shortcut = None
 
         if item.checkable or item.checked:
             self.chk_icon = QToolButton(self)
+            self.chk_icon.setObjectName("popoverIcon")
             self.chk_icon.setFixedSize(16, 16)
             self.chk_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             self.chk_icon.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            self.chk_icon.setStyleSheet("background: transparent; border: none; padding: 0;")
+            self.chk_icon.setStyleSheet(
+                "background: transparent; border: none; padding: 0; "
+                "min-width: 16px; max-width: 16px; min-height: 16px; max-height: 16px;"
+            )
             if item.checked:
                 chrome.bind_icon(self.chk_icon, "check", role="accent", size=15)
-            lay.addWidget(self.chk_icon)
+            lay.addWidget(self.chk_icon, 0, Qt.AlignmentFlag.AlignVCenter)
 
         if item.submenu_items is not None:
             self.sub_icon = QToolButton(self)
+            self.sub_icon.setObjectName("popoverIcon")
             self.sub_icon.setFixedSize(14, 14)
             self.sub_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
             self.sub_icon.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            self.sub_icon.setStyleSheet("background: transparent; border: none; padding: 0;")
+            self.sub_icon.setStyleSheet(
+                "background: transparent; border: none; padding: 0; "
+                "min-width: 14px; max-width: 14px; min-height: 14px; max-height: 14px;"
+            )
             chrome.bind_icon(self.sub_icon, "chevron-right", role="muted", size=14)
-            lay.addWidget(self.sub_icon)
+            lay.addWidget(self.sub_icon, 0, Qt.AlignmentFlag.AlignVCenter)
 
         self._refresh_text_colors()
 
@@ -724,6 +743,7 @@ class StudioPopover(SquircleFrame):
         header_h = (self.header_bar.sizeHint().height() if not self.header_bar.isHidden() else 0) + (
             self.search_edit.sizeHint().height() + 6 if self.search_edit is not None else 0
         )
+        self.setMaximumWidth(self._max_w)
         hint_w = max(self._min_w, min(self._max_w, self.body_layout.sizeHint().width() + 28))
 
         screen = QGuiApplication.screenAt(global_pos) or QGuiApplication.primaryScreen()

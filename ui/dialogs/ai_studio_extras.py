@@ -559,8 +559,11 @@ class AIStudioExtrasMixin:
 
     def _open_picture_keys(self) -> None:
         dlg = PictureKeysDialog(self._service, self)
-        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_text:
-            self.lbl_status.setText(dlg.result_text)
+        try:
+            if dlg.exec() == QDialog.DialogCode.Accepted and dlg.result_text:
+                self.lbl_status.setText(dlg.result_text)
+        finally:
+            dlg.deleteLater()
 
     def _open_youtube(self) -> None:
         from urllib.parse import quote_plus

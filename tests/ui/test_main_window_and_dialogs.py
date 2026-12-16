@@ -144,7 +144,10 @@ def test_projector_preset_focus_zones_split_and_spotlight_escape_ladder(
         win.execute_command("view.restore_split")
         assert not win.workbench.isHidden() and not win.stage.isHidden()
 
-        # BottomPanel collapse (28px) and expand
+        # BottomPanel starts minimised (U9): toggle opens it, toggle again collapses it
+        assert win.bottom_panel.is_collapsed is True
+        win.execute_command("view.toggle_bottom_panel")
+        assert win.bottom_panel.is_collapsed is False
         win.execute_command("view.toggle_bottom_panel")
         assert win.bottom_panel.is_collapsed is True
         assert win.bottom_panel.height() == boot.window.tokens.size("bottom_panel_collapsed")

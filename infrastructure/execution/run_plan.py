@@ -213,6 +213,42 @@ def build_python_plan(
         label="run",
     )
 
+def ensure_unbuffered_stdout_stub(build_dir: Path, compiler_kind: str, *, cpp: bool = False) -> Path:
+    """Write a tiny start-up hook source file that makes stdout unbuffered for interactive runs."""
+    build_dir.mkdir(parents=True, exist_ok=True)
+    ext = ".cpp" if cpp else ".c"
+    stub_path = build_dir / f"_replslide_unbuf{ext}"
+    kind = compiler_kind.lower()
+    if kind == "msvc":
+        source = (
+            "#include <stdio.h>\n"
+            "#ifdef __cplusplus\n"
+            'extern "C" {\n'
+            "#endif\n"
+            "static void _replslide_unbuf_stdout(void) {\n"
+            "    setvbuf(stdout, NULL, _IONBF, 0);\n"
+            "}\n"
+            '#pragma section(".CRT$XCU", read)\n'
+            '__declspec(allocate(".CRT$XCU")) void (*_replslide_unbuf_stdout_init)(void) = _replslide_unbuf_stdout;\n'
+            "#ifdef __cplusplus\n"
+            "}\n"
+            "#endif\n"
+        )
+    else:
+        source = (
+            "#include <stdio.h>\n"
+            "static void __attribute__((constructor)) _replslide_unbuf_stdout(void) {\n"
+            "    setvbuf(stdout, NULL, _IONBF, 0);\n"
+            "}\n"
+        )
+    try:
+        if not stub_path.is_file() or stub_path.read_text(encoding="utf-8") != source:
+            stub_path.write_text(source, encoding="utf-8")
+    except OSError:
+        stub_path.write_text(source, encoding="utf-8")
+    return stub_path
+
+
 def build_c_compile_plan(
     compiler: CompilerInfo,
     source: Path,
@@ -223,6 +259,7 @@ def build_c_compile_plan(
     extra_flags: str = "",
     benchmark: bool = False,
     timeout_s: float = 60.0,
+    unbuffered_stdout: bool = False,
 ) -> RunPlan:
     """Build a C compiler invocation plan."""
     _validate_timeout(timeout_s)
@@ -240,6 +277,11 @@ def build_c_compile_plan(
         if flags is not None
         else default_c_flags(compiler.kind, benchmark=benchmark)
     )
+    sources = [str(source)]
+    if unbuffered_stdout and not benchmark:
+        is_cpp = source.suffix.lower() in (".cpp", ".cc", ".cxx")
+        stub = ensure_unbuffered_stdout_stub(out_exe.parent, compiler.kind, cpp=is_cpp)
+        sources.append(str(stub))
 
     if compiler.kind.lower() == "msvc":
         output_dir = str(out_exe.parent)
@@ -249,7 +291,7 @@ def build_c_compile_plan(
         argv = (
             *base_flags,
             *extra,
-            str(source),
+            *sources,
             f"/Fe:{out_exe}",
             f"/Fo:{output_dir}",
         )
@@ -257,7 +299,7 @@ def build_c_compile_plan(
         argv = (
             *base_flags,
             *extra,
-            str(source),
+            *sources,
             "-o",
             str(out_exe),
         )
@@ -394,6 +436,7 @@ def build_cpp_compile_plan(
     extra_flags: str = "",
     benchmark: bool = False,
     timeout_s: float = 60.0,
+    unbuffered_stdout: bool = False,
 ) -> RunPlan:
     """Build a C++17 compiler invocation plan."""
     base = tuple(flags) if flags is not None else default_cpp_flags(compiler.kind, benchmark=benchmark)
@@ -406,4 +449,5 @@ def build_cpp_compile_plan(
         extra_flags=extra_flags,
         benchmark=benchmark,
         timeout_s=timeout_s,
+        unbuffered_stdout=unbuffered_stdout,
     )

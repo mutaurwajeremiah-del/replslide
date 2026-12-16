@@ -249,6 +249,7 @@ class RunStateMachine:
         exit_code: int,
         *,
         crashed: bool = False,
+        stderr: str = "",
     ) -> RunSummary:
         """Record process exit and produce its final summary."""
         self._transition(
@@ -274,7 +275,10 @@ class RunStateMachine:
         self._record.end = kind
         self._record.ended_monotonic = self._clock.monotonic()
 
-        if crashed and kind == RunEnd.EXIT_CODE:
+        crash_msg = describe_crash_code(exit_code, stderr=stderr)
+        if kind == RunEnd.EXIT_CODE and crash_msg is not None:
+            message = crash_msg
+        elif crashed and kind == RunEnd.EXIT_CODE:
             message = (
                 f"The program stopped unexpectedly "
                 f"(exit code {exit_code})."
@@ -283,6 +287,7 @@ class RunStateMachine:
             message = describe_summary(
                 RunSummary(kind=kind, exit_code=exit_code),
                 timeout_s=self._record.timeout_s,
+                stderr=stderr,
             )
 
         self._summary = RunSummary(
@@ -369,6 +374,31 @@ class RunStateMachine:
         self._record = None
         self._summary = None
 
+def describe_crash_code(exit_code: int, *, stderr: str = "") -> Optional[str]:
+    """Return a plain-English explanation for common Windows/C++ crash exit codes."""
+    code32 = exit_code & 0xFFFFFFFF
+    if code32 == 0xC0000005:
+        return (
+            "The program crashed with a memory access violation "
+            f"(a bad pointer or segmentation fault; exit code {exit_code})."
+        )
+    if code32 == 0xC00000FD:
+        return (
+            "The program crashed with a stack overflow "
+            f"(probably endless recursion; exit code {exit_code})."
+        )
+    if code32 == 0xC0000094:
+        return f"The program crashed with an integer divide by zero (exit code {exit_code})."
+    if code32 == 0xC0000409:
+        return f"The program aborted unexpectedly (exit code {exit_code})."
+    if exit_code == 3 and "terminate called" in stderr:
+        return (
+            "The program aborted due to an uncaught C++ exception "
+            f"(exit code {exit_code})."
+        )
+    return None
+
+
 def describe_summary(
     summary: RunSummary,
     *,
@@ -376,11 +406,15 @@ def describe_summary(
     error_count: int = 0,
     grace_s: float = 3.0,
     waiting_for_input: bool = False,
+    stderr: str = "",
 ) -> str:
     """Return the application's prescribed plain-language execution summary."""
     if summary.kind == RunEnd.EXIT_CODE:
         if summary.exit_code == 0:
             return "The program finished (exit code 0)."
+        crash_msg = describe_crash_code(summary.exit_code or 0, stderr=stderr)
+        if crash_msg is not None:
+            return crash_msg
         return f"The program exited with code {summary.exit_code}."
 
     if summary.kind == RunEnd.BUILD_FAILED:

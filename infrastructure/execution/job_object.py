@@ -43,27 +43,22 @@ def taskkill_tree_argv(pid: int) -> list[str]:
         str(pid),
     ]
 
-class JobObject:
-    """Manage a Windows Job Object for process-tree lifetime control."""
+_WIN32_JOB_API: Optional[tuple] = None
+_WIN32_JOB_API_LOCK = threading.Lock()
 
-    def __init__(self, *, kill_on_close: bool = True) -> None:
-        if not job_objects_available():
-            raise MissingDependencyError(
-                "JOB_OBJECTS_UNAVAILABLE",
-                "Windows process-group management is unavailable.",
-                recovery_action="use_alternative_termination",
-            )
 
+def _get_win32_job_api() -> tuple:
+    """Define and cache ctypes JobObject structs and Win32 signatures once per process."""
+    global _WIN32_JOB_API
+    if _WIN32_JOB_API is not None:
+        return _WIN32_JOB_API
+    with _WIN32_JOB_API_LOCK:
+        if _WIN32_JOB_API is not None:
+            return _WIN32_JOB_API
         import ctypes
-
         from ctypes import wintypes
 
-        self._ctypes = ctypes
-        self._wintypes = wintypes
-        self._kernel32 = ctypes.WinDLL(
-            "kernel32",
-            use_last_error=True,
-        )
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
         class IO_COUNTERS(ctypes.Structure):
             """Windows job I/O counters."""
@@ -107,21 +102,6 @@ class JobObject:
                 ("PeakJobMemoryUsed", ctypes.c_size_t),
             ]
 
-        self._IO_COUNTERS = IO_COUNTERS
-        self._BASIC_LIMIT_INFORMATION = (
-            JOBOBJECT_BASIC_LIMIT_INFORMATION
-        )
-        self._EXTENDED_LIMIT_INFORMATION = (
-            JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-        )
-
-        self._handle: Optional[int] = None
-        self._closed = False
-        # Stop (GUI thread) and process exit (waiter thread) can race on the handle.
-        self._lock = threading.RLock()
-        self._kill_on_close = kill_on_close
-
-        kernel32 = self._kernel32
         kernel32.CreateJobObjectW.argtypes = [
             ctypes.c_void_p,
             wintypes.LPCWSTR,
@@ -166,6 +146,50 @@ class JobObject:
             ctypes.c_void_p,
         ]
         kernel32.QueryInformationJobObject.restype = wintypes.BOOL
+
+        _WIN32_JOB_API = (
+            ctypes,
+            wintypes,
+            kernel32,
+            IO_COUNTERS,
+            JOBOBJECT_BASIC_LIMIT_INFORMATION,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        )
+        return _WIN32_JOB_API
+
+
+class JobObject:
+    """Manage a Windows Job Object for process-tree lifetime control."""
+
+    def __init__(self, *, kill_on_close: bool = True) -> None:
+        if not job_objects_available():
+            raise MissingDependencyError(
+                "JOB_OBJECTS_UNAVAILABLE",
+                "Windows process-group management is unavailable.",
+                recovery_action="use_alternative_termination",
+            )
+
+        (
+            ctypes,
+            wintypes,
+            kernel32,
+            IO_COUNTERS,
+            JOBOBJECT_BASIC_LIMIT_INFORMATION,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        ) = _get_win32_job_api()
+
+        self._ctypes = ctypes
+        self._wintypes = wintypes
+        self._kernel32 = kernel32
+        self._IO_COUNTERS = IO_COUNTERS
+        self._BASIC_LIMIT_INFORMATION = JOBOBJECT_BASIC_LIMIT_INFORMATION
+        self._EXTENDED_LIMIT_INFORMATION = JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+
+        self._handle: Optional[int] = None
+        self._closed = False
+        # Stop (GUI thread) and process exit (waiter thread) can race on the handle.
+        self._lock = threading.RLock()
+        self._kill_on_close = kill_on_close
 
         handle = kernel32.CreateJobObjectW(None, None)
 

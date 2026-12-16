@@ -3,12 +3,13 @@ from __future__ import annotations
 import html
 import json
 import logging
+import re
 import shutil
 import tempfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QByteArray, QEvent, QEventLoop, QFile, QPoint, Qt, QTimer
+from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QEventLoop, QFile, QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QGuiApplication, QImage, QKeyEvent, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
@@ -496,9 +497,10 @@ class MainWindow(QMainWindow):
         self.v_splitter.addWidget(self.h_splitter)
         self.v_splitter.addWidget(self.bottom_panel)
         self.bottom_panel.size_preset_requested.connect(self._apply_bottom_preset)
+        self.bottom_panel.collapsed_changed.connect(self._on_bottom_panel_collapsed_changed)
         self.v_splitter.setStretchFactor(0, 3)
         self.v_splitter.setStretchFactor(1, 1)
-        self.v_splitter.setSizes([520, self.tokens.size("bottom_panel_default")])
+        self._apply_startup_bottom_panel_state()
 
         wpl.addWidget(self.v_splitter, 1)
         self.pages.addWidget(self.workspace_page)
@@ -558,6 +560,7 @@ class MainWindow(QMainWindow):
         rc.set_providers(
             recents=self._recent_project_entries,
             toolchain=self._toolchain_status_text,
+            toolchain_tooltip=self._toolchain_status_full_text,
             trash=self._move_active_file_to_trash,
             theme=self._cycle_theme,
         )
@@ -690,14 +693,22 @@ class MainWindow(QMainWindow):
         """Show the target pane's controls inside the Annotation and Spotlight groups."""
         target = self._ink_target_pane()
         states = self._ink_pane_states()
+        changed = False
         for name, pal in (("lab", self.workbench.palette_overlay), ("stage", self.stage.palette_overlay)):
             annot, spot = states[name]
-            pal.setVisible(target == name and annot)
-            pal.spot_frame.setVisible(target == name and spot)
-            # One Done and one gear when both groups show: the Annotation group's end both.
-            pal.btn_spot_done.setVisible(not annot)
-            pal.btn_spot_opts.setVisible(not spot)
-        self.ribbon_chrome.refit()
+            targets = (
+                (pal, target == name and annot),
+                (pal.spot_frame, target == name and spot),
+                # One Done and one gear when both groups show: the Annotation group's end both.
+                (pal.btn_spot_done, not annot),
+                (pal.btn_spot_opts, not spot),
+            )
+            for w, vis in targets:
+                if (not w.isHidden()) != vis:
+                    w.setVisible(vis)
+                    changed = True
+        if changed:
+            self.ribbon_chrome.refit()
 
     def _command_shortcuts(self) -> dict[str, str]:
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
@@ -714,6 +725,23 @@ class MainWindow(QMainWindow):
         return out
 
     def _toolchain_status_text(self) -> str:
+        env = self.controller.environment_view()
+        parts = []
+        cc = env.c_compiler
+        if cc.found:
+            raw_name = (cc.name or "C compiler").strip()
+            disp_name = {"gcc": "GCC", "clang": "Clang", "msvc": "MSVC"}.get(raw_name.lower(), raw_name)
+            m = re.search(r"(\d+\.\d+)", cc.version or "")
+            ver = m.group(1) if m else ""
+            parts.append(" ".join(x for x in (disp_name, ver) if x))
+        py = env.python
+        if getattr(py, "found", False):
+            m = re.search(r"(\d+\.\d+)", getattr(py, "version", "") or "")
+            ver = m.group(1) if m else ""
+            parts.append(" ".join(x for x in ("Python", ver) if x))
+        return " · ".join(parts)
+
+    def _toolchain_status_full_text(self) -> str:
         env = self.controller.environment_view()
         parts = []
         cc = env.c_compiler
@@ -786,6 +814,37 @@ class MainWindow(QMainWindow):
             out["image"] = "Image"
         return out
 
+    def _apply_startup_bottom_panel_state(self) -> None:
+        state = str(self.controller.settings.get("appearance.bottom_panel_state") or "minimised").lower()
+        if state not in ("minimised", "compact", "expanded", "max"):
+            state = "minimised"
+        self._restoring_bottom_panel = True
+        try:
+            if state == "minimised":
+                self.bottom_panel.set_collapsed(True)
+                total = max(400, sum(self.v_splitter.sizes()) or (self.height() - 140))
+                ch = self.tokens.size("bottom_panel_collapsed")
+                self.v_splitter.setSizes([max(200, total - ch), ch])
+            else:
+                self.bottom_panel.set_collapsed(False)
+                self.bottom_panel._request_size(state)
+        finally:
+            self._restoring_bottom_panel = False
+
+    def _on_bottom_panel_collapsed_changed(self, collapsed: bool) -> None:
+        if getattr(self, "_restoring_bottom_panel", False) or getattr(self, "_bottom_panel_auto_opening", False):
+            return
+        if getattr(self, "code_focus", None) is not None and self.code_focus.active:
+            return
+        if collapsed:
+            self.controller.settings.set("appearance.bottom_panel_state", "minimised")
+        else:
+            active_preset = next(
+                (k for k, b in self.bottom_panel._size_buttons.items() if b.isChecked()),
+                "compact",
+            )
+            self.controller.settings.set("appearance.bottom_panel_state", active_preset)
+
     def _apply_bottom_preset(self, key: str) -> None:
         total = max(300, sum(self.v_splitter.sizes()))
         want = {
@@ -795,6 +854,13 @@ class MainWindow(QMainWindow):
         }.get(key, self.tokens.size("bottom_panel_default"))
         want = max(self.tokens.size("bottom_panel_min"), min(want, total - 120))
         self.v_splitter.setSizes([total - want, want])
+        if (
+            not getattr(self, "_restoring_bottom_panel", False)
+            and not getattr(self, "_bottom_panel_auto_opening", False)
+            and not (getattr(self, "code_focus", None) is not None and self.code_focus.active)
+            and key in ("compact", "expanded", "max")
+        ):
+            self.controller.settings.set("appearance.bottom_panel_state", key)
 
     def _sync_layout_buttons(self) -> None:
         self.stage.set_maximised(self.workbench.isHidden() and not self.stage.isHidden())  # P3-29
@@ -1063,8 +1129,13 @@ class MainWindow(QMainWindow):
 
         self.workbench.set_mode(WorkbenchMode.NOTES)
         dlg = EquationDialog(self, renderer=getattr(self.controller, "math_renderer", None), display=display)
-        if exec_dialog and dlg.exec() == EquationDialog.DialogCode.Accepted:
-            self.equation_history_ui.insert(dlg)  # P4-32: insert + provenance record
+        if not exec_dialog:
+            return dlg
+        try:
+            if dlg.exec() == EquationDialog.DialogCode.Accepted:
+                self.equation_history_ui.insert(dlg)  # P4-32: insert + provenance record
+        finally:
+            dlg.deleteLater()
         return dlg
 
     def _open_math_ink(self, *, exec_dialog: bool = True):
@@ -1082,8 +1153,13 @@ class MainWindow(QMainWindow):
             stage5_pipeline=self.controller.math_ink_stage5,  # None in safe mode, when disabled or without NumPy
             keep_original=bool(self.controller.settings.get("ai_studio.math_ink_keep_original")),
         )
-        if exec_dialog and dlg.exec() == MathInkDialog.DialogCode.Accepted:
-            self.equation_history_ui.insert(dlg)  # P4-32: insert + provenance record
+        if not exec_dialog:
+            return dlg
+        try:
+            if dlg.exec() == MathInkDialog.DialogCode.Accepted:
+                self.equation_history_ui.insert(dlg)  # P4-32: insert + provenance record
+        finally:
+            dlg.deleteLater()
         return dlg
 
     def _open_formula_import(self, *, exec_dialog: bool = True, path: Optional[str] = None):
@@ -1105,8 +1181,13 @@ class MainWindow(QMainWindow):
         )
         if path:
             dlg.set_image(QImage(path))
-        if exec_dialog and dlg.exec() == FormulaImportDialog.DialogCode.Accepted:
-            self.equation_history_ui.insert(dlg)  # P4-32: insert + provenance record
+        if not exec_dialog:
+            return dlg
+        try:
+            if dlg.exec() == FormulaImportDialog.DialogCode.Accepted:
+                self.equation_history_ui.insert(dlg)  # P4-32: insert + provenance record
+        finally:
+            dlg.deleteLater()
         return dlg
 
     def _pick_formula_picture(self) -> QImage:
@@ -1146,7 +1227,10 @@ class MainWindow(QMainWindow):
                                title=Path(st.deck_name).stem if st.deck_name else "Lesson clip")
         dlg.own_temp_dir(board_dir)  # P4-31: the snapshot folder goes when the dialog closes
         if exec_dialog:
-            dlg.exec()
+            try:
+                dlg.exec()
+            finally:
+                dlg.deleteLater()
         return dlg
 
     def execute_command(self, cmd_id: str) -> bool:
@@ -1228,13 +1312,11 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.code_focus":
                 self.code_focus.toggle()
             elif cmd_id == "view.presenter_view":
-                showing = (
-                    self.controller.presentation.view_state().session_state is SessionState.RUNNING
-                    or self.stage_mode_window.isVisible()
-                    or self.presenter.dual
-                )
-                if showing:
+                running = self.controller.presentation.view_state().session_state is SessionState.RUNNING
+                if self.stage_mode_window.isVisible() or self.presenter.dual:
                     self.presenter.set_mode("slides")
+                elif running:
+                    self.presenter.open_for_present()
                 else:  # nothing is on the projector, so there is no Presenter View to return to
                     self.toast.show_toast(
                         "Presenter View appears while the projector or a slide show is on. Press F5 to present."
@@ -1263,10 +1345,14 @@ class MainWindow(QMainWindow):
                 self.stage.btn_notes.setChecked(not self.stage.btn_notes.isChecked())
 
             elif cmd_id == "present.start":
+                # U5: Present (button or F5) opens Presenter View; other show starts don't.
+                self._present_command_pending = True
                 self.controller.presentation.start_show(from_current=False)
                 self._hint_projector()
                 self.focus_tip.maybe_show()
             elif cmd_id == "present.start_current":
+                # U5: Present (button or F5) opens Presenter View; other show starts don't.
+                self._present_command_pending = True
                 self.controller.presentation.start_show(from_current=True)
                 self._hint_projector()
                 self.focus_tip.maybe_show()
@@ -1395,7 +1481,11 @@ class MainWindow(QMainWindow):
             elif cmd_id == "tools.language_services":
                 from ui.language_services_ui import LanguageServicesDialog
 
-                LanguageServicesDialog(self.controller, self).exec()
+                dlg = LanguageServicesDialog(self.controller, self)
+                try:
+                    dlg.exec()
+                finally:
+                    dlg.deleteLater()
             elif cmd_id == "edit.lsp_complete":
                 from ui.language_services_ui import show_completions
 
@@ -1493,6 +1583,7 @@ class MainWindow(QMainWindow):
     def _on_project_state(self, state: ProjectViewState) -> None:
         self.setWindowTitle(f"{state.name} — ReplSlide")
         self.ribbon_chrome.set_project_name(state.name)
+        self.workbench.set_project_name(state.name)
         self.pages.setCurrentIndex(1)
         if hasattr(self, "ai_studio_page"):
             self.ai_studio_page.set_output_dir(self.controller.projects.root)
@@ -1508,9 +1599,7 @@ class MainWindow(QMainWindow):
             remembered = layout_preset(str(self.controller.settings.get("view.layout_preset") or ""))
             left = int(total * (remembered.workbench_share if remembered else 0.48))
             self.h_splitter.setSizes([left, total - left])
-            vtotal = max(400, self.height() - 140)
-            bottom = max(self.tokens.size("bottom_panel_min") + 30, min(self.tokens.size("bottom_panel_default"), int(vtotal * 0.27)))
-            self.v_splitter.setSizes([vtotal - bottom, bottom])
+            self._apply_startup_bottom_panel_state()
         self.btn_home_nav.setText("Home")
 
         save_labels = {
@@ -1550,7 +1639,17 @@ class MainWindow(QMainWindow):
             if hasattr(self.workbench, "explorer_sidebar"):
                 self.workbench.explorer_sidebar.set_files(self._project_rel_files(), state.active_path or "")
             self._refresh_projector_caption()
-        self._refresh_enablement()
+        en_key = (
+            state.active_path,
+            state.selection is not None,
+            state.tab_moves_focus,
+            state.reference_files,
+            state.open_files,
+            state.buffer_epoch,
+        )
+        if en_key != getattr(self, "_last_editor_en_key", None):
+            self._last_editor_en_key = en_key
+            self._refresh_enablement()
 
     def _on_presentation_state(self, state: PresentationViewState) -> None:
         self.stage.apply_state(state)
@@ -1587,8 +1686,21 @@ class MainWindow(QMainWindow):
         pres_prop = "true" if running else "false"
         if sb.property("presenting") != pres_prop:
             sb.setProperty("presenting", pres_prop)
-            sb.style().unpolish(sb)
-            sb.style().polish(sb)
+            for w in (sb, *sb.findChildren(QLabel), *sb.findChildren(QToolButton)):
+                w.style().unpolish(w)
+                w.style().polish(w)
+                w.update()
+            icon_role = "on-accent" if running else "muted"
+            for btn in (
+                self.btn_home_nav,
+                self.btn_problems,
+                self.btn_toolchain,
+                self.complexity_hints.button,
+                self.btn_presenter_back,
+                self.btn_notifications,
+                self.btn_theme_toggle,
+            ):
+                chrome.set_icon_role(btn, icon_role)
         if self.stage_mode_window.isVisible():
             self.stage_mode_window.apply_state(state)
 
@@ -1644,8 +1756,12 @@ class MainWindow(QMainWindow):
         self.workbench.set_run_active(running)
         if state.output_stream and self.bottom_panel.is_collapsed:
             # Spec 2.7: output arriving while the panel is folded opens it at Compact height.
-            self.bottom_panel.set_collapsed(False)
-            self.bottom_panel._request_size("compact")
+            self._bottom_panel_auto_opening = True
+            try:
+                self.bottom_panel.set_collapsed(False)
+                self.bottom_panel._request_size("compact")
+            finally:
+                self._bottom_panel_auto_opening = False
         self.bottom_panel.apply_run_state(state)
         if state.run_id and state.run_id != getattr(self, "_caption_run_id", ""):
             # A new run: the projector's Output view shows this file's output from now on.
@@ -1660,10 +1776,22 @@ class MainWindow(QMainWindow):
         self.bottom_panel.apply_problems_state(state)
         self.workbench.update_gutter_diagnostics(state.items)
         if hasattr(self, "btn_problems"):
+            from ui.panes.bottom_panel import problems_total
+
+            total = problems_total(state)
             active = [it for it in state.items if not it.dismissed and not it.intentional]
             errs = sum(1 for it in active if it.category.value == "compiler_error")
             warns = sum(1 for it in active if it.category.value in ("warning", "incomplete"))
-            self.btn_problems.setText(f"{errs}E · {warns}W" if (errs or warns) else "0 problems")
+            other = max(0, total - errs - warns)
+            if total == 0:
+                self.btn_problems.setText("0 problems")
+            elif errs or warns:
+                txt = f"{errs}E · {warns}W"
+                if other:
+                    txt += f" · {other}R"
+                self.btn_problems.setText(txt)
+            else:
+                self.btn_problems.setText("1 problem" if total == 1 else f"{total} problems")
 
     def _on_benchmark_state(self, state: BenchmarkViewState) -> None:
         self.bottom_panel.apply_benchmark_state(state)
@@ -1961,10 +2089,13 @@ class MainWindow(QMainWindow):
         for cmd_id, act in self._actions.items():
             en = en_map.get(cmd_id)
             if en is not None:
-                act.setEnabled(en.enabled)
+                if act.isEnabled() != en.enabled:
+                    act.setEnabled(en.enabled)
                 spec = COMMAND_BY_ID.get(cmd_id)
                 base_lbl = spec.label if spec else cmd_id
-                act.setToolTip(f"{base_lbl} — {en.reason}" if (not en.enabled and en.reason) else base_lbl)
+                tip = f"{base_lbl} — {en.reason}" if (not en.enabled and en.reason) else base_lbl
+                if act.toolTip() != tip:
+                    act.setToolTip(tip)
 
         if "view.projector_preset" in self._actions:
             self._actions["view.projector_preset"].setChecked(self._projector_active)
@@ -2093,6 +2224,8 @@ class MainWindow(QMainWindow):
         annot_colors = self.theme_manager.annotation_colors()
         spot_tokens = self.tokens.spotlight()
         chrome.retint_icons(self.icons, colors)
+        if hasattr(self, "ribbon_chrome"):
+            self.ribbon_chrome.invalidate_fit_cache()
         self.home_view.set_colors(colors)
         self.workbench.set_board_palettes(self.tokens.colors("light"), self.tokens.colors("dark"))  # P2-20
         self.workbench.apply_theme(colors, annot_colors, spot_tokens)
@@ -2207,16 +2340,29 @@ class MainWindow(QMainWindow):
         self._sync_layout_buttons()
 
     def _open_projector_for_show(self) -> None:
-        """Present with a second display connected: the show goes to the projector."""
-        if self.stage_mode_window.isVisible():
+        """Open projector on a second display when available, else open Presenter View directly."""
+        if (
+            not self.stage_mode_window.isVisible()
+            and bool(self.controller.settings.get("display.projector_on_present"))
+            and bool(self.controller.settings.get("display.stage_on_external"))
+            and len(self.display_manager.descriptors()) >= 2
+        ):
+            self._present_command_pending = False
+            self._toggle_stage_mode()
             return
-        if not bool(self.controller.settings.get("display.projector_on_present")):
-            return
-        if not bool(self.controller.settings.get("display.stage_on_external")):
-            return
-        if len(self.display_manager.descriptors()) < 2:
-            return
-        self._toggle_stage_mode()
+        # One screen: only an explicit Present opens Presenter View. A show started any other
+        # way stays in the Stage pane, so the lecturer can keep coding with PageDown driving the
+        # slides (the mirrored-projector classroom flow).
+        requested = getattr(self, "_present_command_pending", False)
+        self._present_command_pending = False
+        if requested and not self.stage_mode_window.isVisible():
+            self.presenter.open_for_present()
+
+    def _end_show_from_presenter(self) -> None:
+        """End Show from Presenter View closes Stage Mode (if open) and ends a running show."""
+        self._exit_stage_mode()
+        if self.controller.presentation.view_state().session_state is SessionState.RUNNING:
+            self.execute_command("present.exit")
 
     def _hint_projector(self) -> None:
         """Present runs the show inside the stage pane; with an extended second
@@ -2675,29 +2821,38 @@ class MainWindow(QMainWindow):
             template=TEMPLATE_BY_ID.get(template_id) if template_id else None,
             parent=self,
         )
-        if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.project_spec is not None:
-            if not self._leave_current_project():
-                return
-            res = self.controller.create_project(dlg.project_spec)
-            if dlg.template_id:
-                from application.samples_and_templates import materialize_template
+        try:
+            if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.project_spec is not None:
+                if not self._leave_current_project():
+                    return
+                res = self.controller.create_project(dlg.project_spec)
+                if dlg.template_id:
+                    from application.samples_and_templates import materialize_template
 
-                try:
-                    materialize_template(self.controller, dlg.template_id)
-                except (OSError, AppError) as exc:
-                    QMessageBox.warning(self, "Template", f"The project was created, but the template content could not be added: {exc}")
-            if dlg.reference_path is not None:
-                if dlg.reference_path.is_file():
-                    self.controller.attach_reference_file(dlg.reference_path, copy=True)
-                else:
-                    # Never silently drop what the user asked for.
-                    QMessageBox.warning(
-                        self,
-                        "Reference Not Attached",
-                        f"The reference file '{dlg.reference_path}' could not be found, so it "
-                        "was not attached. Use Project → Attach Reference to add it later.",
-                    )
-            self._post_open_ui_sync(res.recovery)
+                    try:
+                        materialize_template(self.controller, dlg.template_id)
+                    except (OSError, AppError) as exc:
+                        QMessageBox.warning(self, "Template", f"The project was created, but the template content could not be added: {exc}")
+                if dlg.reference_path is not None:
+                    if dlg.reference_path.is_file():
+                        self.controller.attach_reference_file(dlg.reference_path, copy=True)
+                    else:
+                        # Never silently drop what the user asked for.
+                        QMessageBox.warning(
+                            self,
+                            "Reference Not Attached",
+                            f"The reference file '{dlg.reference_path}' could not be found, so it "
+                            "was not attached. Use Project → Attach Reference to add it later.",
+                        )
+                self._post_open_ui_sync(res.recovery)
+        finally:
+            self._dispose_modal_dialog(dlg)
+
+    @staticmethod
+    def _dispose_modal_dialog(dlg: QDialog) -> None:
+        dlg.setParent(None)
+        dlg.deleteLater()
+        QCoreApplication.sendPostedEvents(dlg, QEvent.Type.DeferredDelete)
 
     def _browse_open_project(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Open ReplSlide Project", str(Path.home()))
@@ -2988,7 +3143,10 @@ class MainWindow(QMainWindow):
             on_extensions_changed=_after_ext_change,
             parent=self,
         )
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def _open_benchmark_dialog(self) -> None:
         impls = self.controller.runnable_project_files()
@@ -2997,13 +3155,16 @@ class MainWindow(QMainWindow):
             default_timeout_s=float(self.controller.settings.get("run.timeout_s") or 30.0),
             parent=self,
         )
-        if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.benchmark_spec is not None:
-            self.bottom_panel.select_tab("benchmark")
-            self.controller.run_benchmark_async(
-                dlg.benchmark_spec,
-                dlg.input_bytes,
-                on_done=lambda: self.toast.show_toast("Benchmark completed."),
-            )
+        try:
+            if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.benchmark_spec is not None:
+                self.bottom_panel.select_tab("benchmark")
+                self.controller.run_benchmark_async(
+                    dlg.benchmark_spec,
+                    dlg.input_bytes,
+                    on_done=lambda: self.toast.show_toast("Benchmark completed."),
+                )
+        finally:
+            dlg.deleteLater()
 
     def _open_complexity_studio(self):
         """P2-10 / spec 2.7: open Complexity Studio as a Lab tool tab (or dialog if no project is open)."""
@@ -3042,6 +3203,8 @@ class MainWindow(QMainWindow):
             test_run=lambda paths, data, done: self.controller.test_study_input_async(paths, data, done),
             parent=self,
         )
+        dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        dlg.finished.connect(dlg.deleteLater)
         dlg.show()
         return dlg
 
@@ -3103,8 +3266,16 @@ class MainWindow(QMainWindow):
         dlg.finished.connect(lambda *_a: sub.unsubscribe())
         self._ai_studio_dlg = dlg
         if exec_dialog:
-            dlg.exec()
+            try:
+                dlg.exec()
+            finally:
+                if getattr(self, "_ai_studio_dlg", None) is dlg:
+                    self._ai_studio_dlg = None
+                self._dispose_modal_dialog(dlg)
         else:
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            dlg.finished.connect(dlg.deleteLater)
+            dlg.finished.connect(lambda *_a: setattr(self, "_ai_studio_dlg", None) if getattr(self, "_ai_studio_dlg", None) is dlg else None)
             dlg.show()
         return dlg
 
@@ -3114,8 +3285,13 @@ class MainWindow(QMainWindow):
 
         dlg = SkillStudioDialog(self.controller.ai_studio.skills, parent=self)
         if exec_dialog:
-            dlg.exec()
+            try:
+                dlg.exec()
+            finally:
+                dlg.deleteLater()
         else:
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            dlg.finished.connect(dlg.deleteLater)
             dlg.show()
         return dlg
 
@@ -3144,8 +3320,12 @@ class MainWindow(QMainWindow):
             end_of_class_extras=_extras,
             parent=self,
         )
-        if exec_dialog and dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.written is not None:
-            self.toast.show_toast(f"Lesson pack saved: {dlg.written.name}")
+        if exec_dialog:
+            try:
+                if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.written is not None:
+                    self.toast.show_toast(f"Lesson pack saved: {dlg.written.name}")
+            finally:
+                dlg.deleteLater()
         return dlg
 
     def _open_compare_dialog(self) -> None:
@@ -3159,34 +3339,43 @@ class MainWindow(QMainWindow):
             parent=self,
         )
         dlg.copy_reference_requested.connect(self._copy_reference_to_src)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def _prompt_recovery_dialog(self) -> None:
         candidates = self.controller.pending_recovery_candidates()
         dlg = RecoveryDialog(candidates, self)
-        if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.choice in ("restore_all", "discard"):
-            restored = self.controller.recover_project(dlg.choice)
-            if dlg.choice == "restore_all":
-                # Reload active editor view if restored
-                self.workbench.apply_editor_state(
-                    self.controller.editor_view_state(),
-                    self.controller.buffer_text,
-                )
-                if restored:
-                    self.toast.show_toast(f"Restored {len(restored)} file(s) from recovery journal.")
+        try:
+            if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.choice in ("restore_all", "discard"):
+                restored = self.controller.recover_project(dlg.choice)
+                if dlg.choice == "restore_all":
+                    # Reload active editor view if restored
+                    self.workbench.apply_editor_state(
+                        self.controller.editor_view_state(),
+                        self.controller.buffer_text,
+                    )
+                    if restored:
+                        self.toast.show_toast(f"Restored {len(restored)} file(s) from recovery journal.")
+                    else:
+                        self.toast.show_toast("Kept newer disk files untouched.")
                 else:
-                    self.toast.show_toast("Kept newer disk files untouched.")
-            else:
-                self.toast.show_toast("Discarded recovery snapshots.")
+                    self.toast.show_toast("Discarded recovery snapshots.")
+        finally:
+            dlg.deleteLater()
 
     def _update_notification_badge(self, unread: int) -> None:
         if hasattr(self, "btn_notifications"):
             self.btn_notifications.setText(str(unread) if unread > 0 else "")
 
     def _open_problems_panel(self) -> None:
-        self.bottom_panel.set_collapsed(False)
-        self.bottom_panel._request_size("compact")
-        self.bottom_panel.tabs.setCurrentWidget(self.bottom_panel.problems_tree)
+        self._bottom_panel_auto_opening = True
+        try:
+            self.bottom_panel.select_tab("problems")
+            self.bottom_panel._request_size("compact")
+        finally:
+            self._bottom_panel_auto_opening = False
 
     def _palette_command_enablement(self, cmd_id: str) -> tuple[bool, str]:
         act = self._actions.get(cmd_id)
@@ -3201,7 +3390,7 @@ class MainWindow(QMainWindow):
         skip = {".git", ".replslide", "__pycache__", "build", "dist", "tmp", ".venv", "node_modules"}
         out: list[str] = []
         for p in root.rglob("*"):
-            if not p.is_file():
+            if not p.is_file() or p.suffix.lower() == ".bak":
                 continue
             rel = p.relative_to(root)
             if any(part in skip or part.startswith(".") for part in rel.parts):
@@ -3304,10 +3493,13 @@ class MainWindow(QMainWindow):
             current_compiler=str(self.controller.settings.get("run.c_compiler") or "auto"),
             parent=self,
         )
-        if dlg.exec() == int(QDialog.DialogCode.Accepted):
-            self.controller.settings.set("run.python_interpreter", dlg.selected_python)
-            self.controller.settings.set("run.c_compiler", dlg.selected_compiler)
-            self.controller.probe_environment(run_com_probe=False)
+        try:
+            if dlg.exec() == int(QDialog.DialogCode.Accepted):
+                self.controller.settings.set("run.python_interpreter", dlg.selected_python)
+                self.controller.settings.set("run.c_compiler", dlg.selected_compiler)
+                self.controller.probe_environment(run_com_probe=False)
+        finally:
+            dlg.deleteLater()
 
     def _open_environment_dialog(self) -> None:
         dlg = EnvironmentDetailsDialog(self.controller.environment_view(), self)
@@ -3318,20 +3510,30 @@ class MainWindow(QMainWindow):
             dlg.exec()
         finally:
             self._env_dialog = None
+            dlg.deleteLater()
 
     def _open_diagnostic_report_dialog(self) -> None:
         md = self.controller.build_diagnostic_report_markdown()
         dlg = DiagnosticReportDialog(md, self)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def _open_help_dialog(self) -> None:
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
         dlg = HelpShortcutsDialog(overrides, self)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def _open_about_dialog(self) -> None:
         dlg = AboutLicensesDialog(APP_VERSION, self._third_party_notices, self)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     def show_first_run_if_needed(self) -> None:
         if self._demo_state is None and not self.controller.safe_mode:
@@ -3345,7 +3547,10 @@ class MainWindow(QMainWindow):
         except OSError:
             pass
         dlg = FirstRunNoticeDialog(self.controller.environment_view(), self)
-        dlg.exec()
+        try:
+            dlg.exec()
+        finally:
+            dlg.deleteLater()
 
     # -- Tab, Checkpoint, Problem, & Stage Callbacks ----------------------
 
@@ -3454,8 +3659,11 @@ class MainWindow(QMainWindow):
             from ui.slide_badges import GoToSlideDialog
 
             dlg = GoToSlideDialog(st.slides, st.slide_index, self)
-            if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.selected_slide():
-                self.controller.presentation.goto_slide(dlg.selected_slide())
+            try:
+                if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.selected_slide():
+                    self.controller.presentation.goto_slide(dlg.selected_slide())
+            finally:
+                dlg.deleteLater()
             return
         n, ok = QInputDialog.getInt(
             self,

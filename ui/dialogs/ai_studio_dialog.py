@@ -242,6 +242,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         lay = QVBoxLayout(w)
         lay.addWidget(QLabel("Describe your lecture, presentation, code demo, or teaching bundle:", w))
         self.prompt_edit = QPlainTextEdit(w)
+        self.prompt_edit.setAccessibleName("Lecture or presentation request")
         self.prompt_edit.setPlaceholderText(
             "Example: Prepare a 50-minute introductory lecture on eigenvalues for first-year applied mathematics students. "
             "Include intuition, formal definitions, worked matrix examples, Python & C++ demos, a poll, speaker notes, and an editable PPTX deck."
@@ -325,6 +326,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
 
         key_row = QHBoxLayout()
         self.ed_api_key = QLineEdit(w)
+        self.ed_api_key.setAccessibleName("Provider API key")
         self.ed_api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.ed_api_key.setPlaceholderText("API key (stored only in OS Credential Manager, never in project files)")
         self.btn_save_key = QPushButton("Save Key to OS Store", w)

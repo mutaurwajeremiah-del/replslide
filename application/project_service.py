@@ -536,7 +536,7 @@ class ProjectService:
         if choice == "restore_all":
             self._require_writable()
             candidates = self._compute_pending_recovery()
-            store = AtomicFileStore(root)
+            store = AtomicFileStore(root, backup_dir=".pw/backups")
             restored: list[str] = []
             for cand in candidates:
                 if cand.reason == "file_newer_than_snapshot":

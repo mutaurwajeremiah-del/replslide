@@ -151,7 +151,7 @@ from infrastructure.powerpoint.window_geometry import (
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 
 
 @dataclass(frozen=True)
@@ -443,6 +443,7 @@ class _DispatchingPublisher:
 
 MAX_EDITOR_FILE_BYTES = 20 * 1024 * 1024
 LIVE_ANALYSIS_MAX_CHARS = 300_000  # live problem checks skip files bigger than this
+LIVE_ANALYSIS_DEBOUNCE_S = 0.30
 
 
 def _looks_like_image(path: Path) -> bool:
@@ -691,6 +692,7 @@ class WorkspaceController:
 
         self._buffers: dict[str, _MemBuffer] = {}
         self._buffer_epoch = 0
+        self._analysis_timers: dict[str, TimerHandle] = {}
         self._autosave: Optional[AutosaveService] = None
         self._caret = Caret(1, 1)
         self._selection: Optional[Selection] = None
@@ -1312,7 +1314,7 @@ class WorkspaceController:
             "4. Run **Tools → Benchmark** comparing `src/main.c` and `src/sort_demo.py`.\n"
         )
 
-        store = AtomicFileStore(root)
+        store = AtomicFileStore(root, backup_dir=".pw/backups")
         store.write_text("src/main.c", bubble_c)
         store.write_text("src/sort_demo.py", py_sort)
         store.write_text("notes/notes.md", notes_md)
@@ -1353,7 +1355,7 @@ class WorkspaceController:
         self.checkpoints.clear_run_history()
 
         # Bind AutosaveService
-        store = AtomicFileStore(root)
+        store = AtomicFileStore(root, backup_dir=".pw/backups")
         journal = self.projects.journal
         if journal is not None and not self.projects._read_only:
             class _Provider:
@@ -1652,6 +1654,7 @@ class WorkspaceController:
         self.settings.attach_project(None)
         if self._autosave is not None:
             self._autosave.dispose()
+        self._cancel_analysis_timer()
         self.projects.close()
         self.cues.reload()
         self._buffers.clear()
@@ -1726,7 +1729,7 @@ class WorkspaceController:
             else self.language_for_path(safe_name)
         )
         initial = prof.templates.get("main", "") if prof is not None else ""
-        store = AtomicFileStore(root)
+        store = AtomicFileStore(root, backup_dir=".pw/backups")
         store.write_text(rel, initial)
         return self.open_file(rel, read_only=False, activate=True)
 
@@ -1748,7 +1751,7 @@ class WorkspaceController:
             suf = Path(safe_name).suffix
             rel = f"src/{stem}_{idx}{suf}"
             idx += 1
-        AtomicFileStore(root).write_text(rel, content)
+        AtomicFileStore(root, backup_dir=".pw/backups").write_text(rel, content)
         return self.open_file(rel, read_only=False, activate=True)
 
     def replace_buffer_text(self, key: str, text: str) -> None:
@@ -1778,6 +1781,39 @@ class WorkspaceController:
         buf = self._buffers.get(key)
         return True if buf is None else buf.read_only
 
+    def _cancel_analysis_timer(self, key: Optional[str] = None) -> None:
+        if key is None:
+            for handle in self._analysis_timers.values():
+                try:
+                    handle.cancel()
+                except Exception:
+                    pass
+            self._analysis_timers.clear()
+            return
+        handle = self._analysis_timers.pop(key, None)
+        if handle is not None:
+            try:
+                handle.cancel()
+            except Exception:
+                pass
+
+    def _schedule_live_analysis(self, key: str) -> None:
+        self._cancel_analysis_timer(key)
+        holder: list[TimerHandle] = []
+
+        def _run_debounced() -> None:
+            if holder and self._analysis_timers.get(key) is holder[0]:
+                self._analysis_timers.pop(key, None)
+            if key not in self._buffers:
+                return
+            self.analyze_buffer(key)
+            # Both: the editor state carries diagnostics_summary, which this analysis changed.
+            self._publish_editor_and_problems()
+
+        handle = self._scheduler.call_later(LIVE_ANALYSIS_DEBOUNCE_S, _run_debounced)
+        holder.append(handle)
+        self._analysis_timers[key] = handle
+
     def update_buffer(
         self,
         key: str,
@@ -1786,14 +1822,15 @@ class WorkspaceController:
         caret: Optional[Caret] = None,
         selection: Optional[Selection] = None,
     ) -> None:
-        """Update in-memory buffer text, notify autosave & suggestion token, and run live analysis."""
+        """Update in-memory buffer text, notify autosave & suggestion token, and debounce live analysis."""
         buf = self._buffers.get(key)
         if buf is None or buf.read_only:
             return
         if caret is not None:
             self._caret = caret
         self._selection = selection
-        if buf.text != text:
+        changed = buf.text != text
+        if changed:
             if self.recorder is not None:
                 self.recorder.on_buffer_change(key, buf.text, text)  # P3-22 (in-memory only)
             buf.text = text
@@ -1802,8 +1839,9 @@ class WorkspaceController:
             if self._autosave is not None:
                 self._autosave.buffer_changed(key, buf.revision)
         self.suggestions.notify(self._editor_snapshot(key))
-        self.analyze_buffer(key)
-        self._publish_editor_and_problems()
+        self._publish_editor_only()
+        if changed:
+            self._schedule_live_analysis(key)
 
     def update_caret_and_selection(
         self,
@@ -1846,7 +1884,7 @@ class WorkspaceController:
         if self._autosave is not None:
             ok = self._autosave.save(key)
         else:
-            AtomicFileStore(root).write_text(key, buf.text, keep_backup=True)
+            AtomicFileStore(root, backup_dir=".pw/backups").write_text(key, buf.text, keep_backup=True)
             ok = True
         if ok:
             self.tabs.set_dirty(key, False)
@@ -1872,6 +1910,7 @@ class WorkspaceController:
         return True
 
     def close_tab(self, key: str) -> Optional[str]:
+        self._cancel_analysis_timer(key)
         nxt = self.tabs.close(key)
         self._buffers.pop(key, None)
         if self._autosave is not None:
@@ -1912,6 +1951,7 @@ class WorkspaceController:
 
     def analyze_buffer(self, key: str) -> None:
         """Run incomplete-code heuristics, Python AST syntax check, extension hints, and reference compare."""
+        self._cancel_analysis_timer(key)
         buf = self._buffers.get(key)
         if buf is None:
             return
@@ -2088,7 +2128,7 @@ class WorkspaceController:
                 pass
         elif not markdown_text:
             return
-        AtomicFileStore(root).write_text("notes/notes.md", markdown_text)
+        AtomicFileStore(root, backup_dir=".pw/backups").write_text("notes/notes.md", markdown_text)
 
     def load_whiteboard(self) -> WhiteboardDoc:
         root = self.projects.root
@@ -2729,6 +2769,7 @@ class WorkspaceController:
 
     def shutdown(self) -> None:
         """Cleanly shut down running processes, PowerPoint session, and project lock."""
+        self._cancel_analysis_timer()
         self._align_throttle.cancel()
         try:
             self.stop_session_recording()  # P3-22: flush buffered replay events
@@ -2759,6 +2800,7 @@ class WorkspaceController:
             # "No project is currently open" into the crash dialog.
             self._autosave.dispose()
             self._autosave = None
+        self._cancel_analysis_timer()
         self.projects.close()
 
     # -- internal callbacks -----------------------------------------------

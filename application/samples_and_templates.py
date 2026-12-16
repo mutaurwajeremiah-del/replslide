@@ -385,7 +385,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             deck_filename="Sorting_Showdown.pptx",
             bullet_builds=True,
         )
-        store = AtomicFileStore(root)
+        store = AtomicFileStore(root, backup_dir=".pw/backups")
         c_code = (
             "/* Sorting Showdown (C17)\n"
             " * Stdin format (when piped by Benchmark / Complexity Studio):\n"
@@ -555,7 +555,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             deck_filename="Monte_Carlo_Pi.pptx",
             bullet_builds=True,
         )
-        store = AtomicFileStore(root)
+        store = AtomicFileStore(root, backup_dir=".pw/backups")
         py_mc = (
             '"""Monte Carlo π estimator — uses NumPy when installed, stdlib random otherwise."""\n'
             "import math\n"
@@ -667,7 +667,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
         deck_filename="Binary_Search_Traced.pptx",
         bullet_builds=True,
     )
-    store = AtomicFileStore(root)
+    store = AtomicFileStore(root, backup_dir=".pw/backups")
     py_bs = (
         '"""Binary Search, Traced — step through lo, mid, hi in Execution Lens."""\n\n\n'
         "def binary_search(arr: list[int], target: int) -> int:\n"
@@ -799,7 +799,7 @@ def materialize_template(controller: "WorkspaceController", template_id: str) ->
     if template_id in ("", "blank") or controller.projects.root is None:
         return
     root = controller.projects.root
-    store = AtomicFileStore(root)
+    store = AtomicFileStore(root, backup_dir=".pw/backups")
 
     if template_id == "live_coding":
         slides = [

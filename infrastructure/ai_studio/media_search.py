@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from contracts.errors import AppError, ValidationError
+from infrastructure.ai_studio.provider_http import friendly_network_error, urlopen_with_connect_timeout
 
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 COMMONS_HOST = "commons.wikimedia.org"
@@ -78,12 +79,12 @@ def _https_get(url: str, *, timeout_s: float, opener: Optional[Callable[..., Any
         raise ValidationError("INSECURE_ENDPOINT", "Media search only uses https.")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout_s) as resp:
+        with urlopen_with_connect_timeout(req, read_timeout_s=timeout_s, opener=opener) as resp:
             data = resp.read(max_bytes + 1)
     except urllib.error.HTTPError as exc:
         raise AppError("MEDIA_HTTP_ERROR", f"Wikimedia Commons returned HTTP {exc.code}.") from exc
     except urllib.error.URLError as exc:
-        raise AppError("MEDIA_UNREACHABLE", f"Could not reach Wikimedia Commons ({exc.reason}).") from exc
+        raise AppError("MEDIA_UNREACHABLE", friendly_network_error(exc, "Wikimedia Commons")) from exc
     except TimeoutError as exc:
         raise AppError("MEDIA_TIMEOUT", "Wikimedia Commons did not answer in time.") from exc
     if len(data) > max_bytes:

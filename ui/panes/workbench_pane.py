@@ -209,9 +209,17 @@ class WorkbenchPane(QWidget):
 
         # Pane header: WORKBENCH / <mode>
         self.header = chrome.PaneHeader("Lab", "Code", self)
+        self.lbl_project_sep = QLabel("·", self.header)
+        self.lbl_project_sep.setObjectName("crumbSep")
+        self.lbl_project_sep.hide()
+        self.lbl_project = QLabel("", self.header)
+        self.lbl_project.setObjectName("commandRowProject")
+        self.lbl_project.hide()
         self.lbl_header_chip = chrome.chip(self.header, "", "chipAccent")
         self.lbl_header_chip.hide()
         self.header.insert_after_title(self.lbl_header_chip)
+        self.header.insert_after_title(self.lbl_project)
+        self.header.insert_after_title(self.lbl_project_sep)
         self._header_cmd_slot = QHBoxLayout()
         self._header_cmd_slot.setSpacing(6)
         self._header_cmd_slot.addWidget(self.mode_switcher)
@@ -259,6 +267,20 @@ class WorkbenchPane(QWidget):
     def set_header_chip(self, text: str) -> None:
         self.lbl_header_chip.setText(text)
         self.lbl_header_chip.setVisible(bool(text))
+
+    def set_project_name(self, name: str) -> None:
+        clean = (name or "").strip()
+        if not clean:
+            self.lbl_project.setText("")
+            self.lbl_project.setToolTip("")
+            self.lbl_project.hide()
+            self.lbl_project_sep.hide()
+            return
+        elided = self.lbl_project.fontMetrics().elidedText(clean, Qt.TextElideMode.ElideRight, 180)
+        self.lbl_project.setText(elided)
+        self.lbl_project.setToolTip(clean)
+        self.lbl_project_sep.show()
+        self.lbl_project.show()
 
     def _make_mode_btn(self, text: str, tip: str, mode: WorkbenchMode, icon: str = "") -> QToolButton:
         btn = QToolButton(self)
@@ -1044,8 +1066,44 @@ class WorkbenchPane(QWidget):
                 for idx, label in enumerate(new_labels):
                     if idx >= len(self._tab_labels) or self._tab_labels[idx] != label:
                         self.tab_bar.setTabText(idx, label)
+            elif len(new_paths) == len(self._tab_paths) + 1 and new_paths[:-1] == self._tab_paths and new_labels[:-1] == self._tab_labels:
+                idx = self.tab_bar.addTab(new_labels[-1])
+                self.tab_bar.setTabToolTip(idx, new_paths[-1])
+            elif len(new_paths) == len(self._tab_paths) - 1:
+                removed = next(
+                    (
+                        i
+                        for i in range(len(self._tab_paths))
+                        if self._tab_paths[:i] + self._tab_paths[i + 1 :] == new_paths
+                        and self._tab_labels[:i] + self._tab_labels[i + 1 :] == new_labels
+                    ),
+                    None,
+                )
+                if removed is not None:
+                    btn = self.tab_bar.close_button(removed)
+                    if btn is not None:
+                        self.tab_bar.setTabButton(removed, self.tab_bar.ButtonPosition.RightSide, None)
+                        btn.setParent(None)
+                        btn.deleteLater()
+                    self.tab_bar.removeTab(removed)
+                else:
+                    while self.tab_bar.count() > 0:
+                        btn = self.tab_bar.close_button(0)
+                        if btn is not None:
+                            self.tab_bar.setTabButton(0, self.tab_bar.ButtonPosition.RightSide, None)
+                            btn.setParent(None)
+                            btn.deleteLater()
+                        self.tab_bar.removeTab(0)
+                    for idx, (path, label) in enumerate(zip(new_paths, new_labels)):
+                        self.tab_bar.addTab(label)
+                        self.tab_bar.setTabToolTip(idx, path)
             else:
                 while self.tab_bar.count() > 0:
+                    btn = self.tab_bar.close_button(0)
+                    if btn is not None:
+                        self.tab_bar.setTabButton(0, self.tab_bar.ButtonPosition.RightSide, None)
+                        btn.setParent(None)
+                        btn.deleteLater()
                     self.tab_bar.removeTab(0)
                 for idx, (path, label) in enumerate(zip(new_paths, new_labels)):
                     self.tab_bar.addTab(label)
@@ -1358,8 +1416,22 @@ class WorkbenchPane(QWidget):
         if self.editor.isReadOnly():
             return
         cursor = self.editor.textCursor()
+        block_text = cursor.block().text()
+        col = cursor.positionInBlock()
+        before = block_text[:col]
+        indent = block_text[: len(block_text) - len(block_text.lstrip(" \t"))]
+        lines = body.splitlines()
+        if len(lines) > 1:
+            line_indent = indent if before.strip() else before
+            formatted = "\n".join([lines[0]] + [f"{line_indent}{ln}" if ln else "" for ln in lines[1:]])
+            if body.endswith("\n"):
+                formatted += "\n"
+        else:
+            formatted = body
+        if before.strip():
+            formatted = "\n" + indent + formatted
         cursor.beginEditBlock()
-        cursor.insertText(body)
+        cursor.insertText(formatted)
         cursor.endEditBlock()
         self.editor.setTextCursor(cursor)
         self.editor.setFocus()
