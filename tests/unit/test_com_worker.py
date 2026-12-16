@@ -174,3 +174,23 @@ def test_stop_with_blocked_worker_returns_within_join_timeout() -> None:
     worker.stop(join_timeout_s=0.05)
     release.set()
     fut.result(timeout=1.0)
+
+
+def test_a_worker_stuck_in_uninit_does_not_keep_the_app_running_after_it_closes() -> None:
+    """CoUninitialize hung after PowerPoint quit, and ReplSlide.exe stayed in the background."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = (
+        "import threading\n"
+        "from contracts.testing import FakeClock\n"
+        "from infrastructure.powerpoint.com_worker import ComWorker\n"
+        "w = ComWorker(init=lambda: None, uninit=lambda: threading.Event().wait(), clock=FakeClock(), name='stuck')\n"
+        "w.start()\n"
+        "w.stop(join_timeout_s=0.2)\n"
+        "print('closed')\n"
+    )
+    root = Path(__file__).resolve().parents[2]
+    done = subprocess.run([sys.executable, "-c", script], cwd=root, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0 and "closed" in done.stdout

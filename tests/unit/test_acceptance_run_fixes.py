@@ -247,3 +247,51 @@ def test_child_window_matches_rejects_bad_handles() -> None:
     from infrastructure.powerpoint.aligned_window import child_window_matches
 
     assert child_window_matches(0, 0, 0, 0, 10, 10) is False
+
+
+def test_starting_the_show_marks_the_read_only_copy_saved_so_esc_in_powerpoint_never_asks_to_save(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Esc in PowerPoint closed the windowless deck and PowerPoint asked "Save your changes?"
+    mid-lecture, because the show settings had marked it changed."""
+    from infrastructure.powerpoint import com_backend
+
+    backend = _backend_with_view(_BusyError())
+    backend._mode = com_backend.BackendMode.COM_LIVE
+    backend._ssw = None
+    backend._honour_timings = False
+    backend._show_presenter_view = False
+    backend._deck_path = None
+    seen_at_run: list[object] = []
+
+    class _Pres:
+        class Slides:
+            Count = 3
+
+        Saved = 0
+
+    pres = _Pres()
+
+    class _Settings:
+        def Run(self):
+            seen_at_run.append(pres.Saved)
+            return object()
+
+    pres.SlideShowSettings = _Settings()
+
+    class _Waiter:
+        def wait(self, _s):
+            pass
+
+    class _Pump:
+        def PumpWaitingMessages(self):
+            pass
+
+    backend._ensure_pres_sta = lambda: pres
+    backend._waiter = _Waiter()
+    backend._pythoncom = _Pump()
+    monkeypatch.setattr(com_backend, "_cget", lambda *_a, **_k: 777)
+    monkeypatch.setattr(com_backend, "snapshot_visible_hwnds", lambda: set())
+    monkeypatch.setattr(com_backend, "find_slideshow_hwnd", lambda *_a, **_k: None)
+    backend.start_show(from_slide=None, windowed=True)
+    assert seen_at_run == [com_backend._MSO_TRUE]
