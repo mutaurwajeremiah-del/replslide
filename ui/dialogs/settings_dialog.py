@@ -109,6 +109,7 @@ class SettingsDialog(QDialog):
         if categories:
             self.cat_list.setCurrentRow(0)
         self._categories = categories
+        self._sync_reset_buttons()
 
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
@@ -169,10 +170,19 @@ class SettingsDialog(QDialog):
         cat_btn.clicked.connect(lambda _c=False, c=category: self.reset_category(c))
         form.addRow(cat_btn)
         self._category_reset_buttons[category] = cat_btn
-        self._sync_reset_buttons()
 
         scroll.setWidget(content)
         return scroll
+
+    def sync_from_store(self) -> None:
+        """Refresh controls and shortcuts table when reusing a cached dialog."""
+        if self.search_input.text():
+            self.search_input.clear()
+        for key, (spec, ctrl) in self._controls.items():
+            self._set_control_value(spec, ctrl, self._store.get(key))
+        self._sync_reset_buttons()
+        if hasattr(self, "kb_table"):
+            self._refresh_keyboard_table()
 
     # -- P2-18: resets ---------------------------------------------------------
 
@@ -351,7 +361,16 @@ class SettingsDialog(QDialog):
         self.kb_table = QTableWidget(len(COMMAND_TABLE), 4, page)
         self.kb_table.setHorizontalHeaderLabels(["Command", "Scope", "Shortcut", "Default"])
         self.kb_table.setAccessibleName("Keyboard shortcuts table")
-        self.kb_table.horizontalHeader().setStretchLastSection(True)
+        from PySide6.QtWidgets import QHeaderView
+
+        hh = self.kb_table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        self.kb_table.setColumnWidth(1, 110)
+        self.kb_table.setColumnWidth(2, 150)
+        self.kb_table.setColumnWidth(3, 150)
         self.kb_table.itemDoubleClicked.connect(self._edit_shortcut_item)
         pl.addWidget(self.kb_table, 1)
 
@@ -370,13 +389,17 @@ class SettingsDialog(QDialog):
 
     def _refresh_keyboard_table(self) -> None:
         overrides = dict(self._store.get("keyboard.overrides") or {})
-        for row, cmd in enumerate(COMMAND_TABLE):
-            eff = overrides.get(cmd.id, cmd.shortcut or "")
-            for col, text in enumerate((cmd.label, cmd.scope, eff or "—", cmd.shortcut or "—")):
-                it = QTableWidgetItem(text)
-                it.setData(Qt.ItemDataRole.UserRole, cmd.id)
-                it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                self.kb_table.setItem(row, col, it)
+        self.kb_table.setUpdatesEnabled(False)
+        try:
+            for row, cmd in enumerate(COMMAND_TABLE):
+                eff = overrides.get(cmd.id, cmd.shortcut or "")
+                for col, text in enumerate((cmd.label, cmd.scope, eff or "—", cmd.shortcut or "—")):
+                    it = QTableWidgetItem(text)
+                    it.setData(Qt.ItemDataRole.UserRole, cmd.id)
+                    it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
+                    self.kb_table.setItem(row, col, it)
+        finally:
+            self.kb_table.setUpdatesEnabled(True)
 
         eff_map = effective_bindings(overrides)
         conflicts = audit_shortcuts(eff_map)
@@ -450,6 +473,10 @@ class SettingsDialog(QDialog):
         q = query.strip().lower()
         for _cat, searchable, row_widget in self._row_widgets:
             row_widget.setVisible(not q or q in searchable)
+        if hasattr(self, "kb_table"):
+            for row, cmd in enumerate(COMMAND_TABLE):
+                text = f"{cmd.label} {cmd.id} {cmd.scope} {cmd.shortcut or ''}".lower()
+                self.kb_table.setRowHidden(row, bool(q) and q not in text)
 
 
 class KeyCaptureDialog(QDialog):

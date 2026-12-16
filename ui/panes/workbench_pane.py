@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QSlider,
+    QSplitter,
     QStackedWidget,
     QTabBar,
     QToolButton,
@@ -53,6 +54,8 @@ from ui.widgets.lab_tabs import LabTabBar
 from ui.widgets.notes_ribbon import NotesRibbonControls
 from ui.overlays.touch_ink import TouchInkWatcher
 from ui.widgets.code_editor import CodeEditor
+from ui.widgets.explorer_sidebar import ExplorerSidebar
+from ui.widgets.find_overlay import FindOverlay
 from ui.widgets.image_view import ImageView
 from ui.widgets.notes_view import NotesView
 from ui.widgets.whiteboard_view import MATH_STAMPS, WhiteboardView
@@ -221,13 +224,21 @@ class WorkbenchPane(QWidget):
         self.header.add_widget(self.btn_maximize)
         root.addWidget(self.header)
 
-        # Stacked Modes
-        self.stack = QStackedWidget(self)
+        # Sidebar + Stacked Modes (Slice I: collapsible Explorer / Search sidebar)
+        self.body_splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self.body_splitter.setChildrenCollapsible(False)
+        self.explorer_sidebar = ExplorerSidebar(parent=self.body_splitter)
+        self.explorer_sidebar.hide()
+        self.stack = QStackedWidget(self.body_splitter)
         self._build_code_page(suggestion_machine, has_references, reference_version)
         self._build_notes_page()
         self._build_board_page()
         self._build_image_page()
-        root.addWidget(self.stack, 1)
+        self.body_splitter.addWidget(self.explorer_sidebar)
+        self.body_splitter.addWidget(self.stack)
+        self.body_splitter.setStretchFactor(0, 0)
+        self.body_splitter.setStretchFactor(1, 1)
+        root.addWidget(self.body_splitter, 1)
 
         # Floating Annotation Palette over Workbench
         self.palette_overlay = AnnotationPalette(icons, self)
@@ -411,62 +422,7 @@ class WorkbenchPane(QWidget):
         self.ro_banner.hide()
         cl.addWidget(self.ro_banner)
 
-        # Collapsible Find / Replace Bar
-        self.find_bar = QFrame(self.code_page)
-        self.find_bar.setObjectName("toolbarStrip")
-        fl = QHBoxLayout(self.find_bar)
-        fl.setContentsMargins(8, 4, 8, 4)
-        fl.setSpacing(4)
-        self.find_input = QLineEdit(self.find_bar)
-        self.find_input.setPlaceholderText("Find in file…")
-        self.find_input.setAccessibleName("Find text")
-        self.find_input.textChanged.connect(self._refresh_find_count)
-        self.find_input.returnPressed.connect(lambda: self._find_step(backwards=False))
-        fl.addWidget(self.find_input, 1)
-
-        self.lbl_find_count = QLabel("0", self.find_bar)
-        fl.addWidget(self.lbl_find_count)
-
-        self.chk_case = QCheckBox("Aa", self.find_bar)
-        self.chk_case.setToolTip("Match case")
-        self.chk_case.toggled.connect(self._refresh_find_count)
-        fl.addWidget(self.chk_case)
-
-        self.chk_word = QCheckBox("Word", self.find_bar)
-        self.chk_word.setToolTip("Whole word")
-        self.chk_word.toggled.connect(self._refresh_find_count)
-        fl.addWidget(self.chk_word)
-
-        btn_prev_m = QToolButton(self.find_bar)
-        chrome.decorate(btn_prev_m, "chevron-up")
-        btn_prev_m.setAccessibleName("Previous match")
-        btn_prev_m.clicked.connect(lambda: self._find_step(backwards=True))
-        fl.addWidget(btn_prev_m)
-
-        btn_next_m = QToolButton(self.find_bar)
-        chrome.decorate(btn_next_m, "chevron-down")
-        btn_next_m.setAccessibleName("Next match")
-        btn_next_m.clicked.connect(lambda: self._find_step(backwards=False))
-        fl.addWidget(btn_next_m)
-
-        self.replace_input = QLineEdit(self.find_bar)
-        self.replace_input.setPlaceholderText("Replace with…")
-        self.replace_input.setAccessibleName("Replacement text")
-        fl.addWidget(self.replace_input, 1)
-
-        self.btn_replace_all = QPushButton("Replace All", self.find_bar)
-        self.btn_replace_all.clicked.connect(self._do_replace_all)
-        fl.addWidget(self.btn_replace_all)
-
-        btn_close_find = QToolButton(self.find_bar)
-        chrome.decorate(btn_close_find, "x")
-        btn_close_find.setAccessibleName("Close find bar")
-        btn_close_find.clicked.connect(self.find_bar.hide)
-        fl.addWidget(btn_close_find)
-        self.find_bar.hide()
-        cl.addWidget(self.find_bar)
-
-        # Editor + Empty State + Annotation Overlay container
+        # Editor + Empty State + Annotation Overlay + Floating Find Overlay
         self.editor_host = QWidget(self.code_page)
         ehl = QVBoxLayout(self.editor_host)
         ehl.setContentsMargins(0, 0, 0, 0)
@@ -505,6 +461,16 @@ class WorkbenchPane(QWidget):
         )
         self.code_overlay.raise_()
 
+        # Floating Find/Replace overlay (Slice I, spec 2.13)
+        self.find_overlay = FindOverlay(self.editor, self.editor_host)
+        self.find_bar = self.find_overlay
+        self.find_input = self.find_overlay.ed_find
+        self.replace_input = self.find_overlay.ed_replace
+        self.lbl_find_count = self.find_overlay.lbl_count
+        self.chk_case = self.find_overlay.chk_case
+        self.chk_word = self.find_overlay.chk_word
+        self.btn_replace_all = self.find_overlay.btn_replace_all
+
         cl.addWidget(self.editor_host, 1)
         self.tool_stack = QStackedWidget(self.code_page)
         self.tool_stack.setObjectName("labToolHost")
@@ -528,6 +494,7 @@ class WorkbenchPane(QWidget):
         self.notes_view.text_changed.connect(lambda _rev: self._notes_save_timer.start())
         self.notes_view.slide_linked.connect(self.slide_link_requested.emit)
         self.notes_view.set_mode("split")  # matches the segmented control's default
+        self.notes_find_overlay = FindOverlay(self.notes_view.editor, self.notes_view)
         nl.addWidget(self.notes_view, 1)
         # v2.0 (spec 2.5): the Markdown tools live in the ribbon's contextual Notes group.
         self.notes_tools = NotesRibbonControls(self.notes_view, link_to_slide=self._link_notes_to_current_slide, parent=self)
@@ -1207,12 +1174,11 @@ class WorkbenchPane(QWidget):
         self.image_combo.setEnabled(not empty)
 
     def show_find_bar(self, *, replace: bool = False) -> None:
+        if self._mode is WorkbenchMode.NOTES:
+            self.notes_find_overlay.open_find(replace=replace)
+            return
         self.set_mode(WorkbenchMode.CODE)
-        self.replace_input.setVisible(replace)
-        self.btn_replace_all.setVisible(replace)
-        self.find_bar.show()
-        self.find_input.setFocus()
-        self.find_input.selectAll()
+        self.find_overlay.open_find(replace=replace)
 
     def prompt_goto_line(self) -> None:
         self.set_mode(WorkbenchMode.CODE)

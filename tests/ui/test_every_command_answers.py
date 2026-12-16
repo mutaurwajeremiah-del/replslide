@@ -54,7 +54,7 @@ INVISIBLE_BY_DESIGN = {
 }
 
 # The press itself must come back quickly; dialogs that build a lot get more room.
-SLOW_OK_MS = {"file.settings": 2500, "tools.ai_studio": 3000, "tools.preflight": 2500,
+SLOW_OK_MS = {"file.settings": 2500, "view.keyboard_shortcuts": 2500, "tools.ai_studio": 3000, "tools.preflight": 2500,
               "tools.skill_studio": 2000, "tools.clip_studio": 2000}
 DEFAULT_BUDGET_MS = 1500
 

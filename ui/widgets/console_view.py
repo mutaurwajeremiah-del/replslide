@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import re
 from collections import deque
 from typing import Mapping, Optional
 
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QPalette, QTextCharFormat, QTextCursor, QKeyEvent
+from PySide6.QtGui import QColor, QFont, QMouseEvent, QPalette, QTextCharFormat, QTextCursor, QKeyEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -26,6 +27,11 @@ class ConsoleView(QWidget):
 
     input_submitted = Signal(str)
     eof_requested = Signal()
+    file_location_clicked = Signal(str, int, int)  # (path, line, col)
+
+    _FILE_LOC_RE = re.compile(
+        r"(?P<path>(?:[A-Za-z]:[\\/])?[A-Za-z0-9_./\\-]+\.(?:py|pyw|c|cpp|cc|cxx|h|hpp|md|txt)):(?P<line>\d+)(?::(?P<col>\d+))?"
+    )
 
     def __init__(self, parent=None) -> None:
         """Create a read-only output pane and one-line stdin control."""
@@ -86,6 +92,7 @@ class ConsoleView(QWidget):
         self.input.returnPressed.connect(self._submit_input)
         self.send_button.clicked.connect(self._submit_input)
         self.input.installEventFilter(self)
+        self.output.viewport().installEventFilter(self)
         # Keep following the tail when the view itself gets shorter: the "finished" line
         # appearing under the output (or a smaller Compact layout) grows the scroll range,
         # and the program's last printed line used to slip out of sight below the fold.
@@ -207,6 +214,16 @@ class ConsoleView(QWidget):
             ):
                 self.eof_requested.emit()
                 return True
+        if watched is self.output.viewport() and isinstance(event, QMouseEvent) and event.type() == QEvent.Type.MouseButtonRelease:
+            cur = self.output.cursorForPosition(event.position().toPoint())
+            block_text = cur.block().text()
+            pos_in_block = cur.positionInBlock()
+            for m in self._FILE_LOC_RE.finditer(block_text):
+                if m.start() <= pos_in_block <= m.end():
+                    self.file_location_clicked.emit(
+                        m.group("path"), int(m.group("line")), int(m.group("col") or 1)
+                    )
+                    return True
         return super().eventFilter(watched, event)
 
     def _stream_format(self, stream: StreamTag) -> QTextCharFormat:

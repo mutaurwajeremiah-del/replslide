@@ -56,6 +56,12 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("notes.follow_slides", "Editor", "Notes scroll to the '## Slide N' section when the slide changes", True, APP, "bool"),
     SettingSpec("editor.line_ending", "Editor", "Line ending", "preserve", PROJECT, "enum", choices=("preserve", "lf", "crlf")),
     SettingSpec("editor.notes_math_typesetting", "Editor", "Typeset LaTeX maths in the Notes preview", True, APP, "bool"),
+    SettingSpec("editor.word_wrap", "Editor", "Wrap long lines in code editor", False, APP, "bool"),
+    SettingSpec("editor.render_whitespace", "Editor", "Show whitespace characters", "none", APP, "enum", choices=("none", "selection", "all")),
+    SettingSpec("editor.font_ligatures", "Editor", "Enable programming font ligatures", False, APP, "bool"),
+    SettingSpec("editor.line_height", "Editor", "Line height (%)", 125, APP, "int", minimum=100, maximum=200),
+    SettingSpec("editor.cursor_style", "Editor", "Cursor style", "line", APP, "enum", choices=("line", "block", "underline")),
+    SettingSpec("notifications.dnd_while_presenting", "Presentation", "Silence toast notifications while presenting", True, APP, "bool"),
     # Presentation
     SettingSpec("presentation.backend_order", "Presentation", "Backend preference order", "auto", APP, "enum", choices=("auto", "com_live", "com_stills", "libreoffice_pdf", "outline_only")),
     SettingSpec("presentation.link_or_copy", "Presentation", "Link or copy new decks", "link", APP, "enum", choices=("link", "copy")),

@@ -753,10 +753,10 @@ class AIStudioPage(QWidget):
         self.send_message()
 
     def _show_provider_popover(self) -> None:
-        self.provider_popover.popup_below(self.btn_provider_pop)
+        self.provider_popover.popup_beside(self.btn_provider_pop, side="below")
 
     def _show_options_popover(self) -> None:
-        self.options_popover.popup_below(self.btn_send_mode_pop)
+        self.options_popover.popup_beside(self.btn_send_mode_pop, side="below")
 
     def _open_skills(self) -> None:
         if self._on_open_skills is not None:

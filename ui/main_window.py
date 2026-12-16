@@ -288,6 +288,62 @@ class MainWindow(QMainWindow):
         self.external_stage_overlay.raised_topmost.connect(self.stage_mode_window.lift_above_slideshow)
 
         self.toast = ToastBanner(self)
+        from ui.widgets.notifications import NotificationManager
+        from ui.widgets.command_palette import CommandPaletteDialog
+
+        self.notifications = NotificationManager(
+            self,
+            self.toast,
+            is_presenting=lambda: bool(getattr(self, "_show_was_running", False))
+            or self.controller.presentation.view_state().session_state is SessionState.RUNNING,
+            dnd_enabled=lambda: bool(self.controller.settings.get("notifications.dnd_while_presenting")),
+            on_history_changed=self._update_notification_badge,
+        )
+        # Forward window.toast.show_toast cleanly into NotificationManager (respecting DND & bell history).
+        self._raw_show_toast = self.toast.show_toast
+
+        def _managed_toast(message: str, *, duration_ms: int = 5000, undo_callback=None) -> None:
+            presenting = bool(getattr(self, "_show_was_running", False)) or (
+                self.controller.presentation.view_state().session_state is SessionState.RUNNING
+            )
+            suppressed = bool(
+                presenting and bool(self.controller.settings.get("notifications.dnd_while_presenting"))
+            )
+            self.notifications.history.append(
+                __import__("ui.widgets.notifications", fromlist=["NotificationItem"]).NotificationItem(
+                    __import__("datetime").datetime.now().strftime("%H:%M"), message, suppressed=suppressed
+                )
+            )
+            self.notifications.unread_count += 1
+            self._update_notification_badge(self.notifications.unread_count)
+            if not suppressed:
+                self._raw_show_toast(message, duration_ms=duration_ms, undo_callback=undo_callback)
+                self.notifications.position_toast()
+
+        self.toast.show_toast = _managed_toast  # type: ignore[method-assign]
+
+        self.command_palette = CommandPaletteDialog(
+            files_provider=self._project_rel_files,
+            slides_provider=lambda: self.controller.presentation.view_state().slides,
+            enablement_provider=self._palette_command_enablement,
+            shortcuts_provider=self._command_shortcuts,
+            parent=self,
+        )
+        self.command_palette.command_chosen.connect(self.execute_command)
+        self.command_palette.file_chosen.connect(lambda p, ln: self._open_project_file_at_line(p, ln))
+        self.command_palette.slide_chosen.connect(self.controller.presentation.goto_slide)
+
+        self.bottom_panel.console.file_location_clicked.connect(
+            lambda p, ln, col: self._open_project_file_at_line(p, ln, col)
+        )
+        esb = self.workbench.explorer_sidebar
+        esb.set_search_fn(lambda q: self.controller.search_project(q))
+        esb.file_open_requested.connect(lambda p: self._open_project_file_at_line(p, 0))
+        esb.file_location_requested.connect(lambda p, ln: self._open_project_file_at_line(p, ln))
+        esb.new_file_requested.connect(lambda: self.execute_command("file.new_file"))
+        esb.rename_file_requested.connect(self._rename_project_file)
+        esb.delete_file_requested.connect(self._delete_project_file)
+
         # A settings.json that OneDrive/antivirus holds open (or marks read-only) must give a
         # plain message, never the crash dialog (HP-008 / HPB-004).
         self.controller.settings.set_save_error_handler(
@@ -785,6 +841,7 @@ class MainWindow(QMainWindow):
     def _build_status_bar(self) -> None:
         sb = self.statusBar()
         sb.setObjectName("mainStatusBar")
+        sb.setFixedHeight(24)
         sb.setSizeGripEnabled(True)
 
         self.btn_home_nav = QToolButton(sb)
@@ -798,8 +855,19 @@ class MainWindow(QMainWindow):
         self.lbl_save_pill.setAccessibleName("Save state")
         sb.addWidget(self.lbl_save_pill)
 
+        self.btn_problems = QToolButton(sb)
+        self.btn_problems.setText("0 problems")
+        chrome.decorate(self.btn_problems, "alert-triangle", size=13)
+        self.btn_problems.setAccessibleName("Problems summary")
+        self.btn_problems.setToolTip("Open Problems panel")
+        self.btn_problems.clicked.connect(self._open_problems_panel)
+        sb.addWidget(self.btn_problems)
+
         self.lbl_caret = QLabel("Ln 1, Col 1", sb)
         self.lbl_caret.setAccessibleName("Cursor line and column")
+        self.lbl_caret.setToolTip("Click to Go to Line (Ctrl+G)")
+        self.lbl_caret.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.lbl_caret.mousePressEvent = lambda _e: self.execute_command("edit.goto_line")  # type: ignore[method-assign]
         sb.addPermanentWidget(self.lbl_caret)
 
         self.lbl_encoding = QLabel("UTF-8", sb)
@@ -834,6 +902,14 @@ class MainWindow(QMainWindow):
         self.lbl_status_timer = QLabel("00:00", sb)
         self.lbl_status_timer.setToolTip("Presenter timer")
         sb.addPermanentWidget(self.lbl_status_timer)
+
+        self.btn_notifications = QToolButton(sb)
+        self.btn_notifications.setText("")
+        chrome.decorate(self.btn_notifications, "bell", size=14)
+        self.btn_notifications.setAccessibleName("Notifications")
+        self.btn_notifications.setToolTip("Notification Centre")
+        self.btn_notifications.clicked.connect(lambda: self.execute_command("view.notifications"))
+        sb.addPermanentWidget(self.btn_notifications)
 
         self.btn_theme_toggle = QToolButton(sb)
         self.btn_theme_toggle.setText("Theme")
@@ -1195,7 +1271,10 @@ class MainWindow(QMainWindow):
                 self._hint_projector()
                 self.focus_tip.maybe_show()
             elif cmd_id == "help.focus_tip":
+                already_visible = self.focus_tip.banner.isVisible()
                 self.focus_tip.show_now()
+                if already_visible:
+                    self.toast.show_toast("Silence-notifications tip is shown at the top of the window.")
             elif cmd_id == "present.next":
                 # The first "next" after sharing takes the join slide away (move on to the lesson).
                 if not self.share_ui.hide_join_slide():
@@ -1367,6 +1446,38 @@ class MainWindow(QMainWindow):
                 self._open_machine_readiness()
             elif cmd_id == "view.toggle_ribbon":
                 self.ribbon_chrome.toggle_pinned()
+            elif cmd_id == "view.command_palette":
+                self.command_palette.open_mode(">")
+            elif cmd_id == "file.quick_open":
+                self.command_palette.open_mode("")
+            elif cmd_id == "view.toggle_explorer":
+                esb = self.workbench.explorer_sidebar
+                esb.setVisible(not esb.isVisible())
+                if esb.isVisible():
+                    esb.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+            elif cmd_id == "view.search_view":
+                self.workbench.explorer_sidebar.show()
+                self.workbench.explorer_sidebar.show_view("search")
+            elif cmd_id == "view.notifications":
+                self.notifications.open_centre(self.btn_notifications)
+            elif cmd_id == "view.keyboard_shortcuts":
+                self._open_settings_dialog("Keyboard")
+            elif cmd_id == "editor.next_problem":
+                self._navigate_problem(1)
+            elif cmd_id == "editor.prev_problem":
+                self._navigate_problem(-1)
+            elif cmd_id == "view.word_wrap":
+                s = self.controller.settings
+                nxt = not bool(s.get("editor.word_wrap"))
+                s.set("editor.word_wrap", nxt)
+                self.workbench.editor.apply_display_options(
+                    word_wrap=nxt,
+                    render_whitespace=str(s.get("editor.render_whitespace") or "none"),
+                    font_ligatures=bool(s.get("editor.font_ligatures")),
+                    line_height=int(s.get("editor.line_height") or 125),
+                    cursor_style=str(s.get("editor.cursor_style") or "line"),
+                )
+                self.toast.show_toast("Word wrap enabled." if nxt else "Word wrap disabled.")
             else:
                 return False
 
@@ -1425,6 +1536,8 @@ class MainWindow(QMainWindow):
             self.project_banner.hide()
 
         self._refresh_home_data()
+        if hasattr(self.workbench, "explorer_sidebar"):
+            self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
         self._refresh_enablement()
 
     def _on_editor_state(self, state: EditorViewState) -> None:
@@ -1433,6 +1546,8 @@ class MainWindow(QMainWindow):
         self.complexity_hints.on_editor_state(state)
         if state.active_path != getattr(self, "_caption_active", None):
             self._caption_active = state.active_path
+            if hasattr(self.workbench, "explorer_sidebar"):
+                self.workbench.explorer_sidebar.set_files(self._project_rel_files(), state.active_path or "")
             self._refresh_projector_caption()
         self._refresh_enablement()
 
@@ -1467,6 +1582,12 @@ class MainWindow(QMainWindow):
         self.btn_present.setToolTip(
             "End the slide show (Esc)" if running else "Start slide show from the current slide (F5)"
         )
+        sb = self.statusBar()
+        pres_prop = "true" if running else "false"
+        if sb.property("presenting") != pres_prop:
+            sb.setProperty("presenting", pres_prop)
+            sb.style().unpolish(sb)
+            sb.style().polish(sb)
         if self.stage_mode_window.isVisible():
             self.stage_mode_window.apply_state(state)
 
@@ -1534,8 +1655,14 @@ class MainWindow(QMainWindow):
         self._refresh_enablement()
 
     def _on_problems_state(self, state: ProblemsViewState) -> None:
+        self._problems_items = tuple(state.items)
         self.bottom_panel.apply_problems_state(state)
         self.workbench.update_gutter_diagnostics(state.items)
+        if hasattr(self, "btn_problems"):
+            active = [it for it in state.items if not it.dismissed and not it.intentional]
+            errs = sum(1 for it in active if it.category.value == "compiler_error")
+            warns = sum(1 for it in active if it.category.value in ("warning", "incomplete"))
+            self.btn_problems.setText(f"{errs}E · {warns}W" if (errs or warns) else "0 problems")
 
     def _on_benchmark_state(self, state: BenchmarkViewState) -> None:
         self.bottom_panel.apply_benchmark_state(state)
@@ -1733,6 +1860,8 @@ class MainWindow(QMainWindow):
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
         bindings = effective_bindings(overrides)
         cmd_id = route_key(chord, ctx, bindings)
+        if str(chord) == "Ctrl+Shift+P" and (cmd_id is None or (cmd_id == "annot.pin_last" and not ov.has_marks())):
+            cmd_id = "view.command_palette"
         if cmd_id is None:
             return False
 
@@ -1742,8 +1871,6 @@ class MainWindow(QMainWindow):
         # Code-editor shortcuts typed while writing Notes must not switch the Workbench
         # to Code mode and act on the hidden code buffer (WB-02/WB-03).
         if fw is self.workbench.notes_view.editor and cmd_id in (
-            "edit.find",
-            "edit.replace",
             "edit.goto_line",
             "edit.toggle_comment",
             "edit.suggest",
@@ -1889,6 +2016,13 @@ class MainWindow(QMainWindow):
             line_numbers=bool(s.get("editor.show_line_numbers")),
             current_line=bool(s.get("editor.show_current_line")),
             indent_guides=bool(s.get("editor.show_indent_guides")),
+        )
+        self.workbench.editor.apply_display_options(
+            word_wrap=bool(s.get("editor.word_wrap")),
+            render_whitespace=str(s.get("editor.render_whitespace") or "none"),
+            font_ligatures=bool(s.get("editor.font_ligatures")),
+            line_height=int(s.get("editor.line_height") or 125),
+            cursor_style=str(s.get("editor.cursor_style") or "line"),
         )
         # Full colouring costs about 1.4 s per MB on the UI thread; 0.25 MB keeps any open under about half a second.
         self.workbench.set_large_file_threshold(int(float(s.get("editor.max_highlight_file_mb") or 0.25) * 1024 * 1024))
@@ -2510,7 +2644,7 @@ class MainWindow(QMainWindow):
         # Spec 2.1 / 2.10: studio chrome status bar shows only in the Workspace (not Welcome or full-window AI Studio).
         self.menuBar().hide()
         self.statusBar().setVisible(on_workspace)
-        for w in (self.lbl_caret, self.lbl_encoding, self.lbl_slide_status, self.lbl_status_timer):
+        for w in (self.lbl_caret, self.lbl_encoding, self.lbl_slide_status, self.lbl_status_timer, self.btn_problems):
             w.setVisible(on_workspace)
         has_project = self.controller.projects.root is not None
         if on_home and has_project:
@@ -2805,14 +2939,19 @@ class MainWindow(QMainWindow):
         )
 
     def _open_settings_dialog(self, category: str = "") -> None:
-        dlg = SettingsDialog(
-            self.controller.settings,
-            on_changed=lambda _k: self._apply_all_settings_and_theme(),
-            parent=self,
-        )
+        dlg = getattr(self, "_settings_dlg", None)
+        if dlg is None:
+            dlg = SettingsDialog(
+                self.controller.settings,
+                on_changed=lambda _k: self._apply_all_settings_and_theme(),
+                parent=self,
+            )
+            dlg.action_triggered.connect(self._on_settings_action)
+            self._settings_dlg = dlg
+        else:
+            dlg.sync_from_store()
         if category:
             dlg.show_category(category)
-        dlg.action_triggered.connect(self._on_settings_action)
         dlg.exec()
 
     def _on_settings_action(self, key: str) -> None:
@@ -3038,6 +3177,110 @@ class MainWindow(QMainWindow):
                     self.toast.show_toast("Kept newer disk files untouched.")
             else:
                 self.toast.show_toast("Discarded recovery snapshots.")
+
+    def _update_notification_badge(self, unread: int) -> None:
+        if hasattr(self, "btn_notifications"):
+            self.btn_notifications.setText(str(unread) if unread > 0 else "")
+
+    def _open_problems_panel(self) -> None:
+        self.bottom_panel.set_collapsed(False)
+        self.bottom_panel._request_size("compact")
+        self.bottom_panel.tabs.setCurrentWidget(self.bottom_panel.problems_tree)
+
+    def _palette_command_enablement(self, cmd_id: str) -> tuple[bool, str]:
+        act = self._actions.get(cmd_id)
+        if act is None:
+            return (True, "")
+        return (act.isEnabled(), act.toolTip())
+
+    def _project_rel_files(self) -> list[str]:
+        root = self.controller.projects.root
+        if root is None or not root.is_dir():
+            return []
+        skip = {".git", ".replslide", "__pycache__", "build", "dist", "tmp", ".venv", "node_modules"}
+        out: list[str] = []
+        for p in root.rglob("*"):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(root)
+            if any(part in skip or part.startswith(".") for part in rel.parts):
+                continue
+            out.append(rel.as_posix())
+        return out
+
+    def _open_project_file_at_line(self, path: str, line: int = 0, col: int = 1) -> None:
+        if not path:
+            return
+        self.workbench.set_mode(WorkbenchMode.CODE)
+        cur_active = (self.controller.tabs.active or "").replace("\\", "/")
+        target_norm = path.replace("\\", "/")
+        if cur_active != target_norm and not (
+            cur_active and target_norm.endswith("/" + cur_active.rsplit("/", 1)[-1])
+            and Path(target_norm).name == Path(cur_active).name
+        ):
+            try:
+                self.controller.open_file(path)
+            except AppError:
+                root = self.controller.projects.root
+                if root is not None:
+                    cand = (root / path)
+                    if not cand.is_file():
+                        hits = [p for p in self._project_rel_files() if p.endswith("/" + Path(path).name) or p == Path(path).name]
+                        if hits:
+                            try:
+                                if (self.controller.tabs.active or "").replace("\\", "/") != hits[0].replace("\\", "/"):
+                                    self.controller.open_file(hits[0])
+                            except AppError:
+                                return
+                        else:
+                            return
+        if line > 0:
+            self.workbench.editor.goto_line(line)
+
+    def _rename_project_file(self, rel_path: str) -> None:
+        root = self.controller.projects.root
+        if root is None:
+            return
+        src = root / rel_path
+        if not src.is_file():
+            return
+        new_name, ok = QInputDialog.getText(self, "Rename File", "New name:", text=src.name)
+        if not ok or not new_name.strip() or new_name.strip() == src.name:
+            return
+        try:
+            dest = src.with_name(new_name.strip())
+            src.rename(dest)
+            self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+            self.toast.show_toast(f"Renamed to {dest.name}.")
+        except OSError as exc:
+            self.toast.show_toast(f"Could not rename file: {exc}")
+
+    def _delete_project_file(self, rel_path: str) -> None:
+        root = self.controller.projects.root
+        if root is None:
+            return
+        target = root / rel_path
+        if target.is_file():
+            try:
+                target.unlink()
+                self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+                self.toast.show_toast(f"Deleted {target.name}.")
+            except OSError as exc:
+                self.toast.show_toast(f"Could not delete file: {exc}")
+
+    def _navigate_problem(self, delta: int) -> None:
+        items = [
+            it for it in getattr(self, "_problems_items", ())
+            if not it.dismissed and not it.intentional and it.file
+        ]
+        if not items:
+            self.toast.show_toast("No problems to navigate to.")
+            return
+        idx = (getattr(self, "_problem_nav_idx", -1) + delta) % len(items)
+        self._problem_nav_idx = idx
+        it = items[idx]
+        self._open_project_file_at_line(it.file, max(1, it.line), max(1, it.col))
+        self.toast.show_toast(f"Problem {idx + 1}/{len(items)}: {it.message}")
 
     def _open_find_in_project(self) -> None:
         if self._find_in_project_dlg is None:

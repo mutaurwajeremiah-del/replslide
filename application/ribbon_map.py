@@ -152,6 +152,8 @@ EDIT_VIEW_TAB = RibbonTab(
             _i("edit.find_in_project", "In project", "search"),
             _i("edit.replace", "Replace", "edit"),
             _i("edit.goto_line", "Go to line", "corner-down-right"),
+            _i("file.quick_open", "Quick Open", "folder-open"),
+            _i("view.command_palette", "Commands…", "terminal"),
         )),
         RibbonGroup("assist", "Code assist", (
             _i("edit.suggest", "Suggest", "sparkles"),
@@ -170,6 +172,8 @@ EDIT_VIEW_TAB = RibbonTab(
             _i("file.import_image", "Image", "image"),
         )),
         RibbonGroup("panels", "Panels", (
+            _i("view.toggle_explorer", "Explorer", "folder-open", checkable=True),
+            _i("view.search_view", "Search view", "search"),
             _i("view.toggle_bottom_panel", "Bottom panel", "panel-bottom", checkable=True),
             _i("view.speaker_notes", "Speaker notes", "sticky-note", checkable=True),
             _i("view.slide_sorter", "Slide sorter", "layout-grid"),
@@ -185,6 +189,9 @@ EDIT_VIEW_TAB = RibbonTab(
             _i("view.zoom_in", "Zoom in", "zoom-in"),
             _i("view.zoom_out", "Zoom out", "zoom-out"),
             _i("view.zoom_reset", "Reset", "rotate-ccw"),
+            _i("view.word_wrap", "Word wrap", "type", checkable=True),
+            _i("editor.next_problem", "Next problem", "alert-triangle"),
+            _i("editor.prev_problem", "Prev problem", "chevron-up"),
         )),
         RibbonGroup("tabs", "Tabs and focus", (
             _i("tabs.next", "Next tab", "chevron-right"),
@@ -331,6 +338,8 @@ RUN_MENU: tuple[MenuEntry, ...] = (
 
 HELP_MENU: tuple[MenuEntry, ...] = (
     MenuEntry("help.help", "Help", "help-circle"),
+    MenuEntry("view.keyboard_shortcuts", "Keyboard Shortcuts…", "keyboard"),
+    MenuEntry("view.notifications", "Notifications", "info"),
     MenuEntry("help.focus_tip", "Focus tip", "info"),
     SEP,
     MenuEntry("help.restore_samples", "Restore sample projects", "refresh"),
@@ -340,7 +349,7 @@ HELP_MENU: tuple[MenuEntry, ...] = (
 )
 
 # Commands reached from the command row itself (not a tab or dropdown).
-COMMAND_ROW_IDS = ("present.start", "present.exit", "view.toggle_ribbon")
+COMMAND_ROW_IDS = ("present.start", "present.exit", "view.toggle_ribbon", "view.command_palette")
 
 
 def _walk_items(items) -> list[str]:

@@ -526,7 +526,18 @@ class CommandRow(QFrame):
         self.lbl_project = QLabel("", self)
         self.lbl_project.setObjectName("commandRowProject")
         lay.addWidget(self.lbl_project)
-        lay.addSpacing(8)
+        lay.addSpacing(6)
+
+        self.btn_command_palette = QToolButton(self)
+        self.btn_command_palette.setObjectName("outlineButton")
+        self.btn_command_palette.setText("Search… (Alt+Q)")
+        self.btn_command_palette.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        chrome.bind_icon(self.btn_command_palette, "search", size=13)
+        self.btn_command_palette.setAccessibleName("Open Command Palette")
+        self.btn_command_palette.setToolTip("Search commands, files, and slides (Alt+Q / Ctrl+Shift+P)")
+        self.btn_command_palette.clicked.connect(lambda: self._invoke("view.command_palette"))
+        lay.addWidget(self.btn_command_palette)
+        lay.addSpacing(6)
 
         self.btn_present = QPushButton("Present", self)
         self.btn_present.setObjectName("primaryButton")
@@ -544,7 +555,14 @@ class CommandRow(QFrame):
         lay.addWidget(self.btn_help)
 
     def focusable_order(self) -> list[QWidget]:
-        return [self.btn_file, self.btn_run, *self.tab_buttons.values(), self.btn_present, self.btn_help]
+        return [
+            self.btn_file,
+            self.btn_run,
+            *self.tab_buttons.values(),
+            self.btn_command_palette,
+            self.btn_present,
+            self.btn_help,
+        ]
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         """Left/Right move between the command row's controls once F10 has put focus here."""
@@ -677,6 +695,25 @@ class WorkspaceChrome(QWidget):
         for b in self.all_buttons():
             b.set_shortcut_text(self._shortcuts.get(b.command_id, ""))
         self.command_row.btn_run.setToolTip(command_tooltip("run.run", "Run", self._shortcuts.get("run.run", "")))
+
+    def set_key_tips(self, on: bool) -> None:
+        """Toggle Office-style Alt key-tip labels on command row buttons."""
+        self._key_tips_on = bool(on)
+        tips = (
+            (self.command_row.btn_file, "File", "[F] File"),
+            (self.command_row.btn_run, "Run", "[R] Run"),
+            (self.command_row.btn_present, "Present", "[P] Present"),
+            (self.command_row.btn_help, "", "H" if on else ""),
+        )
+        for btn, plain, active in tips:
+            if btn is self.command_row.btn_help:
+                btn.setText(active)
+            else:
+                btn.setText(active if on else plain)
+        tab_hints = {"home": "H", "edit_view": "E", "presentation": "S", "tools": "T"}
+        for tid, b in self.command_row.tab_buttons.items():
+            label = rm.tab_by_id(tid).label.replace("&", "&&")
+            b.setText(f"[{tab_hints.get(tid, '')}] {label}" if on else label)
 
     def host_in_group(self, tab_id: str, group_id: str, widget: QWidget, *, replace_buttons: bool = False) -> None:
         self.pages[tab_id].groups[group_id].host(widget, replace_buttons=replace_buttons)

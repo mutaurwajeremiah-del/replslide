@@ -363,6 +363,16 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("tools.machine_readiness", "Machine Readiness", None, "App", "always"),
     # v2.0 Slice C: Ctrl+F1 toggles the ribbon between pinned and tabs only (spec 2.4).
     CommandSpec("view.toggle_ribbon", "Collapse or Pin the Ribbon", "Ctrl+F1", "App", "always"),
+    # v2.0 Slice I: Part 2B Office & VS Code gaps (spec 2.11-2.20).
+    CommandSpec("view.command_palette", "Command Palette…", "Alt+Q", "App", "always"),
+    CommandSpec("file.quick_open", "Quick Open File…", "Ctrl+P", "Project", "project open"),
+    CommandSpec("view.toggle_explorer", "Toggle Explorer Sidebar", "Ctrl+B", "Project", "project open"),
+    CommandSpec("view.search_view", "Search in Project Sidebar", None, "Project", "project open"),
+    CommandSpec("view.notifications", "Notifications", None, "App", "always"),
+    CommandSpec("view.keyboard_shortcuts", "Keyboard Shortcuts…", "Ctrl+K", "App", "always"),
+    CommandSpec("editor.next_problem", "Next Problem", "F8", "Project", "project open"),
+    CommandSpec("editor.prev_problem", "Previous Problem", "Shift+F8", "Project", "project open"),
+    CommandSpec("view.word_wrap", "Toggle Word Wrap", "Alt+Z", "Editor", "project open"),
 )
 
 ALL_COMMAND_IDS = frozenset(c.id for c in COMMAND_TABLE)
