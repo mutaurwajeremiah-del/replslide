@@ -141,6 +141,9 @@ def tool_button(
     btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
     if icon:
         bind_icon(btn, icon, role=role, size=size)
+        from ui.widgets.shared_chrome import install_press_feedback
+
+        install_press_feedback(btn)
     if icon_only or not text:
         btn.setObjectName(object_name or "iconButton")
         btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
@@ -156,6 +159,9 @@ def tool_button(
 def decorate(button: QAbstractButton, icon: str, *, role: str = "muted", size: int = 16) -> QAbstractButton:
     """Give an existing button an icon (and text-beside-icon style for tool buttons)."""
     bind_icon(button, icon, role=role, size=size)
+    from ui.widgets.shared_chrome import install_press_feedback
+
+    install_press_feedback(button)
     if isinstance(button, QToolButton):
         button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon if button.text() else Qt.ToolButtonStyle.ToolButtonIconOnly

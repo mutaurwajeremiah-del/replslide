@@ -54,10 +54,19 @@ def _stylesheet(tokens: ThemeTokens, mode: str, *, touch: bool, include_colors: 
         "QStatusBar QToolButton { min-height: 22px; padding: 1px 8px; }",
     ]
     if include_colors:
+        def _rad(key: str, fallback: int) -> int:
+            try:
+                return tokens.radius(key)
+            except (ValidationError, KeyError, TypeError, ValueError):
+                return fallback
+
         sizes = {
             "control": height,
             "radius": max(radius, 6),
-            "radius_large": tokens.radius("dialog"),
+            "radius_sm": _rad("r-sm", 6),
+            "radius_md": _rad("r-md", max(radius, 8)),
+            "radius_large": _rad("r-lg", tokens.radius("dialog")),
+            "radius_xl": _rad("r-xl", 16),
             "tab": tokens.size("toolbar") if touch else tokens.size("tab_bar"),
         }
         declarations.append(

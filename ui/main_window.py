@@ -225,6 +225,9 @@ class MainWindow(QMainWindow):
         self.theme_manager = theme_manager
         self.tokens = tokens
         self.display_manager = display_manager
+        from ui.widgets.shared_chrome import set_reduced_motion_provider
+
+        set_reduced_motion_provider(lambda: self.display_manager.reduced_motion)
         self.icons = icons
         self._clock = clock
         self._scheduler = scheduler
