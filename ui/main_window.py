@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -333,6 +334,7 @@ class MainWindow(QMainWindow):
             app.installEventFilter(self)
             app.focusChanged.connect(self._on_app_focus_changed)
         self.workbench.mode_changed.connect(self._refresh_projector_layout_if_open)
+        self.workbench.mode_changed.connect(lambda *_: self._refresh_enablement())
 
         # Periodic 100ms tick for execution stream flushing & presenter timer label
         self._runtime_timer = QTimer(self)
@@ -447,20 +449,13 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.pages, 1)
         self.setCentralWidget(container)
 
-        # Annotation bars dock bottom-centre of the window (over the terminal area), each
-        # centred under its own pane, instead of floating over the code.
-        for pal in self._annotation_palettes():
-            pal.setParent(self)
-            pal.hide()
-        self.h_splitter.splitterMoved.connect(lambda *_: self._resync_palettes())
-        self.v_splitter.splitterMoved.connect(lambda *_: self._resync_palettes())
+        # v2.0 (spec 2.4, Slice D): the floating annotation bar and Spotlight popover are gone;
+        # each pane's ink controls, the whiteboard tools, the Notes Markdown tools and the code
+        # strip tools are hosted in the Home ribbon's contextual groups.
+        self._host_contextual_tools()
 
     def _annotation_palettes(self):
         return (self.workbench.palette_overlay, self.stage.palette_overlay)
-
-    def _resync_palettes(self) -> None:
-        for pal in self._annotation_palettes():
-            pal.resync_position()
 
     def _build_command_bar(self, page_layout: QVBoxLayout) -> None:
         """v2.0 workspace chrome (spec 2.4): command row + ribbon card replace the menu bar and toolbar."""
@@ -500,11 +495,122 @@ class MainWindow(QMainWindow):
         self.btn_layout_code = first("view.max_workbench")
         self.btn_layout_stage = first("view.max_stage")
         self.btn_layout_presets = rc.pages["home"].groups["layout"].buttons[-1]  # P2-15 Presets ▾
+        self._ink_override = None
+        self._last_ink_pane = "lab"
         self.btn_present = rc.command_row.btn_present
         self.btn_present.clicked.connect(self.stage._on_start_or_end_clicked)
         self.command_row = rc.command_row
         self.command_bar = rc  # code focus hides the whole chrome (P2-16)
         page_layout.insertWidget(0, rc)
+
+    def _host_contextual_tools(self) -> None:
+        from ui.widgets.ribbon import regrid_strip
+
+        rc = self.ribbon_chrome
+        wb = self.workbench
+        for name, pal in (("lab", wb.palette_overlay), ("stage", self.stage.palette_overlay)):
+            rc.host_in_group("home", "ctx_annotation", pal, replace_buttons=True)
+            rc.host_in_group("home", "ctx_spotlight", pal.spot_frame, replace_buttons=True)
+            pal.hide()
+            pal.spot_frame.hide()
+            pal.command_invoker = lambda cid, p=pal: self._run_ink_command(p, cid)
+            pal.width_selected.connect(self._set_annotation_width)
+            pal.undo_requested.connect(lambda p=pal: self._overlay_for_palette(p).undo_last_mark())
+            pal.settings_requested.connect(lambda: self._open_settings_dialog("Annotation"))
+            pal.session_changed.connect(lambda on, n=name: self._on_ink_session_changed(n, on))
+            pal.spot_settings_toggled.connect(lambda _on: self._refresh_enablement())
+        for pane in (wb, self.stage):
+            pane.btn_annot.toggled.connect(lambda _on: self._refresh_enablement())
+            pane.btn_spot.toggled.connect(lambda _on: self._refresh_enablement())
+
+        code_tools = QWidget(self)
+        code_tools.setObjectName("ribbonHostedStrip")
+        cg = QGridLayout(code_tools)
+        cg.setContentsMargins(0, 0, 0, 0)
+        cg.setHorizontalSpacing(2)
+        cg.setVerticalSpacing(2)
+        for i, w in enumerate((wb.btn_snippets, wb.btn_checkpoints, wb.btn_compare_ref, wb.chk_ref_diffs)):
+            w.setParent(code_tools)
+            w.show()
+            cg.addWidget(w, i % 2, i // 2)
+        wb.btn_attach_ref.hide()  # Attach Reference… is file.attach_reference in the same group
+        rc.host_in_group("home", "ctx_code", code_tools)
+        self._code_ribbon_tools = code_tools
+
+        self._whiteboard_ribbon_tools = regrid_strip(wb.wb_bar, rows=2)
+        rc.host_in_group("home", "ctx_whiteboard", self._whiteboard_ribbon_tools)
+        wb.notes_tools.show()
+        rc.host_in_group("home", "ctx_notes", wb.notes_tools)
+
+    def _overlay_for_palette(self, pal) -> AnnotationOverlay:
+        if pal is self.stage.palette_overlay:
+            if self._projector_owns_ink():
+                return self._stage_mode_overlay()
+            if self.external_stage_overlay._target_hwnd > 0:
+                return self.external_stage_overlay.overlay
+            return self.stage.stage_overlay
+        return self.workbench.active_overlay()
+
+    def _run_ink_command(self, pal, cmd_id: str) -> None:
+        """A contextual-group control runs the same command as its shortcut, aimed at its pane."""
+        self._ink_override = self._overlay_for_palette(pal)
+        try:
+            self.execute_command(cmd_id)
+        finally:
+            target = self._ink_override
+            self._ink_override = None
+        if pal is self.workbench.palette_overlay and target is not None:
+            wb = self.workbench
+            for ov in (wb.code_overlay, wb.board_overlay, wb.image_overlay):
+                if ov is not target:
+                    ov.set_tool(target._tool)
+                    ov.set_brush(target.brush)
+
+    def _set_annotation_width(self, px: int) -> None:
+        s = self.controller.settings
+        s.set("annotation.mark_width_px", int(px))
+        for ov in self._all_overlays():
+            ov.set_mark_style(width_px=float(px), palm_rejection=bool(s.get("annotation.palm_rejection")))
+        for pal in self._annotation_palettes():
+            pal.set_width_ui(int(px))
+
+    def _on_ink_session_changed(self, pane: str, on: bool) -> None:
+        if on:
+            self._last_ink_pane = pane
+        self._refresh_enablement()
+
+    def _ink_pane_states(self) -> dict[str, tuple[bool, bool]]:
+        """(annotate on, spotlight on / settings open) per pane."""
+        wb, st = self.workbench, self.stage
+        return {
+            "lab": (wb.btn_annot.isChecked(), wb.btn_spot.isChecked() or wb.palette_overlay.spot_settings_open),
+            "stage": (st.btn_annot.isChecked(), st.btn_spot.isChecked() or st.palette_overlay.spot_settings_open),
+        }
+
+    def _ink_target_pane(self) -> Optional[str]:
+        states = self._ink_pane_states()
+        live = [n for n, (a, sp) in states.items() if a or sp]
+        if not live:
+            return None
+        if len(live) == 1:
+            return live[0]
+        zone = self._detect_focus_zone(QApplication.focusWidget())
+        if zone is FocusZone.STAGE:
+            return "stage"
+        return self._last_ink_pane if self._last_ink_pane in live else live[0]
+
+    def _sync_ink_groups(self) -> None:
+        """Show the target pane's controls inside the Annotation and Spotlight groups."""
+        target = self._ink_target_pane()
+        states = self._ink_pane_states()
+        for name, pal in (("lab", self.workbench.palette_overlay), ("stage", self.stage.palette_overlay)):
+            annot, spot = states[name]
+            pal.setVisible(target == name and annot)
+            pal.spot_frame.setVisible(target == name and spot)
+            # One Done and one gear when both groups show: the Annotation group's end both.
+            pal.btn_spot_done.setVisible(not annot)
+            pal.btn_spot_opts.setVisible(not spot)
+        self.ribbon_chrome.refit()
 
     def _command_shortcuts(self) -> dict[str, str]:
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
@@ -561,15 +667,27 @@ class MainWindow(QMainWindow):
         }
 
     def _ribbon_contextual_state(self) -> dict[str, str]:
-        ov = self._active_annotation_overlay()
-        pane = "Stage" if str(getattr(ov._pane, "value", ov._pane)).lower() == "stage" else "Lab"
-        if ov is getattr(self, "external_stage_overlay", None):
-            pane = "Stage (PowerPoint)"
         out: dict[str, str] = {}
-        if ov._armed:
-            out["annotation"] = f"Annotation · {pane}" if pane else "Annotation"
-        if ov._spotlight.active:
-            out["spotlight"] = f"Spotlight · {pane}" if pane else "Spotlight"
+        target = self._ink_target_pane()
+        if target is not None:
+            annot, spot = self._ink_pane_states()[target]
+            pane = "Lab" if target == "lab" else "Stage"
+            if target == "stage" and self.external_stage_overlay._target_hwnd > 0:
+                pane = "Stage (PowerPoint)"  # live PowerPoint show: ink goes on the on-top window
+            if annot:
+                out["annotation"] = f"Annotation · {pane}"
+            if spot:
+                out["spotlight"] = f"Spotlight · {pane}"
+        else:
+            ov = self._active_annotation_overlay()
+            if ov._armed:  # projector / stage-mode ink
+                out["annotation"] = "Annotation · Stage"
+            if ov._spotlight.active:
+                out["spotlight"] = "Spotlight · Stage"
+        if target == "lab":
+            # While the Lab pane is being inked its overlay takes the pointer, so the Code /
+            # Notes / Whiteboard tools can't be used; their group steps aside for the ink groups.
+            return out
         mode = self.workbench.mode
         if mode is WorkbenchMode.CODE:
             out["code"] = "Code"
@@ -1644,6 +1762,7 @@ class MainWindow(QMainWindow):
                 self._ribbon_contextual_state(),
                 trash=(self._act_trash_file.isEnabled(), "" if self._act_trash_file.isEnabled() else "Open a source file that isn't read-only first."),
             )
+            self._sync_ink_groups()
 
     def _apply_all_settings_and_theme(self) -> None:
         s = self.controller.settings
@@ -1706,7 +1825,7 @@ class MainWindow(QMainWindow):
         dur_val: Optional[float] = None if dur_num <= 0.0 else dur_num
 
         for pal in self._annotation_palettes():
-            pal.set_reduced_motion(bool(self.display_manager.reduced_motion))
+            pal.set_width_ui(int(_num("annotation.mark_width_px", 4)))
         self.stage.canvas.set_reduced_motion(bool(self.display_manager.reduced_motion))
         self.workbench.notes_view.set_math_renderer(  # P1-5
             self.controller.math_renderer if bool(s.get("editor.notes_math_typesetting")) else None
@@ -2140,6 +2259,8 @@ class MainWindow(QMainWindow):
         return self._focus_zone is FocusZone.STAGE
 
     def _active_annotation_overlay(self) -> AnnotationOverlay:
+        if getattr(self, "_ink_override", None) is not None:
+            return self._ink_override
         if self._projector_owns_ink():
             return self._stage_mode_overlay()
         if self.external_stage_overlay._target_hwnd > 0:
@@ -2578,12 +2699,14 @@ class MainWindow(QMainWindow):
             undo_callback=_undo_trash,
         )
 
-    def _open_settings_dialog(self) -> None:
+    def _open_settings_dialog(self, category: str = "") -> None:
         dlg = SettingsDialog(
             self.controller.settings,
             on_changed=lambda _k: self._apply_all_settings_and_theme(),
             parent=self,
         )
+        if category:
+            dlg.show_category(category)
         dlg.action_triggered.connect(self._on_settings_action)
         dlg.exec()
 
@@ -3106,8 +3229,6 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         self.toast.reposition()
-        if hasattr(self, "stage"):
-            self._resync_palettes()
         self._update_command_bar_density()
 
     def _update_command_bar_density(self) -> None:

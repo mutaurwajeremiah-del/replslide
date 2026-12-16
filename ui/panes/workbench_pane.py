@@ -49,6 +49,8 @@ from theme.tokens import ThemeTokens
 from ui import chrome
 from ui.overlays.annotation_overlay import AnnotationOverlay
 from ui.overlays.annotation_palette import AnnotationPalette
+from ui.widgets.lab_tabs import LabTabBar
+from ui.widgets.notes_ribbon import NotesRibbonControls
 from ui.overlays.touch_ink import TouchInkWatcher
 from ui.widgets.code_editor import CodeEditor
 from ui.widgets.image_view import ImageView
@@ -283,13 +285,13 @@ class WorkbenchPane(QWidget):
         tl.setContentsMargins(4, 0, 6, 0)
         tl.setSpacing(2)
 
-        self.tab_bar = QTabBar(tab_strip)
-        self.tab_bar.setTabsClosable(True)
+        self.tab_bar = LabTabBar(tab_strip)  # v2.0 spec 2.6: close on hover/active, dirty dot
+        self.tab_bar.setTabsClosable(False)
         self.tab_bar.setMovable(True)
         self.tab_bar.setExpanding(False)
         self.tab_bar.setDocumentMode(True)
         self.tab_bar.setDrawBase(False)
-        self.tab_bar.setElideMode(Qt.TextElideMode.ElideNone)
+        self.tab_bar.setElideMode(Qt.TextElideMode.ElideMiddle)
         self.tab_bar.setUsesScrollButtons(True)
         self.tab_bar.setAccessibleName("Open code file tabs")
         self.tab_bar.currentChanged.connect(self._on_tab_current_changed)
@@ -323,7 +325,6 @@ class WorkbenchPane(QWidget):
         self._snippets_menu = QMenu(self.btn_snippets)
         self._snippets_menu.aboutToShow.connect(self._populate_snippets_menu)
         self.btn_snippets.setMenu(self._snippets_menu)
-        tl.addWidget(self.btn_snippets)
 
         self.btn_checkpoints = QToolButton(tab_strip)
         self.btn_checkpoints.setText("Checkpoints")
@@ -334,9 +335,7 @@ class WorkbenchPane(QWidget):
         self._checkpoints_menu = QMenu(self.btn_checkpoints)
         self._checkpoints_menu.aboutToShow.connect(self._populate_checkpoints_menu)
         self.btn_checkpoints.setMenu(self._checkpoints_menu)
-        tl.addWidget(self.btn_checkpoints)
-
-        cl.addWidget(tab_strip)
+        self.tab_strip = tab_strip
 
         # Reference Bar (shown when references are attached or quick attach)
         self.ref_bar = QFrame(self.code_page)
@@ -345,9 +344,10 @@ class WorkbenchPane(QWidget):
         rl = QHBoxLayout(self.ref_bar)
         rl.setContentsMargins(12, 0, 6, 0)
         rl.setSpacing(6)
-        self.lbl_refs = QLabel("References: none attached", self.ref_bar)
-        self.lbl_refs.setObjectName("mutedLabel")
-        rl.addWidget(self.lbl_refs, 1)
+        self.lbl_refs = QLabel("No reference", tab_strip)
+        self.lbl_refs.setObjectName("referenceChip")
+        self.lbl_refs.setToolTip("Reference files attached to this project")
+        tl.insertWidget(tl.indexOf(self.btn_new_file), self.lbl_refs)
 
         self.chk_ref_diffs = QCheckBox("Differences", self.ref_bar)
         self.chk_ref_diffs.setToolTip("Show structural differences against the reference")
@@ -371,7 +371,10 @@ class WorkbenchPane(QWidget):
         self.btn_attach_ref.setToolTip("Attach a reference code file")
         chrome.decorate(self.btn_attach_ref, "paperclip")
         rl.addWidget(self.btn_attach_ref)
-        cl.addWidget(self.ref_bar)
+        # v2.0 (spec 2.6): Snippets / Checkpoints / Compare / Attach / Differences live in the
+        # ribbon's Code group; the window re-hosts them. The strip is one clean row of tabs.
+        self.ref_bar.hide()
+        cl.addWidget(tab_strip)
 
         # Read-Only Reference Banner (shown when viewing a read-only reference buffer)
         self.ro_banner = QFrame(self.code_page)
@@ -496,53 +499,6 @@ class WorkbenchPane(QWidget):
         nl.setContentsMargins(0, 0, 0, 0)
         nl.setSpacing(0)
 
-        nt_bar = QFrame(self.notes_page)
-        nt_bar.setObjectName("tabStrip")
-        nt_bar.setFixedHeight(36)
-        ntl = QHBoxLayout(nt_bar)
-        ntl.setContentsMargins(6, 0, 6, 0)
-        ntl.setSpacing(2)
-
-        for lbl, prefix, icon, tip in (
-            ("H1", "# ", "heading", "Heading"),
-            ("H2", "## ", "", "Sub-heading"),
-            ("Bold", "**bold**", "bold", "Bold"),
-            ("Code", "`code`", "code", "Inline code"),
-            ("List", "- ", "list", "Bullet list"),
-        ):
-            b = chrome.tool_button(nt_bar, text="" if icon else lbl, icon=icon or None, tip=f"Insert {tip.lower()}")
-            if not icon:
-                b.setText(lbl)
-            b.setAccessibleName(f"Insert {lbl} markdown")
-            b.clicked.connect(lambda _c=False, p=prefix: self._insert_notes_snippet(p))
-            ntl.addWidget(b)
-        ntl.addWidget(chrome.divider(nt_bar))
-
-        btn_link_slide = QPushButton("Link to slide", nt_bar)
-        btn_link_slide.setObjectName("ghostButton")
-        btn_link_slide.setToolTip("Link these notes to the slide that is showing now")
-        chrome.decorate(btn_link_slide, "link")
-        btn_link_slide.setAccessibleName("Insert YAML front matter linking current slide")
-        btn_link_slide.clicked.connect(self._link_notes_to_current_slide)
-        ntl.addWidget(btn_link_slide)
-
-        ntl.addStretch(1)
-        self._notes_mode_group = QButtonGroup(self)
-        self._notes_mode_group.setExclusive(True)
-        notes_mode_btns = []
-        for label, mode_val in (("Edit", "edit"), ("Split", "split"), ("Preview", "preview")):
-            mb = QToolButton(nt_bar)
-            mb.setText(label)
-            mb.setCheckable(True)
-            mb.setChecked(mode_val == "split")
-            mb.setAccessibleName(f"Notes {label} view")
-            mb.clicked.connect(lambda _c=False, mv=mode_val: self.notes_view.set_mode(mv))
-            self._notes_mode_group.addButton(mb)
-            notes_mode_btns.append(mb)
-        ntl.addWidget(chrome.segmented(nt_bar, notes_mode_btns))
-
-        nl.addWidget(nt_bar)
-
         self.notes_view = NotesView(self.notes_page)
         self._notes_save_timer = QTimer(self)
         self._notes_save_timer.setSingleShot(True)
@@ -552,6 +508,10 @@ class WorkbenchPane(QWidget):
         self.notes_view.slide_linked.connect(self.slide_link_requested.emit)
         self.notes_view.set_mode("split")  # matches the segmented control's default
         nl.addWidget(self.notes_view, 1)
+        # v2.0 (spec 2.5): the Markdown tools live in the ribbon's contextual Notes group.
+        self.notes_tools = NotesRibbonControls(self.notes_view, link_to_slide=self._link_notes_to_current_slide, parent=self)
+        self.notes_tools.hide()
+        self._notes_mode_group = self.notes_tools._mode_group
         self.stack.addWidget(self.notes_page)
 
     def flush_pending_notes(self) -> None:
@@ -833,7 +793,10 @@ class WorkbenchPane(QWidget):
         btn_wb_export.clicked.connect(self._export_whiteboard_png)
         wbl.addWidget(btn_wb_export)
 
-        bl.addWidget(wb_bar)
+        # v2.0 (spec 2.4): the window re-hosts these tools in the ribbon's Whiteboard group, so
+        # the canvas keeps its full area.
+        self.wb_bar = wb_bar
+        wb_bar.hide()
         bl.addWidget(self.wb_tidy_bar)
 
         self.wb_host = QWidget(self.board_page)
@@ -1082,7 +1045,7 @@ class WorkbenchPane(QWidget):
         try:
             new_paths = [of.path for of in state.open_files]
             new_labels = [
-                f"{'🔒 ' if of.read_only else ''}{of.display_name}{' ●' if of.dirty else ''}"
+                f"{'🔒 ' if of.read_only else ''}{of.display_name}"
                 for of in state.open_files
             ]
             if new_paths == self._tab_paths and self.tab_bar.count() == len(new_paths):
@@ -1099,6 +1062,9 @@ class WorkbenchPane(QWidget):
                     self.tab_bar.setTabToolTip(idx, path)
             self._tab_paths = new_paths
             self._tab_labels = new_labels
+            for idx, of in enumerate(state.open_files):
+                if idx < self.tab_bar.count():
+                    self.tab_bar.set_tab_dirty(idx, bool(of.dirty))
             if state.active_path in new_paths:
                 active_idx = new_paths.index(state.active_path)
                 if self.tab_bar.currentIndex() != active_idx:
@@ -1108,9 +1074,11 @@ class WorkbenchPane(QWidget):
 
         if state.reference_files:
             self.lbl_refs.setText("Reference: " + ", ".join(state.reference_files))
+            self.lbl_refs.setToolTip("\n".join(state.reference_files))
             self.btn_compare_ref.setEnabled(state.active_path is not None)
         else:
-            self.lbl_refs.setText("References: none attached")
+            self.lbl_refs.setText("No reference")
+            self.lbl_refs.setToolTip("No reference file attached (Attach Reference… in the Code group)")
             self.btn_compare_ref.setEnabled(False)
 
         has_tabs = len(state.open_files) > 0 and state.active_path is not None

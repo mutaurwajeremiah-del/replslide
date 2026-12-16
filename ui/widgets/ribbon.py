@@ -154,19 +154,110 @@ class RibbonGroupWidget(QFrame):
         self.buttons: list[RibbonButton] = [
             RibbonButton(it, invoke, self.body, shortcut=shortcuts.get(it.command_id, "")) for it in group.items
         ]
+        self._group_icon = {
+            "annotation": "pen-tool", "spotlight": "spotlight", "whiteboard": "pen-tool",
+            "notes": "notebook", "code": "code",
+        }.get(group.contextual or "", "") or next((it.icon for it in group.items if it.icon), "chevron-down")
+        # Office's last resort: the whole group folds into one button that drops its controls.
+        self.collapse_btn = QToolButton(self)
+        self.collapse_btn.setObjectName("ribbonButtonLarge")
+        self.collapse_btn.setAutoRaise(True)
+        self.collapse_btn.setText(group.caption)
+        self.collapse_btn.setToolTip(f"Show the {group.caption} group")
+        self.collapse_btn.setAccessibleName(f"{group.caption} group")
+        self.collapse_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        chrome.bind_icon(self.collapse_btn, self._group_icon, role="muted", size=22)
+        self.collapse_btn.clicked.connect(self._open_collapsed)
+        self.collapse_btn.hide()
+        lay.insertWidget(0, self.collapse_btn, 1)
+        self._popup: Optional[QFrame] = None
+        self._collapsed = False
         self._single = False
         self._compact = 0
+        self._hosted: list[QWidget] = []
+        self._buttons_replaced = False
         self._relayout()
+
+    def host(self, widget: QWidget, *, replace_buttons: bool = False) -> None:
+        """Put a pane's own controls (annotation, whiteboard, notes, code tools) in this group."""
+        widget.setParent(self.body)
+        # Hosted bodies keep their natural width: the fit pass drops labels elsewhere instead
+        # of squeezing these controls until their text is cut.
+        widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self._hosted.append(widget)
+        if replace_buttons:
+            self._buttons_replaced = True
+            for b in self.buttons:
+                b.hide()
+        self._laid_out = False
+        self._relayout()
+
+    @property
+    def hosted(self) -> list[QWidget]:
+        return list(self._hosted)
 
     def set_caption(self, text: str) -> None:
         self.caption.setText(text)
+        self.collapse_btn.setText(text)
+        self.collapse_btn.setToolTip(f"Show the {text} group")
+
+    # -- collapsed (folded) group -------------------------------------------------------------
+
+    @property
+    def collapsed(self) -> bool:
+        return self._collapsed
+
+    def set_collapsed(self, collapsed: bool) -> None:
+        if collapsed == self._collapsed:
+            return
+        self._collapsed = collapsed
+        if not collapsed and self._popup is not None:
+            self._popup.close()
+        self.body.setVisible(not collapsed)
+        self.collapse_btn.setVisible(collapsed)
+        self.caption.setVisible(not collapsed and not self._single)
+        self.updateGeometry()
+
+    def _open_collapsed(self) -> None:
+        popup = QFrame(self, Qt.WindowType.Popup)
+        popup.setObjectName("ribbonGroupPopup")
+        pl = QVBoxLayout(popup)
+        pl.setContentsMargins(8, 8, 8, 4)
+        pl.setSpacing(2)
+        pl.addWidget(self.body)
+        cap = QLabel(self.caption.text(), popup)
+        cap.setObjectName("ribbonGroupCaption")
+        cap.setProperty("contextual", bool(self.group.contextual))
+        cap.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+        pl.addWidget(cap)
+        self.body.show()
+        self._popup = popup
+        popup.installEventFilter(self)
+        popup.adjustSize()
+        pos = self.collapse_btn.mapToGlobal(QPoint(0, self.collapse_btn.height()))
+        popup.move(pos)
+        screen = self.collapse_btn.screen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            pos.setX(max(geo.left(), min(pos.x(), geo.right() - popup.width())))
+        popup.move(pos)
+        popup.show()
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is self._popup and event.type() == QEvent.Type.Hide:
+            # Give the controls back to the group (still folded until there's room again).
+            self.layout().insertWidget(1, self.body, 1)
+            self.body.setVisible(not self._collapsed)
+            self._popup = None
+            obj.deleteLater()
+        return super().eventFilter(obj, event)
 
     def set_single_line(self, single: bool) -> None:
         if single == self._single and hasattr(self, "_laid_out"):
             return
         self._laid_out = True
         self._single = single
-        self.caption.setVisible(not single)
+        self.caption.setVisible(not single and not self._collapsed)
         self._relayout()
 
     def set_compact(self, level: int) -> None:
@@ -181,7 +272,7 @@ class RibbonGroupWidget(QFrame):
             self.grid.takeAt(0)
         col = 0
         row = 0
-        for b in self.buttons:
+        for b in ([] if self._buttons_replaced else self.buttons):
             large = b.item.size == "large"
             if self._single:
                 b.set_display("icon" if (self._compact >= 1 and not large) or self._compact >= 2 else "small")
@@ -202,6 +293,14 @@ class RibbonGroupWidget(QFrame):
             if row == 3:
                 row = 0
                 col += 1
+        if row:
+            col += 1
+        for w in self._hosted:
+            compact = getattr(w, "set_compact_labels", None)
+            if callable(compact):
+                compact(self._compact >= 1)
+            self.grid.addWidget(w, 0, col, 1 if self._single else 3, 1, Qt.AlignmentFlag.AlignVCenter)
+            col += 1
         self.grid.invalidate()
         self.layout().invalidate()
         self.body.updateGeometry()
@@ -277,13 +376,34 @@ class RibbonTabPage(QWidget):
         groups = [g for g in self.groups.values() if not g.isHidden()]
         for g in groups:
             g.set_compact(0)
+            g.set_collapsed(False)
         if self.needed_width() <= avail:
             return
+        # The mode's own (contextual) tools are what the presenter is using, so the other groups
+        # drop their labels first; the contextual groups only go icon-only as a last resort.
+        normal = [g for g in groups if not g.group.contextual]
+        contextual = [g for g in groups if g.group.contextual]
         for level in (1, 2):
-            for g in reversed(groups):
+            for g in reversed(normal):
                 g.set_compact(level)
                 if self.needed_width() <= avail:
                     return
+        for g in reversed(contextual):
+            g.set_compact(1)
+            if self.needed_width() <= avail:
+                return
+        # Still too wide (narrow window, two ink groups): fold whole groups into one button each,
+        # the other groups first, then the contextual ones from the right.
+        for g in list(reversed(normal)) + list(reversed(contextual)):
+            g.set_collapsed(True)
+            if self.needed_width() <= avail:
+                break
+        # Unfold again, left to right, any group that fits in the room that's left.
+        for g in normal + contextual:
+            if g.collapsed:
+                g.set_collapsed(False)
+                if self.needed_width() > avail:
+                    g.set_collapsed(True)
 
     def needed_width(self) -> int:
         """Sum the visible groups' fresh size hints (the row layout caches stale ones)."""
@@ -297,6 +417,41 @@ class RibbonTabPage(QWidget):
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
         self.fit()
+
+
+def regrid_strip(strip: QWidget, *, rows: int = 2, parent: Optional[QWidget] = None) -> QWidget:
+    """Move a horizontal tool strip's widgets into a compact grid for a ribbon group.
+
+    The widgets keep their objects, signals and attribute names; only their parent changes.
+    Dividers and stretches are dropped; the order reads left to right, row by row.
+    """
+    lay = strip.layout()
+    widgets: list[tuple[QWidget, bool]] = []
+    while lay is not None and lay.count():
+        item = lay.takeAt(0)
+        w = item.widget()
+        if w is None:
+            continue
+        if w.objectName() in ("divider", "vDivider") or (isinstance(w, QFrame) and w.frameShape() == QFrame.Shape.VLine):
+            w.hide()
+            continue
+        if isinstance(w, QFrame) and w.maximumWidth() <= 2:
+            w.hide()
+            continue
+        widgets.append((w, w.isHidden()))
+    host = QWidget(parent)
+    host.setObjectName("ribbonHostedStrip")
+    grid = QGridLayout(host)
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setHorizontalSpacing(2)
+    grid.setVerticalSpacing(2)
+    per_row = max(1, -(-len(widgets) // max(1, rows)))
+    for i, (w, was_hidden) in enumerate(widgets):
+        w.setParent(host)
+        w.setVisible(not was_hidden)
+        grid.addWidget(w, i // per_row, i % per_row)
+    strip.hide()
+    return host
 
 
 class _TabLabel(QToolButton):
@@ -522,6 +677,18 @@ class WorkspaceChrome(QWidget):
         for b in self.all_buttons():
             b.set_shortcut_text(self._shortcuts.get(b.command_id, ""))
         self.command_row.btn_run.setToolTip(command_tooltip("run.run", "Run", self._shortcuts.get("run.run", "")))
+
+    def host_in_group(self, tab_id: str, group_id: str, widget: QWidget, *, replace_buttons: bool = False) -> None:
+        self.pages[tab_id].groups[group_id].host(widget, replace_buttons=replace_buttons)
+
+    def refit(self) -> None:
+        """Re-run the label-dropping pass after hosted controls were shown or hidden."""
+        page = self.stack.currentWidget()
+        if isinstance(page, RibbonTabPage):
+            page.fit()
+
+    def group(self, tab_id: str, group_id: str) -> "RibbonGroupWidget":
+        return self.pages[tab_id].groups[group_id]
 
     def all_buttons(self) -> list[RibbonButton]:
         return [b for p in self.pages.values() for b in p.buttons()]

@@ -1232,6 +1232,15 @@ class AnnotationOverlay(QWidget):
         self.update()
         return pinned
 
+    def undo_last_mark(self) -> bool:
+        """Remove the newest mark on this pane (the ribbon's annotation Undo)."""
+        mark_id = self._store.last_mark_id(self._pane)
+        if mark_id is None:
+            return False
+        removed = self._store.remove(mark_id)
+        self.update()
+        return removed
+
     def newest_mark_created(self) -> Optional[float]:
         marks = self._store.marks(self._pane)
         return marks[-1].created if marks else None

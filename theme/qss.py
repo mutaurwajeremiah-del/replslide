@@ -525,6 +525,9 @@ QToolButton#ribbonButton:hover, QToolButton#ribbonButtonLarge:hover {{ backgroun
 QToolButton#ribbonButton:checked, QToolButton#ribbonButtonLarge:checked {{ background: {c('accent-subtle')}; border: 1px solid {c('accent')}; color: {c('accent')}; }}
 QToolButton#ribbonButton:disabled, QToolButton#ribbonButtonLarge:disabled {{ color: {c('text-disabled')}; }}
 QToolButton#ribbonButton::menu-indicator, QToolButton#ribbonButtonLarge::menu-indicator {{ image: none; width: 0; }}
+QFrame#ribbonGroupPopup {{
+    background: {c('surface-elevated')}; border: 1px solid {c('border')}; border-radius: {r}px;
+}}
 QToolButton#ribbonDisplayChevron {{ background: transparent; border: none; border-radius: {r_sm}px; }}
 QToolButton#ribbonDisplayChevron:hover {{ background: {hover_bg}; }}
 QLabel#runToolchainStatus {{ color: {c('text-muted')}; font-size: {caption}px; }}

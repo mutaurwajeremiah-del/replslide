@@ -131,9 +131,14 @@ HOME_TAB = RibbonTab(
             _i("file.attach_reference", "Attach reference", "paperclip"),
         ), contextual="code"),
         RibbonGroup("ctx_notes", "Notes", (
-            _i("notes.add_slide_section", "Slide section", "heading"),
-            _i("notes.equation_history", "Equations", "type"),
+            _i("edit.insert_equation", "Equation", "type"),
+            _i("edit.math_ink", "Math ink", "pen-tool"),
+            _i("edit.formula_from_image", "From image", "scan"),
+            _i("notes.add_slide_section", "Notes section", "heading"),
         ), contextual="notes"),
+        # The whiteboard's own tools (select, pens, shapes, text, colours, undo, zoom, clear,
+        # export) are hosted here by the window; they have no command ids of their own.
+        RibbonGroup("ctx_whiteboard", "Whiteboard", (), contextual="whiteboard"),
     ),
 )
 

@@ -108,6 +108,7 @@ class SettingsDialog(QDialog):
         self.cat_list.currentRowChanged.connect(self.pages.setCurrentIndex)
         if categories:
             self.cat_list.setCurrentRow(0)
+        self._categories = categories
 
         split.setStretchFactor(0, 0)
         split.setStretchFactor(1, 1)
@@ -124,6 +125,13 @@ class SettingsDialog(QDialog):
         from ui.studio_art import apply_windows_titlebar_theme, is_dark_colors
 
         apply_windows_titlebar_theme(self, is_dark_colors(chrome.current_colors()))
+
+    def show_category(self, category: str) -> bool:
+        """Open on one category (the ribbon's annotation Settings opens on "Annotation")."""
+        if category in self._categories:
+            self.cat_list.setCurrentRow(self._categories.index(category))
+            return True
+        return False
 
     def _build_category_page(self, category: str) -> QWidget:
         scroll = QScrollArea(self)
