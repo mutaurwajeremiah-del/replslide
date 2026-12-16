@@ -85,16 +85,13 @@ def _show_running(snap: AppSnapshot) -> bool:
 
 
 def _can_browse(snap: AppSnapshot) -> bool:
-    """Running show, or a static backend (outline / images / PDF) that pages without a show."""
+    """Running show, or a ready deck whose backend can preview slides before F5."""
     pres = snap.presentation
     if pres is None or not pres.deck_name:
         return False
     if pres.session_state == SessionState.RUNNING:
         return True
-    return pres.session_state == SessionState.READY and pres.backend_mode not in (
-        BackendMode.COM_LIVE,
-        BackendMode.NONE,
-    )
+    return pres.session_state == SessionState.READY and pres.backend_mode is not BackendMode.NONE
 
 
 def _command_enablement(command_id: str, snap: AppSnapshot) -> Enablement:

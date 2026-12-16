@@ -123,6 +123,14 @@ def test_presentation_blank_sorter_notes_and_running_rules() -> None:
     assert enablement_for("view.slide_sorter", AppSnapshot(presentation=thumbs)).enabled
     assert not enablement_for("view.speaker_notes", AppSnapshot(presentation=thumbs)).enabled
     assert enablement_for("view.speaker_notes", AppSnapshot(notes_available=True)).enabled
+    # v2.0 (spec 2.8): pre-show navigation works even with COM_LIVE when Ready.
+    com_ready = presentation(
+        state=SessionState.READY,
+        backend=BackendMode.COM_LIVE,
+        capabilities=supported(CapabilityName.SLIDE_SELECTION),
+    )
+    assert enablement_for("present.next", AppSnapshot(presentation=com_ready)).enabled
+    assert enablement_for("present.goto", AppSnapshot(presentation=com_ready)).enabled
 
 
 def test_run_build_run_and_stop_matrix() -> None:

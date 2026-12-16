@@ -1686,14 +1686,13 @@ class MainWindow(QMainWindow):
             spotlight_active=spot_vs.active,
             spotlight_pinned=spot_vs.pinned,
             suggestion_shown=self.controller.suggestions.shown is not None,
-            # Static backends (outline, slide images, PDF) can be browsed before a show starts,
-            # exactly like the stage arrow buttons; only live PowerPoint needs a running show.
+            # Attached decks can be browsed before a show starts on all backends (except NONE).
             show_running=(
                 pres_vs.session_state is SessionState.RUNNING
                 or (
                     bool(pres_vs.deck_name)
                     and pres_vs.session_state is SessionState.READY
-                    and pres_vs.backend_mode not in (BackendMode.COM_LIVE, BackendMode.NONE)
+                    and pres_vs.backend_mode is not BackendMode.NONE
                 )
             ),
             show_live=pres_vs.session_state is SessionState.RUNNING,
