@@ -1807,7 +1807,8 @@ class WorkspaceController:
             if key not in self._buffers:
                 return
             self.analyze_buffer(key)
-            self.bus.publish(self.diagnostics.view_state())
+            # Both: the editor state carries diagnostics_summary, which this analysis changed.
+            self._publish_editor_and_problems()
 
         handle = self._scheduler.call_later(LIVE_ANALYSIS_DEBOUNCE_S, _run_debounced)
         holder.append(handle)

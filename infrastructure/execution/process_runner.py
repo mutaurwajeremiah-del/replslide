@@ -258,11 +258,15 @@ class SubprocessProcessPort(ProcessPort):
                     if not chunk:
                         break
                     with cond:
-                        if len(pending) >= 65_536:
-                            cond.wait(timeout=0.01)
+                        # Backpressure, never dropping: the run buffer behind cb feeds the
+                        # Output tab and diagnostics. While the GUI thread is behind, stop
+                        # reading so the child blocks on its full pipe. The bounded wait
+                        # keeps a lost dispatch from hanging the reader.
+                        waited = 0.0
+                        while scheduled and len(pending) >= 262_144 and waited < 5.0:
+                            cond.wait(timeout=0.05)
+                            waited += 0.05
                         pending.extend(chunk)
-                        if len(pending) > 262_144:
-                            del pending[:-131_072]
                         need_dispatch = not scheduled
                         scheduled = True
                     if need_dispatch:
