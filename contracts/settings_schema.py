@@ -139,6 +139,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("ai_studio.interactivity_level", "AI Studio", "Interactivity", "high", APP, "enum", choices=("low", "medium", "high")),
     SettingSpec("ai_studio.presentation_style", "AI Studio", "Presentation style", "auto", APP, "enum", choices=("auto", "academic_lecture", "technical", "product", "research", "tutorial", "workshop", "demonstration", "concise_reference")),
     SettingSpec("ai_studio.math_ink_stage5_enabled", "AI Studio", "Enable Math Ink Stage 5 offline recogniser & geometry cleanup", True, APP, "bool"),
+    SettingSpec("ai_studio.privacy_banner_dismissed", "AI Studio", "Dismissed AI Studio privacy banner", False, APP, "bool"),
     SettingSpec("ai_studio.onboarded", "AI Studio", "AI Studio setup guide already shown", False, APP, "bool"),
     SettingSpec("ai_studio.math_ink_keep_original", "AI Studio", "Math Ink: retain raw handwriting strokes without geometry smoothing", False, APP, "bool"),
 )

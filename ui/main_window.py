@@ -447,6 +447,34 @@ class MainWindow(QMainWindow):
         wpl.addWidget(self.v_splitter, 1)
         self.pages.addWidget(self.workspace_page)
 
+        # Page 2: Full-window AI Studio workspace (Slice G, spec 2.10)
+        from ui.ai_studio_page import AIStudioPage
+
+        self._ai_studio_return_page = 1
+        self.ai_studio_page = AIStudioPage(
+            self.controller.ai_studio,
+            initial_settings=self.controller.ai_studio_settings(),
+            output_dir=self.controller.projects.root,
+            on_attach_pptx=lambda p: (
+                self.controller.attach_presentation_file(p, mode="copy")
+                if self.controller.projects.root is not None
+                else None
+            ),
+            on_export_whiteboard=self.controller.ai_studio_export_whiteboard,
+            on_start_poll=self.controller.ai_studio_start_poll,
+            on_open_complexity=lambda _spec: self._open_complexity_studio(),
+            on_open_packager=lambda _opts: self._open_lesson_packager(exec_dialog=True),
+            on_run_command=self.execute_command,
+            on_setting_changed=self.controller.settings.set,
+            privacy_banner_dismissed=bool(self.controller.settings.get("ai_studio.privacy_banner_dismissed")),
+            on_dismiss_privacy_banner=lambda: self.controller.settings.set("ai_studio.privacy_banner_dismissed", True),
+            on_open_skills=lambda: self._open_skill_studio(),
+            parent=self.pages,
+        )
+        self.ai_studio_page.back_requested.connect(self._leave_ai_studio_page)
+        self.controller.settings.subscribe("ai_studio.", self.ai_studio_page.apply_setting)
+        self.pages.addWidget(self.ai_studio_page)
+
         cl.addWidget(self.pages, 1)
         self.setCentralWidget(container)
 
@@ -1296,7 +1324,7 @@ class MainWindow(QMainWindow):
             elif cmd_id == "tools.clip_studio":
                 self._open_clip_studio()
             elif cmd_id == "tools.ai_studio":
-                self._open_ai_studio()
+                self._open_ai_studio_page()
             elif cmd_id == "tools.skill_studio":
                 self._open_skill_studio()
             elif cmd_id == "tools.environment":
@@ -1355,6 +1383,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{state.name} — ReplSlide")
         self.ribbon_chrome.set_project_name(state.name)
         self.pages.setCurrentIndex(1)
+        if hasattr(self, "ai_studio_page"):
+            self.ai_studio_page.set_output_dir(self.controller.projects.root)
         if getattr(self, "_workspace_type_applied_for", None) != state.path:
             self._workspace_type_applied_for = state.path
             QTimer.singleShot(0, self._apply_workspace_type_layout)
@@ -2476,12 +2506,12 @@ class MainWindow(QMainWindow):
 
     def _on_page_changed(self, index: int) -> None:
         on_home = index == 0
-        # Spec 2.1: nothing from the studio chrome (status bar) shows on the welcome page; the
-        # menu bar is gone everywhere (spec 2.4: the command row and ribbon replace it).
+        on_workspace = index == 1
+        # Spec 2.1 / 2.10: studio chrome status bar shows only in the Workspace (not Welcome or full-window AI Studio).
         self.menuBar().hide()
-        self.statusBar().setVisible(not on_home)
+        self.statusBar().setVisible(on_workspace)
         for w in (self.lbl_caret, self.lbl_encoding, self.lbl_slide_status, self.lbl_status_timer):
-            w.setVisible(not on_home)
+            w.setVisible(on_workspace)
         has_project = self.controller.projects.root is not None
         if on_home and has_project:
             self.btn_home_nav.setText("Back to workspace")
@@ -2875,12 +2905,26 @@ class MainWindow(QMainWindow):
         dlg.show()
         return dlg
 
-    def _open_ai_studio(self, *, exec_dialog: bool = False):
-        """Open the integrated 7-workspace ReplSlide AI Studio dialog.
+    def _leave_ai_studio_page(self) -> None:
+        ret = getattr(self, "_ai_studio_return_page", 1)
+        if ret == 1 and self.controller.projects.root is None:
+            ret = 0
+        self.pages.setCurrentIndex(ret)
 
-        One window: asking again (menu or Ctrl+Shift+A) brings the open one to the front
-        instead of stacking an identical copy on top of it.
-        """
+    def _open_ai_studio_page(self):
+        """Open full-window ReplSlide AI Studio workspace (Slice G, spec 2.10)."""
+        cur = self.pages.currentIndex()
+        if cur in (0, 1):
+            self._ai_studio_return_page = cur
+        self.ai_studio_page.set_output_dir(self.controller.projects.root)
+        if not bool(self.controller.settings.get("ai_studio.onboarded")):
+            self.controller.settings.set("ai_studio.onboarded", True)
+        self.pages.setCurrentWidget(self.ai_studio_page)
+        self.ai_studio_page.prompt_edit.setFocus()
+        return self.ai_studio_page
+
+    def _open_ai_studio(self, *, exec_dialog: bool = False):
+        """Open the integrated 7-workspace ReplSlide AI Studio dialog (kept for modal/legacy callers)."""
         from ui.dialogs.ai_studio_dialog import AIStudioDialog
 
         existing = getattr(self, "_ai_studio_dlg", None)
@@ -3398,6 +3442,8 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.workbench.flush_pending_notes()
+        if hasattr(self, "ai_studio_page"):
+            self.ai_studio_page.wait_for_workers()
         self._save_window_placement()
         self._runtime_timer.stop()
         app = QApplication.instance()
