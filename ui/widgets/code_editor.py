@@ -19,6 +19,7 @@ from PySide6.QtGui import (
     QTextCursor,
     QTextDocument,
     QTextFormat,
+    QTextOption,
     QWheelEvent,
 )
 from PySide6.QtWidgets import QPlainTextEdit, QTextEdit
@@ -83,6 +84,7 @@ class CodeEditor(QPlainTextEdit):
         self._opt_line_numbers = True
         self._opt_current_line = True
         self._opt_indent_guides = True
+        self._diagnostics: dict[int, str] = {}
 
         self.setObjectName("codeEditor")
         self.setAccessibleName("Code editor")
@@ -202,9 +204,42 @@ class CodeEditor(QPlainTextEdit):
         self._clear_suggestion()
         self._notify_machine()
 
+    def apply_display_options(
+        self,
+        *,
+        word_wrap: bool = False,
+        render_whitespace: str = "none",
+        font_ligatures: bool = False,
+        line_height: int = 125,
+        cursor_style: str = "line",
+    ) -> None:
+        """Apply VS Code-like display settings: wrap, whitespace visibility, ligatures & cursor style."""
+        self.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.WidgetWidth if word_wrap else QPlainTextEdit.LineWrapMode.NoWrap
+        )
+        opt = self.document().defaultTextOption()
+        flags = opt.flags()
+        if render_whitespace in ("all", "selection"):
+            flags |= QTextOption.Flag.ShowTabsAndSpaces
+        else:
+            flags &= ~QTextOption.Flag.ShowTabsAndSpaces
+        opt.setFlags(flags)
+        self.document().setDefaultTextOption(opt)
+        font = QFont(self.font())
+        if font_ligatures:
+            font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+        else:
+            font.setStyleStrategy(QFont.StyleStrategy.PreferDefault)
+        self.setFont(font)
+        self.setCursorWidth(9 if cursor_style == "block" else 2 if cursor_style == "line" else 1)
+        self._line_height_pct = max(100, min(200, int(line_height or 125)))
+        self.viewport().update()
+
     def set_gutter_markers(self, markers: dict[int, str]) -> None:
-        """Replace 1-based diagnostic markers without treating differences as errors."""
+        """Replace 1-based diagnostic markers and refresh squiggly underlines."""
+        self._diagnostics = dict(markers)
         self.line_area.set_markers(markers)
+        self._update_extra_selections()
 
     def set_large_file_mode(self, on: bool) -> None:
         """Reduce syntax work and turn off bracket matching for large files."""
@@ -841,5 +876,20 @@ class CodeEditor(QPlainTextEdit):
                         bracket.format = QTextCharFormat()
                         bracket.format.setBackground(self._color("ed-selection", QPalette.ColorRole.Highlight))
                         selections.append(bracket)
+        for line_no, kind in getattr(self, "_diagnostics", {}).items():
+            if line_no <= 0 or kind == "difference":
+                continue
+            block = self.document().findBlockByNumber(line_no - 1)
+            if not block.isValid() or not block.text().strip():
+                continue
+            diag = QTextEdit.ExtraSelection()
+            diag.cursor = QTextCursor(block)
+            diag.cursor.movePosition(QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor)
+            diag.format = QTextCharFormat()
+            diag.format.setUnderlineStyle(QTextCharFormat.UnderlineStyle.WaveUnderline)
+            diag.format.setUnderlineColor(
+                self._color("error" if kind == "error" else "warning", QPalette.ColorRole.Highlight)
+            )
+            selections.append(diag)
         self.setExtraSelections(selections)
 

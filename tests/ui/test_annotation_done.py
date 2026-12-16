@@ -1,5 +1,6 @@
-"""Done ends the whole annotate + Spotlight session; the toolbar comes back on the next toggle.
-Also: the whiteboard stamp picker is a plain button plus a symbol grid."""
+"""Done ends the whole annotate + Spotlight session; the ribbon groups come back on the next toggle.
+v2.0: the controls are the Home ribbon's contextual Annotation and Spotlight groups, not a
+floating bar. Also: the whiteboard stamp picker is a plain button plus a symbol grid."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -56,13 +57,13 @@ def test_done_hides_toolbar_and_settings_in_spotlight(tmp_path: Path) -> None:
             QApplication.processEvents()
             assert not pane.btn_spot.isChecked() and not pal.isVisible()
 
-            # Spotlight on its own still shows the bar; Done ends it too.
+            # Spotlight on its own shows only the Spotlight group; its Done ends it too.
             pane.btn_spot.setChecked(True)
             QApplication.processEvents()
-            assert pal.isVisible()
-            pal.btn_exit.click()
+            assert pal.spot_frame.isVisible() and not pal.isVisible()
+            pal.btn_spot_done.click()
             QApplication.processEvents()
-            assert not pane.btn_spot.isChecked() and not pal.isVisible()
+            assert not pane.btn_spot.isChecked() and not pal.spot_frame.isVisible()
     finally:
         _close(boot, w)
 

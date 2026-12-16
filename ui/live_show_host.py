@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QWidget
 
 
@@ -31,8 +32,10 @@ class LiveShowHost(QWidget):
         # Native window of its own, without forcing the whole pane to become native.
         self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet("#liveShowHost { background: #000; }")
+        self.setAutoFillBackground(True)
+        pal = self.palette()
+        pal.setColor(QPalette.ColorRole.Window, Qt.GlobalColor.black)
+        self.setPalette(pal)
         self.hide()
 
     def target(self) -> EmbedTarget:

@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from typing import Mapping, Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetricsF, QLinearGradient, QPainter, QPen
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
 
 from domain.viz import VizFrame, VizTimeline
 from ui import chrome
@@ -313,6 +313,11 @@ class VizCanvas(QWidget):
 class VisualizerView(QWidget):
     """Play / Step Back / Step Forward over the frames of the current run."""
 
+    # v2.0 (spec 2.7) empty-state actions; the window wires them.
+    insert_example_requested = Signal()
+    run_requested = Signal()
+    EXAMPLE_LINE = '@viz array [5,2,9,1]'
+
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.timeline = VizTimeline()
@@ -320,9 +325,10 @@ class VisualizerView(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         bar = QHBoxLayout()
-        self.btn_back = chrome.tool_button(self, icon="chevron-left", tip="Step back")
-        self.btn_play = chrome.tool_button(self, icon="play", tip="Play / pause", checkable=True)
-        self.btn_fwd = chrome.tool_button(self, icon="chevron-right", tip="Step forward")
+        # Labelled playback (spec 2.7): icon + word, so the buttons read without hovering.
+        self.btn_back = chrome.tool_button(self, icon="chevron-left", text="Back", tip="Step back one frame")
+        self.btn_play = chrome.tool_button(self, icon="play", text="Play", tip="Play / pause the frames", checkable=True)
+        self.btn_fwd = chrome.tool_button(self, icon="chevron-right", text="Step", tip="Step forward one frame")
         self.lbl_pos = QLabel("No frames", self)
         self.lbl_pos.setObjectName("captionLabel")
         self.speed = QSlider(Qt.Orientation.Horizontal, self)
@@ -338,10 +344,39 @@ class VisualizerView(QWidget):
             bar.addWidget(w)
         bar.addStretch(1)
         bar.addWidget(self.lbl_err)
+        self.lbl_speed = QLabel("Speed", self)
+        self.lbl_speed.setObjectName("captionLabel")
+        self.lbl_speed.setBuddy(self.speed)
+        bar.addWidget(self.lbl_speed)
         bar.addWidget(self.speed)
         lay.addLayout(bar)
         self.canvas = VizCanvas(self)
         lay.addWidget(self.canvas, 1)
+
+        # Empty state: what to print, plus two ways to get started.
+        self.empty = QFrame(self)
+        self.empty.setObjectName("emptyStateCard")
+        el = QVBoxLayout(self.empty)
+        el.setContentsMargins(24, 24, 24, 24)
+        el.addStretch(1)
+        self.lbl_empty = QLabel("Print lines such as  @viz array [5,2,9,1]  to animate them here.", self.empty)
+        self.lbl_empty.setWordWrap(True)
+        self.lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.addWidget(self.lbl_empty)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.btn_insert_example = QPushButton("Insert @viz example", self.empty)
+        self.btn_insert_example.setToolTip("Add one sample @viz line to the current file")
+        self.btn_insert_example.clicked.connect(self.insert_example_requested.emit)
+        self.btn_run_viz = QPushButton("Run with Visualizer", self.empty)
+        self.btn_run_viz.setObjectName("primaryButton")
+        self.btn_run_viz.clicked.connect(self.run_requested.emit)
+        row.addWidget(self.btn_insert_example)
+        row.addWidget(self.btn_run_viz)
+        row.addStretch(1)
+        el.addLayout(row)
+        el.addStretch(1)
+        lay.addWidget(self.empty, 1)
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self.btn_back.clicked.connect(lambda: self.step(-1))
@@ -350,6 +385,7 @@ class VisualizerView(QWidget):
         self.speed.valueChanged.connect(lambda v: self._timer.setInterval(int(v)))
         self._timer.setInterval(self.speed.value())
         self._follow = True  # jump to newest frame while a run streams, unless stepping
+        self._show()
 
     def set_colors(self, colors: Mapping[str, str]) -> None:
         self.canvas.set_colors(colors)
@@ -387,6 +423,7 @@ class VisualizerView(QWidget):
             self.btn_play.setChecked(on and bool(self.timeline.frames))
             self.btn_play.blockSignals(False)
         chrome.decorate(self.btn_play, "pause" if self._timer.isActive() else "play")
+        self.btn_play.setText("Pause" if self._timer.isActive() else "Play")
 
     def _tick(self) -> None:
         if self.index >= len(self.timeline.frames) - 1:
@@ -400,6 +437,8 @@ class VisualizerView(QWidget):
         frame = frames[self.index] if 0 <= self.index < len(frames) else None
         self.canvas.set_frame(frame)
         self.lbl_pos.setText(f"Frame {self.index + 1} of {len(frames)}" if frames else "No frames")
+        self.empty.setVisible(not frames)
+        self.canvas.setVisible(bool(frames))
         self.btn_back.setEnabled(self.index > 0)
         self.btn_fwd.setEnabled(0 <= self.index < len(frames) - 1)
         errs = self.timeline.errors

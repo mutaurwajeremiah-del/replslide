@@ -75,8 +75,11 @@ class MainWindowFocusTip:
         self._hosted: dict[int, FocusTipBanner] = {}
 
     def _banner_for(self, host: Optional[QWidget]) -> FocusTipBanner:
-        """One banner per window, created as that window's child. Moving one banner between
-        windows (setParent) left Qt with a dangling pointer that crashed ReplSlide on exit."""
+        """One banner per window, created as that window's child. Never attaches to StageModeWindow."""
+        smw = getattr(self.w, "stage_mode_window", None)
+        if host is smw and smw is not None:
+            pres = getattr(getattr(self.w, "presenter", None), "view", None)
+            host = pres if (pres is not None and pres.isVisible()) else self.w
         if host is None or host is self.w:
             return self.banner
         b = self._hosted.get(id(host))
@@ -88,8 +91,7 @@ class MainWindowFocusTip:
         return b
 
     def maybe_show(self, host: Optional[QWidget] = None) -> bool:
-        """Show once. ``host`` is the window the lecturer is looking at (Stage Mode covers
-        the main window, so the tip must go on it or it is used up unseen)."""
+        """Show once. Never places the tip on StageModeWindow (spec 2.18)."""
         s = self.w.controller.settings
         if not should_show(s.get, safe_mode=self.safe_mode):
             return False

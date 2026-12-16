@@ -1,4 +1,4 @@
-"""Execution Lens panel (P3-23): bottom-panel tab with Trace / Stop, Step Back, Step, Step Over,
+"""Execution Lens panel (P3-23; v2.0 a Lab tool tab) with Trace / Stop, Step Back, Step, Step Over,
 Run to Cursor Line, the call stack, the locals and the P2-11 Visualizer canvas (arrays and
 index pointers drawn from the locals, no @viz prints needed). The editor follows the step.
 """
@@ -8,10 +8,14 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
-    QSplitter,
+    QPlainTextEdit,
+    QPushButton,
+    QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -24,6 +28,9 @@ from ui.widgets.viz_view import VizCanvas
 
 
 class ExecutionLensPanel(QWidget):
+    """v2.0 (spec 2.7): a Lab tool tab with one view dropdown (Variables, Call Stack,
+    Visualization, Output) and a labelled stepper, replacing the three unexplained columns."""
+
     trace_requested = Signal()
     stop_requested = Signal()
     step_requested = Signal()
@@ -31,6 +38,10 @@ class ExecutionLensPanel(QWidget):
     step_over_requested = Signal()
     run_to_cursor_requested = Signal()
     reset_requested = Signal()
+    end_requested = Signal()
+
+    VIEWS = ("Variables", "Call Stack", "Visualization", "Output")
+    EMPTY_TEXT = "Trace a Python, C or C++ file to step through it."
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -39,54 +50,94 @@ class ExecutionLensPanel(QWidget):
         bar = QHBoxLayout()
         bar.setSpacing(2)
 
-        def btn(icon: str, tip: str, sig) -> object:
-            b = chrome.tool_button(self, icon=icon, tip=tip)
+        def btn(icon: str, text: str, tip: str, sig) -> object:
+            b = chrome.tool_button(self, icon=icon, text=text, tip=tip)
             b.setAccessibleName(tip.split(" (")[0])
             b.clicked.connect(sig.emit)
             bar.addWidget(b)
             return b
 
-        self.btn_trace = btn("play", "Trace the active file", self.trace_requested)
-        self.btn_stop = btn("square", "Stop tracing", self.stop_requested)
-        self.btn_reset = btn("rotate-ccw", "Back to the first step", self.reset_requested)
-        self.btn_back = btn("chevron-left", "Step Back", self.step_back_requested)
-        self.btn_step = btn("chevron-right", "Step", self.step_requested)
-        self.btn_over = btn("chevrons-right", "Step Over (stay in this function)", self.step_over_requested)
-        self.btn_cursor = btn("corner-down-right", "Run to the editor's cursor line", self.run_to_cursor_requested)
-        self.lbl_pos = QLabel("Trace a Python, C or C++ file to step through it.", self)
+        self.btn_trace = btn("play", "Run trace", "Run trace: record the active file step by step", self.trace_requested)
+        self.btn_stop = btn("square", "Stop", "Stop tracing", self.stop_requested)
+        self.btn_reset = btn("rotate-ccw", "Restart", "Restart: back to the first step", self.reset_requested)
+        self.btn_back = btn("chevron-left", "Back", "Back one step", self.step_back_requested)
+        self.btn_step = btn("chevron-right", "Step", "Step to the next line", self.step_requested)
+        self.btn_over = btn("chevrons-right", "Step over", "Step over (stay in this function)", self.step_over_requested)
+        self.btn_end = btn("skip-forward", "End", "Jump to the last step", self.end_requested)
+        self.btn_cursor = btn("corner-down-right", "To cursor", "Run to the editor's cursor line", self.run_to_cursor_requested)
+        bar.addSpacing(10)
+        self.view_combo = QComboBox(self)
+        self.view_combo.setAccessibleName("Execution Lens view")
+        self.view_combo.setToolTip("What to show at this step")
+        self.view_combo.addItems(self.VIEWS)
+        self.view_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        bar.addWidget(self.view_combo)
+        self.lbl_pos = QLabel("", self)
         self.lbl_pos.setObjectName("captionLabel")
         bar.addWidget(self.lbl_pos, 1)
         root.addLayout(bar)
 
-        split = QSplitter(Qt.Orientation.Horizontal, self)
-        self.stack = QListWidget(split)
-        self.stack.setAccessibleName("Call stack")
-        self.locals = QTreeWidget(split)
+        self.views = QStackedWidget(self)
+        self.locals = QTreeWidget(self.views)
         self.locals.setHeaderLabels(["Name", "Value"])
         self.locals.setRootIsDecorated(False)
         self.locals.setAccessibleName("Local variables")
-        self.canvas = VizCanvas(split)
+        self.stack = QListWidget(self.views)
+        self.stack.setAccessibleName("Call stack")
+        self.canvas = VizCanvas(self.views)
         self.canvas.setAccessibleName("Arrays and pointers at this step")
-        split.addWidget(self.stack)
-        split.addWidget(self.locals)
-        split.addWidget(self.canvas)
-        split.setSizes([140, 260, 420])
-        root.addWidget(split, 1)
+        self.output = QPlainTextEdit(self.views)
+        self.output.setReadOnly(True)
+        self.output.setAccessibleName("Program output up to this step")
+        self.output.setFont(chrome.monospace_font())
+        for w in (self.locals, self.stack, self.canvas, self.output):
+            self.views.addWidget(w)
+        # Switching views only changes what is shown; the trace position stays put.
+        self.view_combo.currentIndexChanged.connect(self.views.setCurrentIndex)
+
+        # Trace-specific empty state (it used to show the Visualizer's @viz hint).
+        self.empty = QFrame(self)
+        self.empty.setObjectName("emptyStateCard")
+        el = QVBoxLayout(self.empty)
+        el.setContentsMargins(24, 24, 24, 24)
+        el.addStretch(1)
+        self.lbl_empty = QLabel(self.EMPTY_TEXT, self.empty)
+        self.lbl_empty.setWordWrap(True)
+        self.lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.addWidget(self.lbl_empty)
+        self.btn_empty_trace = QPushButton("Trace current file", self.empty)
+        self.btn_empty_trace.setObjectName("primaryButton")
+        self.btn_empty_trace.setToolTip("Execution Lens: trace the file in the editor (run.trace)")
+        self.btn_empty_trace.clicked.connect(self.trace_requested.emit)
+        el.addWidget(self.btn_empty_trace, 0, Qt.AlignmentFlag.AlignHCenter)
+        el.addStretch(1)
+        root.addWidget(self.empty, 1)
+        root.addWidget(self.views, 1)
         self.apply(LensViewState())
 
     def set_colors(self, colors) -> None:
         self.canvas.set_colors(colors)
+
+    def set_view(self, name: str) -> None:
+        if name in self.VIEWS:
+            self.view_combo.setCurrentIndex(self.VIEWS.index(name))
+
+    @property
+    def current_view(self) -> str:
+        return self.VIEWS[self.view_combo.currentIndex()]
 
     def apply(self, st: LensViewState) -> None:
         ready = st.state is LensState.READY
         tracing = st.state is LensState.TRACING
         self.btn_trace.setEnabled(not tracing)
         self.btn_stop.setEnabled(tracing)
-        for b in (self.btn_reset, self.btn_back, self.btn_step, self.btn_over, self.btn_cursor):
+        for b in (self.btn_reset, self.btn_back, self.btn_step, self.btn_over, self.btn_end, self.btn_cursor):
             b.setEnabled(ready)
         if ready:
             self.btn_back.setEnabled(st.pos > 0)
             self.btn_step.setEnabled(st.pos < st.count - 1)
+            self.btn_end.setEnabled(st.pos < st.count - 1)
+            self.btn_reset.setEnabled(st.pos > 0)
         step = st.step
         if ready and step is not None:
             text = f"Step {st.pos + 1} / {st.count} · line {step.line} in {step.func}()"
@@ -95,9 +146,18 @@ class ExecutionLensPanel(QWidget):
             elif st.message.startswith("Line "):
                 text += f" · {st.message}"
         else:
-            text = st.message or "Trace a Python, C or C++ file to step through it."
+            text = st.message if st.state is not LensState.IDLE else ""
         self.lbl_pos.setText(text)
         self.lbl_pos.setToolTip(st.truncated or st.message)
+        has_trace = ready and step is not None
+        self.empty.setVisible(not has_trace)
+        self.views.setVisible(has_trace)
+        self.view_combo.setEnabled(has_trace)
+        if not has_trace:
+            self.lbl_empty.setText(
+                "Recording the trace…" if tracing else (st.message if st.state is LensState.FAILED and st.message else self.EMPTY_TEXT)
+            )
+            self.btn_empty_trace.setVisible(not tracing)
         self.stack.clear()
         self.locals.clear()
         if step is not None:
@@ -107,6 +167,7 @@ class ExecutionLensPanel(QWidget):
                 QTreeWidgetItem(self.locals, [v.name, v.display])
             self.locals.resizeColumnToContents(0)
         self.canvas.set_frame(st.viz)
+        self.output.setPlainText(st.output or "")
 
 
 class MainWindowLens:
@@ -118,6 +179,7 @@ class MainWindowLens:
         p = window.bottom_panel.lens
         p.trace_requested.connect(self.trace)
         p.stop_requested.connect(c.lens.stop)
+        p.end_requested.connect(lambda: c.lens.seek(max(0, c.lens.view_state().count - 1)))
         p.step_requested.connect(c.lens.step)
         p.step_back_requested.connect(c.lens.step_back)
         p.step_over_requested.connect(c.lens.step_over)
@@ -127,10 +189,7 @@ class MainWindowLens:
         c.bus.subscribe(LensViewState, self.apply)
 
     def trace(self) -> bool:
-        bp = self.w.bottom_panel
-        bp.show_tab(bp.tabs.indexOf(bp.lens)) if hasattr(bp, "show_tab") else bp.tabs.setCurrentWidget(bp.lens)
-        if bp.is_collapsed:
-            bp.set_collapsed(False)
+        self.w.bottom_panel.tool_page_requested.emit("lens")  # v2.0: a Lab tool tab
         return self.w.controller.trace_active_file()
 
     def run_to_cursor(self) -> bool:

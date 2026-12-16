@@ -323,6 +323,15 @@ class AnnotationStore:
         self._on_change()
         return True
 
+    def remove(self, mark_id: str) -> bool:
+        """Delete one mark (annotation Undo in the ribbon). Returns False if it was not there."""
+        if self._marks.pop(mark_id, None) is None:
+            return False
+        self._rebuild_heap()
+        self._rearm()
+        self._on_change()
+        return True
+
     def last_mark_id(self, pane: Optional[TargetPane] = None) -> Optional[str]:
         live = self.marks(pane)
         return live[-1].id if live else None

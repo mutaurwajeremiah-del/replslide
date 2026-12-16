@@ -117,6 +117,7 @@ class ProjectorOutputView(QWidget):
         self._timer.timeout.connect(self.refresh)
         self.viz.hide()
         self.chart = None  # a ComplexityChart drawn here at projector size, made on first use
+        self.bench_chart = None  # v2.0: a live BenchmarkChart copy (spec 2.7, "present benchmark")
         self._chart_revision = -1
 
     def set_sources(self, document: QTextDocument, visualizer: Optional[VisualizerView]) -> None:
@@ -140,12 +141,43 @@ class ProjectorOutputView(QWidget):
 
     @property
     def showing_chart(self) -> bool:
-        return self.chart is not None and not self.chart.isHidden()
+        return (self.chart is not None and not self.chart.isHidden()) or self.showing_bench
+
+    @property
+    def showing_bench(self) -> bool:
+        return self.bench_chart is not None and not self.bench_chart.isHidden()
+
+    def show_bench_chart(self, source) -> None:
+        """Mirror the Benchmark chart full size; update_bench keeps it live during the run."""
+        from ui.widgets.benchmark_chart import BenchmarkChart
+
+        if self.chart is not None:
+            self.chart.hide()
+        if self.bench_chart is None:
+            self.bench_chart = BenchmarkChart(self)
+            self.bench_chart.setObjectName("projectorBenchmarkChart")
+            self.bench_chart.setMinimumSize(0, 0)
+        self.bench_chart.color_for = source.color_for
+        self.bench_chart.set_colors(source._colors)
+        f = self.bench_chart.font()
+        f.setPixelSize(max(14, int(self.height() / 36)))
+        self.bench_chart.setFont(f)
+        self.bench_chart.update_state(source._state)
+        self._chart_revision = self._doc.revision() if self._doc is not None else -1
+        self.bench_chart.show()
+        self.bench_chart.raise_()
+        self._place()
+
+    def update_bench(self, state) -> None:
+        if self.showing_bench:
+            self.bench_chart.update_state(state)
 
     def show_chart(self, source) -> None:
         """Draw a copy of a Complexity Studio chart full size, until the next run's output."""
         from ui.dialogs.complexity_studio import ComplexityChart
 
+        if self.bench_chart is not None:
+            self.bench_chart.hide()
         if self.chart is None:
             self.chart = ComplexityChart(self)
             self.chart.setObjectName("projectorComplexityChart")
@@ -158,7 +190,9 @@ class ProjectorOutputView(QWidget):
 
     def clear_chart(self) -> None:
         if self.showing_chart:
-            self.chart.hide()
+            for c in (self.chart, self.bench_chart):
+                if c is not None:
+                    c.hide()
             self._place()
 
     def refresh(self) -> None:
@@ -185,13 +219,15 @@ class ProjectorOutputView(QWidget):
         w, h = self.width(), self.height()
         self.text.ref_height = h
         self.viz.scale = max(1.0, h / 360.0)
+        if self.bench_chart is not None:
+            self.bench_chart.setGeometry(0, 0, w, h)
         if self.chart is not None:
             self.chart.scale = max(1.0, h / 400.0)
             self.chart.setGeometry(0, 0, w, h)
-            if self.showing_chart:  # the chart has no background of its own: nothing under it
-                self.text.setGeometry(0, 0, 0, 0)
-                self.viz.setGeometry(0, 0, 0, 0)
-                return
+        if self.showing_chart:  # the chart has no background of its own: nothing under it
+            self.text.setGeometry(0, 0, 0, 0)
+            self.viz.setGeometry(0, 0, 0, 0)
+            return
         if self.viz.isHidden():
             self.text.setGeometry(0, 0, w, h)
             return

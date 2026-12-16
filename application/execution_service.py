@@ -15,6 +15,7 @@ from contracts.errors import (
     ValidationError,
 )
 from contracts.ports import Clock, Scheduler, StatePublisher
+from domain.stdin_usage import reads_stdin
 from contracts.view_states import (
     OutputLine,
     ProblemItem,
@@ -54,6 +55,18 @@ from infrastructure.execution.run_state import (
 from infrastructure.execution.toolchain import ToolchainDetector
 
 logger = logging.getLogger(__name__)
+
+
+def program_reads_stdin(path: Optional[Path]) -> bool:
+    """Lexical check of the source being run (best effort; unreadable files count as no)."""
+    if path is None:
+        return False
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return reads_stdin(text, Path(path).suffix)
+
 
 @dataclass(frozen=True)
 class ProcessHandlers:
@@ -172,7 +185,10 @@ class ExecutionService:
         self._grace_handle = None
         self._stop_requested = False
         self._timed_out = False
+        self._timeout_while_waiting = False
         self._kill_requested = False
+        self._idle_check_handle = None
+        self._last_idle_hint: Optional[str] = None
         self._last_summary: Optional[RunSummary] = None
         self._pending_error: Optional[ErrorInfo] = None
         self._pending_lines: list[OutputLine] = []
@@ -242,7 +258,11 @@ class ExecutionService:
         self._grace_handle = None
         self._stop_requested = False
         self._timed_out = False
+        self._timeout_while_waiting = False
         self._kill_requested = False
+        self._idle_check_handle = None
+        self._last_idle_hint = None
+        self._idle.reads_stdin = mode != "build" and program_reads_stdin(path)
 
     def build(self, path: Path) -> None:
         """Compile a C or C++ source file without executing it."""
@@ -529,6 +549,7 @@ class ExecutionService:
         if self._active_phase == "run":
             self._run_started_mono = self._clock.monotonic()
         self._idle.note_started()
+        self._schedule_idle_check()
         self._timeout_watch = TimeoutWatch(
             self._clock,
             settings.timeout_s,
@@ -726,7 +747,8 @@ class ExecutionService:
             return
 
         self._timed_out = True
-        summary = self._machine.mark_timed_out()
+        self._timeout_while_waiting = self._idle.waiting_for_input(self._machine.state == RunState.RUNNING)
+        summary = self._machine.mark_timed_out(waiting_for_input=self._timeout_while_waiting)
         self._last_summary = summary
 
         if self._handle is not None:
@@ -761,6 +783,7 @@ class ExecutionService:
                         message=describe_summary(
                             RunSummary(kind=RunEnd.TIMED_OUT),
                             timeout_s=self._settings().timeout_s,
+                            waiting_for_input=self._timeout_while_waiting,
                         ),
                     )
                 )
@@ -921,8 +944,27 @@ class ExecutionService:
 
         self._finish(self._last_summary)
 
+    def _schedule_idle_check(self) -> None:
+        """Re-publish once a second while running so a quiet program's hint actually shows."""
+        if self._idle_check_handle is not None:
+            self._idle_check_handle.cancel()
+        self._idle_check_handle = self._scheduler.call_later(1.0, self._idle_check)
+
+    def _idle_check(self) -> None:
+        self._idle_check_handle = None
+        if self._machine.state != RunState.RUNNING:
+            return
+        hint = self._idle.hint(True)
+        if hint != self._last_idle_hint:
+            self._last_idle_hint = hint
+            self._publish()
+        self._schedule_idle_check()
+
     def _cancel_timers(self) -> None:
         """Cancel every outstanding execution timer."""
+        if getattr(self, "_idle_check_handle", None) is not None:
+            self._idle_check_handle.cancel()
+            self._idle_check_handle = None
         if self._timeout_handle is not None:
             self._timeout_handle.cancel()
             self._timeout_handle = None

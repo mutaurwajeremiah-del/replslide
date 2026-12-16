@@ -179,6 +179,19 @@ class ThemeTokens:
         """Return an integer from motion_ms."""
         return self._integer(self._data.get("motion_ms"), name, f"motion_ms.{name}")
 
+    def effective_motion_ms(self, name: str, *, reduced_motion: bool = False) -> int:
+        """Return 0 when reduced_motion is active, otherwise the named motion_ms duration."""
+        if reduced_motion:
+            return 0
+        return self.motion_ms(name)
+
+    def press_scale(self) -> float:
+        """Return the icon press-feedback scale factor (default 0.92)."""
+        mapping = self._data.get("motion_ms")
+        if isinstance(mapping, Mapping) and isinstance(mapping.get("press-scale-pct"), int):
+            return max(0.5, min(1.0, mapping["press-scale-pct"] / 100.0))
+        return 0.92
+
     def validate_contrast(self) -> list[ContrastIssue]:
         """Check text and key interface colours against the frozen contrast targets."""
         issues: list[ContrastIssue] = []
@@ -191,6 +204,10 @@ class ThemeTokens:
                 ("text-muted", "surface", 4.5),
                 ("accent", "surface", 3.0),
                 ("border-strong", "surface", 3.0),
+                ("text", "chrome-bg", 4.5),
+                ("text", "surface-elevated", 4.5),
+                ("text-muted", "surface-elevated", 4.5),
+                ("accent", "surface-elevated", 3.0),
             )
             for foreground, background, required in checks:
                 if foreground not in values or background not in values:

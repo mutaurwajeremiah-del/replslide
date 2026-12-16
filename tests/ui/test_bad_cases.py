@@ -371,13 +371,12 @@ def test_step_label_drops_the_step_once_the_show_ends(win) -> None:
     w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.RUNNING))
     assert w.stage.lbl_position.text().startswith("Step 3 of 4")
     w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.READY))
-    assert w.stage.lbl_position.text() == "Slide 2 of 4"
+    assert w.stage.lbl_position.text() == "Preview · 2 / 4"
     assert "Step" not in w.lbl_slide_status.text()
 
 
 def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeypatch: pytest.MonkeyPatch) -> None:
-    """In the click run Ctrl+Shift+A once seemed to do nothing; each press also stacked a
-    new, identical AI Studio window exactly over the last one."""
+    """In v2.0 Ctrl+Shift+A opens the full-window AI Studio page from anywhere and never stacks popups."""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
@@ -386,7 +385,7 @@ def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeyp
     w = win
     w.controller.settings.set("ai_studio.onboarded", True)
 
-    def studios():
+    def dialog_popups():
         return [d for d in w.findChildren(AIStudioDialog) if d.isVisible()]
 
     def press(target) -> None:
@@ -397,22 +396,25 @@ def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeyp
         QApplication.processEvents()
 
     w.activateWindow()
-    for where in (w.workbench.editor, w.stage.canvas, w.menuBar()):
+    for where in (w.workbench.editor, w.stage.canvas, w.ribbon_chrome.command_row.btn_file):
         press(where)
-        open_now = studios()
-        assert len(open_now) == 1, (where, open_now)
-        open_now[0].close()
+        assert w.pages.currentIndex() == 2, (where, w.pages.currentIndex())
+        assert w.pages.currentWidget() is w.ai_studio_page
+        assert not dialog_popups()
+        w.ai_studio_page.btn_back.click()
         QApplication.processEvents()
-        assert not studios()
+        assert w.pages.currentIndex() == 1
 
-    # pressed again while it is open (even minimised): the same window comes back to the front
+    # pressed again while it is already open: stays on the same full-window page with no duplicates
     press(w.workbench.editor)
-    first = studios()[0]
-    first.showMinimized()
+    first = w.ai_studio_page
+    assert w.pages.currentIndex() == 2
+    press(w.ai_studio_page.prompt_edit)
+    assert w.pages.currentWidget() is first
+    assert not dialog_popups()
+    w.ai_studio_page.btn_back.click()
     QApplication.processEvents()
-    press(w.workbench.editor)
-    assert studios() == [first] and not first.isMinimized()
-    first.close()
+    assert w.pages.currentIndex() == 1
 
 
 def test_a_mid_size_file_opens_with_light_colouring_and_no_long_freeze(win) -> None:

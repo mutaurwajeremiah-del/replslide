@@ -61,7 +61,7 @@ def test_presets_set_split_in_one_click_and_are_remembered(win) -> None:
     QApplication.processEvents()
     assert w.workbench.isVisible() and w.stage.isVisible()
     menu = w.btn_layout_presets.menu()
-    assert [a.data() for a in menu.actions()] == [p.id for p in LAYOUT_PRESETS]
+    assert [a.data() for a in menu.actions()] == [f"view.layout_{p.id}" for p in LAYOUT_PRESETS]
     menu.actions()[1].trigger()
     left, right = w.h_splitter.sizes()
     assert abs(left / (left + right) - 0.5) < 0.02

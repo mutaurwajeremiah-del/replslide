@@ -137,12 +137,15 @@ class ContextMenus:
         self._local(menu, "Cut\tCtrl+X", ed.cut, enabled=has_sel and writable)
         self._local(menu, "Copy\tCtrl+C", ed.copy, enabled=has_sel)
         self._local(menu, "Paste\tCtrl+V", ed.paste, enabled=writable and ed.canPaste())
+        self._local(menu, "Select All\tCtrl+A", ed.selectAll, enabled=bool(ed.toPlainText()))
         menu.addSeparator()
         self._shared(menu, "edit.toggle_comment")
         goto = self._shared(menu, "edit.goto_line")
         # The menu belongs to the editor, so Go to Line works even if focus was elsewhere.
         goto.setEnabled(bool(w.controller.tabs.active))
         self._shared(menu, "edit.suggest", "Accept Suggestion")
+        if bool(w.controller.settings.get("lsp.enabled")):
+            self._shared(menu, "edit.lsp_complete")
         menu.addSeparator()
         self._optional_command(menu, CUE_ADD_HERE, "Add Cue Here")
         self._local(menu, "Save Checkpoint…", w.workbench._prompt_save_checkpoint,

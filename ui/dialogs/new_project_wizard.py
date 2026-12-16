@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QSizePolicy,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -217,6 +219,10 @@ class _OnboardingShowcasePanel(QWidget):
 
         self.preview = ProjectPreviewCanvas(self)
         lay.addWidget(self.preview)
+        # Filled when the dialog is opened from a template card (spec 2.3).
+        self.template_slot = QVBoxLayout()
+        self.template_slot.setSpacing(6)
+        lay.addLayout(self.template_slot)
 
         self.blueprint = _BlueprintCard(self)
         lay.addWidget(self.blueprint)
@@ -259,13 +265,17 @@ class NewProjectDialog(QDialog):
         cloud_sync_checker: Callable[[Path], Optional[str]] = lambda _p: None,
         default_link_or_copy: str = "link",
         cpp_available: bool = True,
+        template: Optional[object] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("New Classroom Project")
         self.setModal(True)
-        self.setMinimumSize(880, 575)
+        # Spec 2.3 / 2.17: fits 1366x768 at 150% (911x512 logical); the form scrolls, the footer stays.
+        self.setMinimumSize(760, 480)
         self.resize(1000, 636)
+        self._template = template
+        self._submitting = False
         self._cloud_checker = cloud_sync_checker
         self._result_spec: Optional[ProjectSpec] = None
         self._reference_path: Optional[Path] = None
@@ -280,12 +290,21 @@ class NewProjectDialog(QDialog):
         self.showcase.set_theme(self._colors)
         shell.addWidget(self.showcase)
 
-        # Right crisp configuration pane
-        form_pane = QFrame(self)
-        form_pane.setObjectName("onboardingFormPane")
+        # Right crisp configuration pane: a scrolling form above a footer that never scrolls away.
+        outer_pane = QFrame(self)
+        outer_pane.setObjectName("onboardingFormPane")
+        outer_lay = QVBoxLayout(outer_pane)
+        outer_lay.setContentsMargins(0, 0, 0, 0)
+        outer_lay.setSpacing(0)
+        self.form_scroll = QScrollArea(outer_pane)
+        self.form_scroll.setWidgetResizable(True)
+        self.form_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.form_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        form_pane = QWidget(self.form_scroll)
+        form_pane.setObjectName("onboardingFormBody")
         root = QVBoxLayout(form_pane)
         root.setSpacing(14)
-        root.setContentsMargins(28, 24, 28, 20)
+        root.setContentsMargins(28, 24, 28, 12)
 
         title_col = QVBoxLayout()
         title_col.setSpacing(3)
@@ -336,6 +355,27 @@ class NewProjectDialog(QDialog):
         id_grid.setColumnStretch(0, 4)
         id_grid.setColumnStretch(1, 6)
         root.addLayout(id_grid)
+
+        # Row 2 (spec 2.3): the live resolved path, right below name and folder.
+        path_row = QHBoxLayout()
+        path_row.setSpacing(6)
+        self.lbl_path_caption = QLabel("Will be created at:", form_pane)
+        self.lbl_path_caption.setObjectName("captionLabel")
+        path_row.addWidget(self.lbl_path_caption)
+        self.lbl_resolved_path = QLabel("", form_pane)
+        self.lbl_resolved_path.setObjectName("resolvedPath")
+        self.lbl_resolved_path.setAccessibleName("Project will be created at")
+        self.lbl_resolved_path.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.lbl_resolved_path.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        path_row.addWidget(self.lbl_resolved_path, 1)
+        self.btn_copy_path = QToolButton(form_pane)
+        self.btn_copy_path.setToolTip("Copy this path")
+        self.btn_copy_path.setAccessibleName("Copy project path")
+        chrome.decorate(self.btn_copy_path, "copy", size=14)
+        self.btn_copy_path.clicked.connect(self._copy_resolved_path)
+        path_row.addWidget(self.btn_copy_path)
+        root.addLayout(path_row)
+        self._resolved_path_full = ""
 
         # Section 1b (P2-19): workspace type
         type_hdr = QLabel("Workspace", form_pane)
@@ -466,21 +506,30 @@ class NewProjectDialog(QDialog):
         root.addWidget(self.warn_frame)
 
         root.addStretch(1)
+        self.form_scroll.setWidget(form_pane)
+        outer_lay.addWidget(self.form_scroll, 1)
 
-        divider = QFrame(form_pane)
+        divider = QFrame(outer_pane)
         divider.setObjectName("hairline")
-        root.addWidget(divider)
+        outer_lay.addWidget(divider)
 
-        footer = QHBoxLayout()
+        footer_host = QWidget(outer_pane)
+        footer = QHBoxLayout(footer_host)
+        footer.setContentsMargins(28, 10, 28, 16)
         footer.setSpacing(10)
-        self.lbl_dest_preview = QLabel("", form_pane)
+        # Kept for callers; the path itself now lives on the line under name/folder.
+        self.lbl_dest_preview = QLabel("", footer_host)
         self.lbl_dest_preview.setObjectName("captionLabel")
         self.lbl_dest_preview.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        footer.addWidget(self.lbl_dest_preview, 1)
+        self.lbl_dest_preview.hide()
+        footer.addStretch(1)
+        self.lbl_progress = QLabel("", footer_host)
+        self.lbl_progress.setObjectName("captionLabel")
+        footer.addWidget(self.lbl_progress)
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
-            form_pane,
+            footer_host,
         )
         self.btn_ok = self.buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.btn_ok.setText("Create Project")
@@ -494,15 +543,100 @@ class NewProjectDialog(QDialog):
         self.buttons.accepted.connect(self._on_accept)
         self.buttons.rejected.connect(self.reject)
         footer.addWidget(self.buttons)
-        root.addLayout(footer)
+        outer_lay.addWidget(footer_host)
 
-        shell.addWidget(form_pane, 1)
+        shell.addWidget(outer_pane, 1)
 
         self._sync_lang_cards_from_combo()
         self.select_workspace_type(CODE_AND_PRESENTATION)
+        if template is not None:
+            self.apply_template(template)
         self._validate_inputs()
 
+    # -- template pre-selection (spec 2.1.2 / 2.3) ----------------------------------------
+    @property
+    def template_id(self) -> str:
+        return str(getattr(self._template, "id", "") or "")
+
+    def apply_template(self, template: object) -> None:
+        """Show the template's name and thumbnail on the left and pre-select its workspace/language."""
+        from ui.widgets.shared_chrome import ThumbnailCard
+
+        self._template = template
+        while self.showcase.template_slot.count():
+            it = self.showcase.template_slot.takeAt(0)
+            if it.widget() is not None:
+                it.widget().deleteLater()
+        cap = QLabel("TEMPLATE", self.showcase)
+        cap.setObjectName("crumbSection")
+        card = ThumbnailCard(
+            str(getattr(template, "title", "")),
+            str(getattr(template, "subtitle", "")),
+            motif=str(getattr(template, "motif", "blank")),
+            badge=str(getattr(template, "badge", "")),
+            card_width=220,
+            parent=self.showcase,
+        )
+        card.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        card.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.showcase.template_slot.addWidget(cap)
+        self.showcase.template_slot.addWidget(card)
+        self.template_card = card
+        self.select_workspace_type(str(getattr(template, "workspace_type", CODE_AND_PRESENTATION)))
+        lang = str(getattr(template, "language", ""))
+        if workspace_type(self._workspace_type).uses_code:
+            self._select_language(lang)
+        suggested = str(getattr(template, "suggested_name", "") or "")
+        if suggested:
+            self.name_edit.setText(suggested)
+        self.setWindowTitle(f"New Project from Template: {getattr(template, 'title', '')}")
+
+    # -- path line --------------------------------------------------------------------------
+    @property
+    def resolved_path(self) -> str:
+        return self._resolved_path_full
+
+    def _copy_resolved_path(self) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        if self._resolved_path_full:
+            QApplication.clipboard().setText(self._resolved_path_full)
+
+    def _set_path_line(self, text: str, *, ok: bool) -> None:
+        self.lbl_resolved_path.setProperty("state", "ok" if ok else "error")
+        self.lbl_resolved_path.style().unpolish(self.lbl_resolved_path)
+        self.lbl_resolved_path.style().polish(self.lbl_resolved_path)
+        avail = max(120, self.lbl_resolved_path.width() or 360)
+        shown = self.lbl_resolved_path.fontMetrics().elidedText(text, Qt.TextElideMode.ElideMiddle, avail)
+        self.lbl_resolved_path.setText(shown)
+        self.lbl_resolved_path.setToolTip(text)
+        self.btn_copy_path.setEnabled(ok)
+
+    # The form needs about this much width; below it the showcase column gives way (1366x768 at 150%).
+    FORM_MIN_WIDTH = 600
+
+    def _fit_showcase(self) -> None:
+        wide_enough = self.width() - self.showcase.width() >= self.FORM_MIN_WIDTH
+        if self.showcase.isVisibleTo(self) != wide_enough:
+            self.showcase.setVisible(wide_enough)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_showcase()
+        if hasattr(self, "lbl_resolved_path"):
+            self._validate_inputs()
+
+    # -- placement (spec 2.3): centred on the owner, clamped to the available screen ----------
+    def place_on_screen(self) -> None:
+        from ui.widgets.shared_chrome import clamp_dialog_to_screen
+
+        owner = self.parentWidget()
+        clamp_dialog_to_screen(self, owner.window() if owner is not None else None, preferred_height=636)
+
     def showEvent(self, event) -> None:  # noqa: N802
+        if not getattr(self, "_placed", False):
+            self._placed = True
+            self.place_on_screen()
         super().showEvent(event)
         colors = chrome.current_colors() or self._colors
         self._colors = colors
@@ -610,6 +744,7 @@ class NewProjectDialog(QDialog):
         loc = self.loc_edit.text().strip()
         valid = bool(name and loc)
         warn_msgs: list[str] = []
+        name_error = ""
         if name:
             # Same rules the project service enforces, shown while typing instead of
             # failing after "Create" (illegal characters, CON/PRN/..., trailing dot, length).
@@ -617,21 +752,21 @@ class NewProjectDialog(QDialog):
                 validate_name(name, what="project name")
             except AppError as exc:
                 valid = False
-                warn_msgs.append(exc.safe_message)
+                name_error = exc.safe_message
         ref_str = self.ref_edit.text().strip() if workspace_type(getattr(self, "_workspace_type", "")).uses_code else ""
         if ref_str and not Path(ref_str).is_file():
             valid = False
             warn_msgs.append(f"Reference file '{ref_str}' was not found. Choose a file or clear the field.")
+        path_error = ""
         if valid:
             target = Path(loc) / name
+            self._resolved_path_full = str(target)
             dest_str = f"Creates: {target}"
-            avail = max(160, self.lbl_dest_preview.width() or 320)
-            elided = self.lbl_dest_preview.fontMetrics().elidedText(dest_str, Qt.TextElideMode.ElideMiddle, avail)
-            self.lbl_dest_preview.setText(elided)
+            self.lbl_dest_preview.setText(dest_str)
             self.lbl_dest_preview.setToolTip(str(target))
             if target.exists():
                 valid = False
-                warn_msgs.append(f"Folder '{target}' already exists.")
+                path_error = f"A folder named “{name}” already exists there. Choose another name."
             provider = self._cloud_checker(Path(loc))
             if provider:
                 warn_msgs.append(
@@ -639,16 +774,34 @@ class NewProjectDialog(QDialog):
                     "Frequent compiler builds work fastest in a non-synced local folder."
                 )
         else:
+            self._resolved_path_full = ""
             self.lbl_dest_preview.setText("Enter a project name and destination folder.")
+            if name_error:
+                path_error = name_error  # the name problem shows inline on the path line
+            elif name and loc:
+                path_error = "Fix the problem below to continue."
+            elif not name:
+                path_error = "Enter a project name."
+            else:
+                path_error = "Choose a parent folder."
+        if path_error:
+            self._set_path_line(path_error, ok=False)
+        else:
+            self._set_path_line(self._resolved_path_full, ok=True)
         if warn_msgs:
             self.lbl_warn.setText("\n".join(warn_msgs))
             self.warn_frame.show()
         else:
             self.warn_frame.hide()
-        self.btn_ok.setEnabled(valid)
+        self.btn_ok.setEnabled(valid and not self._submitting)
         self._refresh_preview()
 
     def _on_accept(self) -> None:
+        if self._submitting or not self.btn_ok.isEnabled():
+            return  # prevent double submission
+        self._submitting = True
+        self.btn_ok.setEnabled(False)
+        self.lbl_progress.setText("Creating project…")
         wt = self._workspace_type
         pres = effective_deck(wt, self.deck_edit.text().strip() or None)
         ref_str = self.ref_edit.text().strip() if workspace_type(wt).uses_code else ""

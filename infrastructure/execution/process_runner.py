@@ -516,12 +516,13 @@ class ProcessImplementationRunner(ImplementationRunner):
                 try:
                     # communicate() may be retried after TimeoutExpired without losing
                     # output; input is only passed on the first call.
-                    stdout, _stderr = proc.communicate(input=pending_input, timeout=slice_s)
+                    stdout, stderr = proc.communicate(input=pending_input, timeout=slice_s)
                     elapsed_ns = max(0, time.perf_counter_ns() - t0)
                     peak = job.peak_memory_bytes() if job is not None else None
                     return RunOutcome(
                         exit_status=int(proc.returncode or 0),
                         stdout=stdout or b"",
+                        stderr=(stderr or b"")[:4096],
                         elapsed_ns=elapsed_ns,
                         timed_out=False,
                         peak_memory_bytes=peak or peak_memory_bytes(proc),

@@ -34,6 +34,7 @@ class AppSnapshot:
     focus_zone: FocusZone = FocusZone.WORKBENCH
     editor_focus: bool = False
     console_focus: bool = False
+    console_has_content: bool = False  # v2.0: Clear works from the ribbon / Run menu too
     stage_focus: bool = False
     active_dirty: bool = False
     any_dirty: bool = False
@@ -84,16 +85,13 @@ def _show_running(snap: AppSnapshot) -> bool:
 
 
 def _can_browse(snap: AppSnapshot) -> bool:
-    """Running show, or a static backend (outline / images / PDF) that pages without a show."""
+    """Running show, or a ready deck whose backend can preview slides before F5."""
     pres = snap.presentation
     if pres is None or not pres.deck_name:
         return False
     if pres.session_state == SessionState.RUNNING:
         return True
-    return pres.session_state == SessionState.READY and pres.backend_mode not in (
-        BackendMode.COM_LIVE,
-        BackendMode.NONE,
-    )
+    return pres.session_state == SessionState.READY and pres.backend_mode is not BackendMode.NONE
 
 
 def _command_enablement(command_id: str, snap: AppSnapshot) -> Enablement:
@@ -221,10 +219,11 @@ def _command_enablement(command_id: str, snap: AppSnapshot) -> Enablement:
             "Nothing is running.",
         )
     if command_id == "run.clear_console":
-        return _result(snap.console_focus, "Click in the console first.")
+        return _result(
+            snap.console_focus or snap.console_has_content,
+            "The console is already empty.",
+        )
 
-    if command_id == "tools.benchmark":
-        return _result(snap.implementations_count >= 2, "Add at least two implementations.")
     if command_id in {"annot.toggle", "annot.spotlight_toggle"}:
         return _result(snap.target_pane_exists, "Choose a target pane first.")
     if command_id in {"annot.tool_red", "annot.tool_green", "annot.tool_highlight", "annot.tool_spotlight"}:

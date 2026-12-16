@@ -39,6 +39,7 @@ from domain.presentation_state import NavSnapshot, step_label
 from theme.icons import IconProvider
 from theme.tokens import ThemeTokens
 from ui import chrome
+from ui.widgets.mini_filmstrip import MiniFilmstrip
 from ui.widgets.step_dots import StepDots
 from ui.slide_badges import decorate_item, sorter_signature
 from ui.overlays.annotation_overlay import AnnotationOverlay
@@ -737,7 +738,13 @@ class StagePane(QWidget):
         self.speaker_notes_box.hide()
         root.addWidget(self.speaker_notes_box)
 
-        # 48 px Stage Control Bar:  [<] Slide 3 / 7 · Step 2/4 ......  [#] [B][W] [clicker] 00:00 [timer] [Present] [>]
+        # v2.0 (spec 2.8): horizontal mini thumbnail filmstrip replacing numeric spin_goto.
+        self.filmstrip = MiniFilmstrip(self)
+        self.filmstrip.slide_clicked.connect(self.goto_slide_requested.emit)
+        self.filmstrip.hide()
+        root.addWidget(self.filmstrip)
+
+        # 48 px Stage Control Bar:  [<] Preview · X / Y ...  [#] [B][W] [clicker] 00:00 [timer] [Present] [>]
         self.ctrl_bar = QFrame(self)
         self.ctrl_bar.setObjectName("stageControlBar")
         self.ctrl_bar.setFixedHeight(tokens.size("stage_bar"))
@@ -763,16 +770,6 @@ class StagePane(QWidget):
         self.step_dots = StepDots(self.ctrl_bar)
         self.step_dots.step_clicked.connect(self.goto_step_requested.emit)
         bar.addWidget(self.step_dots)
-
-        self.spin_goto = QSpinBox(self.ctrl_bar)
-        self.spin_goto.setRange(1, 1)
-        self.spin_goto.setFixedWidth(58)
-        self.spin_goto.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.spin_goto.setToolTip("Jump to slide (Ctrl+G)")
-        self.spin_goto.setAccessibleName("Jump to slide number")
-        self.spin_goto.setKeyboardTracking(False)
-        self.spin_goto.valueChanged.connect(self._on_goto_spin_changed)
-        bar.addWidget(self.spin_goto)
         bar.addStretch(1)
 
         self.btn_sorter = chrome.tool_button(self.ctrl_bar, icon="layout-grid", tip="Slide Sorter (Alt+S)", checkable=True)
@@ -962,8 +959,14 @@ class StagePane(QWidget):
             # Update Speaker Notes
             self.speaker_notes_box.setPlainText(state.current_notes or "")
 
-            # Update Control Bar
+            # Update mini filmstrip (spec 2.8)
             has_deck = bool(state.deck_name)
+            show_strip = has_deck and len(state.slides) > 0
+            self.filmstrip.setVisible(show_strip)
+            if show_strip:
+                self.filmstrip.set_slides(state.slides, state.slide_index or 1)
+
+            # Update Control Bar
             running = state.session_state is SessionState.RUNNING
             self.btn_start_end.setEnabled(
                 has_deck
@@ -973,7 +976,8 @@ class StagePane(QWidget):
             self.btn_start_end.setText("End Show" if running else "Present")
             chrome.set_icon_name(self.btn_start_end, "square-filled" if running else "play")
 
-            can_nav = has_deck and (running or state.backend_mode is not BackendMode.COM_LIVE)
+            # Spec 2.8: pre-show navigation works on all backends (including COM_LIVE when Ready).
+            can_nav = has_deck and state.backend_mode is not BackendMode.NONE
             self.btn_prev.setEnabled(can_nav and state.slide_count > 0)
             self.btn_next.setEnabled(can_nav and state.slide_count > 0)
 
@@ -996,21 +1000,19 @@ class StagePane(QWidget):
                 if state.slide_count > 0
                 else None
             )
-            self.lbl_position.setText(
-                step_label(snap, steps_supported=steps_sup, no_response=state.no_response)
-                or ("Ready" if has_deck else "No presentation")
-            )
+            if has_deck and not running and state.slide_count > 0:
+                pos_text = f"Preview · {max(1, state.slide_index)} / {state.slide_count}"
+            else:
+                pos_text = step_label(snap, steps_supported=steps_sup, no_response=state.no_response) or (
+                    "Ready" if has_deck else "No presentation"
+                )
+            self.lbl_position.setText(pos_text)
             self.step_dots.set_steps(
                 state.step_count if steps_sup else None, state.step_index,
                 # At the end-of-show screen the first Previous only leaves that screen,
                 # so a dot click would land one step off: wait until back on the slide.
                 enabled=can_nav and state.blank is BlankKind.NONE and not state.end_of_show,
             )
-
-            self.spin_goto.setEnabled(has_deck and state.slide_count > 0)
-            self.spin_goto.setRange(1, max(1, state.slide_count))
-            if state.slide_index > 0:
-                self.spin_goto.setValue(state.slide_index)
 
             self.btn_black.setEnabled(running)
             self.btn_white.setEnabled(running)
@@ -1144,10 +1146,6 @@ class StagePane(QWidget):
             self.end_show_requested.emit()
         else:
             self.start_show_requested.emit(True)
-
-    def _on_goto_spin_changed(self, val: int) -> None:
-        if not self._syncing:
-            self.goto_slide_requested.emit(int(val))
 
     def _on_sorter_item_activated(self, item: QListWidgetItem) -> None:
         idx = item.data(Qt.ItemDataRole.UserRole)

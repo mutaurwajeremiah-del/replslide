@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QSlider,
+    QSplitter,
     QStackedWidget,
     QTabBar,
     QToolButton,
@@ -49,8 +50,12 @@ from theme.tokens import ThemeTokens
 from ui import chrome
 from ui.overlays.annotation_overlay import AnnotationOverlay
 from ui.overlays.annotation_palette import AnnotationPalette
+from ui.widgets.lab_tabs import LabTabBar
+from ui.widgets.notes_ribbon import NotesRibbonControls
 from ui.overlays.touch_ink import TouchInkWatcher
 from ui.widgets.code_editor import CodeEditor
+from ui.widgets.explorer_sidebar import ExplorerSidebar
+from ui.widgets.find_overlay import FindOverlay
 from ui.widgets.image_view import ImageView
 from ui.widgets.notes_view import NotesView
 from ui.widgets.whiteboard_view import MATH_STAMPS, WhiteboardView
@@ -219,13 +224,21 @@ class WorkbenchPane(QWidget):
         self.header.add_widget(self.btn_maximize)
         root.addWidget(self.header)
 
-        # Stacked Modes
-        self.stack = QStackedWidget(self)
+        # Sidebar + Stacked Modes (Slice I: collapsible Explorer / Search sidebar)
+        self.body_splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self.body_splitter.setChildrenCollapsible(False)
+        self.explorer_sidebar = ExplorerSidebar(parent=self.body_splitter)
+        self.explorer_sidebar.hide()
+        self.stack = QStackedWidget(self.body_splitter)
         self._build_code_page(suggestion_machine, has_references, reference_version)
         self._build_notes_page()
         self._build_board_page()
         self._build_image_page()
-        root.addWidget(self.stack, 1)
+        self.body_splitter.addWidget(self.explorer_sidebar)
+        self.body_splitter.addWidget(self.stack)
+        self.body_splitter.setStretchFactor(0, 0)
+        self.body_splitter.setStretchFactor(1, 1)
+        root.addWidget(self.body_splitter, 1)
 
         # Floating Annotation Palette over Workbench
         self.palette_overlay = AnnotationPalette(icons, self)
@@ -283,19 +296,36 @@ class WorkbenchPane(QWidget):
         tl.setContentsMargins(4, 0, 6, 0)
         tl.setSpacing(2)
 
-        self.tab_bar = QTabBar(tab_strip)
-        self.tab_bar.setTabsClosable(True)
+        self.tab_bar = LabTabBar(tab_strip)  # v2.0 spec 2.6: close on hover/active, dirty dot
+        self.tab_bar.setTabsClosable(False)
         self.tab_bar.setMovable(True)
         self.tab_bar.setExpanding(False)
         self.tab_bar.setDocumentMode(True)
         self.tab_bar.setDrawBase(False)
-        self.tab_bar.setElideMode(Qt.TextElideMode.ElideNone)
+        self.tab_bar.setElideMode(Qt.TextElideMode.ElideMiddle)
         self.tab_bar.setUsesScrollButtons(True)
         self.tab_bar.setAccessibleName("Open code file tabs")
         self.tab_bar.currentChanged.connect(self._on_tab_current_changed)
         self.tab_bar.tabCloseRequested.connect(self._on_tab_close_clicked)
         self.tab_bar.tabMoved.connect(self._on_tab_moved)
         tl.addWidget(self.tab_bar, 1)
+
+        # v2.0 (spec 2.6/2.7): tool pages (Benchmark, Visualizer, Execution Lens, Machine
+        # Readiness) open as closable tabs with their own icon, beside the file tabs.
+        self.tool_tab_bar = LabTabBar(tab_strip)
+        self.tool_tab_bar.setObjectName("labToolTabs")
+        self.tool_tab_bar.setExpanding(False)
+        self.tool_tab_bar.setDocumentMode(True)
+        self.tool_tab_bar.setDrawBase(False)
+        self.tool_tab_bar.setAccessibleName("Open tool tabs")
+        self.tool_tab_bar.tabBarClicked.connect(self._on_tool_tab_clicked)
+        self.tool_tab_bar.tabCloseRequested.connect(self._close_tool_tab_at)
+        self.tool_tab_bar.hide()
+        tl.addWidget(self.tool_tab_bar)
+        self._tool_keys: list[str] = []
+        self._tool_pages: dict[str, QWidget] = {}
+        self._active_tool: Optional[str] = None
+        self.tab_bar.tabBarClicked.connect(lambda _i: self._show_tool(None))
 
         self.btn_new_file = QToolButton(tab_strip)
         chrome.decorate(self.btn_new_file, "plus")
@@ -323,7 +353,6 @@ class WorkbenchPane(QWidget):
         self._snippets_menu = QMenu(self.btn_snippets)
         self._snippets_menu.aboutToShow.connect(self._populate_snippets_menu)
         self.btn_snippets.setMenu(self._snippets_menu)
-        tl.addWidget(self.btn_snippets)
 
         self.btn_checkpoints = QToolButton(tab_strip)
         self.btn_checkpoints.setText("Checkpoints")
@@ -334,9 +363,7 @@ class WorkbenchPane(QWidget):
         self._checkpoints_menu = QMenu(self.btn_checkpoints)
         self._checkpoints_menu.aboutToShow.connect(self._populate_checkpoints_menu)
         self.btn_checkpoints.setMenu(self._checkpoints_menu)
-        tl.addWidget(self.btn_checkpoints)
-
-        cl.addWidget(tab_strip)
+        self.tab_strip = tab_strip
 
         # Reference Bar (shown when references are attached or quick attach)
         self.ref_bar = QFrame(self.code_page)
@@ -345,9 +372,10 @@ class WorkbenchPane(QWidget):
         rl = QHBoxLayout(self.ref_bar)
         rl.setContentsMargins(12, 0, 6, 0)
         rl.setSpacing(6)
-        self.lbl_refs = QLabel("References: none attached", self.ref_bar)
-        self.lbl_refs.setObjectName("mutedLabel")
-        rl.addWidget(self.lbl_refs, 1)
+        self.lbl_refs = QLabel("No reference", tab_strip)
+        self.lbl_refs.setObjectName("referenceChip")
+        self.lbl_refs.setToolTip("Reference files attached to this project")
+        tl.insertWidget(tl.indexOf(self.btn_new_file), self.lbl_refs)
 
         self.chk_ref_diffs = QCheckBox("Differences", self.ref_bar)
         self.chk_ref_diffs.setToolTip("Show structural differences against the reference")
@@ -371,7 +399,10 @@ class WorkbenchPane(QWidget):
         self.btn_attach_ref.setToolTip("Attach a reference code file")
         chrome.decorate(self.btn_attach_ref, "paperclip")
         rl.addWidget(self.btn_attach_ref)
-        cl.addWidget(self.ref_bar)
+        # v2.0 (spec 2.6): Snippets / Checkpoints / Compare / Attach / Differences live in the
+        # ribbon's Code group; the window re-hosts them. The strip is one clean row of tabs.
+        self.ref_bar.hide()
+        cl.addWidget(tab_strip)
 
         # Read-Only Reference Banner (shown when viewing a read-only reference buffer)
         self.ro_banner = QFrame(self.code_page)
@@ -391,62 +422,7 @@ class WorkbenchPane(QWidget):
         self.ro_banner.hide()
         cl.addWidget(self.ro_banner)
 
-        # Collapsible Find / Replace Bar
-        self.find_bar = QFrame(self.code_page)
-        self.find_bar.setObjectName("toolbarStrip")
-        fl = QHBoxLayout(self.find_bar)
-        fl.setContentsMargins(8, 4, 8, 4)
-        fl.setSpacing(4)
-        self.find_input = QLineEdit(self.find_bar)
-        self.find_input.setPlaceholderText("Find in file…")
-        self.find_input.setAccessibleName("Find text")
-        self.find_input.textChanged.connect(self._refresh_find_count)
-        self.find_input.returnPressed.connect(lambda: self._find_step(backwards=False))
-        fl.addWidget(self.find_input, 1)
-
-        self.lbl_find_count = QLabel("0", self.find_bar)
-        fl.addWidget(self.lbl_find_count)
-
-        self.chk_case = QCheckBox("Aa", self.find_bar)
-        self.chk_case.setToolTip("Match case")
-        self.chk_case.toggled.connect(self._refresh_find_count)
-        fl.addWidget(self.chk_case)
-
-        self.chk_word = QCheckBox("Word", self.find_bar)
-        self.chk_word.setToolTip("Whole word")
-        self.chk_word.toggled.connect(self._refresh_find_count)
-        fl.addWidget(self.chk_word)
-
-        btn_prev_m = QToolButton(self.find_bar)
-        chrome.decorate(btn_prev_m, "chevron-up")
-        btn_prev_m.setAccessibleName("Previous match")
-        btn_prev_m.clicked.connect(lambda: self._find_step(backwards=True))
-        fl.addWidget(btn_prev_m)
-
-        btn_next_m = QToolButton(self.find_bar)
-        chrome.decorate(btn_next_m, "chevron-down")
-        btn_next_m.setAccessibleName("Next match")
-        btn_next_m.clicked.connect(lambda: self._find_step(backwards=False))
-        fl.addWidget(btn_next_m)
-
-        self.replace_input = QLineEdit(self.find_bar)
-        self.replace_input.setPlaceholderText("Replace with…")
-        self.replace_input.setAccessibleName("Replacement text")
-        fl.addWidget(self.replace_input, 1)
-
-        self.btn_replace_all = QPushButton("Replace All", self.find_bar)
-        self.btn_replace_all.clicked.connect(self._do_replace_all)
-        fl.addWidget(self.btn_replace_all)
-
-        btn_close_find = QToolButton(self.find_bar)
-        chrome.decorate(btn_close_find, "x")
-        btn_close_find.setAccessibleName("Close find bar")
-        btn_close_find.clicked.connect(self.find_bar.hide)
-        fl.addWidget(btn_close_find)
-        self.find_bar.hide()
-        cl.addWidget(self.find_bar)
-
-        # Editor + Empty State + Annotation Overlay container
+        # Editor + Empty State + Annotation Overlay + Floating Find Overlay
         self.editor_host = QWidget(self.code_page)
         ehl = QVBoxLayout(self.editor_host)
         ehl.setContentsMargins(0, 0, 0, 0)
@@ -485,7 +461,21 @@ class WorkbenchPane(QWidget):
         )
         self.code_overlay.raise_()
 
+        # Floating Find/Replace overlay (Slice I, spec 2.13)
+        self.find_overlay = FindOverlay(self.editor, self.editor_host)
+        self.find_bar = self.find_overlay
+        self.find_input = self.find_overlay.ed_find
+        self.replace_input = self.find_overlay.ed_replace
+        self.lbl_find_count = self.find_overlay.lbl_count
+        self.chk_case = self.find_overlay.chk_case
+        self.chk_word = self.find_overlay.chk_word
+        self.btn_replace_all = self.find_overlay.btn_replace_all
+
         cl.addWidget(self.editor_host, 1)
+        self.tool_stack = QStackedWidget(self.code_page)
+        self.tool_stack.setObjectName("labToolHost")
+        self.tool_stack.hide()
+        cl.addWidget(self.tool_stack, 1)
         self.stack.addWidget(self.code_page)
 
     # -- Notes Page -------------------------------------------------------
@@ -496,53 +486,6 @@ class WorkbenchPane(QWidget):
         nl.setContentsMargins(0, 0, 0, 0)
         nl.setSpacing(0)
 
-        nt_bar = QFrame(self.notes_page)
-        nt_bar.setObjectName("tabStrip")
-        nt_bar.setFixedHeight(36)
-        ntl = QHBoxLayout(nt_bar)
-        ntl.setContentsMargins(6, 0, 6, 0)
-        ntl.setSpacing(2)
-
-        for lbl, prefix, icon, tip in (
-            ("H1", "# ", "heading", "Heading"),
-            ("H2", "## ", "", "Sub-heading"),
-            ("Bold", "**bold**", "bold", "Bold"),
-            ("Code", "`code`", "code", "Inline code"),
-            ("List", "- ", "list", "Bullet list"),
-        ):
-            b = chrome.tool_button(nt_bar, text="" if icon else lbl, icon=icon or None, tip=f"Insert {tip.lower()}")
-            if not icon:
-                b.setText(lbl)
-            b.setAccessibleName(f"Insert {lbl} markdown")
-            b.clicked.connect(lambda _c=False, p=prefix: self._insert_notes_snippet(p))
-            ntl.addWidget(b)
-        ntl.addWidget(chrome.divider(nt_bar))
-
-        btn_link_slide = QPushButton("Link to slide", nt_bar)
-        btn_link_slide.setObjectName("ghostButton")
-        btn_link_slide.setToolTip("Link these notes to the slide that is showing now")
-        chrome.decorate(btn_link_slide, "link")
-        btn_link_slide.setAccessibleName("Insert YAML front matter linking current slide")
-        btn_link_slide.clicked.connect(self._link_notes_to_current_slide)
-        ntl.addWidget(btn_link_slide)
-
-        ntl.addStretch(1)
-        self._notes_mode_group = QButtonGroup(self)
-        self._notes_mode_group.setExclusive(True)
-        notes_mode_btns = []
-        for label, mode_val in (("Edit", "edit"), ("Split", "split"), ("Preview", "preview")):
-            mb = QToolButton(nt_bar)
-            mb.setText(label)
-            mb.setCheckable(True)
-            mb.setChecked(mode_val == "split")
-            mb.setAccessibleName(f"Notes {label} view")
-            mb.clicked.connect(lambda _c=False, mv=mode_val: self.notes_view.set_mode(mv))
-            self._notes_mode_group.addButton(mb)
-            notes_mode_btns.append(mb)
-        ntl.addWidget(chrome.segmented(nt_bar, notes_mode_btns))
-
-        nl.addWidget(nt_bar)
-
         self.notes_view = NotesView(self.notes_page)
         self._notes_save_timer = QTimer(self)
         self._notes_save_timer.setSingleShot(True)
@@ -551,7 +494,12 @@ class WorkbenchPane(QWidget):
         self.notes_view.text_changed.connect(lambda _rev: self._notes_save_timer.start())
         self.notes_view.slide_linked.connect(self.slide_link_requested.emit)
         self.notes_view.set_mode("split")  # matches the segmented control's default
+        self.notes_find_overlay = FindOverlay(self.notes_view.editor, self.notes_view)
         nl.addWidget(self.notes_view, 1)
+        # v2.0 (spec 2.5): the Markdown tools live in the ribbon's contextual Notes group.
+        self.notes_tools = NotesRibbonControls(self.notes_view, link_to_slide=self._link_notes_to_current_slide, parent=self)
+        self.notes_tools.hide()
+        self._notes_mode_group = self.notes_tools._mode_group
         self.stack.addWidget(self.notes_page)
 
     def flush_pending_notes(self) -> None:
@@ -833,7 +781,10 @@ class WorkbenchPane(QWidget):
         btn_wb_export.clicked.connect(self._export_whiteboard_png)
         wbl.addWidget(btn_wb_export)
 
-        bl.addWidget(wb_bar)
+        # v2.0 (spec 2.4): the window re-hosts these tools in the ribbon's Whiteboard group, so
+        # the canvas keeps its full area.
+        self.wb_bar = wb_bar
+        wb_bar.hide()
         bl.addWidget(self.wb_tidy_bar)
 
         self.wb_host = QWidget(self.board_page)
@@ -915,7 +866,9 @@ class WorkbenchPane(QWidget):
         lbl_img_ro = chrome.chip(im_bar, "Read-only", "chip")
         lbl_img_ro.setToolTip("Annotations never change the source image file")
         iml.addWidget(lbl_img_ro)
-        il.addWidget(im_bar)
+        # v2.0 (spec 2.4 / FIG C07): the window hosts Image controls in Home's Image group.
+        self.im_bar = im_bar
+        im_bar.hide()
 
         self.img_host = QWidget(self.image_page)
         imhl = QVBoxLayout(self.img_host)
@@ -1082,7 +1035,7 @@ class WorkbenchPane(QWidget):
         try:
             new_paths = [of.path for of in state.open_files]
             new_labels = [
-                f"{'🔒 ' if of.read_only else ''}{of.display_name}{' ●' if of.dirty else ''}"
+                f"{'🔒 ' if of.read_only else ''}{of.display_name}"
                 for of in state.open_files
             ]
             if new_paths == self._tab_paths and self.tab_bar.count() == len(new_paths):
@@ -1099,6 +1052,9 @@ class WorkbenchPane(QWidget):
                     self.tab_bar.setTabToolTip(idx, path)
             self._tab_paths = new_paths
             self._tab_labels = new_labels
+            for idx, of in enumerate(state.open_files):
+                if idx < self.tab_bar.count():
+                    self.tab_bar.set_tab_dirty(idx, bool(of.dirty))
             if state.active_path in new_paths:
                 active_idx = new_paths.index(state.active_path)
                 if self.tab_bar.currentIndex() != active_idx:
@@ -1108,9 +1064,11 @@ class WorkbenchPane(QWidget):
 
         if state.reference_files:
             self.lbl_refs.setText("Reference: " + ", ".join(state.reference_files))
+            self.lbl_refs.setToolTip("\n".join(state.reference_files))
             self.btn_compare_ref.setEnabled(state.active_path is not None)
         else:
-            self.lbl_refs.setText("References: none attached")
+            self.lbl_refs.setText("No reference")
+            self.lbl_refs.setToolTip("No reference file attached (Attach Reference… in the Code group)")
             self.btn_compare_ref.setEnabled(False)
 
         has_tabs = len(state.open_files) > 0 and state.active_path is not None
@@ -1216,12 +1174,11 @@ class WorkbenchPane(QWidget):
         self.image_combo.setEnabled(not empty)
 
     def show_find_bar(self, *, replace: bool = False) -> None:
+        if self._mode is WorkbenchMode.NOTES:
+            self.notes_find_overlay.open_find(replace=replace)
+            return
         self.set_mode(WorkbenchMode.CODE)
-        self.replace_input.setVisible(replace)
-        self.btn_replace_all.setVisible(replace)
-        self.find_bar.show()
-        self.find_input.setFocus()
-        self.find_input.selectAll()
+        self.find_overlay.open_find(replace=replace)
 
     def prompt_goto_line(self) -> None:
         self.set_mode(WorkbenchMode.CODE)
@@ -1265,6 +1222,63 @@ class WorkbenchPane(QWidget):
         self.image_overlay.setGeometry(self.img_host.rect())
 
     # -- Internal Slots ---------------------------------------------------
+
+    # -- tool tabs (spec 2.6 / 2.7) ------------------------------------------
+
+    def open_tool_tab(self, key: str, page: QWidget, title: str, icon: str) -> None:
+        """Open (or bring forward) a tool page as a Lab tab and show it."""
+        if key not in self._tool_pages:
+            self._tool_pages[key] = page
+            self.tool_stack.addWidget(page)
+            self._tool_keys.append(key)
+            idx = self.tool_tab_bar.addTab(title)
+            self.tool_tab_bar.setTabIcon(idx, chrome.icon(icon, role="muted", size=16))
+            self.tool_tab_bar.setTabToolTip(idx, title)
+            self.tool_tab_bar.show()
+        if self._mode is not WorkbenchMode.CODE:
+            self.set_mode(WorkbenchMode.CODE)
+        self._show_tool(key)
+
+    def close_tool_tab(self, key: str) -> None:
+        if key in self._tool_keys:
+            self._close_tool_tab_at(self._tool_keys.index(key))
+
+    def has_tool_tab(self, key: str) -> bool:
+        return key in self._tool_pages
+
+    @property
+    def active_tool(self) -> Optional[str]:
+        return self._active_tool
+
+    def _close_tool_tab_at(self, idx: int) -> None:
+        if not (0 <= idx < len(self._tool_keys)):
+            return
+        key = self._tool_keys.pop(idx)
+        page = self._tool_pages.pop(key)
+        self.tool_stack.removeWidget(page)
+        page.setParent(None)  # the owner keeps the page; it can be opened again
+        self.tool_tab_bar.removeTab(idx)
+        self.tool_tab_bar.setVisible(bool(self._tool_keys))
+        if self._active_tool == key:
+            self._show_tool(None)
+
+    def _on_tool_tab_clicked(self, idx: int) -> None:
+        if 0 <= idx < len(self._tool_keys):
+            self._show_tool(self._tool_keys[idx])
+
+    def _show_tool(self, key: Optional[str]) -> None:
+        self._active_tool = key if key in self._tool_pages else None
+        on = self._active_tool is not None
+        if on:
+            self.tool_stack.setCurrentWidget(self._tool_pages[self._active_tool])
+            i = self._tool_keys.index(self._active_tool)
+            if self.tool_tab_bar.currentIndex() != i:
+                self.tool_tab_bar.setCurrentIndex(i)
+        self.tool_stack.setVisible(on)
+        self.editor_host.setVisible(not on)
+        self.tool_tab_bar.setProperty("toolActive", on)
+        self.tool_tab_bar.style().unpolish(self.tool_tab_bar)
+        self.tool_tab_bar.style().polish(self.tool_tab_bar)
 
     def _on_tab_current_changed(self, idx: int) -> None:
         if self._syncing_tabs or not (0 <= idx < len(self._tab_paths)):

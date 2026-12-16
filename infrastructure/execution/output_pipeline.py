@@ -7,7 +7,7 @@ from typing import Deque, Optional, Sequence
 
 from contracts.enums import StreamTag
 from contracts.ports import Clock
-from contracts.view_states import OutputLine
+from contracts.view_states import WAITING_FOR_INPUT_HINT, OutputLine
 
 _ANSI_PATTERN = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]"
@@ -250,6 +250,8 @@ class IdleHint:
     MESSAGE = (
         "The program may be waiting for input or buffering its output."
     )
+    # v2.0 (spec 2.7): a program whose source reads stdin and has gone quiet is waiting for us.
+    WAITING_MESSAGE = WAITING_FOR_INPUT_HINT
 
     def __init__(
         self,
@@ -260,6 +262,7 @@ class IdleHint:
         self._clock = clock
         self._threshold = threshold_s
         self._last_activity: Optional[float] = None
+        self.reads_stdin = False
 
     def note_started(self) -> None:
         """Start measuring inactivity."""
@@ -279,4 +282,14 @@ class IdleHint:
             return None
 
         elapsed = self._clock.monotonic() - self._last_activity
-        return self.MESSAGE if elapsed >= self._threshold else None
+        if elapsed < self._threshold:
+            return None
+        return self.WAITING_MESSAGE if self.reads_stdin else self.MESSAGE
+
+    def waiting_for_input(self, running: bool) -> bool:
+        """True while a stdin-reading program has been quiet past the threshold."""
+        return self.reads_stdin and self.hint(running) is not None
+
+    @property
+    def threshold_s(self) -> float:
+        return self._threshold

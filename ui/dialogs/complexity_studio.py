@@ -21,18 +21,27 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QProgressBar,
+    QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
+    QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -42,7 +51,7 @@ from PySide6.QtWidgets import (
 from application.complexity_service import StudyResult, StudySpec
 from contracts.errors import AppError
 from core.atomicio import atomic_write_text
-from domain.complexity import INPUT_KINDS, sizes
+from domain.complexity import INPUT_KINDS, make_input, sizes
 from domain.complexity_estimate import Estimate
 from domain.complexity_r import r_script
 from ui import chrome
@@ -120,8 +129,12 @@ class ComplexityChart(QWidget):
         self._hover_n_idx = None
         if result is not None:
             parts = [
-                f"{Path(name).name}: {result.fits[name].verdict}, R² {result.fits[name].best.r2:.3f}, "
-                f"{result.fits[name].support_of(result.fits[name].best.model):.0%} support"
+                (
+                    f"{Path(name).name}: {result.fits[name].verdict}, R² {result.fits[name].best.r2:.3f}, "
+                    f"{result.fits[name].support_of(result.fits[name].best.model):.0%} support"
+                )
+                if result.fits[name].conclusive
+                else f"{Path(name).name}: inconclusive ({result.fits[name].inconclusive_reason})"
                 for name in result.series if name in result.fits
             ]
             self.setAccessibleDescription("; ".join(parts))
@@ -174,7 +187,9 @@ class ComplexityChart(QWidget):
             if c.isValid():
                 return c
         c = QColor(self._colors.get(_SERIES_KEYS[i % len(_SERIES_KEYS)], ""))
-        return c if c.isValid() else self.palette().color(self.foregroundRole())
+        if c.isValid():
+            return c
+        return QColor.fromHslF((0.58 + i * 0.6180339887498949) % 1.0, 0.78, 0.64)
 
     def _data(self) -> tuple[dict[str, list[Optional[float]]], dict]:
         r = self.result
@@ -677,16 +692,18 @@ class ComplexityChart(QWidget):
             return label
         fit = r.fits.get(name) if r is not None else None
         if fit is not None:
-            label += f"  measured {fit.verdict}  R²={fit.best.r2:.3f}"
+            label += f"  measured {fit.verdict}  R²={fit.best.r2:.3f}" if fit.conclusive else "  measured: inconclusive"
         if est is not None:
-            label += f"  · expected {est.time.label}"
-            mark = match_mark(est.model_name(), fit.best.model if fit else None)
+            label += f"  · expected {'?' if est.unknown else est.time.label}"
+            mark = match_mark(est.model_name(), fit.best.model if fit and fit.conclusive else None)
             if mark:
                 label += f" {mark}"
         return label
 
 
-class ComplexityStudioDialog(QDialog):
+class ComplexityStudioWidget(QWidget):
+    """Embeddable Empirical Complexity Studio workspace (used inside a Lab tool tab or dialog)."""
+
     def __init__(
         self,
         implementations: Sequence[str],
@@ -696,119 +713,347 @@ class ComplexityStudioDialog(QDialog):
         color_for: Optional[Callable[[str], QColor]] = None,
         expected_for: Optional[Callable[[str], Optional[Estimate]]] = None,
         show_on_projector: Optional[Callable[[ComplexityChart], None]] = None,
+        test_run: Optional[Callable[[Sequence[str], bytes, Callable[[list], None]], None]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Empirical Complexity Studio")
-        self.resize(980, 680)
         self._start = start_study
         self._cancel = cancel_study
         self._expected_for = expected_for or (lambda _p: None)
         self._show_on_projector = show_on_projector
         self.study_result: Optional[StudyResult] = None
+        self._suggested_max_n: Optional[int] = None
+        self._test_run = test_run
+        self._impl_paths: list[str] = list(implementations)
+        if color_for is None:
+            from ui.file_colors import FileColors
+
+            color_for = FileColors(lambda: list(self._impl_paths)).color
+        self._color_for = color_for
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
 
-        top = QHBoxLayout()
-        left = QVBoxLayout()
-        left.addWidget(QLabel("Code files to compare", self))
-        self.impl_list = QListWidget(self)
-        self.impl_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        for path in implementations:
-            est = self._expected_for(path)
-            it = QListWidgetItem(path + (f"    expected {est.time.label}" if est else ""))
-            it.setData(Qt.ItemDataRole.UserRole, path)
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            it.setCheckState(Qt.CheckState.Checked)
-            if color_for is not None:
-                it.setForeground(color_for(path))
-            self.impl_list.addItem(it)
-        left.addWidget(self.impl_list)
-        top.addLayout(left, 1)
-
-        form = QFormLayout()
-        self.spin_from = QSpinBox(self)
-        self.spin_from.setRange(1, 10_000_000)
-        self.spin_from.setValue(100)
-        self.spin_to = QSpinBox(self)
-        self.spin_to.setRange(2, 10_000_000)
-        self.spin_to.setValue(10_000)
-        self.spin_count = QSpinBox(self)
-        self.spin_count.setRange(3, 30)
-        self.spin_count.setValue(8)
-        self.spin_runs = QSpinBox(self)
-        self.spin_runs.setRange(2, 20)
-        self.spin_runs.setValue(5)
-        self.spin_runs.setToolTip(
-            "Each size is timed this many times: the point is the median, the error bar the middle half"
-        )
-        self.combo_input = QComboBox(self)
-        for key, label in INPUT_KINDS.items():
-            self.combo_input.addItem(label, key)
-        form.addRow("N from", self.spin_from)
-        form.addRow("N to", self.spin_to)
-        form.addRow("Sizes", self.spin_count)
-        form.addRow("Runs per size", self.spin_runs)
-        form.addRow("Input (stdin)", self.combo_input)
-        top.addLayout(form, 1)
-        lay.addLayout(top)
-
-        row = QHBoxLayout()
-        self.btn_run = QPushButton("Run Study", self)
-        self.btn_run.setObjectName("primaryButton")
-        self.btn_run.clicked.connect(self.run)
-        self.btn_cancel = QPushButton("Cancel", self)
-        self.btn_cancel.setEnabled(False)
-        self.btn_cancel.clicked.connect(self._cancel)
-        self.combo_metric = QComboBox(self)
+        # Top view bar: back-to-setup button, section title, results-only chart controls & progress.
+        top_bar = QFrame(self)
+        top_bar.setObjectName("toolbarStrip")
+        row = QHBoxLayout(top_bar)
+        row.setContentsMargins(10, 6, 10, 6)
+        row.setSpacing(10)
+        self.btn_back_setup = QPushButton("← Configure", top_bar)
+        self.btn_back_setup.setObjectName("ghostButton")
+        self.btn_back_setup.clicked.connect(lambda: self._show_page(0))
+        row.addWidget(self.btn_back_setup)
+        lbl_hdr = QLabel("Empirical Complexity Studio", top_bar)
+        lbl_hdr.setObjectName("sectionTitle")
+        row.addWidget(lbl_hdr)
+        row.addSpacing(8)
+        self.lbl_graph_hdr = QLabel("Graph:", top_bar)
+        row.addWidget(self.lbl_graph_hdr)
+        self.combo_metric = QComboBox(top_bar)
         self.combo_metric.addItem("Runtime", TIME)
         self.combo_metric.addItem("Peak memory", MEMORY)
         self.combo_metric.setAccessibleName("Graph")
         self.combo_metric.currentIndexChanged.connect(lambda _i: self._on_metric())
-        self.chk_log = QCheckBox("Log-log axes", self)
+        row.addWidget(self.combo_metric)
+        self.chk_log = QCheckBox("Log-log axes", top_bar)
         self.chk_log.toggled.connect(lambda on: self.chart.set_log_log(on))
-        self.btn_projector = QPushButton("Show on Projector", self)
-        self.btn_projector.setToolTip("Draw this graph full size on the projector")
-        self.btn_projector.setEnabled(False)
-        self.btn_projector.setVisible(show_on_projector is not None)
-        self.btn_projector.clicked.connect(self._project)
-        self.btn_csv = QPushButton("Export CSV…", self)
-        self.btn_csv.setObjectName("ghostButton")
-        self.btn_csv.setEnabled(False)
-        self.btn_csv.clicked.connect(self._export_csv)
-        self.btn_r = QPushButton("Export R script…", self)
-        self.btn_r.setObjectName("ghostButton")
-        self.btn_r.setToolTip("Save this graph as an R script (ggplot2 when installed, plain R otherwise)")
-        self.btn_r.setEnabled(False)
-        self.btn_r.clicked.connect(self._export_r)
-        self.progress = QProgressBar(self)
+        row.addWidget(self.chk_log)
+        self.btn_apply_n = QPushButton("Apply larger N", top_bar)
+        self.btn_apply_n.setVisible(False)
+        self.btn_apply_n.setToolTip("Increase N to overcome start-up overhead and reveal curve growth")
+        self.btn_apply_n.clicked.connect(self._apply_suggested_n)
+        row.addWidget(self.btn_apply_n)
+        self.btn_view_results = QPushButton("View Results →", top_bar)
+        self.btn_view_results.setObjectName("ghostButton")
+        self.btn_view_results.clicked.connect(lambda: self._show_page(1))
+        row.addWidget(self.btn_view_results)
+        row.addStretch(1)
+        self.progress = QProgressBar(top_bar)
         self.progress.setTextVisible(False)
-        for w in (
-            self.btn_run, self.btn_cancel, self.combo_metric, self.chk_log, self.btn_projector, self.btn_csv, self.btn_r,
-        ):
-            row.addWidget(w)
-        row.addWidget(self.progress, 1)
-        lay.addLayout(row)
+        self.progress.setMaximumWidth(180)
+        self.progress.setFixedHeight(8)
+        row.addWidget(self.progress)
+        lay.addWidget(top_bar)
 
-        self.chart = ComplexityChart(self)
+        self.view_stack = QStackedWidget(self)
+        lay.addWidget(self.view_stack, 1)
+
+        # ---- Page 0: Full-width Configure Study (spacious 2-column horizontal split)
+        body = QSplitter(Qt.Orientation.Horizontal, self.view_stack)
+        body.setChildrenCollapsible(False)
+        self.body_split = body
+
+        grp_files = QGroupBox("Files to compare", body)
+        gfl = QVBoxLayout(grp_files)
+        gfl.setContentsMargins(10, 10, 10, 10)
+        self.impl_list = QListWidget(grp_files)
+        self.impl_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.impl_list.setMinimumHeight(140)
+        self.set_implementations(implementations)
+        gfl.addWidget(self.impl_list)
+
+        setup_right = QWidget(body)
+        left = QVBoxLayout(setup_right)
+        left.setContentsMargins(4, 0, 0, 0)
+        left.setSpacing(10)
+
+        grp_params = QGroupBox("Study parameters", setup_right)
+        grid = QGridLayout(grp_params)
+        grid.setContentsMargins(10, 10, 10, 10)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(8)
+        self.spin_from = QSpinBox(grp_params)
+        self.spin_from.setRange(1, 10_000_000)
+        self.spin_from.setValue(100)
+        self.spin_from.setGroupSeparatorShown(True)
+        self.spin_from.setMinimumWidth(106)
+        self.spin_to = QSpinBox(grp_params)
+        self.spin_to.setRange(2, 10_000_000)
+        self.spin_to.setValue(10_000)
+        self.spin_to.setGroupSeparatorShown(True)
+        self.spin_to.setMinimumWidth(106)
+        self.spin_count = QSpinBox(grp_params)
+        self.spin_count.setRange(3, 30)
+        self.spin_count.setValue(8)
+        self.spin_count.setMinimumWidth(106)
+        self.spin_runs = QSpinBox(grp_params)
+        self.spin_runs.setRange(2, 20)
+        self.spin_runs.setValue(5)
+        self.spin_runs.setMinimumWidth(106)
+        self.spin_runs.setToolTip(
+            "Each size is timed this many times: the point is the median, the error bar the middle half"
+        )
+        grid.addWidget(QLabel("N from", grp_params), 0, 0)
+        grid.addWidget(self.spin_from, 0, 1)
+        grid.addWidget(QLabel("N to", grp_params), 0, 2)
+        grid.addWidget(self.spin_to, 0, 3)
+        grid.addWidget(QLabel("Sizes", grp_params), 1, 0)
+        grid.addWidget(self.spin_count, 1, 1)
+        grid.addWidget(QLabel("Runs / size", grp_params), 1, 2)
+        grid.addWidget(self.spin_runs, 1, 3)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        left.addWidget(grp_params)
+
+        grp_in = QGroupBox("Input (stdin)", setup_right)
+        gil = QVBoxLayout(grp_in)
+        gil.setContentsMargins(10, 10, 10, 10)
+        gil.setSpacing(6)
+        self.combo_input = QComboBox(grp_in)
+        for key, label in INPUT_KINDS.items():
+            self.combo_input.addItem(label, key)
+        gil.addWidget(self.combo_input)
+        in_hdr = QHBoxLayout()
+        cap = QLabel("Exact stdin for N = 10", grp_in)
+        cap.setObjectName("captionLabel")
+        in_hdr.addWidget(cap, 1)
+        self.btn_test = QPushButton("Test with N=10", grp_in)
+        self.btn_test.setObjectName("outlineButton")
+        self.btn_test.setToolTip("Run each ticked file once with this input and show stdout, stderr and exit code")
+        self.btn_test.setVisible(test_run is not None)
+        self.btn_test.clicked.connect(self.test_small)
+        in_hdr.addWidget(self.btn_test)
+        gil.addLayout(in_hdr)
+        self.input_preview = QPlainTextEdit(grp_in)
+        self.input_preview.setReadOnly(True)
+        self.input_preview.setFont(chrome.monospace_font())
+        self.input_preview.setMaximumHeight(80)
+        self.input_preview.setAccessibleName("Input preview for N = 10")
+        gil.addWidget(self.input_preview)
+        self.test_output = QPlainTextEdit(grp_in)
+        self.test_output.setReadOnly(True)
+        self.test_output.setFont(chrome.monospace_font())
+        self.test_output.setPlaceholderText("Test results appear here.")
+        self.test_output.setAccessibleName("Test run results")
+        self.test_output.setMaximumHeight(100)
+        self.test_output.setVisible(False)
+        gil.addWidget(self.test_output)
+        left.addWidget(grp_in, 1)
+
+        self.lbl_setup_note = QLabel("", setup_right)
+        self.lbl_setup_note.setObjectName("captionLabel")
+        self.lbl_setup_note.setWordWrap(True)
+        left.addWidget(self.lbl_setup_note)
+
+        self.combo_input.currentIndexChanged.connect(lambda _i: self._refresh_input_preview())
+        self._refresh_input_preview()
+        body.addWidget(grp_files)
+        body.addWidget(setup_right)
+        body.setStretchFactor(0, 1)
+        body.setStretchFactor(1, 1)
+        body.setSizes([460, 520])
+        self.view_stack.addWidget(body)
+
+        # ---- Page 1: Full-width Results (chart + full-width measured table, zero horizontal scroll)
+        right = QSplitter(Qt.Orientation.Vertical, self.view_stack)
+        right.setChildrenCollapsible(False)
+        self.right_split = right
+        chart_card = QFrame(right)
+        chart_card.setObjectName("ribbonCard")
+        ccl = QVBoxLayout(chart_card)
+        ccl.setContentsMargins(6, 6, 6, 6)
+        self.chart = ComplexityChart(chart_card)
         self.chart.color_for = color_for
         self.chart.expected_for = self._expected_for
         self.chart.set_colors(chrome.current_colors())
-        lay.addWidget(self.chart, 3)
-        self.table = QTableWidget(0, 8, self)
+        ccl.addWidget(self.chart)
+
+        table_box = QFrame(right)
+        table_box.setObjectName("ribbonCard")
+        tl = QVBoxLayout(table_box)
+        tl.setContentsMargins(8, 8, 8, 8)
+        tl.setSpacing(6)
+        lbl_res = QLabel("Measured results", table_box)
+        lbl_res.setObjectName("crumbSection")
+        tl.addWidget(lbl_res)
+        self.table = QTableWidget(0, 8, table_box)
         self.table.setHorizontalHeaderLabels(
-            ["File", "Measured time", "R²", "Sure", "Expected time (code)", "", "Measured memory", "Expected extra space"]
+            ["File", "Measured time", "R²", "Sure", "Expected time", "", "Memory", "Expected space"]
+        )
+        self.table.horizontalHeaderItem(1).setToolTip(
+            "Measured from these runs: evidence for the N range tested, not a proof"
         )
         self.table.horizontalHeaderItem(3).setToolTip(
             "How strongly the runs support the measured curve over the other shapes (AICc weight)"
         )
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeaderItem(4).setToolTip("Expected Big-O read from the code without running it (static estimate)")
+        self.table.horizontalHeaderItem(7).setToolTip("Expected extra space read from the code without running it (static estimate)")
+        self.table.verticalHeader().hide()
+        hh = self.table.horizontalHeader()
+        hh.setMinimumSectionSize(28)
+        hh.setStretchLastSection(False)
+        for col in (0, 1, 4, 6, 7):
+            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+        for col in (2, 3):
+            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(5, 28)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._color_for = color_for
-        lay.addWidget(self.table, 1)
-        self.lbl_cross = QLabel("", self)
+        tl.addWidget(self.table, 1)
+        self.lbl_cross = QLabel("", table_box)
         self.lbl_cross.setWordWrap(True)
         self.lbl_cross.setObjectName("captionLabel")
-        lay.addWidget(self.lbl_cross)
+        tl.addWidget(self.lbl_cross)
+        right.addWidget(chart_card)
+        right.addWidget(table_box)
+        right.setStretchFactor(0, 3)
+        right.setStretchFactor(1, 2)
+        self.view_stack.addWidget(right)
+
+        # Bottom pinned footer bar: export/projector utilities on left, primary Run CTA + Cancel on right.
+        footer = QFrame(self)
+        footer.setObjectName("toolbarStrip")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(10, 6, 10, 6)
+        fl.setSpacing(8)
+        self.btn_projector = QPushButton("Show on Projector", footer)
+        chrome.decorate(self.btn_projector, "monitor")
+        self.btn_projector.setToolTip("Draw this graph full size on the projector")
+        self.btn_projector.setEnabled(False)
+        self.btn_projector.setVisible(show_on_projector is not None)
+        self.btn_projector.clicked.connect(self._project)
+        self.btn_csv = QPushButton("Export CSV…", footer)
+        self.btn_csv.setObjectName("ghostButton")
+        self.btn_csv.setEnabled(False)
+        self.btn_csv.clicked.connect(self._export_csv)
+        self.btn_r = QPushButton("Export R script…", footer)
+        self.btn_r.setObjectName("ghostButton")
+        self.btn_r.setToolTip("Save this graph as an R script (ggplot2 when installed, plain R otherwise)")
+        self.btn_r.setEnabled(False)
+        self.btn_r.clicked.connect(self._export_r)
+        fl.addWidget(self.btn_projector)
+        fl.addWidget(self.btn_csv)
+        fl.addWidget(self.btn_r)
+        fl.addStretch(1)
+        self.btn_cancel = QPushButton("Cancel", footer)
+        self.btn_cancel.setEnabled(False)
+        self.btn_cancel.clicked.connect(self._cancel)
+        self.btn_run = QPushButton("Run Study", footer)
+        self.btn_run.setObjectName("primaryButton")
+        chrome.decorate(self.btn_run, "play", role="on-accent")
+        self.btn_run.clicked.connect(self.run)
+        fl.addWidget(self.btn_cancel)
+        fl.addWidget(self.btn_run)
+        lay.addWidget(footer)
+        self._show_page(0)
+
+    def _show_page(self, idx: int) -> None:
+        self.view_stack.setCurrentIndex(idx)
+        on_results = idx == 1
+        self.btn_back_setup.setVisible(on_results)
+        self.lbl_graph_hdr.setVisible(on_results)
+        self.combo_metric.setVisible(on_results)
+        self.chk_log.setVisible(on_results)
+        self.btn_view_results.setVisible((not on_results) and self.study_result is not None)
+        self.btn_projector.setVisible(self._show_on_projector is not None and on_results)
+        self.btn_csv.setVisible(on_results)
+        self.btn_r.setVisible(on_results)
+        self.btn_run.setText("Re-run Study" if on_results else "Run Study")
+
+    def set_implementations(self, implementations: Sequence[str]) -> None:
+        self._impl_paths = list(implementations)
+        checked = {
+            str(self.impl_list.item(i).data(Qt.ItemDataRole.UserRole) or self.impl_list.item(i).text()):
+            self.impl_list.item(i).checkState()
+            for i in range(self.impl_list.count())
+        }
+        self.impl_list.clear()
+        for path in implementations:
+            est = self._expected_for(path)
+            if est is None:
+                tag = ""
+            elif est.unknown:
+                tag = "    expected ? (from the code)"
+            else:
+                tag = f"    expected {est.time.label} (from the code)"
+            it = QListWidgetItem(path + tag)
+            it.setData(Qt.ItemDataRole.UserRole, path)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(checked.get(path, Qt.CheckState.Checked))
+            if self._color_for is not None:
+                it.setForeground(self._color_for(path))
+            self.impl_list.addItem(it)
+
+    def _apply_suggested_n(self) -> None:
+        if self._suggested_max_n is None:
+            return
+        self.spin_to.setValue(min(self.spin_to.maximum(), self._suggested_max_n))
+        self.btn_apply_n.setVisible(False)
+        self.lbl_cross.setText(f"Updated N to {self._suggested_max_n:,}. Press Run Study to re-measure.")
+
+    def _refresh_input_preview(self) -> None:
+        data = make_input(10, str(self.combo_input.currentData()), seed=42)
+        self.input_preview.setPlainText(data.decode("utf-8", "replace"))
+
+    def test_small(self) -> None:
+        if self._test_run is None:
+            return
+        chosen = self.spec().implementations
+        if not chosen:
+            self.lbl_cross.setText("Tick at least one implementation.")
+            return
+        self.btn_test.setEnabled(False)
+        self.test_output.setVisible(True)
+        self.test_output.setPlainText("Running each file once with N = 10…")
+        data = make_input(10, str(self.combo_input.currentData()), seed=42)
+        try:
+            self._test_run(chosen, data, self.show_test_result)
+        except AppError as exc:
+            self.btn_test.setEnabled(True)
+            self.test_output.setPlainText(exc.info.safe_message)
+
+    def show_test_result(self, rows: Sequence[tuple]) -> None:
+        self.btn_test.setEnabled(True)
+        parts = []
+        for path, stdout, stderr, code in rows:
+            head = f"{Path(path).name}: " + ("did not finish" if code is None else f"exit code {code}")
+            body = [head]
+            body.append("stdout: " + (stdout.strip()[:400] or "(empty)"))
+            if stderr.strip():
+                body.append("stderr: " + stderr.strip()[:400])
+            parts.append("\n".join(body))
+        self.test_output.setPlainText("\n\n".join(parts) if parts else "No runnable files ticked.")
 
     def spec(self) -> StudySpec:
         chosen = tuple(
@@ -822,13 +1067,17 @@ class ComplexityStudioDialog(QDialog):
     def run(self) -> None:
         spec = self.spec()
         if not spec.implementations:
-            self.lbl_cross.setText("Tick at least one implementation.")
+            msg = "Tick at least one implementation."
+            self.lbl_cross.setText(msg)
+            self.lbl_setup_note.setText(msg)
             return
+        self.lbl_setup_note.setText("")
         self.btn_run.setEnabled(False)
         self.btn_cancel.setEnabled(True)
         self.progress.setRange(0, len(spec.sizes))
         self.progress.setValue(0)
         self.lbl_cross.setText("Running…")
+        self._show_page(1)
         try:
             self._start(spec, self._on_progress, self.show_result)
         except AppError as exc:  # e.g. a benchmark is already running: never leave Run disabled
@@ -852,7 +1101,13 @@ class ComplexityStudioDialog(QDialog):
         self.btn_run.setEnabled(True)
         self.btn_cancel.setEnabled(False)
         self.study_result = result
+        self._show_page(1)
         self.chart.set_result(result)
+        sugg_map = getattr(result, "suggested_max_n", None) or {}
+        self._suggested_max_n = max(sugg_map.values()) if sugg_map else None
+        self.btn_apply_n.setVisible(self._suggested_max_n is not None)
+        if self._suggested_max_n is not None:
+            self.btn_apply_n.setText(f"Try N up to {self._suggested_max_n:,}")
         if result is None:
             self.lbl_cross.setText("The study failed. See the log for details.")
             return
@@ -868,25 +1123,33 @@ class ComplexityStudioDialog(QDialog):
                 mem = "flat"
             else:
                 mem = mem_fit.verdict if mem_fit else "—"
-            expected = est.model_name() if est else None
-            mark = match_mark(expected, fit.best.model if fit else None)
+            expected = est.model_name() if (est and not est.unknown) else None
+            # Spec 2.7: a flat, indecisive or too-short fit shows "Inconclusive" and its reason,
+            # never a Big-O class or a confidence % (it used to say "O(1) · R² 0.000 · Sure 75%").
+            usable = fit is not None and fit.conclusive
+            mark = match_mark(expected, fit.best.model if usable else None)
             runner = fit.runner_up if fit is not None else None
-            if mark == "≠" and fit is not None and not fit.decisive and runner and runner.model == expected:
+            if mark == "≠" and usable and not fit.decisive and runner and runner.model == expected:
                 mark = "≈"
             sure = ""
-            if fit is not None:
+            if usable:
                 sure = f"{fit.support_of(fit.best.model):.0%}"
-                if not fit.decisive and runner is not None:
-                    sure += f" (vs {fit.support_of(runner.model):.0%})"
+            failure = result.failures.get(name, "") if hasattr(result, "failures") else ""
+            if fit is None:
+                measured = "Failed" if failure else "—"
+            else:
+                measured = fit.display
+            exp_time = "?" if (est is not None and est.unknown) else (est.time.label if est else "—")
+            exp_space = "?" if (est is not None and est.unknown) else (est.space.label if est else "—")
             cells = [
                 name,
-                fit.verdict if fit else "—",
-                f"{fit.best.r2:.4f}" if fit else "—",
+                measured,
+                f"{fit.best.r2:.4f}" if usable else "—",
                 sure or "—",
-                est.time.label if est else "—",
+                exp_time,
                 mark,
                 mem,
-                est.space.label if est else "—",
+                exp_space,
             ]
             tips = {
                 "✓": "The measured curve matches the Big O read from the code",
@@ -900,6 +1163,12 @@ class ComplexityStudioDialog(QDialog):
                     item.setForeground(self._color_for(name))
                 if c == 5 and text in tips:
                     item.setToolTip(tips[text])
+                if c == 1 and fit is not None and not fit.conclusive:
+                    item.setToolTip(f"Inconclusive: {fit.inconclusive_reason}.")
+                if c == 1 and fit is None and failure:
+                    item.setToolTip(failure)
+                if c in (4, 7) and est is not None and est.unknown:
+                    item.setToolTip(est.unknown_reason or "Complex control flow: run the study to measure")
                 self.table.setItem(r, c, item)
         msgs = [f"{Path(c.faster_after).name} overtakes {Path(c.faster_before).name} at N ≈ {c.n:,.0f}" for c in result.crossovers]
         msgs += result.notes
@@ -961,10 +1230,63 @@ class ComplexityStudioDialog(QDialog):
                 self.lbl_cross.setText(f"Could not save the CSV: {msg}")
 
     def done(self, code: int) -> None:
-        # Closing the (non-modal) dialog stops a study that is still running.
+        # Cancelling via close stops a study that is still running.
         if self.btn_cancel.isEnabled():
             try:
                 self._cancel()
             except Exception:
                 _log.debug("cancel on close failed", exc_info=True)
+
+
+class ComplexityStudioDialog(QDialog):
+    """Non-modal dialog wrapper around ComplexityStudioWidget (kept for direct/standalone use)."""
+
+    def __init__(
+        self,
+        implementations: Sequence[str],
+        *,
+        start_study: Callable[[StudySpec, Callable, Callable], None],
+        cancel_study: Callable[[], None] = lambda: None,
+        color_for: Optional[Callable[[str], QColor]] = None,
+        expected_for: Optional[Callable[[str], Optional[Estimate]]] = None,
+        show_on_projector: Optional[Callable[[ComplexityChart], None]] = None,
+        test_run: Optional[Callable[[Sequence[str], bytes, Callable[[list], None]], None]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Empirical Complexity Studio")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        self.studio = ComplexityStudioWidget(
+            implementations,
+            start_study=start_study,
+            cancel_study=cancel_study,
+            color_for=color_for,
+            expected_for=expected_for,
+            show_on_projector=show_on_projector,
+            test_run=test_run,
+            parent=self,
+        )
+        lay.addWidget(self.studio, 1)
+        self._size_to_screen()
+        half = max(380, self.width() // 2 - 40)
+        self.studio.body_split.setSizes([half, max(440, self.width() - half)])
+
+    def _size_to_screen(self) -> None:
+        """90% of the available screen, clamped (spec 2.7): nothing needs manual enlarging."""
+        screen = (self.parentWidget().screen() if self.parentWidget() is not None else None) or QApplication.primaryScreen()
+        if screen is None:
+            self.resize(1100, 720)
+            return
+        avail = screen.availableGeometry()
+        w = max(min(900, avail.width()), int(avail.width() * 0.9))
+        h = max(min(600, avail.height()), int(avail.height() * 0.9))
+        self.resize(min(w, avail.width()), min(h, avail.height()))
+        self.move(avail.x() + (avail.width() - self.width()) // 2, avail.y() + (avail.height() - self.height()) // 2)
+
+    def __getattr__(self, name: str):
+        return getattr(self.studio, name)
+
+    def done(self, code: int) -> None:
+        self.studio.done(code)
         super().done(code)

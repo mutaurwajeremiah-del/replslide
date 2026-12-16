@@ -390,3 +390,17 @@ def test_remap_zero_size_returns_mark_unchanged() -> None:
     assert remap_mark(mark, (0.0, 0.0, 0.0, 100.0), (0.0, 0.0, 50.0, 50.0)) is mark
     assert remap_mark(mark, (0.0, 0.0, 100.0, 0.0), (0.0, 0.0, 50.0, 50.0)) is mark
     assert remap_mark(mark, (0.0, 0.0, 100.0, 100.0), (0.0, 0.0, 0.0, 50.0)) is mark
+
+
+# --- v2.0 ribbon Undo (remove one mark) -----------------------------------------------------
+
+def test_remove_drops_one_mark_and_rearms_expiry() -> None:
+    h = Harness()
+    t = h.now()
+    h.store.add(make_mark("a", expires=t + 1.0))
+    h.store.add(make_mark("b", expires=t + 2.0))
+    assert h.store.last_mark_id() == "b"
+    assert h.store.remove("b") is True
+    assert [m.id for m in h.store.marks()] == ["a"]
+    assert h.store.remove("b") is False
+    assert h.store.remove("a") is True and h.store.count() == 0

@@ -1,4 +1,5 @@
-"""P2-11: Visualizer tab — stdout @viz lines animate and are stripped from the Terminal."""
+"""P2-11: Visualizer — stdout @viz lines animate and are stripped from the Terminal.
+v2.0: the Visualizer is a Lab tool tab (spec 2.7)."""
 from __future__ import annotations
 
 import os
@@ -32,7 +33,8 @@ def test_bottom_panel_routes_viz_lines(tmp_path: Path) -> None:
         bp = w.bottom_panel
         bp.apply_run_state(_state(["start", "@viz array [4,3,2,1]", "@viz array swap=0,3", "done"]))
         QApplication.processEvents()
-        assert bp.tabs.currentWidget() is bp.visualizer
+        assert bp.tabs.indexOf(bp.visualizer) < 0
+        assert w.workbench.active_tool == "visualizer" and w.workbench.tool_stack.currentWidget() is bp.visualizer
         assert len(bp.visualizer.timeline.frames) == 2
         bp.console._flush_output()
         text = bp.console.output.toPlainText()
@@ -44,8 +46,10 @@ def test_bottom_panel_routes_viz_lines(tmp_path: Path) -> None:
         assert bp.visualizer.timeline.frames == []
         bp.console._flush_output()
         assert "@viz array [1]" in bp.console.output.toPlainText()
+        w.workbench.close_tool_tab("visualizer")
+        assert not w.workbench.has_tool_tab("visualizer")
         bp.select_tab("visualizer")
-        assert bp.tabs.currentWidget() is bp.visualizer
+        assert w.workbench.active_tool == "visualizer"
     finally:
         w.close()
         boot.uninstall_crash_hook()

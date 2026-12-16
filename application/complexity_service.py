@@ -55,10 +55,28 @@ class StudyResult:
     memory_flat: set[str] = field(default_factory=set)
     # 25th to 75th percentile of the repeated runs at each size (None: a single run).
     spread: dict[str, list[Optional[tuple[float, float]]]] = field(default_factory=dict)
+    # v2.0 (spec 2.7): why a file produced no timing (first stderr line and exit code).
+    failures: dict[str, str] = field(default_factory=dict)
+    # v2.0 (spec 2.7): small-N start-up baseline (ns) and suggested max N when swamped.
+    baseline_ns: dict[str, float] = field(default_factory=dict)
+    suggested_max_n: dict[str, int] = field(default_factory=dict)
 
     def csv(self) -> str:
         spread = {p: s for p, s in self.spread.items() if any(q is not None for q in s)}
         return to_csv(self.sizes, self.series, self.fits, spread)
+
+
+def study_failure_reason(record: object) -> str:
+    """Why one benchmark record has no timing, or "" when it has one (spec 2.7)."""
+    if getattr(record, "median_ns", None) is not None:
+        return ""
+    reason = str(getattr(record, "failure", "") or "")
+    if reason.startswith("trial ") and ": " in reason:
+        reason = reason.split(": ", 1)[1]  # "trial 1: exited with code 3" -> "exited with code 3"
+    if not reason:
+        code = getattr(record, "exit_status", None)
+        reason = f"exited with code {code}" if code not in (None, 0) else "no successful run"
+    return reason
 
 
 def run_study(
@@ -91,6 +109,8 @@ def run_study(
             if isinstance(v, tuple):
                 v, peak, *rest = v
                 runs = tuple(rest[0]) if rest and rest[0] else ()
+                if v is None and len(rest) > 1 and rest[1] and p not in result.failures:
+                    result.failures[p] = f"N = {n:,}: {rest[1]}"
             result.series[p].append(float(v) if v is not None else None)
             result.memory[p].append(float(peak) if peak else None)
             result.spread[p].append(quartiles(runs) if v is not None else None)
@@ -99,6 +119,8 @@ def run_study(
     swamped = [p for p, ts in result.series.items() if overhead_dominated(result.sizes, ts)]
     for p, ts in result.series.items():
         pts = [(n, t) for n, t in zip(result.sizes, ts) if t is not None]
+        if pts:
+            result.baseline_ns[p] = float(pts[0][1])
         if len(pts) >= 3:
             fit = result.fits[p] = fit_models([n for n, _ in pts], [t for _, t in pts])
             if p in swamped:
@@ -117,6 +139,8 @@ def run_study(
                     f"({fit.support_of(fit.best.model):.0%} / {fit.support_of(fit.runner_up.model):.0%} support), "
                     "so these sizes can't tell them apart. Widen the N range or add runs per size."
                 )
+        elif p in result.failures:
+            result.notes.append(f"{p} failed ({result.failures[p]})")
         else:
             result.notes.append(f"{p}: not enough successful runs to fit a curve")
     for p, ms in result.memory.items():
@@ -128,10 +152,14 @@ def run_study(
             result.memory_flat.add(p)
         else:
             result.memory_fits[p] = fit_models([n for n, _ in pts], [m for _, m in pts])
+    max_tested = max(result.sizes) if result.sizes else 100
     for p in swamped:
+        suggested = min(10_000_000, max(10_000, int(max_tested) * 10))
+        result.suggested_max_n[p] = suggested
+        base_ms = result.baseline_ns.get(p, 0.0) / 1e6
         result.notes.append(
-            f"{p}: runtime barely grows with N (start-up and input reading dominate), so its "
-            "fitted curve is not meaningful. Use larger N, or time the algorithm inside the program."
+            f"{p}: runtime barely grows with N (~{base_ms:.1f} ms start-up/input baseline dominates), so its "
+            f"fitted curve is not meaningful. Try N up to {suggested:,}, or time the algorithm inside the program."
         )
     # Crossovers between curves that are mostly fixed cost are noise, not a real overtaking point.
     result.crossovers = [

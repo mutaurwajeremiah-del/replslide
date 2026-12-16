@@ -159,11 +159,14 @@ def test_projector_pill_moves_to_the_presenter_view_on_dual_displays(sample) -> 
     assert not coord.view.isVisible()
     assert not smw.controls_elsewhere and smw.pill.isVisible()
 
-    # Back to two screens, then End Show closes the projector.
+    # Back to two screens, then 2-click End Show closes the projector (spec 2.9).
     coord._fake.update(screens=[LAPTOP, PROJ], stage="proj")
     coord.refresh_placement()
     QApplication.processEvents()
     assert smw.controls_elsewhere and not smw.pill.isVisible()
+    coord.view.btn_end.click()
+    QApplication.processEvents()
+    assert coord.view.btn_end.text() == "Confirm End Show" and smw.isVisible()
     coord.view.btn_end.click()
     QApplication.processEvents()
     assert not smw.isVisible() and not coord.view.isVisible()
