@@ -29,6 +29,9 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("general.check_external_changes", "General", "Check external file changes", True, APP, "bool"),
     SettingSpec("general.detect_math_tools", "General", "Detect R, LaTeX and Python maths libraries on start", True, APP, "bool"),  # P3-31
     SettingSpec("general.language", "General", "Language", "en", APP, "enum", choices=("en",)),
+    SettingSpec("general.samples_seeded", "General", "Built-in sample projects seeded on first run", False, APP, "bool"),
+    SettingSpec("general.pinned_projects", "General", "Pinned project paths on Welcome screen", (), APP, "str_list"),
+    SettingSpec("general.welcome_new_collapsed", "General", "Collapse the New templates strip on Welcome screen", False, APP, "bool"),
     # Appearance
     SettingSpec("appearance.theme", "Appearance", "Theme", "system", APP, "enum", choices=("system", "light", "dark")),
     SettingSpec("appearance.touch_friendly", "Appearance", "Touch-friendly sizing", False, APP, "bool"),

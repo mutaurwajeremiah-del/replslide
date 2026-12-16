@@ -355,6 +355,10 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("tools.diagnostic_report", "Copy Diagnostic Report", None, "App", "always"),
     CommandSpec("help.help", "Help and Shortcuts", "F1", "App", "always"),
     CommandSpec("help.about", "About and Licences", None, "App", "always"),
+    # v2.0 UI pass (spec Part 3): welcome screen, samples and Machine Readiness entry points.
+    CommandSpec("file.new_from_template", "New from Template…", None, "App", "always"),
+    CommandSpec("help.restore_samples", "Restore Sample Projects", None, "App", "always"),
+    CommandSpec("tools.machine_readiness", "Machine Readiness", None, "App", "always"),
 )
 
 ALL_COMMAND_IDS = frozenset(c.id for c in COMMAND_TABLE)

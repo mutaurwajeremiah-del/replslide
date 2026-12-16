@@ -682,6 +682,14 @@ class MainWindow(QMainWindow):
         self.home_view.extensions_requested.connect(lambda: self.execute_command("tools.extensions"))
         self.home_view.help_requested.connect(lambda: self.execute_command("help.help"))
         self.home_view.about_requested.connect(lambda: self.execute_command("help.about"))
+        # v2.0 welcome screen (spec 2.1 / 2.2)
+        self.home_view.template_requested.connect(self._open_new_project_from_template)
+        self.home_view.reveal_requested.connect(self._reveal_project_folder)
+        self.home_view.pin_toggled.connect(self._set_project_pinned)
+        self.home_view.new_collapsed_changed.connect(
+            lambda collapsed: self.controller.settings.set("general.welcome_new_collapsed", bool(collapsed))
+        )
+        self.home_view.copy_report_requested.connect(lambda: self.execute_command("tools.diagnostic_report"))
 
         # Workbench signals
         self.workbench.tab_selected.connect(self._on_tab_selected)
@@ -1118,7 +1126,10 @@ class MainWindow(QMainWindow):
             elif cmd_id == "tools.skill_studio":
                 self._open_skill_studio()
             elif cmd_id == "tools.environment":
-                self._open_environment_dialog()
+                if self.pages.currentIndex() == 0:
+                    self.home_view.show_details_page()  # a page in the content zone, never a popup
+                else:
+                    self._open_environment_dialog()
             elif cmd_id == "tools.preflight":
                 open_preflight(self)
             elif cmd_id == "tools.complexity_studio":
@@ -1140,6 +1151,12 @@ class MainWindow(QMainWindow):
                 self._open_help_dialog()
             elif cmd_id == "help.about":
                 self._open_about_dialog()
+            elif cmd_id == "file.new_from_template":
+                self._show_template_gallery()
+            elif cmd_id == "help.restore_samples":
+                self._restore_sample_projects()
+            elif cmd_id == "tools.machine_readiness":
+                self._open_machine_readiness()
             else:
                 return False
 
@@ -2127,12 +2144,83 @@ class MainWindow(QMainWindow):
     # -- Project, File, & Dialog Operations -------------------------------
 
     def _refresh_home_data(self) -> None:
-        self.home_view.set_recents(self.controller.recent_projects())
+        from application.samples_and_templates import is_sample_project_path
+
+        entries = self.controller.recent_projects()
+        settings = self.controller.settings
+        self.home_view.set_pinned([str(p) for p in (settings.get("general.pinned_projects") or ())])
+        self.home_view.set_sample_paths([e.path for e in entries if not e.missing and is_sample_project_path(e.path)])
+        self.home_view.set_new_collapsed(bool(settings.get("general.welcome_new_collapsed")))
+        self.home_view.set_recents(entries)
         self.home_view.set_environment(self.controller.environment_view())
         self.home_view.set_math_tools(self.controller.math_tools_view())
 
+    # -- v2.0 welcome screen actions ---------------------------------------
+
+    def _samples_dir(self) -> Path:
+        return Path.home() / "Documents" / "ReplSlide Projects" / "Samples"
+
+    def seed_sample_projects(self, samples_dir: Optional[Path] = None) -> list[Path]:
+        """First run only: copy the 3 sample projects in. Never overwrites, never re-creates."""
+        from application.samples_and_templates import seed_samples_once
+
+        try:
+            created = seed_samples_once(self.controller, samples_dir or self._samples_dir())
+        except (OSError, AppError) as exc:
+            logging.getLogger(__name__).warning("Could not seed sample projects: %s", exc)
+            return []
+        self._refresh_home_data()
+        return created
+
+    def _restore_sample_projects(self) -> None:
+        from application.samples_and_templates import restore_missing_samples
+
+        try:
+            restored = restore_missing_samples(self.controller, self._samples_dir())
+        except (OSError, AppError) as exc:
+            QMessageBox.warning(self, "Restore Sample Projects", f"The samples could not be restored: {exc}")
+            return
+        self._refresh_home_data()
+        if restored:
+            self.toast.show_toast(f"Restored {len(restored)} sample project(s). Your own projects were not touched.")
+        else:
+            self.toast.show_toast("All 3 sample projects are already there. Nothing was changed.")
+
+    def _show_template_gallery(self) -> None:
+        if self.controller.projects.root is not None and self.pages.currentIndex() != 0:
+            self._refresh_home_data()
+            self.pages.setCurrentIndex(0)
+        self.home_view.show_templates_page()
+
+    def _open_machine_readiness(self) -> None:
+        if self.pages.currentIndex() == 0:
+            self.home_view.toggle_readiness_popover()
+        else:
+            self.execute_command("tools.environment")
+
+    def _reveal_project_folder(self, path: str) -> None:
+        from ui.context_menus import reveal_in_explorer
+
+        if not reveal_in_explorer(path):
+            self.toast.show_toast("That folder no longer exists.")
+
+    def _set_project_pinned(self, path: str, pinned: bool) -> None:
+        cur = [str(p) for p in (self.controller.settings.get("general.pinned_projects") or ())]
+        if pinned and path not in cur:
+            cur.append(path)
+        elif not pinned:
+            cur = [p for p in cur if p != path]
+        self.controller.settings.set("general.pinned_projects", tuple(cur))
+        self.home_view.set_pinned(cur)
+
+    def _open_new_project_from_template(self, template_id: str) -> None:
+        self._open_new_project_dialog(template_id=template_id)
+
     def _on_page_changed(self, index: int) -> None:
         on_home = index == 0
+        # Spec 2.1: nothing from the studio chrome (menus, status bar) shows on the welcome page.
+        self.menuBar().setVisible(not on_home)
+        self.statusBar().setVisible(not on_home)
         for w in (self.lbl_caret, self.lbl_encoding, self.lbl_slide_status, self.lbl_status_timer):
             w.setVisible(not on_home)
         has_project = self.controller.projects.root is not None
@@ -2151,19 +2239,29 @@ class MainWindow(QMainWindow):
             self._refresh_home_data()
             self.pages.setCurrentIndex(0)
 
-    def _open_new_project_dialog(self) -> None:
+    def _open_new_project_dialog(self, template_id: str = "") -> None:
+        from application.samples_and_templates import TEMPLATE_BY_ID
+
         default_dir = Path.home() / "Documents" / "ReplSlide Projects"
         dlg = NewProjectDialog(
             default_parent_dir=default_dir,
             cloud_sync_checker=self.controller.check_cloud_sync_warning,
             default_link_or_copy=str(self.controller.settings.get("presentation.link_or_copy") or "link"),
             cpp_available=("cpp" in self.controller.language_registry().ids()),
+            template=TEMPLATE_BY_ID.get(template_id) if template_id else None,
             parent=self,
         )
         if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.project_spec is not None:
             if not self._leave_current_project():
                 return
             res = self.controller.create_project(dlg.project_spec)
+            if dlg.template_id:
+                from application.samples_and_templates import materialize_template
+
+                try:
+                    materialize_template(self.controller, dlg.template_id)
+                except (OSError, AppError) as exc:
+                    QMessageBox.warning(self, "Template", f"The project was created, but the template content could not be added: {exc}")
             if dlg.reference_path is not None:
                 if dlg.reference_path.is_file():
                     self.controller.attach_reference_file(dlg.reference_path, copy=True)
@@ -2664,6 +2762,9 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     def show_first_run_if_needed(self) -> None:
+        if self._demo_state is None and not self.controller.safe_mode:
+            # Spec 2.1.1: a fresh install is never empty. Runs once (samples.seeded flag).
+            QTimer.singleShot(0, self.seed_sample_projects)
         marker = self.controller.paths.data_dir / ".first_run_done"
         if marker.exists() or self._demo_state is not None:
             return

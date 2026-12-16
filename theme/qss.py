@@ -241,13 +241,13 @@ QToolButton#popoverRow:hover {{ background: {hover_bg}; }}
 QToolButton#popoverRow:pressed {{ background: {active_bg}; }}
 QToolButton#popoverRow:disabled {{ color: {c('text-disabled')}; }}
 
-QToolButton#filterChip {{
+QToolButton#filterChip, QPushButton#filterChip {{
     border: 1px solid {c('border')}; border-radius: {r_sm}px; padding: 0 11px;
     min-height: 26px; max-height: 28px; color: {c('text-muted')}; background: transparent;
     font-size: {sub}px; font-weight: 500;
 }}
-QToolButton#filterChip:hover {{ background: {hover_bg}; border-color: {c('border-strong')}; color: {c('text')}; }}
-QToolButton#filterChip:checked {{ color: {c('text')}; background: {c('surface-elevated')}; border: 1px solid {c('accent')}; font-weight: 600; }}
+QToolButton#filterChip:hover, QPushButton#filterChip:hover {{ background: {hover_bg}; border-color: {c('border-strong')}; color: {c('text')}; }}
+QToolButton#filterChip:checked, QPushButton#filterChip:checked {{ color: {c('text')}; background: {c('surface-elevated')}; border: 1px solid {c('accent')}; font-weight: 600; }}
 
 QPlainTextEdit#notesEditor {{ padding: 12px 16px; }}
 QTextBrowser#notesPreview {{ padding: 12px 20px; background: {c('surface')}; border-left: 1px solid {c('border')}; }}
@@ -483,4 +483,20 @@ QToolTip {{ color: {c('text')}; background: {c('surface-elevated')}; border: 1px
 QPushButton:focus, QToolButton:focus {{ outline: none; }}
 QPushButton:focus:!hover, QToolButton:focus:!hover {{ border: 2px solid {c('accent')}; }}
 QTabBar:focus, QTableView:focus, QTreeView:focus {{ outline: none; }}
+
+/* ---------- v2.0 welcome screen (spec 2.1 / 2.2) ---------- */
+QWidget#welcomeZoneHolder {{ background: {chrome_bg}; }}
+QScrollArea#welcomeScroll, QWidget#welcomeBody, QScrollArea#newRowScroll, QWidget#newRow, QWidget#newRowViewport,
+QWidget#welcomeViewport, QWidget#templateGrid, QWidget#readinessDetails {{ background: transparent; border: none; }}
+QLabel#welcomeGreeting {{ color: {c('text')}; font-size: {greeting}px; font-weight: 600; }}
+QFrame#railDivider {{ background: {c('border')}; border: none; }}
+QToolButton#sectionToggle {{ color: {c('text')}; background: transparent; border: none; border-radius: {r_sm}px; padding: 2px 8px 2px 2px; font-size: {section}px; font-weight: 600; }}
+QToolButton#sectionToggle:hover {{ background: {hover_bg}; }}
+QListWidget#projectsList {{ background: transparent; border: none; outline: none; }}
+QListWidget#projectsList::item {{ border-radius: {r_sm}px; margin: 0 2px; }}
+QListWidget#projectsList::item:hover {{ background: {hover_bg}; }}
+QListWidget#projectsList::item:selected {{ background: {c('accent-subtle')}; }}
+QLineEdit#projectSearch {{ border-radius: {r}px; padding: 4px 10px; }}
+QLabel#resolvedPath {{ color: {c('text')}; font-size: {sub}px; }}
+QLabel#resolvedPath[state="error"] {{ color: {c('error')}; }}
 """

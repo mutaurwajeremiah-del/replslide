@@ -20,7 +20,10 @@ def test_preflight_from_home_with_fake_single_display(tmp_path: Path) -> None:
     win = boot.window
     try:
         win.show()
+        # v2.0: Preflight lives in the Machine Readiness popover on the rail (spec 2.2).
+        win.home_view.toggle_readiness_popover()
         assert win.home_view.btn_preflight.isVisible()
+        win.home_view.readiness_popover.close_popover()
         win.home_view.btn_sample.click()
         QApplication.processEvents()
         ran: list[str] = []
