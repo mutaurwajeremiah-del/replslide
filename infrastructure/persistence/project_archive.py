@@ -15,6 +15,7 @@ from domain.manifest_schema import MAX_MANIFEST_BYTES, parse_manifest
 from infrastructure.persistence.project_repository import JsonProjectRepository
 
 _EXCLUDED_PREFIXES: tuple[str, ...] = (
+    ".pw/backups",
     ".pw/cache",
     ".pw/lock",
     ".pw/logs",
@@ -25,6 +26,8 @@ _EXCLUDED_PREFIXES: tuple[str, ...] = (
 
 def _is_excluded(rel_posix: str, *, include_cache: bool, include_build: bool) -> bool:
     """Return True if a project-relative POSIX path belongs to an excluded directory or lock file."""
+    if rel_posix.lower().endswith(".bak"):
+        return True
     for prefix in _EXCLUDED_PREFIXES:
         if prefix == ".pw/cache" and include_cache:
             continue

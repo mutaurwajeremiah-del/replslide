@@ -172,19 +172,27 @@ def parse_chord(text: str) -> KeyChord:
     return KeyChord(key, frozenset(modifiers))
 
 
+_DEFAULT_BINDINGS_CACHE: Optional[dict[str, str]] = None
+
+
 def default_bindings() -> dict[str, str]:
     """Build canonical chord-to-command defaults, keeping the first duplicate."""
-    bindings: dict[str, str] = {}
-    for command in COMMAND_TABLE:
-        if command.shortcut is None:
-            continue
-        chord = str(parse_chord(command.shortcut))
-        bindings.setdefault(chord, command.id)
-    return bindings
+    global _DEFAULT_BINDINGS_CACHE
+    if _DEFAULT_BINDINGS_CACHE is None:
+        bindings: dict[str, str] = {}
+        for command in COMMAND_TABLE:
+            if command.shortcut is None:
+                continue
+            chord = str(parse_chord(command.shortcut))
+            bindings.setdefault(chord, command.id)
+        _DEFAULT_BINDINGS_CACHE = bindings
+    return dict(_DEFAULT_BINDINGS_CACHE)
 
 
 def effective_bindings(overrides: Mapping[str, str]) -> dict[str, str]:
     """Apply command-to-chord overrides to the shipped chord-to-command map."""
+    if not overrides:
+        return default_bindings()
     bindings = default_bindings()
     for command_id, shortcut in overrides.items():
         if command_id not in ALL_COMMAND_IDS:

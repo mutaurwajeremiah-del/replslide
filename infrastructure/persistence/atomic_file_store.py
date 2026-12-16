@@ -2,6 +2,7 @@ from __future__ import annotations
 
 # NOTE: Invalid UTF-8 bytes in read_text raise FileCorruptionError("FILE_CORRUPT"), triggering .bak fallback in read_text_or_backup.
 from pathlib import Path, PurePath
+from typing import Optional
 
 from contracts.errors import FileCorruptionError, PersistenceError, ValidationError
 from core.atomicio import atomic_write_bytes, atomic_write_text, read_bytes_limited, read_text_limited
@@ -11,13 +12,18 @@ from core.pathsafe import resolve_inside
 class AtomicFileStore:
     """Project-rooted atomic text file store with last-known-good backup support."""
 
-    def __init__(self, root: Path, *, backup_suffix: str = ".bak") -> None:
-        """Initialize the store rooted at root with the given backup file suffix."""
+    def __init__(self, root: Path, *, backup_suffix: str = ".bak", backup_dir: Optional[str] = None) -> None:
+        """Initialize the store rooted at root with optional backup subfolder (e.g. '.pw/backups')."""
         self._root = Path(root)
         self._backup_suffix = backup_suffix
+        self._backup_dir = backup_dir
 
-    def _backup_path(self, target: Path) -> Path:
+    def _backup_path(self, target: Path, rel: Optional[str] = None) -> Path:
         """Return the companion backup path for a resolved target file."""
+        if self._backup_dir and rel is not None:
+            rel_norm = rel.replace("\\", "/").lstrip("/")
+            bak = self._root / self._backup_dir / rel_norm
+            return bak.with_name(bak.name + self._backup_suffix)
         return target.with_name(target.name + self._backup_suffix)
 
     def write_text(self, rel: str, text: str, *, keep_backup: bool = True) -> Path:
@@ -39,7 +45,8 @@ class AtomicFileStore:
             if keep_backup and target.is_file():
                 existing = target.read_bytes()
                 if len(existing) > 0:
-                    bak = self._backup_path(target)
+                    bak = self._backup_path(target, rel)
+                    bak.parent.mkdir(parents=True, exist_ok=True)
                     atomic_write_bytes(bak, existing)
             atomic_write_text(target, text, encoding="utf-8")
         except (FileCorruptionError, PersistenceError, ValidationError):
@@ -106,10 +113,16 @@ class AtomicFileStore:
         except (FileCorruptionError, PersistenceError) as primary_err:
             if isinstance(primary_err, PersistenceError) and primary_err.info.code != "FILE_MISSING":
                 raise
-            bak = self._backup_path(target)
+            bak = self._backup_path(target, rel)
             try:
                 return self._read_path(bak, rel + self._backup_suffix, max_bytes), True
             except (FileCorruptionError, PersistenceError, ValidationError):
+                legacy_bak = self._backup_path(target)
+                if legacy_bak != bak:
+                    try:
+                        return self._read_path(legacy_bak, rel + self._backup_suffix, max_bytes), True
+                    except (FileCorruptionError, PersistenceError, ValidationError):
+                        pass
                 raise primary_err
 
     def exists(self, rel: str) -> bool:

@@ -100,15 +100,22 @@ def parse_msvc(text: str) -> list[ParsedDiagnostic]:
 
     return diagnostics
 
+_PY_SYNTAX_RE = re.compile(r"\s*(SyntaxError|IndentationError|TabError):")
+_PY_FILE_RE = re.compile(r'\s*File "(.+)", line (\d+)(?:, in .+)?')
+_PY_FRAME_RE = re.compile(r'\s*File "(.+)", line (\d+), in (.+)')
+
+
 def parse_python_traceback(text: str) -> list[ParsedDiagnostic]:
     """Parse Python tracebacks and SyntaxError source locations."""
+    if 'File "' not in text and "Error:" not in text:
+        return []
     lines = text.splitlines()
 
     syntax_index = next(
         (
             index
             for index, line in enumerate(lines)
-            if re.match(r"\s*(SyntaxError|IndentationError|TabError):", line)
+            if "Error:" in line and _PY_SYNTAX_RE.match(line)
         ),
         None,
     )
@@ -120,10 +127,9 @@ def parse_python_traceback(text: str) -> list[ParsedDiagnostic]:
         frame_line = 0
 
         for index, line in enumerate(lines[:syntax_index]):
-            match = re.match(
-                r'\s*File "(.+)", line (\d+)(?:, in .+)?',
-                line,
-            )
+            if 'File "' not in line:
+                continue
+            match = _PY_FILE_RE.match(line)
             if match:
                 file_path = match.group(1)
                 frame_line = int(match.group(2))
@@ -163,10 +169,9 @@ def parse_python_traceback(text: str) -> list[ParsedDiagnostic]:
     frames: list[tuple[str, int, int]] = []
 
     for index, line in enumerate(lines):
-        match = re.match(
-            r'\s*File "(.+)", line (\d+), in (.+)',
-            line,
-        )
+        if 'File "' not in line:
+            continue
+        match = _PY_FRAME_RE.match(line)
         if match:
             frames.append(
                 (match.group(1), int(match.group(2)), index)

@@ -36,6 +36,17 @@ from core.settings import SettingsStore
 from ui import chrome
 
 
+def _format_readonly_setting_value(val: object) -> str:
+    """Format non-editable setting values cleanly (e.g. empty tuple -> 'None')."""
+    if val is None:
+        return "None"
+    if isinstance(val, (tuple, list, set)):
+        items = [str(item) for item in val if str(item).strip()]
+        return ", ".join(items) if items else "None"
+    text = str(val).strip()
+    return text or "None"
+
+
 # Settings that exist for compatibility but have no effect yet are not offered in the UI.
 _HIDDEN_KEYS = frozenset(
     {
@@ -72,6 +83,7 @@ class SettingsDialog(QDialog):
         self._controls: dict[str, tuple[SettingSpec, QWidget]] = {}
         self._reset_buttons: dict[str, QToolButton] = {}
         self._category_reset_buttons: dict[str, QPushButton] = {}
+        self._placed = False
         # Injectable for tests: confirmation and key capture.
         self.confirm: Callable[[str, str], bool] = self._confirm_box
         self.capture_chord: Callable[[str, str], Optional[str]] = self._capture_chord_dialog
@@ -124,7 +136,12 @@ class SettingsDialog(QDialog):
         super().showEvent(event)
         from ui import chrome
         from ui.studio_art import apply_windows_titlebar_theme, is_dark_colors
+        from ui.widgets.shared_chrome import clamp_dialog_to_screen
 
+        if not self._placed:
+            self._placed = True
+            owner = self.parentWidget()
+            clamp_dialog_to_screen(self, owner.window() if owner is not None else None, preferred_height=540)
         apply_windows_titlebar_theme(self, is_dark_colors(chrome.current_colors()))
 
     def show_category(self, category: str) -> bool:
@@ -209,6 +226,10 @@ class SettingsDialog(QDialog):
                     ctrl.setCurrentIndex(idx)
             elif isinstance(ctrl, QLineEdit):
                 ctrl.setText(str(val or ""))
+            elif isinstance(ctrl, QLabel):
+                formatted = _format_readonly_setting_value(val)
+                ctrl.setText(formatted)
+                ctrl.setToolTip("" if formatted == "None" else formatted)
         finally:
             ctrl.blockSignals(False)
 
@@ -270,9 +291,12 @@ class SettingsDialog(QDialog):
 
     def _capture_chord_dialog(self, label: str, current: str) -> Optional[str]:
         dlg = KeyCaptureDialog(label, current, self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return None
-        return dlg.chord
+        try:
+            if dlg.exec() != QDialog.DialogCode.Accepted:
+                return None
+            return dlg.chord
+        finally:
+            dlg.deleteLater()
 
     def _make_control(self, spec: SettingSpec, parent: QWidget) -> QWidget:
         val = self._store.get(spec.key)
@@ -340,7 +364,11 @@ class SettingsDialog(QDialog):
             )
             return le
 
-        lbl = QLabel(str(val), parent)
+        formatted = _format_readonly_setting_value(val)
+        lbl = QLabel(formatted, parent)
+        lbl.setWordWrap(True)
+        if formatted != "None":
+            lbl.setToolTip(formatted)
         return lbl
 
     def _build_keyboard_page(self) -> QWidget:

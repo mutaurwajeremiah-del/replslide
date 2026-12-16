@@ -1,8 +1,10 @@
 """Official AI provider adapters behind a replaceable boundary (network isolated here)."""
 from __future__ import annotations
 
+import http.client
 import json
 import logging
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +18,7 @@ from infrastructure.ai_studio.secrets_store import SecretStore
 logger = logging.getLogger(__name__)
 
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+CONNECT_TIMEOUT_S = 10.0
 #: Anthropic models that accept server-side refusal fallbacks ("fallbacks": "default").
 _ANTHROPIC_FALLBACK_MODELS = {"claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5", "claude-fable-5-1", "claude-fable-5-2"}
 
@@ -88,6 +91,115 @@ class LocalOfflineProvider:
         )
 
 
+def friendly_network_error(exc: BaseException, context: str = "service") -> str:
+    """Turn raw socket, DNS, or connect-timeout failures into plain English."""
+    reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+    text = str(reason or "").lower()
+    errno = getattr(reason, "errno", None)
+    if (
+        isinstance(reason, (socket.gaierror, TimeoutError, socket.timeout))
+        or errno in (10051, 10060, 10061, 10065, 11001, 11002)
+        or any(
+            tok in text
+            for tok in (
+                "getaddrinfo",
+                "timed out",
+                "unreachable",
+                "name or service not known",
+                "nodename nor servname",
+            )
+        )
+    ):
+        return "No internet connection — check the Wi-Fi."
+    return f"Could not reach {context}."
+
+
+class _SplitTimeoutHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host, port=None, timeout=None, *, connect_timeout=CONNECT_TIMEOUT_S, **kwargs):
+        if timeout is None:
+            super().__init__(host, port=port, **kwargs)
+            self._read_timeout = None
+        else:
+            super().__init__(host, port=port, timeout=timeout, **kwargs)
+            self._read_timeout = timeout
+        self._connect_timeout = connect_timeout
+
+    def connect(self):
+        orig = self.timeout
+        self.timeout = self._connect_timeout
+        try:
+            super().connect()
+        finally:
+            self.timeout = orig
+        if self.sock is not None and self._read_timeout is not None:
+            self.sock.settimeout(self._read_timeout)
+
+
+class _SplitTimeoutHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, port=None, timeout=None, *, connect_timeout=CONNECT_TIMEOUT_S, **kwargs):
+        if timeout is None:
+            super().__init__(host, port=port, **kwargs)
+            self._read_timeout = None
+        else:
+            super().__init__(host, port=port, timeout=timeout, **kwargs)
+            self._read_timeout = timeout
+        self._connect_timeout = connect_timeout
+
+    def connect(self):
+        orig = self.timeout
+        self.timeout = self._connect_timeout
+        try:
+            super().connect()
+        finally:
+            self.timeout = orig
+        if self.sock is not None and self._read_timeout is not None:
+            self.sock.settimeout(self._read_timeout)
+
+
+class _SplitTimeoutHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, connect_timeout: float = CONNECT_TIMEOUT_S) -> None:
+        super().__init__()
+        self._connect_timeout = connect_timeout
+
+    def http_open(self, req):
+        return self.do_open(
+            lambda host, **kw: _SplitTimeoutHTTPConnection(host, connect_timeout=self._connect_timeout, **kw),
+            req,
+        )
+
+
+class _SplitTimeoutHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, connect_timeout: float = CONNECT_TIMEOUT_S) -> None:
+        super().__init__()
+        self._connect_timeout = connect_timeout
+
+    def https_open(self, req):
+        return self.do_open(
+            lambda host, **kw: _SplitTimeoutHTTPSConnection(
+                host, connect_timeout=self._connect_timeout, context=self._context, **kw
+            ),
+            req,
+        )
+
+
+def urlopen_with_connect_timeout(
+    req: urllib.request.Request,
+    *,
+    read_timeout_s: float,
+    connect_timeout_s: float = CONNECT_TIMEOUT_S,
+    opener: Optional[Callable[..., Any]] = None,
+):
+    """Open ``req`` using a bounded connect timeout separate from ``read_timeout_s``."""
+    if opener is not None:
+        return opener(req, timeout=read_timeout_s)
+    eff_connect = min(float(connect_timeout_s), float(read_timeout_s)) if read_timeout_s else float(connect_timeout_s)
+    url_opener = urllib.request.build_opener(
+        _SplitTimeoutHTTPHandler(eff_connect),
+        _SplitTimeoutHTTPSHandler(eff_connect),
+    )
+    return url_opener.open(req, timeout=read_timeout_s)
+
+
 def _post_json(
     url: str,
     headers: Dict[str, str],
@@ -111,9 +223,8 @@ def _post_json(
         headers={"Content-Type": "application/json", **headers},
         method="POST",
     )
-    open_fn = opener or urllib.request.urlopen
     try:
-        with open_fn(req, timeout=timeout_s) as resp:
+        with urlopen_with_connect_timeout(req, read_timeout_s=timeout_s, opener=opener) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
         data = json.loads(raw)
         if not isinstance(data, dict):
@@ -136,7 +247,7 @@ def _post_json(
     except urllib.error.URLError as exc:
         raise AppError(
             "PROVIDER_UNREACHABLE",
-            f"Could not reach provider ({exc.reason}). ReplSlide continues to work in local offline mode.",
+            f"{friendly_network_error(exc, 'the AI provider')} ReplSlide continues to work in local offline mode.",
         ) from exc
     except TimeoutError as exc:
         raise TimeoutOrCancelError("PROVIDER_TIMEOUT", "Provider request timed out.") from exc

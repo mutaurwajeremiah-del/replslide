@@ -139,17 +139,18 @@ QMenu {{
     font-size: {sub}px;
 }}
 QMenu::item {{
-    padding: 7px 28px 7px 12px;
-    min-height: 20px;
+    padding: 6px 28px 6px 32px;
+    min-height: 22px;
     border-radius: {r_sm}px;
     background: transparent;
 }}
 QMenu::item:selected {{ background: {hover_bg}; color: {c('text')}; }}
 QMenu::item:disabled {{ color: {c('text-disabled')}; }}
+QMenu::icon {{ left: 8px; }}
 QMenu::separator {{ height: 1px; background: {c('border')}; margin: 5px 8px; }}
 QMenu::indicator {{ width: 14px; height: 14px; left: 8px; }}
 QMenu::indicator:checked {{ image: {u('check-accent')}; }}
-QMenu::right-arrow {{ width: 10px; height: 10px; }}
+QMenu::right-arrow {{ width: 10px; height: 10px; right: 8px; }}
 
 /* ---------- Buttons ---------- */
 QPushButton {{
@@ -200,6 +201,8 @@ QToolButton[popupMode="2"] {{ padding-right: 18px; }}
 QToolButton::menu-indicator {{ image: {u('chevron-down-muted')}; subcontrol-origin: padding; subcontrol-position: right center; width: 10px; height: 10px; right: 5px; }}
 QToolButton::menu-indicator:pressed, QToolButton::menu-indicator:open {{ top: 0px; left: 0px; }}
 QToolButton#iconButton {{ padding: 0; min-width: {h - 2}px; max-width: {h - 2}px; min-height: {h - 2}px; max-height: {h - 2}px; border-radius: {r_sm}px; }}
+QToolButton#iconButton[popupMode="2"] {{ padding: 0; }}
+QToolButton#iconButton::menu-indicator {{ image: none; width: 0px; }}
 QToolButton#outlineButton {{ border: 1px solid {c('border')}; background: {c('surface')}; border-radius: {r_sm}px; }}
 QToolButton#outlineButton:hover {{ border-color: {c('border-strong')}; background: {hover_bg}; }}
 QToolButton#outlineButton:checked {{ border-color: {c('accent')}; background: {c('accent-subtle')}; }}
@@ -401,6 +404,8 @@ QComboBox:focus {{ padding-right: 25px; }}
 QComboBox::drop-down {{ border: none; width: 22px; subcontrol-origin: padding; subcontrol-position: center right; }}
 QComboBox::down-arrow {{ image: {u('chevron-down-muted')}; width: 11px; height: 11px; }}
 QComboBox QAbstractItemView {{ background: {c('surface-elevated')}; color: {c('text')}; border: 1px solid {c('border')}; border-radius: {rl}px; padding: 5px; outline: 0; selection-background-color: {hover_bg}; selection-color: {c('text')}; }}
+QComboBox#headerCombo {{ min-height: 24px; max-height: 26px; padding: 0 22px 0 8px; font-size: {sub}px; }}
+QComboBox#headerCombo:focus {{ padding: 0 21px 0 7px; }}
 QSpinBox, QDoubleSpinBox {{ padding-right: 18px; }}
 QSpinBox::up-button, QDoubleSpinBox::up-button {{ subcontrol-origin: border; subcontrol-position: top right; width: 16px; border: none; background: transparent; }}
 QSpinBox::down-button, QDoubleSpinBox::down-button {{ subcontrol-origin: border; subcontrol-position: bottom right; width: 16px; border: none; background: transparent; }}
@@ -475,6 +480,7 @@ QStatusBar[presenting="true"] QToolButton {{ color: {c('on-accent')}; }}
 QStatusBar[presenting="true"] QToolButton:hover {{ background: {c('accent-hover')}; color: {c('on-accent')}; }}
 QStatusBar QLabel#statusSaved {{ color: {c('success')}; font-weight: 600; }}
 QStatusBar QLabel#statusDirty {{ color: {c('warning')}; font-weight: 600; }}
+QStatusBar[presenting="true"] QLabel#statusSaved, QStatusBar[presenting="true"] QLabel#statusDirty {{ color: {c('on-accent')}; }}
 QStatusBar QLabel#statusSample {{ color: {c('warning')}; background: {c('warning-bg')}; border: 1px solid {c('warning')}; border-radius: {r_sm}px; padding: 0 8px; font-size: {caption}px; font-weight: 600; }}
 QSizeGrip {{ width: 10px; height: 10px; }}
 QToolTip {{ color: {c('text')}; background: {c('surface-elevated')}; border: 1px solid {c('border-strong')}; border-radius: {r}px; padding: 5px 10px; font-size: {caption}px; }}
@@ -502,15 +508,19 @@ QLabel#resolvedPath[state="error"] {{ color: {c('error')}; }}
 
 /* ---------- v2.0 workspace chrome: command row + ribbon card (spec 2.4) ---------- */
 QWidget#workspaceChrome, QWidget#ribbonCardHolder {{ background: {chrome_bg}; }}
-QFrame#commandRow {{ background: {chrome_bg}; border: none; }}
-QFrame#commandRow QToolButton {{ color: {c('text')}; background: transparent; border: none; border-radius: {r_sm}px; padding: 3px 10px; font-size: {body}px; }}
+QFrame#commandRow {{ background: {chrome_bg}; border: none; border-bottom: 1px solid {c('border')}; }}
+QFrame#commandRow QToolButton {{ min-height: 28px; max-height: 28px; color: {c('text')}; background: transparent; border: 1px solid transparent; border-radius: {r_sm}px; padding: 0 10px; font-size: {body}px; }}
 QFrame#commandRow QToolButton:hover {{ background: {hover_bg}; }}
-QFrame#commandRow QToolButton#ribbonTab {{ border-radius: 0; border-bottom: 2px solid transparent; padding: 4px 10px 2px 10px; }}
+QFrame#commandRow QToolButton#outlineButton {{ border: 1px solid {c('border')}; background: {c('surface')}; color: {c('text-muted')}; padding: 0 12px; }}
+QFrame#commandRow QToolButton#outlineButton:hover {{ border-color: {c('border-strong')}; background: {hover_bg}; color: {c('text')}; }}
+QFrame#commandRow QToolButton#ribbonTab {{ min-height: 27px; max-height: 27px; border: 1px solid transparent; border-bottom: 2px solid transparent; border-radius: {r_sm}px; padding: 0 10px; }}
 QFrame#commandRow QToolButton#ribbonTab:checked {{ color: {c('accent')}; border-bottom: 2px solid {c('accent')}; font-weight: 600; }}
 QFrame#commandRow QToolButton#ribbonTab:hover {{ background: {hover_bg}; border-radius: {r_sm}px; }}
+QFrame#commandRow QPushButton#primaryButton {{ min-height: 28px; max-height: 28px; padding: 0 12px; }}
 QFrame#runSplit {{ background: transparent; border: 1px solid {c('border')}; border-radius: {r_sm}px; }}
-QFrame#runSplit QToolButton#runSplitMain {{ border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 2px 8px; }}
-QFrame#runSplit QToolButton#runSplitChevron {{ border-left: 1px solid {c('border')}; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 2px 4px; }}
+QFrame#runSplit QToolButton#runSplitMain {{ min-height: 28px; max-height: 28px; border: none; border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 0 8px; }}
+QFrame#runSplit QToolButton#runSplitChevron {{ min-height: 28px; max-height: 28px; border: none; border-left: 1px solid {c('border')}; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 5px; }}
+QFrame#runSplit QToolButton#runSplitChevron::menu-indicator {{ image: none; width: 0px; }}
 QLabel#commandRowProject {{ color: {c('text-muted')}; font-size: {sub}px; }}
 QStackedWidget, QWidget#ribbonTabPage {{ background: transparent; }}
 QFrame#ribbonGroup {{ background: transparent; border: none; }}
@@ -558,4 +568,41 @@ QPushButton#aiPromptRow {{
     text-align: left; color: {c('text')}; font-size: {body}px;
 }}
 QPushButton#aiPromptRow:hover {{ background: {hover_bg}; }}
+
+/* ---------- Keyboard focus rings (override widget-specific border rules) ---------- */
+QPushButton#primaryButton:focus, QDialog QPushButton:default:focus {{
+    border: 2px solid {c('text')};
+}}
+QFrame#commandRow QToolButton:focus,
+QFrame#commandRow QToolButton#ribbonTab:focus,
+QFrame#commandRow QToolButton#outlineButton:focus,
+QFrame#commandRow QToolButton#commandRowFile:focus,
+QFrame#commandRow QToolButton#commandRowHelp:focus,
+QFrame#runSplit QToolButton#runSplitMain:focus,
+QFrame#runSplit QToolButton#runSplitChevron:focus,
+QFrame#segmented QToolButton:focus,
+QToolButton#sectionToggle:focus,
+QToolButton#ribbonButton:focus,
+QToolButton#ribbonButtonLarge:focus,
+QToolButton#ribbonDisplayChevron:focus {{
+    border: 2px solid {c('accent')};
+}}
+QTabBar:focus,
+QTabBar#panelTabs:focus,
+QTabBar#labTabs:focus {{
+    border: 1px solid {c('accent')};
+    border-radius: {r_sm}px;
+}}
+QScrollArea#stageFilmstrip {{
+    border: 2px solid transparent;
+    border-radius: {r_sm}px;
+}}
+QScrollArea#stageFilmstrip:focus,
+QListWidget:focus,
+QListView:focus,
+QTreeView:focus,
+QTableView:focus {{
+    border: 2px solid {c('accent')};
+    border-radius: {r_sm}px;
+}}
 """

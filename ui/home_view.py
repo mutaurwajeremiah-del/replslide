@@ -1192,6 +1192,30 @@ class HomeView(QWidget):
             entries.sort(key=lambda e: 0 if e.path in self._pinned else 1)
         if query:
             entries = [e for e in entries if query in e.name.casefold() or query in e.path.casefold()]
+        sig = (
+            self._filter,
+            query,
+            self._colors.get("accent", ""),
+            tuple(
+                (
+                    e.path,
+                    e.name,
+                    bool(e.missing),
+                    relative_date(e.last_opened_utc),
+                    e.path in self._pinned,
+                    e.path in self._samples,
+                )
+                for e in entries
+            ),
+        )
+        if sig == getattr(self, "_last_list_sig", None):
+            return
+        self._last_list_sig = sig
+        for i in range(self.recents_list.count()):
+            w = self.recents_list.itemWidget(self.recents_list.item(i))
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
         self.recents_list.clear()
         for entry in entries:
             item = QListWidgetItem()

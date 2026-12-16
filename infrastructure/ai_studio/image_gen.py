@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, Optional
 
 from application.ai_studio.consent import ConsentToken
 from contracts.errors import AppError, PermissionDeniedError, ValidationError
+from infrastructure.ai_studio.provider_http import friendly_network_error, urlopen_with_connect_timeout
 from infrastructure.ai_studio.secrets_store import SecretStore
 
 OPENAI_IMAGES_URL = "https://api.openai.com/v1/images/generations"
@@ -91,7 +92,7 @@ def _fetch(req: urllib.request.Request, *, timeout_s: float, opener: Optional[Ca
     if urllib.parse.urlparse(req.full_url).scheme != "https":
         raise ValidationError("INSECURE_ENDPOINT", "Image generation only uses https.")
     try:
-        with (opener or urllib.request.urlopen)(req, timeout=timeout_s) as resp:
+        with urlopen_with_connect_timeout(req, read_timeout_s=timeout_s, opener=opener) as resp:
             data = resp.read(limit + 1)
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403):
@@ -104,7 +105,7 @@ def _fetch(req: urllib.request.Request, *, timeout_s: float, opener: Optional[Ca
             raise AppError("IMAGE_REJECTED", "The image service rejected the request (HTTP 400): the prompt may break its content policy, or the model is not available to this key.") from exc
         raise AppError("PROVIDER_HTTP_ERROR", f"The image service returned HTTP {exc.code}.") from exc
     except urllib.error.URLError as exc:
-        raise AppError("PROVIDER_UNREACHABLE", f"Could not reach the image service ({exc.reason}).") from exc
+        raise AppError("PROVIDER_UNREACHABLE", friendly_network_error(exc, "the image service")) from exc
     except TimeoutError as exc:
         raise AppError("PROVIDER_TIMEOUT", "The image service did not answer in time.") from exc
     if len(data) > limit:

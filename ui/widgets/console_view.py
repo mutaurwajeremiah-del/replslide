@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections import deque
 from typing import Mapping, Optional
 
@@ -41,6 +42,7 @@ class ConsoleView(QWidget):
         self._queued_lines: deque[tuple[str, StreamTag]] = deque(maxlen=50_000)
         self._pending_text = ""
         self._pending_start: Optional[int] = None
+        self._scroll_pending = False
         # True once a finished line is on screen: the next one starts a new block. (Checking
         # "is the last block empty?" instead lost every blank line a program printed.)
         self._has_lines = False
@@ -88,7 +90,7 @@ class ConsoleView(QWidget):
         self._flush_timer = QTimer(self)
         self._flush_timer.setSingleShot(True)
         self._flush_timer.setInterval(33)
-        self._flush_timer.timeout.connect(self._flush_output)
+        self._flush_timer.timeout.connect(self._on_flush_tick)
         self.input.returnPressed.connect(self._submit_input)
         self.send_button.clicked.connect(self._submit_input)
         self.input.installEventFilter(self)
@@ -122,10 +124,20 @@ class ConsoleView(QWidget):
 
     def apply_run_state(self, state: RunViewState) -> None:
         """Queue only unseen output lines and refresh live prompt and run controls."""
-        for line in state.output_stream:
-            if line.seq > self._last_seq:
-                self._queued_lines.append((line.text, line.stream))
-                self._last_seq = line.seq
+        stream = state.output_stream
+        if stream:
+            if stream[-1].seq <= self._last_seq:
+                pass
+            elif stream[0].seq > self._last_seq:
+                self._queued_lines.extend((line.text, line.stream) for line in stream)
+                self._last_seq = stream[-1].seq
+            else:
+                last = self._last_seq
+                for line in stream:
+                    if line.seq > last:
+                        self._queued_lines.append((line.text, line.stream))
+                        last = line.seq
+                self._last_seq = last
         self._pending_text = state.pending_text
         if state.summary is not None and state.summary.message:
             self.waiting_label.setText(state.summary.message)
@@ -150,6 +162,9 @@ class ConsoleView(QWidget):
             + "; color: "
             + colors.get("text", "")
             + "; border: none; padding: 6px 8px; }"
+            + "QPlainTextEdit:focus { border: 2px solid "
+            + colors.get("accent", "")
+            + "; padding: 4px 6px; }"
         )
         self.input.setStyleSheet(
             "QLineEdit { background: "
@@ -263,34 +278,67 @@ class ConsoleView(QWidget):
     def _append_line(self, text: str, stream: StreamTag) -> None:
         self._insert_lines(QTextCursor(self.output.document()), [text], stream)
 
-    def _flush_output(self) -> None:
-        """Coalesce text inserts, replacing the pending live block without duplication.
+    def _on_flush_tick(self) -> None:
+        self._flush_output(budget_ms=15.0)
 
-        Everything queued goes in as one edit block, one insert per run of same-stream lines:
-        line-by-line inserts re-laid the document out each time, and a program printing fast
-        froze the window for seconds (hardening sweep 2026-12-10).
-        """
+    def _schedule_tail_scroll(self) -> None:
+        if self._scroll_pending:
+            return
+        self._scroll_pending = True
+        scrollbar = self.output.verticalScrollBar()
+
+        def _do_scroll() -> None:
+            self._scroll_pending = False
+            scrollbar.setValue(scrollbar.maximum())
+
+        QTimer.singleShot(0, self, _do_scroll)
+
+    def _flush_output(self, *, budget_ms: Optional[float] = None) -> None:
+        """Coalesce text inserts in optional time-boxed slices without blocking the UI thread."""
         if not self._queued_lines and self._pending_start is None and not self._pending_text:
             return
+        max_blocks = self.output.maximumBlockCount()
+        if max_blocks > 0 and len(self._queued_lines) > max_blocks:
+            while len(self._queued_lines) > max_blocks:
+                self._queued_lines.popleft()
+        if max_blocks > 0 and len(self._queued_lines) >= max_blocks:
+            self.output.clear()
+            self._has_lines = False
+            self._pending_start = None
+
         scrollbar = self.output.verticalScrollBar()
         follow_tail = scrollbar.value() >= scrollbar.maximum()
         old_value = scrollbar.value()
+        t0 = time.perf_counter()
         cursor = QTextCursor(self.output.document())
         cursor.beginEditBlock()
         try:
             self._remove_pending_block(cursor)
             batch: list[str] = []
             batch_stream: Optional[StreamTag] = None
+            processed = 0
+            slice_cap = 200 if budget_ms is not None else 512
             while self._queued_lines:
                 text, stream = self._queued_lines.popleft()
-                if batch and stream != batch_stream:
+                if batch and (stream != batch_stream or len(batch) >= slice_cap):
                     self._insert_lines(cursor, batch, batch_stream)
                     batch = []
+                    if budget_ms is not None and (
+                        processed >= slice_cap or (time.perf_counter() - t0) * 1000.0 >= budget_ms
+                    ):
+                        self._queued_lines.appendleft((text, stream))
+                        break
                 batch.append(text)
                 batch_stream = stream
+                processed += 1
+                if budget_ms is not None and (
+                    processed >= slice_cap
+                    or ((processed & 63) == 0 and (time.perf_counter() - t0) * 1000.0 >= budget_ms)
+                ):
+                    break
             if batch:
                 self._insert_lines(cursor, batch, batch_stream)
-            if self._pending_text:
+            if not self._queued_lines and self._pending_text:
                 cursor.movePosition(QTextCursor.MoveOperation.End)
                 if self._has_lines:
                     cursor.insertBlock()
@@ -300,11 +348,12 @@ class ConsoleView(QWidget):
             cursor.endEditBlock()
         if follow_tail:
             scrollbar.setValue(scrollbar.maximum())
-            # The document lays out lazily, so the maximum read here can be stale; scroll again
-            # once layout has caught up, or the console stops following after the first lines.
-            QTimer.singleShot(0, scrollbar, lambda sb=scrollbar: sb.setValue(sb.maximum()))
+            if not self._queued_lines:
+                self._schedule_tail_scroll()
         else:
             scrollbar.setValue(min(old_value, scrollbar.maximum()))
+        if self._queued_lines and not self._flush_timer.isActive():
+            self._flush_timer.start(16)
 
     def _submit_input(self) -> None:
         text = self.input.text()

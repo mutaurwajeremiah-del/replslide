@@ -237,12 +237,36 @@ class SubprocessProcessPort(ProcessPort):
         def _pump_stream(pipe, cb: Callable[[bytes], None]) -> None:
             if pipe is None:
                 return
+            lock = threading.Lock()
+            cond = threading.Condition(lock)
+            pending = bytearray()
+            scheduled = False
+
+            def _deliver() -> None:
+                nonlocal scheduled
+                with cond:
+                    data = bytes(pending)
+                    pending.clear()
+                    scheduled = False
+                    cond.notify_all()
+                if data:
+                    cb(data)
+
             try:
                 while True:
                     chunk = pipe.read1(4096) if hasattr(pipe, "read1") else pipe.read(4096)
                     if not chunk:
                         break
-                    self._dispatch(lambda data=bytes(chunk): cb(data))
+                    with cond:
+                        if len(pending) >= 65_536:
+                            cond.wait(timeout=0.01)
+                        pending.extend(chunk)
+                        if len(pending) > 262_144:
+                            del pending[:-131_072]
+                        need_dispatch = not scheduled
+                        scheduled = True
+                    if need_dispatch:
+                        self._dispatch(_deliver)
             except Exception as exc:
                 logger.debug("Stream reader stopped: %s", exc)
             finally:

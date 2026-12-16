@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from application.checkpoint_service import RunHistoryEntry
-from contracts.enums import DiagnosticCategory, RunState
+from contracts.enums import DiagnosticCategory, RunState, StreamTag
 from contracts.view_states import WAITING_FOR_INPUT_HINT
 from core.units import format_bytes, format_duration
 from contracts.view_states import (
@@ -167,6 +167,7 @@ class BottomPanel(QWidget):
         self.tabs.setAccessibleName("Bottom panel tabs")
         self.tabs.setDocumentMode(True)
         self.tabs.tabBar().hide()
+        self.tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._build_terminal_tab()
         self._build_output_tab()
         self._build_problems_tab()
@@ -568,9 +569,13 @@ class BottomPanel(QWidget):
             self.visualizer.reset()
         state = self._route_viz_lines(state)
         self.console.apply_run_state(state)
-        for line in state.output_stream:
-            if line.stream.value in ("stderr", "system"):
-                self.build_log.appendPlainText(line.text)
+        build_lines = [
+            line.text
+            for line in state.output_stream
+            if line.stream is StreamTag.STDERR or line.stream is StreamTag.SYSTEM
+        ]
+        if build_lines:
+            self.build_log.appendPlainText("\n".join(build_lines))
 
         active = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
         self._run_active = active
@@ -603,10 +608,12 @@ class BottomPanel(QWidget):
         from the Terminal; everything else passes through untouched."""
         if not self.viz_enabled or not state.output_stream:
             return state
+        if not any(line.stream is StreamTag.STDOUT and "@viz" in line.text for line in state.output_stream):
+            return state
         kept = []
         had_frames = bool(self.visualizer.timeline.frames)
         for line in state.output_stream:
-            if line.stream.value == "stdout" and is_viz_line(line.text):
+            if line.stream is StreamTag.STDOUT and "@viz" in line.text and is_viz_line(line.text):
                 self.visualizer.feed(line.text)
             else:
                 kept.append(line)

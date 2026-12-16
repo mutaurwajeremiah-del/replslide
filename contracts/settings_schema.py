@@ -37,6 +37,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("appearance.touch_friendly", "Appearance", "Touch-friendly sizing", False, APP, "bool"),
     SettingSpec("appearance.ribbon_layout", "Appearance", "Ribbon layout", "classic", APP, "enum", choices=("classic", "single")),
     SettingSpec("appearance.ribbon_show", "Appearance", "Show ribbon", "auto", APP, "enum", choices=("always", "tabs_only", "auto")),
+    SettingSpec("appearance.bottom_panel_state", "Appearance", "Terminal panel on start", "minimised", APP, "enum", choices=("minimised", "compact", "expanded", "max")),
     SettingSpec("appearance.ui_scale", "Appearance", "UI scale override", "system", APP, "str"),
     SettingSpec("appearance.projector_preset", "Appearance", "Projector preset (apply/revert)", None, APP, "action"),
     # Editor

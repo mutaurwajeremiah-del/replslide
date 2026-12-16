@@ -317,6 +317,7 @@ class ExecutionService:
                 extra_flags=settings.extra_flags,
                 benchmark=False,
                 timeout_s=settings.timeout_s,
+                unbuffered_stdout=True,
             )
         else:
             plan = build_c_compile_plan(
@@ -327,6 +328,7 @@ class ExecutionService:
                 extra_flags=settings.extra_flags,
                 benchmark=False,
                 timeout_s=settings.timeout_s,
+                unbuffered_stdout=True,
             )
 
         self._start_compile(plan, used_compiler)
@@ -421,6 +423,7 @@ class ExecutionService:
                 cwd=source.parent,
                 extra_flags=settings.extra_flags,
                 timeout_s=settings.timeout_s,
+                unbuffered_stdout=True,
             )
         else:
             compile_plan = build_c_compile_plan(
@@ -430,6 +433,7 @@ class ExecutionService:
                 cwd=source.parent,
                 extra_flags=settings.extra_flags,
                 timeout_s=settings.timeout_s,
+                unbuffered_stdout=True,
             )
 
         self._start_compile(compile_plan, used_compiler)
@@ -650,6 +654,7 @@ class ExecutionService:
         summary = self._machine.process_exited(
             exit_code,
             crashed=crashed,
+            stderr=self._all_stderr_text(),
         )
 
         if self._mode == "python":
@@ -725,6 +730,16 @@ class ExecutionService:
         )
 
         self._start_run(plan)
+
+    def _all_stderr_text(self) -> str:
+        """Combine retained stderr output for crash/exception classification."""
+        if self._buffer is None:
+            return ""
+        parts = [line.text for line in self._buffer.lines_since(0) if line.stream == StreamTag.STDERR]
+        tail = self._buffer.pending_text(StreamTag.STDERR)
+        if tail:
+            parts.append(tail)
+        return "\n".join(parts)
 
     def _all_output_text(self) -> str:
         """Combine retained output for diagnostic parsing."""

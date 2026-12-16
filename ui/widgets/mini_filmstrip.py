@@ -156,7 +156,7 @@ class MiniFilmstrip(QScrollArea):
         super().__init__(parent)
         self.setObjectName("stageFilmstrip")
         self.setWidgetResizable(False)
-        self.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.setFrameShape(QScrollArea.Shape.StyledPanel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setFixedHeight(_FilmstripCanvas.THUMB_H + 2 * _FilmstripCanvas.PAD_Y + 2)

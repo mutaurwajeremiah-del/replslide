@@ -96,6 +96,7 @@ class PresentationService:
         self._window_mode: WindowMode = WindowMode.SEPARATE
         self._blank: BlankKind = BlankKind.NONE
         self._no_response: bool = False
+        self._powerpoint_busy: bool = False
         self._clicker_mode: bool = False
         self._prevent_sleep: bool = True
         self._deck_changed: bool = False
@@ -198,6 +199,7 @@ class PresentationService:
             self._window_mode = self._compute_ready_window_mode()
             self._blank = BlankKind.NONE
             self._no_response = False
+            self._powerpoint_busy = False
             self._last_notified_slide = self._snap.slide
             self._machine.fire(SessionEvent.OPENED)
             # In static/stills modes, render slide 1 still immediately if supported
@@ -589,6 +591,7 @@ class PresentationService:
             self._snap = replace(self._snap, running=False, end_of_show=False)
         self._blank = BlankKind.NONE
         self._no_response = False
+        self._powerpoint_busy = False
         self._window_mode = self._compute_ready_window_mode()
         self._publish()
         return self.view_state()
@@ -641,6 +644,7 @@ class PresentationService:
         self._snap = None
         self._blank = BlankKind.NONE
         self._no_response = False
+        self._powerpoint_busy = False
         self._deck_changed = False
         self._last_notified_slide = 0
         self._publish()
@@ -778,6 +782,9 @@ class PresentationService:
             return
         try:
             latest = self._backend.read_state()
+            if self._powerpoint_busy:
+                self._powerpoint_busy = False
+                logger.info("PowerPoint responded again; resuming normal polling.")
             if self._no_response:
                 self._no_response = False  # PowerPoint answered again
             if not latest.running:
@@ -1021,7 +1028,9 @@ class PresentationService:
     def _handle_backend_loss(self, exc: ComBackendError) -> None:
         if exc.info.code == "COM_BUSY":
             # "Call rejected / retry later" means PowerPoint is busy, not gone: keep the show.
-            logger.info("PowerPoint busy (%s); keeping the show.", exc.info.detail)
+            if not self._powerpoint_busy:
+                self._powerpoint_busy = True
+                logger.info("PowerPoint busy (%s); keeping the show.", exc.info.detail)
             if not self._no_response:
                 self._no_response = True
                 self._publish()
