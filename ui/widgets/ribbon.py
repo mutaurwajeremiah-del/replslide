@@ -1,0 +1,817 @@
+"""v2.0 workspace chrome (spec 2.4): command row, ribbon card, File / Run / Help dropdowns.
+
+Every control names a COMMAND_TABLE id from ``application.ribbon_map`` and calls the single
+``invoke(cmd_id)`` callback the window gives it (``MainWindow.execute_command``). Enabled state,
+disabled reasons and checked state are pushed in by ``WorkspaceChrome.sync`` from the same
+command-state map that drives the keyboard router, so there is one code path per action.
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Mapping, Optional, Sequence
+
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtGui import QKeyEvent, QMouseEvent
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSizePolicy,
+    QStackedWidget,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from application import ribbon_map as rm
+from contracts.commands import COMMAND_BY_ID
+from ui import chrome
+from ui.widgets.shared_chrome import PopoverItem, RibbonCardShell, StudioPopover, motion_duration
+
+Invoke = Callable[[str], object]
+
+
+def command_tooltip(cmd_id: str, label: str, shortcut: str, *, enabled: bool = True, reason: str = "") -> str:
+    """Tooltip text: the label with its shortcut, or the reason a disabled control is greyed out."""
+    base = f"{label} ({shortcut})" if shortcut else label
+    if not enabled and reason:
+        return f"{base} — {reason}"
+    return base
+
+
+class RibbonButton(QToolButton):
+    """One ribbon control bound to a command id (or a dropdown of command ids)."""
+
+    def __init__(self, item: rm.RibbonItem, invoke: Invoke, parent: QWidget, *, shortcut: str = "") -> None:
+        super().__init__(parent)
+        self.item = item
+        self.command_id = item.command_id
+        self._invoke = invoke
+        self._shortcut = shortcut
+        self._label = item.label or (COMMAND_BY_ID[item.command_id].label if item.command_id in COMMAND_BY_ID else item.command_id)
+        self._reason = ""
+        self.setText(self._label.replace("&", "&&"))
+        self.setAutoRaise(True)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.setAccessibleName(self._label)
+        self.setCheckable(item.checkable)
+        self.setProperty("ribbonSize", item.size)
+        self.setObjectName("ribbonButtonLarge" if item.size == "large" else "ribbonButton")
+        if item.icon:
+            chrome.bind_icon(self, item.icon, role="muted", size=22 if item.size == "large" else 16)
+        self._menu: Optional[QMenu] = None
+        if item.children:
+            self._menu = QMenu(self)
+            self._menu.setObjectName("ribbonMenu")
+            for child in item.children:
+                spec = COMMAND_BY_ID.get(child.command_id)
+                act = self._menu.addAction(child.label or (spec.label if spec else child.command_id))
+                act.setData(child.command_id)
+                act.triggered.connect(lambda _c=False, cid=child.command_id: self._invoke(cid))
+            self.setMenu(self._menu)
+            self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        else:
+            self.clicked.connect(self._on_clicked)
+        self.set_display("large" if item.size == "large" else item.size)
+        self._refresh_tooltip()
+
+    def _on_clicked(self) -> None:
+        if self.isCheckable():
+            # The real state comes back through sync(); don't let the click flip it on its own.
+            self.setChecked(not self.isChecked())
+        self._invoke(self.command_id)
+        host = self.window().findChild(WorkspaceChrome)
+        if host is not None and not self.item.checkable:
+            host.close_overlay()
+
+    def set_display(self, mode: str) -> None:
+        """mode: 'large' (icon over label), 'small' (icon + label) or 'icon' (icon only)."""
+        styles = {
+            "large": Qt.ToolButtonStyle.ToolButtonTextUnderIcon,
+            "small": Qt.ToolButtonStyle.ToolButtonTextBesideIcon,
+            "icon": Qt.ToolButtonStyle.ToolButtonIconOnly,
+        }
+        if not self.item.icon:
+            mode = "small"
+        if self.property("display") == mode:
+            return
+        self.setToolButtonStyle(styles.get(mode, styles["small"]))
+        self.setProperty("display", mode)
+        if mode == "large":
+            self.setMinimumHeight(0)
+            self.setMaximumHeight(16777215)
+        else:
+            self.setFixedHeight(22)
+        if self.item.icon:
+            chrome.bind_icon(self, self.item.icon, role="muted", size=22 if mode == "large" else 16)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def set_shortcut_text(self, shortcut: str) -> None:
+        self._shortcut = shortcut
+        self._refresh_tooltip()
+
+    def apply_state(self, *, enabled: bool, reason: str = "", checked: Optional[bool] = None) -> None:
+        self.setEnabled(enabled)
+        self._reason = reason
+        if checked is not None and self.isCheckable() and self.isChecked() != checked:
+            self.blockSignals(True)
+            self.setChecked(checked)
+            self.blockSignals(False)
+        self._refresh_tooltip()
+
+    def _refresh_tooltip(self) -> None:
+        self.setToolTip(command_tooltip(self.command_id, self._label, self._shortcut, enabled=self.isEnabled(), reason=self._reason))
+
+
+class RibbonGroupWidget(QFrame):
+    """A captioned group: large buttons side by side, small ones stacked three to a column."""
+
+    def __init__(self, group: rm.RibbonGroup, invoke: Invoke, shortcuts: Mapping[str, str], parent: QWidget) -> None:
+        super().__init__(parent)
+        self.group = group
+        self.setObjectName("ribbonGroup")
+        self.setProperty("contextual", bool(group.contextual))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(4, 2, 4, 0)
+        lay.setSpacing(0)
+        self.body = QWidget(self)
+        self.grid = QGridLayout(self.body)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(2)
+        self.grid.setVerticalSpacing(0)
+        lay.addWidget(self.body, 1)
+        self.caption = QLabel(group.caption, self)
+        self.caption.setObjectName("ribbonGroupCaption")
+        self.caption.setProperty("contextual", bool(group.contextual))
+        self.caption.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
+        lay.addWidget(self.caption)
+        self.buttons: list[RibbonButton] = [
+            RibbonButton(it, invoke, self.body, shortcut=shortcuts.get(it.command_id, "")) for it in group.items
+        ]
+        self._single = False
+        self._compact = 0
+        self._relayout()
+
+    def set_caption(self, text: str) -> None:
+        self.caption.setText(text)
+
+    def set_single_line(self, single: bool) -> None:
+        if single == self._single and hasattr(self, "_laid_out"):
+            return
+        self._laid_out = True
+        self._single = single
+        self.caption.setVisible(not single)
+        self._relayout()
+
+    def set_compact(self, level: int) -> None:
+        """0 = full labels; 1 = small buttons icon-only; 2 = large buttons drop to small icons too."""
+        if level == self._compact:
+            return
+        self._compact = level
+        self._relayout()
+
+    def _relayout(self) -> None:
+        while self.grid.count():
+            self.grid.takeAt(0)
+        col = 0
+        row = 0
+        for b in self.buttons:
+            large = b.item.size == "large"
+            if self._single:
+                b.set_display("icon" if (self._compact >= 1 and not large) or self._compact >= 2 else "small")
+                self.grid.addWidget(b, 0, col)
+                col += 1
+                continue
+            if large:
+                if row:
+                    col += 1
+                    row = 0
+                b.set_display("icon" if self._compact >= 2 else "large")
+                self.grid.addWidget(b, 0, col, 3, 1)
+                col += 1
+                continue
+            b.set_display("icon" if self._compact >= 1 or b.item.size == "icon" else "small")
+            self.grid.addWidget(b, row, col)
+            row += 1
+            if row == 3:
+                row = 0
+                col += 1
+        self.grid.invalidate()
+        self.layout().invalidate()
+        self.body.updateGeometry()
+
+
+class RibbonTabPage(QWidget):
+    """One tab's groups in a row; contextual groups sit at the right end and show only in their mode."""
+
+    def __init__(self, tab: rm.RibbonTab, invoke: Invoke, shortcuts: Mapping[str, str], parent: QWidget) -> None:
+        super().__init__(parent)
+        self.tab = tab
+        self.setObjectName("ribbonTabPage")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(6, 4, 30, 2)
+        lay.setSpacing(4)
+        self.groups: dict[str, RibbonGroupWidget] = {}
+        self._dividers: dict[str, QFrame] = {}
+        normal = [g for g in tab.groups if not g.contextual]
+        contextual = [g for g in tab.groups if g.contextual]
+        for i, g in enumerate(normal):
+            if i:
+                lay.addWidget(self._divider())
+            self.groups[g.id] = RibbonGroupWidget(g, invoke, shortcuts, self)
+            lay.addWidget(self.groups[g.id])
+        lay.addStretch(1)
+        for g in contextual:
+            d = self._divider()
+            self._dividers[g.id] = d
+            lay.addWidget(d)
+            w = RibbonGroupWidget(g, invoke, shortcuts, self)
+            self.groups[g.id] = w
+            lay.addWidget(w)
+            w.hide()
+            d.hide()
+        self._single = False
+
+    def _divider(self) -> QFrame:
+        d = QFrame(self)
+        d.setObjectName("ribbonDivider")
+        d.setFixedWidth(1)
+        d.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        return d
+
+    def buttons(self) -> list[RibbonButton]:
+        return [b for g in self.groups.values() for b in g.buttons]
+
+    def set_contextual(self, active: Mapping[str, str]) -> None:
+        """``active`` maps a mode key to the caption to show (e.g. 'annotation' -> 'Annotation · Stage')."""
+        for gid, w in self.groups.items():
+            mode = w.group.contextual
+            if not mode:
+                continue
+            on = mode in active
+            w.setVisible(on)
+            self._dividers[gid].setVisible(on)
+            if on:
+                w.set_caption(active[mode] or w.group.caption)
+        self.fit()
+
+    def set_single_line(self, single: bool) -> None:
+        self._single = single
+        for g in self.groups.values():
+            g.set_single_line(single)
+        self.fit()
+
+    def fit(self) -> None:
+        """Drop labels (Office-style) when the groups don't fit the card's width."""
+        host = self.parentWidget()
+        avail = host.width() if host is not None else self.width()  # stacked pages may lag behind
+        if avail <= 0:
+            return
+        # Office-style: drop labels group by group from the right until the row fits.
+        groups = [g for g in self.groups.values() if not g.isHidden()]
+        for g in groups:
+            g.set_compact(0)
+        if self.needed_width() <= avail:
+            return
+        for level in (1, 2):
+            for g in reversed(groups):
+                g.set_compact(level)
+                if self.needed_width() <= avail:
+                    return
+
+    def needed_width(self) -> int:
+        """Sum the visible groups' fresh size hints (the row layout caches stale ones)."""
+        lay = self.layout()
+        m = lay.contentsMargins()
+        shown = [g for g in self.groups.values() if not g.isHidden()]
+        dividers = sum(1 for d in self.findChildren(QFrame, "ribbonDivider") if not d.isHidden())
+        widths = sum(g.sizeHint().width() for g in shown)
+        return widths + dividers + lay.spacing() * (len(shown) + dividers) + m.left() + m.right()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self.fit()
+
+
+class _TabLabel(QToolButton):
+    double_clicked = Signal()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:  # noqa: N802
+        self.double_clicked.emit()
+        event.accept()
+
+
+class CommandRow(QFrame):
+    """File · Run ▾ · Home | Edit & View | Presentation | Tools · project name · Present · ?"""
+
+    tab_clicked = Signal(str)
+    tab_double_clicked = Signal(str)
+
+    def __init__(self, invoke: Invoke, parent: QWidget, *, height: int = 36) -> None:
+        super().__init__(parent)
+        self.setObjectName("commandRow")
+        self.setFixedHeight(height)
+        self._invoke = invoke
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 2, 8, 2)
+        lay.setSpacing(4)
+
+        self.btn_file = QToolButton(self)
+        self.btn_file.setObjectName("commandRowFile")
+        self.btn_file.setText("File")
+        self.btn_file.setAccessibleName("File menu")
+        self.btn_file.setToolTip("File")
+        lay.addWidget(self.btn_file)
+
+        run_box = QFrame(self)
+        run_box.setObjectName("runSplit")
+        rl = QHBoxLayout(run_box)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        self.btn_run = QToolButton(run_box)
+        self.btn_run.setObjectName("runSplitMain")
+        self.btn_run.setText("Run")
+        self.btn_run.setAccessibleName("Run active file")
+        self.btn_run.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        chrome.bind_icon(self.btn_run, "play", role="success", size=14)
+        self.btn_run.clicked.connect(lambda: self._invoke("run.run"))
+        self.btn_run_menu = QToolButton(run_box)
+        self.btn_run_menu.setObjectName("runSplitChevron")
+        self.btn_run_menu.setAccessibleName("Run options")
+        self.btn_run_menu.setToolTip("Run options")
+        chrome.bind_icon(self.btn_run_menu, "chevron-down", size=12)
+        rl.addWidget(self.btn_run)
+        rl.addWidget(self.btn_run_menu)
+        lay.addWidget(run_box)
+        lay.addSpacing(10)
+
+        self.tab_group = QButtonGroup(self)
+        self.tab_group.setExclusive(True)
+        self.tab_buttons: dict[str, _TabLabel] = {}
+        for tab in rm.TABS:
+            b = _TabLabel(self)
+            b.setObjectName("ribbonTab")
+            b.setText(tab.label.replace("&", "&&"))
+            b.setCheckable(True)
+            b.setAccessibleName(f"{tab.label} ribbon tab")
+            b.setToolTip(f"{tab.label} (double-click to pin or collapse the ribbon · Ctrl+F1)")
+            b.clicked.connect(lambda _c=False, t=tab.id: self.tab_clicked.emit(t))
+            b.double_clicked.connect(lambda t=tab.id: self.tab_double_clicked.emit(t))
+            self.tab_group.addButton(b)
+            self.tab_buttons[tab.id] = b
+            lay.addWidget(b)
+        lay.addStretch(1)
+
+        self.lbl_project = QLabel("", self)
+        self.lbl_project.setObjectName("commandRowProject")
+        lay.addWidget(self.lbl_project)
+        lay.addSpacing(8)
+
+        self.btn_present = QPushButton("Present", self)
+        self.btn_present.setObjectName("primaryButton")
+        self.btn_present.setToolTip("Start slide show from the current slide (F5) · End with Esc")
+        self.btn_present.setAccessibleName("Start or end slide show")
+        self.btn_present.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        chrome.decorate(self.btn_present, "presentation", role="on-accent")
+        lay.addWidget(self.btn_present)
+
+        self.btn_help = QToolButton(self)
+        self.btn_help.setObjectName("commandRowHelp")
+        self.btn_help.setAccessibleName("Help menu")
+        self.btn_help.setToolTip("Help")
+        chrome.bind_icon(self.btn_help, "help-circle", size=16)
+        lay.addWidget(self.btn_help)
+
+    def focusable_order(self) -> list[QWidget]:
+        return [self.btn_file, self.btn_run, *self.tab_buttons.values(), self.btn_present, self.btn_help]
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        """Left/Right move between the command row's controls once F10 has put focus here."""
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            order = self.focusable_order()
+            fw = QApplication.focusWidget()
+            if fw in order:
+                step = 1 if event.key() == Qt.Key.Key_Right else -1
+                order[(order.index(fw) + step) % len(order)].setFocus(Qt.FocusReason.TabFocusReason)
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+
+class WorkspaceChrome(QWidget):
+    """Command row + floating ribbon card, with Office's ribbon display options."""
+
+    display_changed = Signal(str, str)  # layout ("classic"/"single"), show ("always"/"tabs_only"/"auto")
+    shown_tab_changed = Signal(str)
+
+    def __init__(
+        self,
+        invoke: Invoke,
+        parent: QWidget,
+        *,
+        shortcuts: Optional[Mapping[str, str]] = None,
+        sizes: Optional[Mapping[str, int]] = None,
+        overlay_host: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("workspaceChrome")
+        sizes = dict(sizes or {})
+        self._invoke = invoke
+        self._shortcuts = dict(shortcuts or {})
+        self._threshold = int(sizes.get("ribbon_auto_min_height", 860))
+        self._overlay_host = overlay_host or parent
+        self._layout_mode = rm.LAYOUT_CLASSIC
+        self._show_mode = rm.SHOW_AUTO
+        self._content_height = 10_000
+        self._pinned = True
+        self._overlay_open = False
+        self._current_tab = "home"
+        self._recent_provider: Callable[[], Sequence[tuple[str, Callable[[], None]]]] = lambda: ()
+        self._toolchain_provider: Callable[[], str] = lambda: ""
+        self._trash_handler: Callable[[], None] = lambda: None
+        self._trash_enabled = False
+        self._trash_reason = ""
+        self._theme_handler: Callable[[], None] = lambda: None
+        self._enablement: dict[str, tuple[bool, str]] = {}
+        self._app_filter = False
+        self._anim: Optional[QVariantAnimation] = None
+        self.popover: Optional[StudioPopover] = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        self.command_row = CommandRow(invoke, self, height=int(sizes.get("command_row", 36)))
+        lay.addWidget(self.command_row)
+
+        self.card_holder = QWidget(self)
+        self.card_holder.setObjectName("ribbonCardHolder")
+        hl = QVBoxLayout(self.card_holder)
+        hl.setContentsMargins(8, 0, 8, 6)
+        hl.setSpacing(0)
+        self.card = RibbonCardShell(
+            self.card_holder,
+            classic_height=int(sizes.get("ribbon_classic", 92)),
+            single_height=int(sizes.get("ribbon_single", 40)),
+        )
+        cl = QVBoxLayout(self.card)
+        cl.setContentsMargins(2, 2, 2, 2)
+        cl.setSpacing(0)
+        self.stack = QStackedWidget(self.card)
+        cl.addWidget(self.stack)
+        self.pages: dict[str, RibbonTabPage] = {}
+        for tab in rm.TABS:
+            page = RibbonTabPage(tab, invoke, self._shortcuts, self.stack)
+            self.pages[tab.id] = page
+            self.stack.addWidget(page)
+        hl.addWidget(self.card)
+        lay.addWidget(self.card_holder)
+
+        self.btn_display = QToolButton(self.card)
+        self.btn_display.setObjectName("ribbonDisplayChevron")
+        self.btn_display.setAccessibleName("Ribbon display options")
+        self.btn_display.setToolTip("Ribbon display options")
+        self.btn_display.setAutoRaise(True)
+        chrome.bind_icon(self.btn_display, "chevron-down", size=12)
+        self.btn_display.setFixedSize(20, 20)
+        self.btn_display.clicked.connect(self.show_display_options)
+        self.card.installEventFilter(self)
+
+        row = self.command_row
+        row.tab_clicked.connect(self._on_tab_clicked)
+        row.tab_double_clicked.connect(lambda _t: self.toggle_pinned())
+        row.btn_file.clicked.connect(self.show_file_menu)
+        row.btn_run_menu.clicked.connect(self.show_run_menu)
+        row.btn_help.clicked.connect(self.show_help_menu)
+        row.tab_buttons["home"].setChecked(True)
+        self._apply()
+
+    # -- wiring from the window ------------------------------------------------------------
+
+    def set_providers(
+        self,
+        *,
+        recents: Optional[Callable[[], Sequence[tuple[str, Callable[[], None]]]]] = None,
+        toolchain: Optional[Callable[[], str]] = None,
+        trash: Optional[Callable[[], None]] = None,
+        theme: Optional[Callable[[], None]] = None,
+    ) -> None:
+        if recents is not None:
+            self._recent_provider = recents
+        if toolchain is not None:
+            self._toolchain_provider = toolchain
+        if trash is not None:
+            self._trash_handler = trash
+        if theme is not None:
+            self._theme_handler = theme
+        for b in self.all_buttons():
+            if b.command_id == rm.SPECIAL_THEME:
+                try:
+                    b.clicked.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+                b.clicked.connect(lambda: self._theme_handler())
+
+    def set_shortcuts(self, shortcuts: Mapping[str, str]) -> None:
+        self._shortcuts = dict(shortcuts)
+        for b in self.all_buttons():
+            b.set_shortcut_text(self._shortcuts.get(b.command_id, ""))
+        self.command_row.btn_run.setToolTip(command_tooltip("run.run", "Run", self._shortcuts.get("run.run", "")))
+
+    def all_buttons(self) -> list[RibbonButton]:
+        return [b for p in self.pages.values() for b in p.buttons()]
+
+    def buttons_for(self, cmd_id: str) -> list[RibbonButton]:
+        return [b for b in self.all_buttons() if b.command_id == cmd_id]
+
+    def sync(
+        self,
+        enablement: Mapping[str, tuple[bool, str]],
+        checked: Mapping[str, bool],
+        contextual: Mapping[str, str],
+        *,
+        trash: tuple[bool, str] = (False, ""),
+    ) -> None:
+        """Push command state into every control (one source: command_state via the window)."""
+        self._enablement = dict(enablement)
+        self._trash_enabled, self._trash_reason = trash
+        for b in self.all_buttons():
+            if b.command_id == rm.SPECIAL_THEME or not b.command_id:
+                continue
+            en, reason = enablement.get(b.command_id, (True, ""))
+            b.apply_state(enabled=en, reason=reason, checked=checked.get(b.command_id))
+        en, reason = enablement.get("run.run", (True, ""))
+        self.command_row.btn_run.setEnabled(en)
+        self.command_row.btn_run.setToolTip(
+            command_tooltip("run.run", "Run", self._shortcuts.get("run.run", ""), enabled=en, reason=reason)
+        )
+        before = dict(getattr(self, "_contextual", {}))
+        if dict(contextual) == before:
+            return
+        self._contextual = dict(contextual)
+        for page in self.pages.values():
+            page.set_contextual(contextual)
+        newly = set(contextual) - set(before)
+        if newly & {"annotation", "spotlight", "whiteboard"} and self._current_tab != "home":
+            self.select_tab("home", reveal=False)
+
+    def set_project_name(self, name: str) -> None:
+        self.command_row.lbl_project.setText(name)
+        self.command_row.lbl_project.setToolTip(name)
+
+    # -- tabs and display options ------------------------------------------------------------
+
+    @property
+    def current_tab(self) -> str:
+        return self._current_tab
+
+    @property
+    def layout_mode(self) -> str:
+        return self._layout_mode
+
+    @property
+    def show_mode(self) -> str:
+        return self._show_mode
+
+    @property
+    def is_pinned(self) -> bool:
+        return self._pinned
+
+    @property
+    def overlay_open(self) -> bool:
+        return self._overlay_open
+
+    def select_tab(self, tab_id: str, *, reveal: bool = True) -> None:
+        if tab_id not in self.pages:
+            return
+        self._current_tab = tab_id
+        self.stack.setCurrentWidget(self.pages[tab_id])
+        self.command_row.tab_buttons[tab_id].setChecked(True)
+        self.pages[tab_id].fit()
+        self.shown_tab_changed.emit(tab_id)
+        if reveal and not self._pinned:
+            self.open_overlay()
+
+    def _on_tab_clicked(self, tab_id: str) -> None:
+        if not self._pinned and self._overlay_open and tab_id == self._current_tab:
+            self.close_overlay()
+            return
+        self.select_tab(tab_id)
+
+    def set_display(self, layout_mode: str, show_mode: str, *, emit: bool = False) -> None:
+        self._layout_mode = rm.LAYOUT_SINGLE if layout_mode == rm.LAYOUT_SINGLE else rm.LAYOUT_CLASSIC
+        self._show_mode = show_mode if show_mode in (rm.SHOW_ALWAYS, rm.SHOW_TABS_ONLY, rm.SHOW_AUTO) else rm.SHOW_AUTO
+        self._apply()
+        if emit:
+            self.display_changed.emit(self._layout_mode, self._show_mode)
+
+    def set_content_height(self, height: int) -> None:
+        self._content_height = int(height)
+        if self._show_mode == rm.SHOW_AUTO:
+            self._apply()
+
+    def toggle_pinned(self) -> None:
+        """Double-click a tab label or Ctrl+F1: pinned <-> tabs only (as in Office)."""
+        self.set_display(self._layout_mode, rm.toggled_show_mode(self._pinned), emit=True)
+
+    def _apply(self) -> None:
+        single = self._layout_mode == rm.LAYOUT_SINGLE
+        self.card.set_layout_mode(self._layout_mode)
+        for page in self.pages.values():
+            page.set_single_line(single)
+        pinned = rm.ribbon_pinned(self._show_mode, self._content_height, self._threshold)
+        if pinned != self._pinned or not hasattr(self, "_applied_once"):
+            self._applied_once = True
+            self._pinned = pinned
+            if pinned:
+                self.close_overlay(animate=False)
+                self._dock_card()
+                self.card_holder.show()
+            else:
+                self.card_holder.hide()
+        self._place_chevron()
+
+    def _dock_card(self) -> None:
+        if self.card.parentWidget() is not self.card_holder:
+            self.card.setParent(self.card_holder)
+            self.card_holder.layout().addWidget(self.card)
+        self.card.setMinimumHeight(self.card.maximumHeight())
+        self.card.show()
+
+    def _place_chevron(self) -> None:
+        self.btn_display.move(self.card.width() - self.btn_display.width() - 6, self.card.height() - self.btn_display.height() - 4)
+        self.btn_display.raise_()
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if watched is self.card and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self._place_chevron()
+        if self._overlay_open and event.type() == QEvent.Type.MouseButtonPress and isinstance(event, QMouseEvent):
+            gp = event.globalPosition().toPoint()
+            inside = QRect(self.card.mapToGlobal(QPoint(0, 0)), self.card.size()).contains(gp) or QRect(
+                self.command_row.mapToGlobal(QPoint(0, 0)), self.command_row.size()
+            ).contains(gp)
+            popup_open = QApplication.activePopupWidget() is not None or (
+                self.popover is not None and self.popover.isVisible()
+            )
+            if not inside and not popup_open:
+                self.close_overlay()
+        if self._overlay_open and event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+            if event.key() == Qt.Key.Key_Escape:
+                self.close_overlay()
+                return True
+        return False
+
+    # -- collapsed ribbon: reveal as an overlay (no reflow) -----------------------------------
+
+    def open_overlay(self) -> None:
+        if self._pinned or self._overlay_open:
+            return
+        host = self._overlay_host
+        self._overlay_open = True
+        self.card.setParent(host)
+        top_left = self.command_row.mapTo(host, QPoint(0, self.command_row.height()))
+        full_h = self.card.maximumHeight()
+        x = top_left.x() + 8
+        w = max(200, self.command_row.width() - 16)
+        self.card.setGeometry(x, top_left.y(), w, full_h)
+        self.card.show()
+        self.card.raise_()
+        self._place_chevron()
+        dur = motion_duration(180)
+        if dur > 0:
+            self.card.setMinimumHeight(0)
+            anim = QVariantAnimation(self)
+            anim.setStartValue(max(1, full_h // 3))
+            anim.setEndValue(full_h)
+            anim.setDuration(dur)
+            anim.valueChanged.connect(lambda v: self.card.setFixedHeight(int(v)) if self._overlay_open else None)
+            anim.finished.connect(lambda: self.card.setFixedHeight(full_h))
+            self._anim = anim
+            anim.start()
+        if not self._app_filter:
+            QApplication.instance().installEventFilter(self)
+            self._app_filter = True
+
+    def close_overlay(self, *, animate: bool = True) -> None:  # noqa: ARG002 - closing is instant (t-fast)
+        if not self._overlay_open:
+            return
+        self._overlay_open = False
+        if self._anim is not None:
+            self._anim.stop()
+            self._anim = None
+        if self._app_filter:
+            QApplication.instance().removeEventFilter(self)
+            self._app_filter = False
+        self.card.hide()
+        self.card.set_layout_mode(self._layout_mode)
+        self._dock_card()
+        if not self._pinned:
+            self.card.hide()
+
+    # -- dropdowns ----------------------------------------------------------------------------
+
+    def _popover(self, anchor: QWidget, *, min_width: int = 260) -> StudioPopover:
+        if self.popover is not None:
+            self.popover.close_popover(restore_focus=False)
+            self.popover.deleteLater()
+        pop = StudioPopover(self.window(), anchor=anchor, min_width=min_width, max_width=420)
+        pop.setObjectName("commandRowPopover")
+        self.popover = pop
+        return pop
+
+    def _entry_items(self, entries: Sequence[rm.MenuEntry]) -> list[Optional[PopoverItem]]:
+        out: list[Optional[PopoverItem]] = []
+        for e in entries:
+            if e.command_id == "-":
+                out.append(None)
+                continue
+            if e.command_id == rm.SPECIAL_RECENTS:
+                for title, fn in list(self._recent_provider())[:5]:
+                    out.append(PopoverItem(title, on_trigger=fn, icon="history"))
+                continue
+            if e.command_id == rm.SPECIAL_TRASH_FILE:
+                out.append(
+                    PopoverItem(
+                        e.label,
+                        on_trigger=self._trash_handler,
+                        icon=e.icon,
+                        danger=True,
+                        enabled=self._trash_enabled,
+                        disabled_reason=self._trash_reason or "Open a source file that isn't read-only first.",
+                    )
+                )
+                continue
+            if e.children:
+                out.append(PopoverItem(e.label, icon=e.icon or None, submenu_items=self._entry_items(e.children)))
+                continue
+            en, reason = self._enablement.get(e.command_id, (True, ""))
+            spec = COMMAND_BY_ID.get(e.command_id)
+            out.append(
+                PopoverItem(
+                    e.label or (spec.label if spec else e.command_id),
+                    on_trigger=lambda cid=e.command_id: self._invoke(cid),
+                    icon=e.icon or None,
+                    shortcut=self._shortcuts.get(e.command_id, ""),
+                    enabled=en,
+                    disabled_reason=reason,
+                    command_id=e.command_id,
+                    danger=e.danger,
+                )
+            )
+        return out
+
+    def show_file_menu(self) -> StudioPopover:
+        pop = self._popover(self.command_row.btn_file, min_width=280)
+        pop.set_items(self._entry_items(rm.FILE_MENU))
+        pop.popup_beside(self.command_row.btn_file)
+        return pop
+
+    def show_run_menu(self) -> StudioPopover:
+        pop = self._popover(self.command_row.btn_run_menu, min_width=300)
+        status = self._toolchain_provider() or "No toolchain detected"
+        lbl = QLabel(status, pop.header_bar)
+        lbl.setObjectName("runToolchainStatus")
+        pop.header_layout.addWidget(lbl, 1)
+        pop.header_bar.show()
+        self.lbl_toolchain = lbl
+        pop.set_items(self._entry_items(rm.RUN_MENU))
+        pop.popup_beside(self.command_row.btn_run)
+        return pop
+
+    def show_help_menu(self) -> StudioPopover:
+        pop = self._popover(self.command_row.btn_help, min_width=260)
+        pop.set_items(self._entry_items(rm.HELP_MENU))
+        btn = self.command_row.btn_help
+        pt = btn.mapToGlobal(QPoint(btn.width() - 260, btn.height() + 4))
+        pop.popup_at(pt)
+        return pop
+
+    def show_display_options(self) -> StudioPopover:
+        pop = self._popover(self.btn_display, min_width=260)
+
+        def pick(layout_mode: Optional[str] = None, show_mode: Optional[str] = None) -> Callable[[], None]:
+            return lambda: self.set_display(layout_mode or self._layout_mode, show_mode or self._show_mode, emit=True)
+
+        pop.add_section_label("Ribbon layout")
+        for title, mode in (("Classic ribbon", rm.LAYOUT_CLASSIC), ("Single line ribbon", rm.LAYOUT_SINGLE)):
+            pop.add_item(PopoverItem(title, on_trigger=pick(layout_mode=mode), checkable=True, checked=self._layout_mode == mode))
+        pop.add_separator()
+        pop.add_section_label("Show ribbon")
+        for title, mode, sc in (
+            ("Always show", rm.SHOW_ALWAYS, ""),
+            ("Show tabs only", rm.SHOW_TABS_ONLY, ""),
+            ("Adjust automatically", rm.SHOW_AUTO, ""),
+        ):
+            pop.add_item(PopoverItem(title, on_trigger=pick(show_mode=mode), checkable=True, checked=self._show_mode == mode, shortcut=sc))
+        g = self.btn_display.mapToGlobal(QPoint(self.btn_display.width() - 260, self.btn_display.height() + 4))
+        pop.popup_at(g)
+        return pop
+
+    def focus_command_row(self) -> None:
+        """F10: put keyboard focus on the command row (File first)."""
+        self.command_row.btn_file.setFocus(Qt.FocusReason.ShortcutFocusReason)

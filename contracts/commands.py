@@ -359,6 +359,8 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("file.new_from_template", "New from Template…", None, "App", "always"),
     CommandSpec("help.restore_samples", "Restore Sample Projects", None, "App", "always"),
     CommandSpec("tools.machine_readiness", "Machine Readiness", None, "App", "always"),
+    # v2.0 Slice C: Ctrl+F1 toggles the ribbon between pinned and tabs only (spec 2.4).
+    CommandSpec("view.toggle_ribbon", "Collapse or Pin the Ribbon", "Ctrl+F1", "App", "always"),
 )
 
 ALL_COMMAND_IDS = frozenset(c.id for c in COMMAND_TABLE)

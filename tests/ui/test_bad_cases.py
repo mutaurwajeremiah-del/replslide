@@ -397,7 +397,7 @@ def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeyp
         QApplication.processEvents()
 
     w.activateWindow()
-    for where in (w.workbench.editor, w.stage.canvas, w.menuBar()):
+    for where in (w.workbench.editor, w.stage.canvas, w.ribbon_chrome.command_row.btn_file):
         press(where)
         open_now = studios()
         assert len(open_now) == 1, (where, open_now)

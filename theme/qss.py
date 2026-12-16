@@ -499,4 +499,33 @@ QListWidget#projectsList::item:selected {{ background: {c('accent-subtle')}; }}
 QLineEdit#projectSearch {{ border-radius: {r}px; padding: 4px 10px; }}
 QLabel#resolvedPath {{ color: {c('text')}; font-size: {sub}px; }}
 QLabel#resolvedPath[state="error"] {{ color: {c('error')}; }}
+
+/* ---------- v2.0 workspace chrome: command row + ribbon card (spec 2.4) ---------- */
+QWidget#workspaceChrome, QWidget#ribbonCardHolder {{ background: {chrome_bg}; }}
+QFrame#commandRow {{ background: {chrome_bg}; border: none; }}
+QFrame#commandRow QToolButton {{ color: {c('text')}; background: transparent; border: none; border-radius: {r_sm}px; padding: 3px 10px; font-size: {body}px; }}
+QFrame#commandRow QToolButton:hover {{ background: {hover_bg}; }}
+QFrame#commandRow QToolButton#ribbonTab {{ border-radius: 0; border-bottom: 2px solid transparent; padding: 4px 10px 2px 10px; }}
+QFrame#commandRow QToolButton#ribbonTab:checked {{ color: {c('accent')}; border-bottom: 2px solid {c('accent')}; font-weight: 600; }}
+QFrame#commandRow QToolButton#ribbonTab:hover {{ background: {hover_bg}; border-radius: {r_sm}px; }}
+QFrame#runSplit {{ background: transparent; border: 1px solid {c('border')}; border-radius: {r_sm}px; }}
+QFrame#runSplit QToolButton#runSplitMain {{ border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 2px 8px; }}
+QFrame#runSplit QToolButton#runSplitChevron {{ border-left: 1px solid {c('border')}; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 2px 4px; }}
+QLabel#commandRowProject {{ color: {c('text-muted')}; font-size: {sub}px; }}
+QStackedWidget, QWidget#ribbonTabPage {{ background: transparent; }}
+QFrame#ribbonGroup {{ background: transparent; border: none; }}
+QLabel#ribbonGroupCaption {{ color: {c('text-muted')}; font-size: {caption}px; padding-bottom: 1px; }}
+QLabel#ribbonGroupCaption[contextual="true"] {{ color: {c('accent')}; font-weight: 600; }}
+QFrame#ribbonGroup[contextual="true"] {{ background: {c('accent-subtle')}; border-radius: {r}px; }}
+QFrame#ribbonDivider {{ background: {c('border')}; border: none; margin: 6px 0 6px 0; }}
+QToolButton#ribbonButton, QToolButton#ribbonButtonLarge {{ color: {c('text')}; background: transparent; border: 1px solid transparent; border-radius: {r_sm}px; padding: 1px 5px; font-size: {sub}px; }}
+QToolButton#ribbonButtonLarge {{ padding: 3px 6px; min-width: 44px; }}
+QToolButton#ribbonButton, QToolButton#ribbonButtonLarge[display="small"], QToolButton#ribbonButtonLarge[display="icon"] {{ min-height: 0; max-height: 22px; padding: 0 5px; }}
+QToolButton#ribbonButton:hover, QToolButton#ribbonButtonLarge:hover {{ background: {hover_bg}; }}
+QToolButton#ribbonButton:checked, QToolButton#ribbonButtonLarge:checked {{ background: {c('accent-subtle')}; border: 1px solid {c('accent')}; color: {c('accent')}; }}
+QToolButton#ribbonButton:disabled, QToolButton#ribbonButtonLarge:disabled {{ color: {c('text-disabled')}; }}
+QToolButton#ribbonButton::menu-indicator, QToolButton#ribbonButtonLarge::menu-indicator {{ image: none; width: 0; }}
+QToolButton#ribbonDisplayChevron {{ background: transparent; border: none; border-radius: {r_sm}px; }}
+QToolButton#ribbonDisplayChevron:hover {{ background: {hover_bg}; }}
+QLabel#runToolchainStatus {{ color: {c('text-muted')}; font-size: {caption}px; }}
 """

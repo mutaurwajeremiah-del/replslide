@@ -6,7 +6,7 @@ import logging
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QByteArray, QEvent, QEventLoop, QFile, QPoint, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QImage, QKeyEvent, QTextDocument
@@ -463,47 +463,121 @@ class MainWindow(QMainWindow):
             pal.resync_position()
 
     def _build_command_bar(self, page_layout: QVBoxLayout) -> None:
-        """Global command bar: workbench modes, build/run, annotate, layout and Present."""
-        bar = QFrame(self.workspace_page)
-        bar.setObjectName("commandBar")
-        bar.setFixedHeight(self.tokens.size("command_bar"))
-        row = QHBoxLayout(bar)
-        row.setContentsMargins(14, 0, 14, 0)
-        row.setSpacing(8)
+        """v2.0 workspace chrome (spec 2.4): command row + ribbon card replace the menu bar and toolbar."""
+        from ui.widgets.ribbon import WorkspaceChrome
+
+        sizes = {k: self.tokens.size(k) for k in ("command_row", "ribbon_classic", "ribbon_single", "ribbon_auto_min_height")}
+        self.ribbon_chrome = WorkspaceChrome(
+            self.execute_command,
+            self.workspace_page,
+            shortcuts=self._command_shortcuts(),
+            sizes=sizes,
+            overlay_host=self.workspace_page,
+        )
+        rc = self.ribbon_chrome
+        rc.set_providers(
+            recents=self._recent_project_entries,
+            toolchain=self._toolchain_status_text,
+            trash=self._move_active_file_to_trash,
+            theme=self._cycle_theme,
+        )
+        rc.display_changed.connect(self._on_ribbon_display_changed)
+        # The workbench's mode switcher and Build/Run/Annotate cluster now live in the ribbon as
+        # command buttons. The old widgets stay alive (hidden) because they hold pane state.
         switcher, cluster = self.workbench.detach_commands()
-        switcher.setParent(bar)
-        cluster.setParent(bar)
-        row.addWidget(switcher)
-        row.addWidget(chrome.divider(bar))
-        row.addWidget(cluster)
-        row.addStretch(1)
+        self._legacy_command_holder = QWidget(self.workspace_page)
+        holder_l = QHBoxLayout(self._legacy_command_holder)
+        holder_l.addWidget(switcher)
+        holder_l.addWidget(cluster)
+        self._legacy_command_holder.hide()
 
-        self.btn_layout_split = chrome.tool_button(bar, text="Split", icon="columns", tip="Lab and Stage side by side (Ctrl+Shift+0)", checkable=True)
-        self.btn_layout_code = chrome.tool_button(bar, text="Lab", icon="panel-left", tip="Lab only (Ctrl+Shift+1)", checkable=True)
-        self.btn_layout_stage = chrome.tool_button(bar, text="Stage", icon="panel-right", tip="Stage only (Ctrl+Shift+2)", checkable=True)
-        self._layout_group = QButtonGroup(bar)
-        self._layout_group.setExclusive(True)
-        for b in (self.btn_layout_split, self.btn_layout_code, self.btn_layout_stage):
-            self._layout_group.addButton(b)
-        self.btn_layout_split.setChecked(True)
-        self.btn_layout_split.clicked.connect(lambda: self.execute_command("view.restore_split"))
-        self.btn_layout_code.clicked.connect(lambda: self.execute_command("view.max_workbench"))
-        self.btn_layout_stage.clicked.connect(lambda: self.execute_command("view.max_stage"))
-        row.addWidget(chrome.segmented(bar, (self.btn_layout_split, self.btn_layout_code, self.btn_layout_stage)))
-        self.btn_layout_presets = build_layout_preset_button(bar, self.execute_command)  # P2-15
-        row.addWidget(self.btn_layout_presets)
-        row.addWidget(chrome.divider(bar))
+        def first(cid: str):
+            return rc.pages["home"].groups["layout"].buttons[
+                [b.command_id for b in rc.pages["home"].groups["layout"].buttons].index(cid)
+            ]
 
-        self.btn_present = QPushButton("Present", bar)
-        self.btn_present.setObjectName("primaryButton")
-        self.btn_present.setToolTip("Start slide show from the current slide (F5) · End with Esc")
-        self.btn_present.setAccessibleName("Start or end slide show")
-        self.btn_present.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        chrome.decorate(self.btn_present, "presentation", role="on-accent")
+        self.btn_layout_split = first("view.restore_split")
+        self.btn_layout_code = first("view.max_workbench")
+        self.btn_layout_stage = first("view.max_stage")
+        self.btn_layout_presets = rc.pages["home"].groups["layout"].buttons[-1]  # P2-15 Presets ▾
+        self.btn_present = rc.command_row.btn_present
         self.btn_present.clicked.connect(self.stage._on_start_or_end_clicked)
-        row.addWidget(self.btn_present)
-        self.command_bar = bar
-        page_layout.insertWidget(0, bar)
+        self.command_row = rc.command_row
+        self.command_bar = rc  # code focus hides the whole chrome (P2-16)
+        page_layout.insertWidget(0, rc)
+
+    def _command_shortcuts(self) -> dict[str, str]:
+        overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
+        return {spec.id: overrides.get(spec.id, spec.shortcut or "") for spec in COMMAND_TABLE}
+
+    def _recent_project_entries(self) -> list[tuple[str, Callable[[], None]]]:
+        out: list[tuple[str, Callable[[], None]]] = []
+        for e in self.controller.recent_projects():
+            if getattr(e, "missing", False):
+                continue
+            out.append((e.name or Path(e.path).name, lambda p=e.path: self._open_recent_path(p)))
+            if len(out) == 5:
+                break
+        return out
+
+    def _toolchain_status_text(self) -> str:
+        env = self.controller.environment_view()
+        parts = []
+        cc = env.c_compiler
+        if cc.found:
+            parts.append(" ".join(x for x in (cc.name or "C compiler", cc.version) if x))
+        py = env.python
+        if getattr(py, "found", False):
+            parts.append(" ".join(x for x in ("Python", getattr(py, "version", "")) if x))
+        return " · ".join(parts)
+
+    def _on_ribbon_display_changed(self, layout_mode: str, show_mode: str) -> None:
+        s = self.controller.settings
+        s.set("appearance.ribbon_layout", layout_mode)
+        s.set("appearance.ribbon_show", show_mode)
+
+    def _ribbon_checked_state(self) -> dict[str, bool]:
+        wb = self.workbench
+        ov = self._active_annotation_overlay()
+        mode = wb.mode
+        lab_only = self.stage.isHidden() and not wb.isHidden()
+        stage_only = wb.isHidden() and not self.stage.isHidden()
+        return {
+            "bench.mode_code": mode is WorkbenchMode.CODE,
+            "bench.mode_notes": mode is WorkbenchMode.NOTES,
+            "bench.mode_board": mode is WorkbenchMode.BOARD,
+            "bench.mode_image": mode is WorkbenchMode.IMAGE,
+            "annot.toggle": bool(ov._armed),
+            "annot.spotlight_toggle": bool(ov._spotlight.active),
+            "view.restore_split": not lab_only and not stage_only,
+            "view.max_workbench": lab_only,
+            "view.max_stage": stage_only,
+            "view.toggle_bottom_panel": not self.bottom_panel.is_collapsed,
+            "view.speaker_notes": self.stage.btn_notes.isChecked(),
+            "view.code_focus": self.code_focus.active,
+            "view.projector_preset": self._projector_active,
+            "present.clicker_mode": self.controller.presentation.view_state().clicker_mode,
+            "edit.tab_moves_focus": self.workbench.editor._tab_moves_focus,
+        }
+
+    def _ribbon_contextual_state(self) -> dict[str, str]:
+        ov = self._active_annotation_overlay()
+        pane = "Stage" if str(getattr(ov._pane, "value", ov._pane)).lower() == "stage" else "Lab"
+        if ov is getattr(self, "external_stage_overlay", None):
+            pane = "Stage (PowerPoint)"
+        out: dict[str, str] = {}
+        if ov._armed:
+            out["annotation"] = f"Annotation · {pane}" if pane else "Annotation"
+        if ov._spotlight.active:
+            out["spotlight"] = f"Spotlight · {pane}" if pane else "Spotlight"
+        mode = self.workbench.mode
+        if mode is WorkbenchMode.CODE:
+            out["code"] = "Code"
+        elif mode is WorkbenchMode.NOTES:
+            out["notes"] = "Notes"
+        elif mode is WorkbenchMode.BOARD:
+            out["whiteboard"] = "Whiteboard"
+        return out
 
     def _apply_bottom_preset(self, key: str) -> None:
         total = max(300, sum(self.v_splitter.sizes()))
@@ -519,43 +593,28 @@ class MainWindow(QMainWindow):
         self.stage.set_maximised(self.workbench.isHidden() and not self.stage.isHidden())  # P3-29
         if not hasattr(self, "btn_layout_split"):
             return
-        if self.workbench.isHidden() and not self.stage.isHidden():
-            self.btn_layout_stage.setChecked(True)
-        elif self.stage.isHidden() and not self.workbench.isHidden():
-            self.btn_layout_code.setChecked(True)
-        else:
-            self.btn_layout_split.setChecked(True)
+        checks = self._ribbon_checked_state()
+        for btn in self.ribbon_chrome.all_buttons():
+            if btn.command_id in ("view.restore_split", "view.max_workbench", "view.max_stage"):
+                btn.apply_state(enabled=btn.isEnabled(), reason=btn._reason, checked=checks[btn.command_id])
         self.workbench.btn_maximize.blockSignals(True)
         self.workbench.btn_maximize.setChecked(self.stage.isHidden())
         self.workbench.btn_maximize.blockSignals(False)
 
     def _build_menus(self) -> None:
+        """One QAction per command (state + trigger), with no visible menu bar (spec 2.4).
+
+        The ribbon, the File / Run / Help dropdowns and the keyboard router all reach the same
+        ``execute_command``; these actions keep enabled state, reason tooltips and checked state.
+        """
         mb = self.menuBar()
         mb.clear()
-        menus: dict[str, QMenu] = {
-            "file": mb.addMenu("&File"),
-            "edit": mb.addMenu("&Edit"),
-            "view": mb.addMenu("&View"),
-            "present": mb.addMenu("&Presentation"),
-            "annot": mb.addMenu("&Annotate"),
-            "run": mb.addMenu("&Run"),
-            "tools": mb.addMenu("&Tools"),
-            "help": mb.addMenu("&Help"),
-        }
-
+        mb.hide()
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
+        for old in self._actions.values():
+            old.deleteLater()
+        self._actions = {}
         for spec in COMMAND_TABLE:
-            prefix = spec.id.split(".")[0]
-            target_menu = menus.get(
-                {
-                    "bench": "view",
-                    "tabs": "view",
-                    "focus": "view",
-                    "cue": "present",
-                    "notes": "edit",
-                }.get(prefix, prefix),
-                menus["tools"],
-            )
             sc = overrides.get(spec.id, spec.shortcut or "")
             label_txt = f"{spec.label}\t{sc}" if sc else spec.label
             act = QAction(label_txt, self)
@@ -563,28 +622,14 @@ class MainWindow(QMainWindow):
             if spec.id in ("view.projector_preset", "present.clicker_mode", "edit.tab_moves_focus"):
                 act.setCheckable(True)
             act.triggered.connect(lambda _checked=False, cid=spec.id: self.execute_command(cid))
-            target_menu.addAction(act)
             self._actions[spec.id] = act
 
-            if spec.id in (
-                "file.close_project",
-                "file.save_all",
-                "file.export_project",
-                "edit.redo",
-                "edit.goto_line",
-                "view.stage_mode",
-                "view.zoom_reset",
-                "present.goto",
-                "annot.spotlight_toggle",
-                "run.stop",
-            ):
-                target_menu.addSeparator()
-
-        # Extra helpful File menu action: Delete Active Source File to Recycle Bin
-        self._act_trash_file = QAction("Move Active File to Recycle Bin", self)
-        self._act_trash_file.triggered.connect(self._move_active_file_to_trash)
-        menus["file"].insertAction(self._actions["file.settings"], self._act_trash_file)
-        menus["file"].insertSeparator(self._actions["file.settings"])
+        # The existing "Move Active File to Recycle Bin" action (File dropdown, danger section).
+        if not hasattr(self, "_act_trash_file"):
+            self._act_trash_file = QAction("Move Active File to Recycle Bin", self)
+            self._act_trash_file.triggered.connect(self._move_active_file_to_trash)
+        if hasattr(self, "ribbon_chrome"):
+            self.ribbon_chrome.set_shortcuts(self._command_shortcuts())
 
     def _build_status_bar(self) -> None:
         sb = self.statusBar()
@@ -1157,6 +1202,8 @@ class MainWindow(QMainWindow):
                 self._restore_sample_projects()
             elif cmd_id == "tools.machine_readiness":
                 self._open_machine_readiness()
+            elif cmd_id == "view.toggle_ribbon":
+                self.ribbon_chrome.toggle_pinned()
             else:
                 return False
 
@@ -1171,6 +1218,7 @@ class MainWindow(QMainWindow):
 
     def _on_project_state(self, state: ProjectViewState) -> None:
         self.setWindowTitle(f"{state.name} — ReplSlide")
+        self.ribbon_chrome.set_project_name(state.name)
         self.pages.setCurrentIndex(1)
         if getattr(self, "_workspace_type_applied_for", None) != state.path:
             self._workspace_type_applied_for = state.path
@@ -1407,6 +1455,9 @@ class MainWindow(QMainWindow):
         chord = qt_event_to_chord(event)
         if chord is None:
             return False
+        if str(chord) == "F10" and self.pages.currentIndex() == 1 and QApplication.activeModalWidget() is None:
+            self.ribbon_chrome.focus_command_row()  # spec 2.4: F10 focuses the command row
+            return True
 
         active_modal = QApplication.activeModalWidget()
         dialog_open = isinstance(active_modal, QDialog)
@@ -1586,6 +1637,13 @@ class MainWindow(QMainWindow):
                 and not self.controller.is_buffer_read_only(self.controller.tabs.active)
             )
         )
+        if hasattr(self, "ribbon_chrome"):
+            self.ribbon_chrome.sync(
+                {cid: (e.enabled, e.reason or "") for cid, e in en_map.items()},
+                self._ribbon_checked_state(),
+                self._ribbon_contextual_state(),
+                trash=(self._act_trash_file.isEnabled(), "" if self._act_trash_file.isEnabled() else "Open a source file that isn't read-only first."),
+            )
 
     def _apply_all_settings_and_theme(self) -> None:
         s = self.controller.settings
@@ -1595,6 +1653,10 @@ class MainWindow(QMainWindow):
         if self._projector_active:
             pref = getattr(self, "_projector_theme", "light")
         self.theme_manager.apply(pref, touch=touch_ui, projector=self._projector_active)
+        if hasattr(self, "ribbon_chrome"):
+            self.ribbon_chrome.set_display(
+                str(s.get("appearance.ribbon_layout") or "classic"), str(s.get("appearance.ribbon_show") or "auto")
+            )
 
         chosen_fam = str(s.get("editor.code_font_family") or "").strip()
         stack = tuple(self.tokens.stack("code_stack"))
@@ -2218,8 +2280,9 @@ class MainWindow(QMainWindow):
 
     def _on_page_changed(self, index: int) -> None:
         on_home = index == 0
-        # Spec 2.1: nothing from the studio chrome (menus, status bar) shows on the welcome page.
-        self.menuBar().setVisible(not on_home)
+        # Spec 2.1: nothing from the studio chrome (status bar) shows on the welcome page; the
+        # menu bar is gone everywhere (spec 2.4: the command row and ribbon replace it).
+        self.menuBar().hide()
         self.statusBar().setVisible(not on_home)
         for w in (self.lbl_caret, self.lbl_encoding, self.lbl_slide_status, self.lbl_status_timer):
             w.setVisible(not on_home)
@@ -3048,20 +3111,9 @@ class MainWindow(QMainWindow):
         self._update_command_bar_density()
 
     def _update_command_bar_density(self) -> None:
-        """Drop labels from secondary command-bar buttons when the window gets narrow."""
-        if not hasattr(self, "command_bar"):
-            return
-        compact = self.width() < 1300
-        tiny = self.width() < 1120
-        wb = self.workbench
-        secondary = [wb.btn_annot, wb.btn_spot, self.btn_layout_split, self.btn_layout_code, self.btn_layout_stage]
-        modes = [wb.btn_mode_code, wb.btn_mode_notes, wb.btn_mode_board, wb.btn_mode_image]
-        style_icon = Qt.ToolButtonStyle.ToolButtonIconOnly
-        style_text = Qt.ToolButtonStyle.ToolButtonTextBesideIcon
-        for b in secondary:
-            b.setToolButtonStyle(style_icon if compact else style_text)
-        for b in modes:
-            b.setToolButtonStyle(style_icon if tiny else style_text)
+        """Spec 2.4 "Adjust automatically": the ribbon pins at >= 860 px of content height."""
+        if hasattr(self, "ribbon_chrome"):
+            self.ribbon_chrome.set_content_height(self.height())
 
     def moveEvent(self, event) -> None:
         super().moveEvent(event)
