@@ -96,9 +96,10 @@ class _CollapsibleCard(QFrame):
         lay.setSpacing(6)
 
         head = QHBoxLayout()
-        self.btn_toggle = QPushButton(("▾ " if start_expanded else "▸ ") + msg.title, self)
+        self.btn_toggle = QPushButton(msg.title, self)
         self.btn_toggle.setObjectName("ghostButton")
         self.btn_toggle.setStyleSheet("text-align: left; font-weight: 600;")
+        chrome.bind_icon(self.btn_toggle, "chevron-down" if start_expanded else "chevron-right", size=12)
         self.btn_toggle.clicked.connect(self._toggle)
         head.addWidget(self.btn_toggle, 1)
         if msg.role == "artifact":
@@ -123,7 +124,7 @@ class _CollapsibleCard(QFrame):
     def _toggle(self) -> None:
         show = not self.detail_box.isVisible() and bool(self._msg.detail)
         self.detail_box.setVisible(show)
-        self.btn_toggle.setText(("▾ " if show else "▸ ") + self._msg.title)
+        chrome.set_icon_name(self.btn_toggle, "chevron-down" if show else "chevron-right")
 
 
 class _BridgeCard(QFrame):
@@ -374,7 +375,7 @@ class AIStudioPage(QWidget):
 
         col = QWidget(outer)
         col.setMaximumWidth(760)
-        col.setMinimumWidth(420)
+        col.setMinimumWidth(480)
         col.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         cl = QVBoxLayout(col)
         cl.setContentsMargins(0, 0, 0, 0)
@@ -505,13 +506,15 @@ class AIStudioPage(QWidget):
         self.btn_bridge.clicked.connect(self._insert_bridge_card)
         ctrl.addWidget(self.btn_bridge)
 
-        self.btn_provider_pop = QPushButton("Offline ▾", self.composer)
+        self.btn_provider_pop = QPushButton("Offline", self.composer)
         self.btn_provider_pop.setObjectName("outlineButton")
+        chrome.bind_icon(self.btn_provider_pop, "chevron-down", size=12)
         self.btn_provider_pop.clicked.connect(self._show_provider_popover)
         ctrl.addWidget(self.btn_provider_pop)
 
-        self.btn_send_mode_pop = QPushButton("Options ▾", self.composer)
+        self.btn_send_mode_pop = QPushButton("Options", self.composer)
         self.btn_send_mode_pop.setObjectName("outlineButton")
+        chrome.bind_icon(self.btn_send_mode_pop, "chevron-down", size=12)
         self.btn_send_mode_pop.clicked.connect(self._show_options_popover)
         ctrl.addWidget(self.btn_send_mode_pop)
 
@@ -532,7 +535,7 @@ class AIStudioPage(QWidget):
         cmp_l.addLayout(ctrl)
 
         cl.addWidget(self.composer)
-        ol.addWidget(col, 1)
+        ol.addWidget(col, 12)
         ol.addStretch(1)
         self.splitter.addWidget(outer)
         self.splitter.setStretchFactor(1, 1)
@@ -770,7 +773,7 @@ class AIStudioPage(QWidget):
         if self._on_open_setup_guide is not None:
             self._on_open_setup_guide()
         else:
-            self.lbl_status.setText("Setup: choose Offline draft (default), Ollama, or connect an API key in Provider ▾.")
+            self.lbl_status.setText("Setup: choose Offline draft (default), Ollama, or connect an API key in Provider.")
 
     # -- Attachments & Request Construction ---------------------------------------------
 
@@ -837,7 +840,7 @@ class AIStudioPage(QWidget):
 
     def _confirm_external(self, manifest, provider_id: str) -> Optional[ConsentToken]:
         if not self.chk_external.isChecked():
-            self.lbl_status.setText("Sending to online AI is off — enable it under Provider ▾ first.")
+            self.lbl_status.setText("Sending to online AI is off — enable it under Provider first.")
             return None
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
@@ -1149,7 +1152,7 @@ class AIStudioPage(QWidget):
     def _refresh_provider_badges(self) -> None:
         pid = str(self.cmb_provider.currentData() or "local_offline")
         short = PROVIDER_LABELS.get(pid, pid).split(" (")[0]
-        self.btn_provider_pop.setText(f"{short} ▾")
+        self.btn_provider_pop.setText(short)
         self.btn_provider_status.setText(f"Provider: {short}")
         band = str(self.cmb_band.currentData() or "novice")
         mins = int(self.spn_duration.value())

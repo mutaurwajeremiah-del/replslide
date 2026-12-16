@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (  # noqa: E402
     QDialog,
     QFileDialog,
     QInputDialog,
+    QMenu,
     QMessageBox,
 )
 
@@ -68,12 +69,15 @@ def _patch_dialogs() -> None:
     for name in ("information", "warning", "critical", "question"):
         setattr(QMessageBox, name, staticmethod(lambda *a, _n=name, **k: (DIALOGS.append(f"QMessageBox.{_n}"), QMessageBox.StandardButton.No)[1]))
     QMessageBox.exec = fake_exec  # type: ignore[assignment]
+    QMenu.exec = lambda self, *a, **k: None  # type: ignore[assignment]
     QFileDialog.getOpenFileName = staticmethod(lambda *a, **k: ("", ""))  # type: ignore[assignment]
     QFileDialog.getOpenFileNames = staticmethod(lambda *a, **k: ([], ""))  # type: ignore[assignment]
     QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: ("", ""))  # type: ignore[assignment]
     QFileDialog.getExistingDirectory = staticmethod(lambda *a, **k: "")  # type: ignore[assignment]
     QInputDialog.getInt = staticmethod(lambda *a, **k: (2, True))  # type: ignore[assignment]
+    QInputDialog.getDouble = staticmethod(lambda *a, **k: (1.0, False))  # type: ignore[assignment]
     QInputDialog.getText = staticmethod(lambda *a, **k: ("smoke checkpoint", True))  # type: ignore[assignment]
+    QInputDialog.getMultiLineText = staticmethod(lambda *a, **k: ("", False))  # type: ignore[assignment]
     QInputDialog.getItem = staticmethod(lambda *a, **k: ("", False))  # type: ignore[assignment]
 
 
@@ -126,6 +130,10 @@ def main() -> int:
     _pump(50)
 
     # 4. Slide navigation
+    for _ in range(30):
+        if win.controller.presentation.view_state().slide_count > 0:
+            break
+        _pump(100)
     pv = win.controller.presentation.view_state()
     start = pv.slide_index
     win.execute_command("present.next")
@@ -142,9 +150,9 @@ def main() -> int:
     win.execute_command("present.first")
     _pump(100)
     check(win.controller.presentation.view_state().slide_index == 1, "First slide")
-    win.stage.spin_goto.setValue(3)
+    win.stage.filmstrip.slide_clicked.emit(3)
     _pump(100)
-    check(win.controller.presentation.view_state().slide_index == 3, "Go-to spin jumps to slide 3")
+    check(win.controller.presentation.view_state().slide_index == 3, "Filmstrip jumps to slide 3")
 
     # 5. Present button in command bar
     win.btn_present.click()
@@ -215,6 +223,8 @@ def main() -> int:
     win.execute_command("edit.find")
     _pump(50)
     win.workbench.find_input.setText("int")
+    _pump(50)
+    QTest.keyClick(win.workbench.find_input, Qt.Key.Key_Return)
     _pump(50)
     check(win.workbench.find_bar.isVisible() and not win.workbench.lbl_find_count.text().startswith("0"),
           f"find counts matches ({win.workbench.lbl_find_count.text()})")
@@ -309,12 +319,30 @@ def main() -> int:
                 FAILURES.append(f"command not handled: {spec.id}")
         except Exception as exc:  # noqa: BLE001
             FAILURES.append(f"command {spec.id} raised {type(exc).__name__}: {exc}")
-    # projector preset toggled twice restores
+    # projector preset toggled twice restores, and return to Workspace after loop 10
+    if win.pages.currentIndex() == 2 and hasattr(win, "ai_studio_page"):
+        win.ai_studio_page.btn_back.click()
+        _pump(50)
+    if win.pages.currentIndex() != 1 and win.controller.projects.root is not None:
+        win.pages.setCurrentIndex(1)
+        _pump(50)
+    if getattr(win, "_projector_active", False):
+        win.execute_command("view.projector_preset")
+        _pump(50)
+    for key in ("benchmark", "visualizer", "lens"):
+        win.workbench.close_tool_tab(key)
+    win.workbench.set_mode(WorkbenchMode.CODE)
+    if win.bottom_panel.is_collapsed:
+        win.bottom_panel.btn_toggle.click()
+        _pump(50)
     win.execute_command("view.restore_split")
-    _pump(50)
+    _pump(80)
 
     # 11. Panel presets / collapse
     bp = win.bottom_panel
+    if bp.is_collapsed:
+        bp.btn_toggle.click()
+        _pump(50)
     bp.btn_size_max.click()
     _pump(50)
     big = win.v_splitter.sizes()[1]
@@ -380,6 +408,7 @@ def main() -> int:
     check(win.pages.currentIndex() == 1, "Back to workspace")
 
     win.controller.save_all()
+    win._confirm_unsaved_before_close = lambda *_a, **_k: True
     win.close()
     _pump(100)
     boot.uninstall_crash_hook()

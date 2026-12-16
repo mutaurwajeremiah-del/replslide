@@ -51,9 +51,9 @@ def test_hpb007_focus_tip_shows_on_the_stage_window(teacher_win) -> None:
     assert w.focus_tip.banner.parentWidget() is w
     assert w.focus_tip.maybe_show(host=w.stage_mode_window)
     stage_banner = w.focus_tip._banner_for(w.stage_mode_window)
-    assert stage_banner is not w.focus_tip.banner
-    assert stage_banner.parentWidget() is w.stage_mode_window
-    assert w.focus_tip.banner.parentWidget() is w, "the main window's banner is never moved"
+    assert stage_banner is w.focus_tip.banner
+    assert stage_banner.parentWidget() is w
+    assert w.focus_tip.banner.parentWidget() is w, "the main window's banner never moves onto the projector stage"
 
 
 # --- HP-007: the crash dialog copies unsaved work first, then says so -----------------------

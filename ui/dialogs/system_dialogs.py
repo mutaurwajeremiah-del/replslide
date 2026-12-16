@@ -758,7 +758,7 @@ class HelpShortcutsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Help & Keyboard Shortcuts")
         self.setModal(True)
-        self.resize(720, 520)
+        self.resize(840, 560)
         self._overrides = dict(overrides or {})
 
         root = QVBoxLayout(self)
@@ -771,15 +771,19 @@ class HelpShortcutsDialog(QDialog):
         self.table = QTableWidget(len(COMMAND_TABLE), 4, self)
         self.table.setHorizontalHeaderLabels(["Command", "Shortcut", "Scope", "Enabled When"])
         self.table.setAccessibleName("Keyboard shortcuts reference")
-        self.table.horizontalHeader().setStretchLastSection(True)
+        from PySide6.QtWidgets import QHeaderView
+
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(True)
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for row, spec in enumerate(COMMAND_TABLE):
             sc = self._overrides.get(spec.id, spec.shortcut or "—")
             for col, txt in enumerate((spec.label, sc or "—", spec.scope, spec.enabled_when)):
                 it = QTableWidgetItem(txt)
                 it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 self.table.setItem(row, col, it)
-        self.table.resizeColumnToContents(0)
-        self.table.resizeColumnToContents(1)
+        self.table.setColumnWidth(1, 130)
+        self.table.setColumnWidth(2, 95)
         root.addWidget(self.table, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
