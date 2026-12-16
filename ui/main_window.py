@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import QByteArray, QEvent, QEventLoop, QFile, QPoint, Qt, QTimer
-from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QImage, QKeyEvent, QTextDocument
+from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QGuiApplication, QImage, QKeyEvent, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -219,7 +219,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setObjectName("mainWindow")
         self.setWindowTitle("ReplSlide")
-        self.setMinimumSize(1024, 640)
+        self._fit_minimum_size_to_screen()
         self.resize(1366, 768)
         self.setAcceptDrops(True)
 
@@ -3477,7 +3477,21 @@ class MainWindow(QMainWindow):
         elif isinstance(rect_obj, tuple) and len(rect_obj) == 4:
             self.controller.request_stage_alignment(rect_obj, float(dpr))
 
+    # Preferred smallest window; a smaller screen (1366x768 at 150% is 911x512 logical) lowers it.
+    PREFERRED_MINIMUM_SIZE = (1024, 640)
+
+    def _fit_minimum_size_to_screen(self) -> None:
+        """Never demand a window larger than the free area of the screen it is on."""
+        pref_w, pref_h = self.PREFERRED_MINIMUM_SIZE
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is None:
+            self.setMinimumSize(pref_w, pref_h)
+            return
+        avail = screen.availableGeometry()
+        self.setMinimumSize(min(pref_w, max(640, avail.width())), min(pref_h, max(400, avail.height())))
+
     def _on_screens_changed(self) -> None:
+        self._fit_minimum_size_to_screen()
         descs = [
             (d.name, d.logical_geometry, d.available_geometry, d.dpr, d.is_primary)
             for d in self.display_manager.descriptors()
@@ -3611,6 +3625,11 @@ class MainWindow(QMainWindow):
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
         apply_windows_titlebar_theme(self, self.theme_manager.mode == "dark")
+        handle = self.windowHandle()
+        if handle is not None and not getattr(self, "_screen_hook_installed", False):
+            self._screen_hook_installed = True
+            handle.screenChanged.connect(lambda _s: self._fit_minimum_size_to_screen())
+        self._fit_minimum_size_to_screen()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)

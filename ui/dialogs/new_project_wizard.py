@@ -612,8 +612,17 @@ class NewProjectDialog(QDialog):
         self.lbl_resolved_path.setToolTip(text)
         self.btn_copy_path.setEnabled(ok)
 
+    # The form needs about this much width; below it the showcase column gives way (1366x768 at 150%).
+    FORM_MIN_WIDTH = 600
+
+    def _fit_showcase(self) -> None:
+        wide_enough = self.width() - self.showcase.width() >= self.FORM_MIN_WIDTH
+        if self.showcase.isVisibleTo(self) != wide_enough:
+            self.showcase.setVisible(wide_enough)
+
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
+        self._fit_showcase()
         if hasattr(self, "lbl_resolved_path"):
             self._validate_inputs()
 

@@ -294,6 +294,49 @@ def test_new_project_dialog_fits_small_screens_and_template_preselects(app, tmp_
     dlg.close()
 
 
+def _form_fits_width(dlg) -> bool:
+    # The form is laid out for at least FORM_MIN_WIDTH; narrower, its cards and fields get cut off.
+    return dlg.form_scroll.viewport().width() >= dlg.FORM_MIN_WIDTH
+
+
+@pytest.mark.parametrize("size", [(856, 460), (911, 512)])
+def test_new_project_form_is_not_cut_off_at_150_percent(app, tmp_path, size) -> None:
+    """1366x768 at 150%: the showcase column gives way so the form is not clipped on the right."""
+    from ui.dialogs.new_project_wizard import NewProjectDialog
+
+    dlg = NewProjectDialog(default_parent_dir=tmp_path)
+    dlg.show()
+    dlg.resize(*size)
+    QApplication.processEvents()
+    assert not dlg.showcase.isVisible()
+    assert _form_fits_width(dlg)
+    dlg.resize(1000, 636)  # a roomy screen keeps the showcase
+    QApplication.processEvents()
+    assert dlg.showcase.isVisible() and _form_fits_width(dlg)
+    dlg.close()
+
+
+def test_main_window_minimum_size_fits_a_small_screen(boot) -> None:
+    """1366x768 at 150% leaves 911x~480 logical: the window must be able to fit it."""
+    from PySide6.QtCore import QRect
+
+    w = boot.window
+
+    class _FakeScreen:
+        def __init__(self, rect: QRect) -> None:
+            self._rect = rect
+
+        def availableGeometry(self) -> QRect:  # noqa: N802
+            return self._rect
+
+    w.screen = lambda: _FakeScreen(QRect(0, 0, 911, 472))
+    w._fit_minimum_size_to_screen()
+    assert w.minimumWidth() <= 911 and w.minimumHeight() <= 472
+    w.screen = lambda: _FakeScreen(QRect(0, 0, 1920, 1040))
+    w._fit_minimum_size_to_screen()
+    assert (w.minimumWidth(), w.minimumHeight()) == w.PREFERRED_MINIMUM_SIZE
+
+
 # ----------------------------------------------------------------------------- commands
 def test_new_welcome_commands(boot) -> None:
     w = boot.window
