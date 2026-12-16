@@ -511,6 +511,7 @@ QWidget#workspaceChrome, QWidget#ribbonCardHolder {{ background: {chrome_bg}; }}
 QFrame#commandRow {{ background: {chrome_bg}; border: none; border-bottom: 1px solid {c('border')}; }}
 QFrame#commandRow QToolButton {{ min-height: 28px; max-height: 28px; color: {c('text')}; background: transparent; border: 1px solid transparent; border-radius: {r_sm}px; padding: 0 10px; font-size: {body}px; }}
 QFrame#commandRow QToolButton:hover {{ background: {hover_bg}; }}
+QFrame#commandRow QToolButton#commandRowHelp {{ padding: 0; }}
 QFrame#commandRow QToolButton#outlineButton {{ border: 1px solid {c('border')}; background: {c('surface')}; color: {c('text-muted')}; padding: 0 12px; }}
 QFrame#commandRow QToolButton#outlineButton:hover {{ border-color: {c('border-strong')}; background: {hover_bg}; color: {c('text')}; }}
 QFrame#commandRow QToolButton#ribbonTab {{ min-height: 27px; max-height: 27px; border: 1px solid transparent; border-bottom: 2px solid transparent; border-radius: {r_sm}px; padding: 0 10px; }}
