@@ -88,6 +88,13 @@ class BenchmarkTableModel(QAbstractTableModel):
                 6: row.peak_memory_bytes,
             }
             return raw_values.get(index.column())
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            # v2.0 (spec 2.7): numbers right-aligned so digits line up.
+            if index.column() in {2, 3, 4, 5, 6, 7}:
+                return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        if role == Qt.ItemDataRole.ToolTipRole and index.column() == 9 and row.notes:
+            return row.notes
         if role != Qt.ItemDataRole.DisplayRole:
             return None
         if index.column() == 0:

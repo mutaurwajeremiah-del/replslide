@@ -292,7 +292,7 @@ class RunStateMachine:
         )
         return self._summary
 
-    def mark_timed_out(self) -> RunSummary:
+    def mark_timed_out(self, *, waiting_for_input: bool = False) -> RunSummary:
         """Mark an active execution as timed out."""
         if self._state not in (RunState.COMPILING, RunState.RUNNING) or self._record is None:
             raise InternalError(
@@ -309,6 +309,7 @@ class RunStateMachine:
             message=describe_summary(
                 RunSummary(kind=RunEnd.TIMED_OUT),
                 timeout_s=self._record.timeout_s,
+                waiting_for_input=waiting_for_input,
             ),
         )
         return self._summary
@@ -374,6 +375,7 @@ def describe_summary(
     timeout_s: Optional[float] = None,
     error_count: int = 0,
     grace_s: float = 3.0,
+    waiting_for_input: bool = False,
 ) -> str:
     """Return the application's prescribed plain-language execution summary."""
     if summary.kind == RunEnd.EXIT_CODE:
@@ -387,6 +389,11 @@ def describe_summary(
 
     if summary.kind == RunEnd.TIMED_OUT:
         duration = timeout_s if timeout_s is not None else 0.0
+        if waiting_for_input:
+            return (
+                f"Stopped after {duration:g} s (timeout) while the program was waiting for input. "
+                "Type into the input line and press Enter (or EOF, Ctrl+D) next time."
+            )
         return (
             f"Stopped after {duration:g} s (timeout). "
             "Change the limit in Settings → Run & Build."

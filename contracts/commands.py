@@ -350,7 +350,9 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("tools.environment", "Environment Check", None, "App", "always"),
     CommandSpec("tools.preflight", "Rehearsal and Preflight…", None, "App", "always"),  # P1-4
     CommandSpec("tools.complexity_studio", "Empirical Complexity Studio…", None, "Project", "project open"),  # P2-10
-    CommandSpec("tools.benchmark", "Benchmark…", None, "Project", ">= 2 implementations"),
+    CommandSpec("tools.benchmark", "Benchmark…", None, "Project", "project open"),
+    CommandSpec("tools.visualizer", "Visualizer", None, "Project", "project open"),  # v2.0 Lab tool tab
+    CommandSpec("tools.execution_lens", "Execution Lens", None, "Project", "project open"),  # v2.0 Lab tool tab
     CommandSpec("tools.extensions", "Extensions…", None, "App", "always"),
     CommandSpec("tools.diagnostic_report", "Copy Diagnostic Report", None, "App", "always"),
     CommandSpec("help.help", "Help and Shortcuts", "F1", "App", "always"),

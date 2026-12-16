@@ -37,20 +37,38 @@ _ROLES: dict[str, tuple[str, str, str]] = {
 
 _BOUND: "weakref.WeakKeyDictionary[QAbstractButton, tuple[str, str, int]]" = weakref.WeakKeyDictionary()
 _LAST: dict[str, object] = {}
+_ICON_CACHE: dict[tuple[int, str, str, int, str, str, str, str], QIcon] = {}
 
 
 def _make_icon(provider: IconProvider, name: str, role: str, colors: dict[str, str], size: int) -> QIcon:
     normal_key, on_key, hover_key = _ROLES.get(role, _ROLES["muted"])
     get = lambda k: colors.get(k) or colors.get("text", "")  # noqa: E731
+    c_norm = get(normal_key)
+    c_on = get(on_key)
+    c_hover = get(hover_key)
+    c_dis = get("text-disabled")
+    cache_key = (id(provider), name, role, size, c_norm, c_on, c_hover, c_dis)
+    cached = _ICON_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
     icon = QIcon()
     for dpr in (1.0, 2.0):
-        icon.addPixmap(provider.pixmap(name, get(normal_key), size, dpr), QIcon.Mode.Normal, QIcon.State.Off)
-        icon.addPixmap(provider.pixmap(name, get(on_key), size, dpr), QIcon.Mode.Normal, QIcon.State.On)
-        icon.addPixmap(provider.pixmap(name, get(hover_key), size, dpr), QIcon.Mode.Active, QIcon.State.Off)
-        icon.addPixmap(provider.pixmap(name, get(on_key), size, dpr), QIcon.Mode.Active, QIcon.State.On)
-        icon.addPixmap(provider.pixmap(name, get("text-disabled"), size, dpr), QIcon.Mode.Disabled, QIcon.State.Off)
-        icon.addPixmap(provider.pixmap(name, get("text-disabled"), size, dpr), QIcon.Mode.Disabled, QIcon.State.On)
+        icon.addPixmap(provider.pixmap(name, c_norm, size, dpr), QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(provider.pixmap(name, c_on, size, dpr), QIcon.Mode.Normal, QIcon.State.On)
+        icon.addPixmap(provider.pixmap(name, c_hover, size, dpr), QIcon.Mode.Active, QIcon.State.Off)
+        icon.addPixmap(provider.pixmap(name, c_on, size, dpr), QIcon.Mode.Active, QIcon.State.On)
+        icon.addPixmap(provider.pixmap(name, c_dis, size, dpr), QIcon.Mode.Disabled, QIcon.State.Off)
+        icon.addPixmap(provider.pixmap(name, c_dis, size, dpr), QIcon.Mode.Disabled, QIcon.State.On)
+    _ICON_CACHE[cache_key] = icon
     return icon
+
+
+def icon(name: str, *, role: str = "muted", size: int = 16) -> QIcon:
+    """A one-off themed icon (tab icons and the like); empty when no provider is set yet."""
+    provider = current_icon_provider()
+    if provider is None:
+        return QIcon()
+    return _make_icon(provider, name, role, current_colors(), size)
 
 
 def bind_icon(button: QAbstractButton, name: str, *, role: str = "muted", size: int = 16) -> QAbstractButton:
@@ -80,6 +98,8 @@ def set_icon_name(button: QAbstractButton, name: str, role: Optional[str] = None
 def retint_icons(provider: Optional[IconProvider], colors: dict[str, str]) -> None:
     """Re-render every bound icon for the active palette."""
     if provider is None:
+        return
+    if provider is _LAST.get("provider") and dict(colors) == _LAST.get("colors"):
         return
     _LAST["provider"] = provider
     _LAST["colors"] = dict(colors)

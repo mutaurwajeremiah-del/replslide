@@ -27,6 +27,10 @@ from contracts.enums import (
 from contracts.errors import ErrorInfo
 
 
+
+# v2.0 (spec 2.7): RunViewState.waiting_hint when a stdin-reading program has gone quiet.
+WAITING_FOR_INPUT_HINT = "Waiting for input. Type below and press Enter."
+
 @dataclass(frozen=True)
 class Location:
     file: str
@@ -239,6 +243,13 @@ class BenchmarkViewState:
     running: bool = False
     progress: Optional[float] = None  # 0..1, only when truly known
     warnings: Tuple[str, ...] = ()  # (additive)
+    # v2.0 live progress (spec 2.7): what runs now, run k of m, elapsed and ETA.
+    current_file: str = ""
+    input_size: Optional[int] = None
+    completed: int = 0
+    total: int = 0
+    elapsed_s: Optional[float] = None
+    eta_s: Optional[float] = None
 
 
 # ---------------------------------------------------------------- annotation

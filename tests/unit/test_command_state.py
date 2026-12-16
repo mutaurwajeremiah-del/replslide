@@ -140,8 +140,10 @@ def test_run_build_run_and_stop_matrix() -> None:
     assert not enablement_for("run.run", replace(runnable, run=RunViewState(state=RunState.RUNNING))).enabled
     assert enablement_for("run.run", replace(runnable, run=RunViewState(state=RunState.FINISHED))).enabled
     assert enablement_for("run.stop", AppSnapshot()).reason == "Nothing is running."
-    assert enablement_for("run.clear_console", AppSnapshot()).reason == "Click in the console first."
+    assert enablement_for("run.clear_console", AppSnapshot()).reason == "The console is already empty."
     assert enablement_for("run.clear_console", AppSnapshot(console_focus=True)).enabled
+    # v2.0: Clear runs from the ribbon / Run menu whenever there is something to clear.
+    assert enablement_for("run.clear_console", AppSnapshot(console_has_content=True)).enabled
 
 
 def test_editing_enablement_requires_focus_writable_file_and_reference() -> None:
@@ -167,8 +169,10 @@ def test_file_annotation_tabs_and_benchmark_gates() -> None:
     assert enablement_for("annot.clear", AppSnapshot(marks_present=True)).enabled
     assert enablement_for("tabs.next", AppSnapshot()).reason == "Open a file tab first."
     assert enablement_for("tabs.close", AppSnapshot(tabs_open=1)).enabled
-    assert enablement_for("tools.benchmark", AppSnapshot(implementations_count=1)).reason == "Add at least two implementations."
-    assert enablement_for("tools.benchmark", AppSnapshot(implementations_count=2)).enabled
+    # v2.0 (spec 2.7): Benchmark opens as a Lab tool tab whose empty state explains the two-
+    # implementation rule and offers Add implementation…; it is not disabled for that.
+    assert not enablement_for("tools.benchmark", AppSnapshot()).enabled
+    assert enablement_for("tools.benchmark", AppSnapshot(implementations_count=1, project=project())).enabled
 
 
 def test_unknown_command_has_stable_validation_error() -> None:

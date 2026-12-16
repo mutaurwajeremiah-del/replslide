@@ -117,6 +117,7 @@ from ui.overlays.stage_overlay_window import StageOverlayWindow, set_window_topm
 from ui.live_show_host import EmbedTarget
 from ui.studio_art import apply_windows_titlebar_theme
 from ui.panes.bottom_panel import BottomPanel
+from ui.widgets.viz_view import VisualizerView
 from ui.panes.stage_pane import StagePane
 from ui.panes.workbench_pane import WorkbenchPane
 from ui.stage_mode import StageModeWindow
@@ -539,6 +540,8 @@ class MainWindow(QMainWindow):
 
         self._whiteboard_ribbon_tools = regrid_strip(wb.wb_bar, rows=2)
         rc.host_in_group("home", "ctx_whiteboard", self._whiteboard_ribbon_tools)
+        self._image_ribbon_tools = regrid_strip(wb.im_bar, rows=2)
+        rc.host_in_group("home", "ctx_image", self._image_ribbon_tools)
         wb.notes_tools.show()
         rc.host_in_group("home", "ctx_notes", wb.notes_tools)
 
@@ -695,6 +698,8 @@ class MainWindow(QMainWindow):
             out["notes"] = "Notes"
         elif mode is WorkbenchMode.BOARD:
             out["whiteboard"] = "Whiteboard"
+        elif mode is WorkbenchMode.IMAGE:
+            out["image"] = "Image"
         return out
 
     def _apply_bottom_preset(self, key: str) -> None:
@@ -934,6 +939,12 @@ class MainWindow(QMainWindow):
             lambda: self.execute_command("tools.benchmark")
         )
         self.bottom_panel.cancel_benchmark_requested.connect(self.controller.cancel_benchmark)
+        # v2.0 (spec 2.7): Benchmark, Visualizer and Execution Lens open as Lab tool tabs.
+        self.bottom_panel.tool_page_requested.connect(self._open_tool_tab)
+        self.bottom_panel.bench_projector_requested.connect(self._show_bench_on_projector)
+        self.bottom_panel.add_implementation_requested.connect(lambda: self.execute_command("file.new_file"))
+        self.bottom_panel.visualizer.insert_example_requested.connect(self._insert_viz_example)
+        self.bottom_panel.visualizer.run_requested.connect(self._run_with_visualizer)
 
         # Theme & Display signals
         self.theme_manager.theme_changed.connect(self._on_theme_applied)
@@ -1250,7 +1261,7 @@ class MainWindow(QMainWindow):
             elif cmd_id == "run.stop":
                 self.controller.execution.stop()
             elif cmd_id == "run.clear_console":
-                self.bottom_panel.console.clear()
+                self.bottom_panel.clear_terminal()
             elif cmd_id == "run.select_toolchain":
                 self._open_select_toolchain_dialog()
 
@@ -1298,7 +1309,13 @@ class MainWindow(QMainWindow):
             elif cmd_id == "tools.complexity_studio":
                 self._open_complexity_studio()
             elif cmd_id == "tools.benchmark":
-                self._open_benchmark_dialog()
+                self._open_tool_tab("benchmark")
+                if len(self.controller.runnable_project_files()) >= 2:
+                    self._open_benchmark_dialog()
+            elif cmd_id == "tools.visualizer":
+                self._open_tool_tab("visualizer")
+            elif cmd_id == "tools.execution_lens":
+                self._open_tool_tab("lens")
             elif cmd_id == "tools.extensions":
                 self._open_extensions_dialog()
             elif cmd_id == "tools.diagnostic_report":
@@ -1341,6 +1358,8 @@ class MainWindow(QMainWindow):
         if getattr(self, "_workspace_type_applied_for", None) != state.path:
             self._workspace_type_applied_for = state.path
             QTimer.singleShot(0, self._apply_workspace_type_layout)
+            # Spec 2.7: a freshly opened project starts on the Terminal tab.
+            self.bottom_panel.tabs.setCurrentIndex(0)
         if not getattr(self, "_split_initialised", False) and self._saved_h_sizes is None:
             self._split_initialised = True
             total = max(800, self.width() - 6)
@@ -1471,6 +1490,10 @@ class MainWindow(QMainWindow):
     def _on_run_state(self, state: RunViewState) -> None:
         running = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
         self.workbench.set_run_active(running)
+        if state.output_stream and self.bottom_panel.is_collapsed:
+            # Spec 2.7: output arriving while the panel is folded opens it at Compact height.
+            self.bottom_panel.set_collapsed(False)
+            self.bottom_panel._request_size("compact")
         self.bottom_panel.apply_run_state(state)
         if state.run_id and state.run_id != getattr(self, "_caption_run_id", ""):
             # A new run: the projector's Output view shows this file's output from now on.
@@ -1486,6 +1509,52 @@ class MainWindow(QMainWindow):
 
     def _on_benchmark_state(self, state: BenchmarkViewState) -> None:
         self.bottom_panel.apply_benchmark_state(state)
+        self.stage_mode_window.output_view.update_bench(state)  # live on the projector
+
+    def _open_tool_tab(self, key: str) -> None:
+        """Show a tool page (benchmark | visualizer | lens) as a Lab tab (spec 2.6 / 2.7)."""
+        from ui.panes.bottom_panel import BottomPanel
+
+        title, icon = BottomPanel.TOOL_PAGES[key]
+        if key == "benchmark":
+            self.bottom_panel.set_benchmark_implementations(len(self.controller.runnable_project_files()))
+        self.workbench.open_tool_tab(key, self.bottom_panel.tool_page(key), title, icon)
+
+    def _insert_viz_example(self) -> None:
+        """Visualizer empty state: add one sample @viz line to the current file."""
+        path = self.controller.tabs.active
+        if not path:
+            self.toast.show_toast("Open a source file first, then insert the @viz example.")
+            return
+        ed = self.workbench.editor
+        line = VisualizerView.EXAMPLE_LINE
+        if path.endswith(".py"):
+            stmt = f'print("{line}")'
+        elif path.endswith((".cpp", ".cc", ".cxx", ".hpp")):
+            stmt = f'std::cout << "{line}" << std::endl;'
+        else:
+            stmt = f'printf("{line}\\n");'
+        cur = ed.textCursor()
+        cur.movePosition(cur.MoveOperation.EndOfBlock)
+        cur.insertText("\n" + stmt)
+        ed.setTextCursor(cur)
+        self._open_tool_tab("visualizer")
+        self.toast.show_toast("Added a sample @viz line. Run the file to see it animate.")
+
+    def _run_with_visualizer(self) -> None:
+        if not bool(self.controller.settings.get("run.visualizer")):
+            self.controller.settings.set("run.visualizer", True)
+            self._apply_all_settings_and_theme()
+        self.execute_command("run.run")
+
+    def _show_bench_on_projector(self, chart) -> None:
+        """Benchmark chart full size on the projector; it keeps updating while the run goes."""
+        if normalize_source(self.controller.settings.get("display.projector_source")) != "output":
+            self._set_projector_source("output")
+        elif not self.stage_mode_window.isVisible():
+            self._toggle_stage_mode()
+        self.stage_mode_window.output_view.show_bench_chart(chart)
+        self._refresh_projector_caption()
 
     def _reprobe_machine(self) -> EnvironmentViewState:
         env = self.controller.probe_environment(run_com_probe=False)
@@ -1726,6 +1795,7 @@ class MainWindow(QMainWindow):
             focus_zone=zone,
             editor_focus=(fw in (self.workbench.editor, self.workbench.notes_view.editor)),
             console_focus=bool(fw and self.bottom_panel.console.isAncestorOf(fw)),
+            console_has_content=self.bottom_panel.has_clearable_content(),
             stage_focus=(zone is FocusZone.STAGE or self._projector_window_active()),
             has_history=True,
             annotation_view=annot_vs,
@@ -1773,9 +1843,11 @@ class MainWindow(QMainWindow):
             pref = getattr(self, "_projector_theme", "light")
         self.theme_manager.apply(pref, touch=touch_ui, projector=self._projector_active)
         if hasattr(self, "ribbon_chrome"):
-            self.ribbon_chrome.set_display(
-                str(s.get("appearance.ribbon_layout") or "classic"), str(s.get("appearance.ribbon_show") or "auto")
-            )
+            r_layout = str(s.get("appearance.ribbon_layout") or "classic")
+            r_show = str(s.get("appearance.ribbon_show") or "auto")
+            if getattr(self, "_last_ribbon_display", None) != (r_layout, r_show):
+                self._last_ribbon_display = (r_layout, r_show)
+                self.ribbon_chrome.set_display(r_layout, r_show)
 
         chosen_fam = str(s.get("editor.code_font_family") or "").strip()
         stack = tuple(self.tokens.stack("code_stack"))
@@ -1850,6 +1922,10 @@ class MainWindow(QMainWindow):
 
     def _on_theme_applied(self, mode: str) -> None:
         colors = self.theme_manager.colors()
+        theme_key = (mode, tuple(sorted(colors.items())))
+        if getattr(self, "_last_theme_applied_key", None) == theme_key:
+            return
+        self._last_theme_applied_key = theme_key
         annot_colors = self.theme_manager.annotation_colors()
         spot_tokens = self.tokens.spotlight()
         chrome.retint_icons(self.icons, colors)
@@ -2760,9 +2836,31 @@ class MainWindow(QMainWindow):
                 on_done=lambda: self.toast.show_toast("Benchmark completed."),
             )
 
-    def _open_complexity_studio(self) -> ComplexityStudioDialog:
-        """P2-10: runtime vs N with complexity fits (runs on the benchmark worker)."""
+    def _open_complexity_studio(self):
+        """P2-10 / spec 2.7: open Complexity Studio as a Lab tool tab (or dialog if no project is open)."""
+        from ui.dialogs.complexity_studio import ComplexityStudioWidget
+
         impls = [imp.path for imp in self.controller.runnable_project_files()]
+        if self.controller.projects.root is not None:
+            w = getattr(self, "_complexity_widget", None)
+            if w is None:
+                w = ComplexityStudioWidget(
+                    impls,
+                    start_study=lambda spec, prog, done: self.controller.run_complexity_study_async(
+                        spec, on_progress=prog, on_done=done
+                    ),
+                    cancel_study=self.controller.cancel_benchmark,
+                    color_for=self.file_colors.color,
+                    expected_for=self.complexity_hints.estimate_for,
+                    show_on_projector=self._show_chart_on_projector,
+                    test_run=lambda paths, data, done: self.controller.test_study_input_async(paths, data, done),
+                    parent=self.workbench,
+                )
+                self._complexity_widget = w
+            else:
+                w.set_implementations(impls)
+            self.workbench.open_tool_tab("complexity", w, "Complexity Studio", "activity")
+            return w
         dlg = ComplexityStudioDialog(
             impls,
             start_study=lambda spec, prog, done: self.controller.run_complexity_study_async(
@@ -2772,6 +2870,7 @@ class MainWindow(QMainWindow):
             color_for=self.file_colors.color,
             expected_for=self.complexity_hints.estimate_for,
             show_on_projector=self._show_chart_on_projector,
+            test_run=lambda paths, data, done: self.controller.test_study_input_async(paths, data, done),
             parent=self,
         )
         dlg.show()

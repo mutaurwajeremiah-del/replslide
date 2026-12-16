@@ -69,6 +69,7 @@ class ConsoleView(QWidget):
         input_row.setSpacing(6)
         input_row.addWidget(self.input, 1)
         input_row.addWidget(self.send_button)
+        self._input_row = input_row
         self.waiting_label.setContentsMargins(10, 2, 10, 0)
         self.waiting_label.hide()
         layout = QVBoxLayout(self)
@@ -170,6 +171,20 @@ class ConsoleView(QWidget):
         if self._at_tail:
             bar = self.output.verticalScrollBar()
             QTimer.singleShot(0, bar, lambda sb=bar: sb.setValue(sb.maximum()))
+
+    def add_input_tools(self, widgets) -> None:
+        """Put run tools (Stop, EOF, Clear, History) to the right of the input line."""
+        for w in widgets:
+            w.setParent(self)
+            self._input_row.addWidget(w)
+
+    def focus_input(self) -> None:
+        """Waiting for input: put the caret in the input line unless the user is typing elsewhere."""
+        from PySide6.QtWidgets import QApplication
+
+        fw = QApplication.focusWidget()
+        if self.input.isEnabled() and (fw is None or fw is self.output or fw is self):
+            self.input.setFocus()
 
     def clear(self) -> None:
         """Clear visible and queued output and reset the per-run sequence cursor."""

@@ -21,6 +21,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -31,8 +32,10 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QProgressBar,
+    QPlainTextEdit,
     QPushButton,
     QSpinBox,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -42,7 +45,7 @@ from PySide6.QtWidgets import (
 from application.complexity_service import StudyResult, StudySpec
 from contracts.errors import AppError
 from core.atomicio import atomic_write_text
-from domain.complexity import INPUT_KINDS, sizes
+from domain.complexity import INPUT_KINDS, make_input, sizes
 from domain.complexity_estimate import Estimate
 from domain.complexity_r import r_script
 from ui import chrome
@@ -120,8 +123,12 @@ class ComplexityChart(QWidget):
         self._hover_n_idx = None
         if result is not None:
             parts = [
-                f"{Path(name).name}: {result.fits[name].verdict}, R² {result.fits[name].best.r2:.3f}, "
-                f"{result.fits[name].support_of(result.fits[name].best.model):.0%} support"
+                (
+                    f"{Path(name).name}: {result.fits[name].verdict}, R² {result.fits[name].best.r2:.3f}, "
+                    f"{result.fits[name].support_of(result.fits[name].best.model):.0%} support"
+                )
+                if result.fits[name].conclusive
+                else f"{Path(name).name}: inconclusive ({result.fits[name].inconclusive_reason})"
                 for name in result.series if name in result.fits
             ]
             self.setAccessibleDescription("; ".join(parts))
@@ -677,16 +684,18 @@ class ComplexityChart(QWidget):
             return label
         fit = r.fits.get(name) if r is not None else None
         if fit is not None:
-            label += f"  measured {fit.verdict}  R²={fit.best.r2:.3f}"
+            label += f"  measured {fit.verdict}  R²={fit.best.r2:.3f}" if fit.conclusive else "  measured: inconclusive"
         if est is not None:
-            label += f"  · expected {est.time.label}"
-            mark = match_mark(est.model_name(), fit.best.model if fit else None)
+            label += f"  · expected {'?' if est.unknown else est.time.label}"
+            mark = match_mark(est.model_name(), fit.best.model if fit and fit.conclusive else None)
             if mark:
                 label += f" {mark}"
         return label
 
 
-class ComplexityStudioDialog(QDialog):
+class ComplexityStudioWidget(QWidget):
+    """Embeddable Empirical Complexity Studio workspace (used inside a Lab tool tab or dialog)."""
+
     def __init__(
         self,
         implementations: Sequence[str],
@@ -696,62 +705,21 @@ class ComplexityStudioDialog(QDialog):
         color_for: Optional[Callable[[str], QColor]] = None,
         expected_for: Optional[Callable[[str], Optional[Estimate]]] = None,
         show_on_projector: Optional[Callable[[ComplexityChart], None]] = None,
+        test_run: Optional[Callable[[Sequence[str], bytes, Callable[[list], None]], None]] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Empirical Complexity Studio")
-        self.resize(980, 680)
         self._start = start_study
         self._cancel = cancel_study
         self._expected_for = expected_for or (lambda _p: None)
         self._show_on_projector = show_on_projector
         self.study_result: Optional[StudyResult] = None
+        self._suggested_max_n: Optional[int] = None
+        self._test_run = test_run
+        self._color_for = color_for
         lay = QVBoxLayout(self)
 
-        top = QHBoxLayout()
-        left = QVBoxLayout()
-        left.addWidget(QLabel("Code files to compare", self))
-        self.impl_list = QListWidget(self)
-        self.impl_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        for path in implementations:
-            est = self._expected_for(path)
-            it = QListWidgetItem(path + (f"    expected {est.time.label}" if est else ""))
-            it.setData(Qt.ItemDataRole.UserRole, path)
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            it.setCheckState(Qt.CheckState.Checked)
-            if color_for is not None:
-                it.setForeground(color_for(path))
-            self.impl_list.addItem(it)
-        left.addWidget(self.impl_list)
-        top.addLayout(left, 1)
-
-        form = QFormLayout()
-        self.spin_from = QSpinBox(self)
-        self.spin_from.setRange(1, 10_000_000)
-        self.spin_from.setValue(100)
-        self.spin_to = QSpinBox(self)
-        self.spin_to.setRange(2, 10_000_000)
-        self.spin_to.setValue(10_000)
-        self.spin_count = QSpinBox(self)
-        self.spin_count.setRange(3, 30)
-        self.spin_count.setValue(8)
-        self.spin_runs = QSpinBox(self)
-        self.spin_runs.setRange(2, 20)
-        self.spin_runs.setValue(5)
-        self.spin_runs.setToolTip(
-            "Each size is timed this many times: the point is the median, the error bar the middle half"
-        )
-        self.combo_input = QComboBox(self)
-        for key, label in INPUT_KINDS.items():
-            self.combo_input.addItem(label, key)
-        form.addRow("N from", self.spin_from)
-        form.addRow("N to", self.spin_to)
-        form.addRow("Sizes", self.spin_count)
-        form.addRow("Runs per size", self.spin_runs)
-        form.addRow("Input (stdin)", self.combo_input)
-        top.addLayout(form, 1)
-        lay.addLayout(top)
-
+        # Actions (spec 2.7): Run Study, Cancel, Metric, Log-log, Show on Projector, Export, Apply N.
         row = QHBoxLayout()
         self.btn_run = QPushButton("Run Study", self)
         self.btn_run.setObjectName("primaryButton")
@@ -759,6 +727,10 @@ class ComplexityStudioDialog(QDialog):
         self.btn_cancel = QPushButton("Cancel", self)
         self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(self._cancel)
+        self.btn_apply_n = QPushButton("Apply larger N", self)
+        self.btn_apply_n.setVisible(False)
+        self.btn_apply_n.setToolTip("Increase N to overcome start-up overhead and reveal curve growth")
+        self.btn_apply_n.clicked.connect(self._apply_suggested_n)
         self.combo_metric = QComboBox(self)
         self.combo_metric.addItem("Runtime", TIME)
         self.combo_metric.addItem("Peak memory", MEMORY)
@@ -783,32 +755,181 @@ class ComplexityStudioDialog(QDialog):
         self.progress = QProgressBar(self)
         self.progress.setTextVisible(False)
         for w in (
-            self.btn_run, self.btn_cancel, self.combo_metric, self.chk_log, self.btn_projector, self.btn_csv, self.btn_r,
+            self.btn_run, self.btn_cancel, self.btn_apply_n, self.combo_metric, self.chk_log,
+            self.btn_projector, self.btn_csv, self.btn_r,
         ):
             row.addWidget(w)
         row.addWidget(self.progress, 1)
         lay.addLayout(row)
 
-        self.chart = ComplexityChart(self)
+        body = QSplitter(Qt.Orientation.Horizontal, self)
+        body.setChildrenCollapsible(False)
+        self.body_split = body
+
+        # Left column: files with expected O(·), N range, sizes, runs, input + preview + test.
+        left_w = QWidget(body)
+        left = QVBoxLayout(left_w)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.addWidget(QLabel("Code files to compare", left_w))
+        self.impl_list = QListWidget(left_w)
+        self.impl_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.set_implementations(implementations)
+        left.addWidget(self.impl_list, 1)
+
+        form = QFormLayout()
+        self.spin_from = QSpinBox(left_w)
+        self.spin_from.setRange(1, 10_000_000)
+        self.spin_from.setValue(100)
+        self.spin_from.setGroupSeparatorShown(True)
+        self.spin_to = QSpinBox(left_w)
+        self.spin_to.setRange(2, 10_000_000)
+        self.spin_to.setValue(10_000)
+        self.spin_to.setGroupSeparatorShown(True)
+        self.spin_count = QSpinBox(left_w)
+        self.spin_count.setRange(3, 30)
+        self.spin_count.setValue(8)
+        self.spin_runs = QSpinBox(left_w)
+        self.spin_runs.setRange(2, 20)
+        self.spin_runs.setValue(5)
+        self.spin_runs.setToolTip(
+            "Each size is timed this many times: the point is the median, the error bar the middle half"
+        )
+        self.combo_input = QComboBox(left_w)
+        for key, label in INPUT_KINDS.items():
+            self.combo_input.addItem(label, key)
+        form.addRow("N from", self.spin_from)
+        form.addRow("N to", self.spin_to)
+        form.addRow("Sizes", self.spin_count)
+        form.addRow("Runs per size", self.spin_runs)
+        form.addRow("Input (stdin)", self.combo_input)
+        left.addLayout(form)
+        cap = QLabel("Exact stdin for N = 10", left_w)
+        cap.setObjectName("captionLabel")
+        left.addWidget(cap)
+        self.input_preview = QPlainTextEdit(left_w)
+        self.input_preview.setReadOnly(True)
+        self.input_preview.setFont(chrome.monospace_font())
+        self.input_preview.setMaximumHeight(72)
+        self.input_preview.setAccessibleName("Input preview for N = 10")
+        left.addWidget(self.input_preview)
+        self.btn_test = QPushButton("Test with N=10", left_w)
+        self.btn_test.setToolTip("Run each ticked file once with this input and show stdout, stderr and exit code")
+        self.btn_test.setVisible(test_run is not None)
+        self.btn_test.clicked.connect(self.test_small)
+        left.addWidget(self.btn_test)
+        self.test_output = QPlainTextEdit(left_w)
+        self.test_output.setReadOnly(True)
+        self.test_output.setFont(chrome.monospace_font())
+        self.test_output.setPlaceholderText("Test results appear here.")
+        self.test_output.setAccessibleName("Test run results")
+        self.test_output.setVisible(False)
+        left.addWidget(self.test_output, 1)
+        self.combo_input.currentIndexChanged.connect(lambda _i: self._refresh_input_preview())
+        self._refresh_input_preview()
+
+        # Right column: chart over results table, resizable.
+        right = QSplitter(Qt.Orientation.Vertical, body)
+        right.setChildrenCollapsible(False)
+        self.right_split = right
+        self.chart = ComplexityChart(right)
         self.chart.color_for = color_for
         self.chart.expected_for = self._expected_for
         self.chart.set_colors(chrome.current_colors())
-        lay.addWidget(self.chart, 3)
-        self.table = QTableWidget(0, 8, self)
+        table_box = QWidget(right)
+        tl = QVBoxLayout(table_box)
+        tl.setContentsMargins(0, 0, 0, 0)
+        self.table = QTableWidget(0, 8, table_box)
         self.table.setHorizontalHeaderLabels(
-            ["File", "Measured time", "R²", "Sure", "Expected time (code)", "", "Measured memory", "Expected extra space"]
+            ["File", "Measured time", "R²", "Sure", "Expected time (static)", "", "Measured memory",
+             "Expected extra space (static)"]
+        )
+        self.table.horizontalHeaderItem(1).setToolTip(
+            "Measured from these runs: evidence for the N range tested, not a proof"
         )
         self.table.horizontalHeaderItem(3).setToolTip(
             "How strongly the runs support the measured curve over the other shapes (AICc weight)"
         )
+        self.table.horizontalHeaderItem(4).setToolTip("Read from the code without running it (static estimate)")
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._color_for = color_for
-        lay.addWidget(self.table, 1)
-        self.lbl_cross = QLabel("", self)
+        tl.addWidget(self.table, 1)
+        self.lbl_cross = QLabel("", table_box)
         self.lbl_cross.setWordWrap(True)
         self.lbl_cross.setObjectName("captionLabel")
-        lay.addWidget(self.lbl_cross)
+        tl.addWidget(self.lbl_cross)
+        right.addWidget(self.chart)
+        right.addWidget(table_box)
+        right.setStretchFactor(0, 3)
+        right.setStretchFactor(1, 2)
+        body.addWidget(left_w)
+        body.addWidget(right)
+        body.setStretchFactor(0, 0)
+        body.setStretchFactor(1, 1)
+        lay.addWidget(body, 1)
+        body.setSizes([320, 780])
+
+    def set_implementations(self, implementations: Sequence[str]) -> None:
+        checked = {
+            str(self.impl_list.item(i).data(Qt.ItemDataRole.UserRole) or self.impl_list.item(i).text()):
+            self.impl_list.item(i).checkState()
+            for i in range(self.impl_list.count())
+        }
+        self.impl_list.clear()
+        for path in implementations:
+            est = self._expected_for(path)
+            if est is None:
+                tag = ""
+            elif est.unknown:
+                tag = "    expected ? (from the code)"
+            else:
+                tag = f"    expected {est.time.label} (from the code)"
+            it = QListWidgetItem(path + tag)
+            it.setData(Qt.ItemDataRole.UserRole, path)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(checked.get(path, Qt.CheckState.Checked))
+            if self._color_for is not None:
+                it.setForeground(self._color_for(path))
+            self.impl_list.addItem(it)
+
+    def _apply_suggested_n(self) -> None:
+        if self._suggested_max_n is None:
+            return
+        self.spin_to.setValue(min(self.spin_to.maximum(), self._suggested_max_n))
+        self.btn_apply_n.setVisible(False)
+        self.lbl_cross.setText(f"Updated N to {self._suggested_max_n:,}. Press Run Study to re-measure.")
+
+    def _refresh_input_preview(self) -> None:
+        data = make_input(10, str(self.combo_input.currentData()), seed=42)
+        self.input_preview.setPlainText(data.decode("utf-8", "replace"))
+
+    def test_small(self) -> None:
+        if self._test_run is None:
+            return
+        chosen = self.spec().implementations
+        if not chosen:
+            self.lbl_cross.setText("Tick at least one implementation.")
+            return
+        self.btn_test.setEnabled(False)
+        self.test_output.setVisible(True)
+        self.test_output.setPlainText("Running each file once with N = 10…")
+        data = make_input(10, str(self.combo_input.currentData()), seed=42)
+        try:
+            self._test_run(chosen, data, self.show_test_result)
+        except AppError as exc:
+            self.btn_test.setEnabled(True)
+            self.test_output.setPlainText(exc.info.safe_message)
+
+    def show_test_result(self, rows: Sequence[tuple]) -> None:
+        self.btn_test.setEnabled(True)
+        parts = []
+        for path, stdout, stderr, code in rows:
+            head = f"{Path(path).name}: " + ("did not finish" if code is None else f"exit code {code}")
+            body = [head]
+            body.append("stdout: " + (stdout.strip()[:400] or "(empty)"))
+            if stderr.strip():
+                body.append("stderr: " + stderr.strip()[:400])
+            parts.append("\n".join(body))
+        self.test_output.setPlainText("\n\n".join(parts) if parts else "No runnable files ticked.")
 
     def spec(self) -> StudySpec:
         chosen = tuple(
@@ -853,6 +974,11 @@ class ComplexityStudioDialog(QDialog):
         self.btn_cancel.setEnabled(False)
         self.study_result = result
         self.chart.set_result(result)
+        sugg_map = getattr(result, "suggested_max_n", None) or {}
+        self._suggested_max_n = max(sugg_map.values()) if sugg_map else None
+        self.btn_apply_n.setVisible(self._suggested_max_n is not None)
+        if self._suggested_max_n is not None:
+            self.btn_apply_n.setText(f"Try N up to {self._suggested_max_n:,}")
         if result is None:
             self.lbl_cross.setText("The study failed. See the log for details.")
             return
@@ -868,25 +994,33 @@ class ComplexityStudioDialog(QDialog):
                 mem = "flat"
             else:
                 mem = mem_fit.verdict if mem_fit else "—"
-            expected = est.model_name() if est else None
-            mark = match_mark(expected, fit.best.model if fit else None)
+            expected = est.model_name() if (est and not est.unknown) else None
+            # Spec 2.7: a flat, indecisive or too-short fit shows "Inconclusive" and its reason,
+            # never a Big-O class or a confidence % (it used to say "O(1) · R² 0.000 · Sure 75%").
+            usable = fit is not None and fit.conclusive
+            mark = match_mark(expected, fit.best.model if usable else None)
             runner = fit.runner_up if fit is not None else None
-            if mark == "≠" and fit is not None and not fit.decisive and runner and runner.model == expected:
+            if mark == "≠" and usable and not fit.decisive and runner and runner.model == expected:
                 mark = "≈"
             sure = ""
-            if fit is not None:
+            if usable:
                 sure = f"{fit.support_of(fit.best.model):.0%}"
-                if not fit.decisive and runner is not None:
-                    sure += f" (vs {fit.support_of(runner.model):.0%})"
+            failure = result.failures.get(name, "") if hasattr(result, "failures") else ""
+            if fit is None:
+                measured = "Failed" if failure else "—"
+            else:
+                measured = fit.display
+            exp_time = "?" if (est is not None and est.unknown) else (est.time.label if est else "—")
+            exp_space = "?" if (est is not None and est.unknown) else (est.space.label if est else "—")
             cells = [
                 name,
-                fit.verdict if fit else "—",
-                f"{fit.best.r2:.4f}" if fit else "—",
+                measured,
+                f"{fit.best.r2:.4f}" if usable else "—",
                 sure or "—",
-                est.time.label if est else "—",
+                exp_time,
                 mark,
                 mem,
-                est.space.label if est else "—",
+                exp_space,
             ]
             tips = {
                 "✓": "The measured curve matches the Big O read from the code",
@@ -900,6 +1034,12 @@ class ComplexityStudioDialog(QDialog):
                     item.setForeground(self._color_for(name))
                 if c == 5 and text in tips:
                     item.setToolTip(tips[text])
+                if c == 1 and fit is not None and not fit.conclusive:
+                    item.setToolTip(f"Inconclusive: {fit.inconclusive_reason}.")
+                if c == 1 and fit is None and failure:
+                    item.setToolTip(failure)
+                if c in (4, 7) and est is not None and est.unknown:
+                    item.setToolTip(est.unknown_reason or "Complex control flow: run the study to measure")
                 self.table.setItem(r, c, item)
         msgs = [f"{Path(c.faster_after).name} overtakes {Path(c.faster_before).name} at N ≈ {c.n:,.0f}" for c in result.crossovers]
         msgs += result.notes
@@ -961,10 +1101,62 @@ class ComplexityStudioDialog(QDialog):
                 self.lbl_cross.setText(f"Could not save the CSV: {msg}")
 
     def done(self, code: int) -> None:
-        # Closing the (non-modal) dialog stops a study that is still running.
+        # Cancelling via close stops a study that is still running.
         if self.btn_cancel.isEnabled():
             try:
                 self._cancel()
             except Exception:
                 _log.debug("cancel on close failed", exc_info=True)
+
+
+class ComplexityStudioDialog(QDialog):
+    """Non-modal dialog wrapper around ComplexityStudioWidget (kept for direct/standalone use)."""
+
+    def __init__(
+        self,
+        implementations: Sequence[str],
+        *,
+        start_study: Callable[[StudySpec, Callable, Callable], None],
+        cancel_study: Callable[[], None] = lambda: None,
+        color_for: Optional[Callable[[str], QColor]] = None,
+        expected_for: Optional[Callable[[str], Optional[Estimate]]] = None,
+        show_on_projector: Optional[Callable[[ComplexityChart], None]] = None,
+        test_run: Optional[Callable[[Sequence[str], bytes, Callable[[list], None]], None]] = None,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Empirical Complexity Studio")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(6, 6, 6, 6)
+        self.studio = ComplexityStudioWidget(
+            implementations,
+            start_study=start_study,
+            cancel_study=cancel_study,
+            color_for=color_for,
+            expected_for=expected_for,
+            show_on_projector=show_on_projector,
+            test_run=test_run,
+            parent=self,
+        )
+        lay.addWidget(self.studio, 1)
+        self._size_to_screen()
+        self.studio.body_split.setSizes([max(300, self.width() // 4), self.width() - max(300, self.width() // 4)])
+
+    def _size_to_screen(self) -> None:
+        """90% of the available screen, clamped (spec 2.7): nothing needs manual enlarging."""
+        screen = (self.parentWidget().screen() if self.parentWidget() is not None else None) or QApplication.primaryScreen()
+        if screen is None:
+            self.resize(1100, 720)
+            return
+        avail = screen.availableGeometry()
+        w = max(min(900, avail.width()), int(avail.width() * 0.9))
+        h = max(min(600, avail.height()), int(avail.height() * 0.9))
+        self.resize(min(w, avail.width()), min(h, avail.height()))
+        self.move(avail.x() + (avail.width() - self.width()) // 2, avail.y() + (avail.height() - self.height()) // 2)
+
+    def __getattr__(self, name: str):
+        return getattr(self.studio, name)
+
+    def done(self, code: int) -> None:
+        self.studio.done(code)
         super().done(code)

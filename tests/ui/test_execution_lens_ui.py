@@ -36,7 +36,8 @@ def test_trace_step_back_and_editor_sync(tmp_path: Path) -> None:
         w.home_view.btn_sample.click()
         QApplication.processEvents()
         bp = w.bottom_panel
-        assert bp.tabs.indexOf(bp.lens) >= 0 and bp.tabs.tabText(bp.tabs.indexOf(bp.lens)) == "Execution Lens"
+        # v2.0 (spec 2.7): the Lens is a Lab tool tab, not a bottom-panel tab.
+        assert bp.tabs.indexOf(bp.lens) < 0
         root = c.projects.root
         (root / "lens_demo.py").write_text(CODE, encoding="utf-8")
         c.open_file("lens_demo.py")
@@ -48,6 +49,7 @@ def test_trace_step_back_and_editor_sync(tmp_path: Path) -> None:
 
             c._environment = replace(c._environment, python=replace(c._environment.python, found=True, path=sys.executable))
         w.execute_command("run.trace")
+        assert w.workbench.active_tool == "lens" and bp.lens.isVisible()
         assert _pump(lambda: c.lens.view_state().state in (LensState.READY, LensState.FAILED))
         st = c.lens.view_state()
         assert st.state is LensState.READY, st.message

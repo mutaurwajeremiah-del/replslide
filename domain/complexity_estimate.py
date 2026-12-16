@@ -70,14 +70,18 @@ class Estimate:
     space: Cost  # extra space (beyond the input)
     reasons: tuple[str, ...] = ()
     language: str = ""
+    unknown: bool = False
+    unknown_reason: str = ""
 
     @property
     def summary(self) -> str:
+        if self.unknown:
+            return f"? ({self.unknown_reason})" if self.unknown_reason else "? (undecided from static code)"
         return f"{self.time.label} time · {self.space.label} extra space"
 
     def model_name(self) -> str:
         """The Complexity Studio model this matches ("n log n", "n²" ...), or ''."""
-        if self.time.exp:
+        if self.unknown or self.time.exp:
             return ""
         return self.time.label[2:-1]
 
@@ -121,9 +125,11 @@ def _solve_recursion(work: Cost, rec: _Recursion) -> tuple[Cost, Cost, str]:
 # -- Python -----------------------------------------------------------------------
 
 _PY_NLOGN = {"sorted"}
-_PY_LINEAR_CALLS = {"sum", "max", "min", "list", "set", "tuple", "dict", "any", "all", "reversed"}
+_PY_LINEAR_CALLS = {"sum", "max", "min", "list", "set", "tuple", "dict", "any", "all", "reversed", "heapify"}
 _PY_NLOGN_METHODS = {"sort"}
+_PY_LOG_FUNCS = {"bisect_left", "bisect_right", "bisect", "insort", "insort_left", "insort_right", "heappush", "heappop"}
 _PY_LINEAR_METHODS = {"index", "count", "remove", "insert", "copy", "extend", "join", "split", "reverse"}
+_PY_DYNAMIC_CALLS = {"eval", "exec", "__import__"}
 _INPUT_HINTS = ("input(", "stdin", ".read(", "readline", "readlines", "argv")
 
 
@@ -169,6 +175,7 @@ class _PyAnalyzer:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.funcs.setdefault(node.name, node)
         self.facts = _Facts()
+        self.unknown_reason: str = ""
         self.input_names: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and _reads_input(node.value):
@@ -187,28 +194,60 @@ class _PyAnalyzer:
         return None, None
 
     def _expr_time(self, node: ast.AST, current: Optional[str], rec: Optional[_Recursion]) -> Cost:
+        if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            loop = ONE
+            head_costs = [ONE]
+            for g in node.generators:
+                head_costs.append(self._expr_time(g.iter, current, rec))
+                for cond in g.ifs:
+                    head_costs.append(self._expr_time(cond, current, rec))
+                if not (
+                    isinstance(g.iter, ast.Call)
+                    and isinstance(g.iter.func, ast.Name)
+                    and g.iter.func.id == "range"
+                    and all(isinstance(a, ast.Constant) for a in g.iter.args)
+                ):
+                    loop = loop * N
+            if isinstance(node, ast.DictComp):
+                body_cost = _max([
+                    self._expr_time(node.key, current, rec),
+                    self._expr_time(node.value, current, rec),
+                ])
+            else:
+                body_cost = self._expr_time(node.elt, current, rec)
+            return _max([*head_costs, loop * body_cost])
         costs = [ONE]
-        for sub in ast.walk(node):
-            if isinstance(sub, ast.Call):
-                name, method = self._call_name(sub)
-                if name is not None and name == current and rec is not None:
-                    rec.calls += 1
-                    if any(_halving_text(_src(a)) for a in list(sub.args) + [k.value for k in sub.keywords]):
-                        rec.halves = True
-                    continue
-                if name in self.funcs and name != current:
-                    costs.append(self.function_time(name))
-                elif name in _PY_NLOGN or method in _PY_NLOGN_METHODS:
-                    costs.append(NLOGN)
-                    self.facts.note("sorting is n log n")
-                elif name in _PY_LINEAR_CALLS and len(sub.args) == 1:
-                    costs.append(N)  # max(a) scans a; max(a, b) compares two values
-                elif method in _PY_LINEAR_METHODS:
-                    costs.append(N)
-            elif isinstance(sub, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-                costs.append(Cost(poly=len(sub.generators)))
-            elif isinstance(sub, ast.Subscript) and isinstance(sub.slice, ast.Slice):
-                costs.append(N)  # a slice copies
+        if isinstance(node, ast.Call):
+            name, method = self._call_name(node)
+            if name is not None and name == current and rec is not None:
+                rec.calls += 1
+                if any(_halving_text(_src(a)) for a in list(node.args) + [k.value for k in node.keywords]):
+                    rec.halves = True
+            elif name in self.funcs and name != current:
+                costs.append(self.function_time(name))
+            elif name in _PY_NLOGN or method in _PY_NLOGN_METHODS:
+                costs.append(NLOGN)
+                self.facts.note("sorting is n log n")
+            elif name in _PY_LOG_FUNCS or method in _PY_LOG_FUNCS:
+                costs.append(LOG)
+                self.facts.note(f"{name or method} is log n")
+            elif name in _PY_DYNAMIC_CALLS:
+                self.unknown_reason = f"dynamic {name}() makes complexity undecidable statically"
+            elif name in _PY_LINEAR_CALLS and len(node.args) == 1:
+                costs.append(N)  # max(a) scans a; max(a, b) compares two values
+            elif method in _PY_LINEAR_METHODS:
+                costs.append(N)
+            for arg in node.args:
+                costs.append(self._expr_time(arg, current, rec))
+            for kw in node.keywords:
+                costs.append(self._expr_time(kw.value, current, rec))
+            costs.append(self._expr_time(node.func, current, rec))
+            return _max(costs)
+        if isinstance(node, ast.Subscript) and isinstance(node.slice, ast.Slice):
+            costs.append(N)  # a slice copies
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.expr):
+                costs.append(self._expr_time(child, current, rec))
         return _max(costs)
 
     def _block_time(self, stmts, current: Optional[str], rec: Optional[_Recursion]) -> Cost:
@@ -239,6 +278,12 @@ class _PyAnalyzer:
                         halving = True
             if halving:
                 self.facts.note("a loop that halves its range is log n")
+            elif isinstance(s.test, ast.Constant) and bool(s.test.value) is True:
+                has_halving_inner = any(
+                    _halving_text(_src(sub)) for sub in ast.walk(ast.Module(body=s.body, type_ignores=[]))
+                )
+                if not has_halving_inner:
+                    self.unknown_reason = "while True loop iterations depend on runtime data"
             return (LOG if halving else N) * inner
         children = []
         for name in ("body", "orelse", "finalbody", "handlers"):
@@ -328,9 +373,19 @@ class _PyAnalyzer:
     def program(self) -> tuple[Cost, Cost]:
         module = [s for s in self.tree.body]
         time = self._block_time(module, None, None)
-        called = {n.func.id for n in ast.walk(self.tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
-        for name in self.funcs:  # a library file (no top-level calls): its costliest function
-            if name not in called:
+        # Calls from outside a function itself (module body or another function); exclude self-recursion.
+        called_outside: set[str] = set()
+        for s in module:
+            if not isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for n in ast.walk(s):
+                    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name):
+                        called_outside.add(n.func.id)
+        for fname, fn in self.funcs.items():
+            for n in ast.walk(fn):
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id != fname:
+                    called_outside.add(n.func.id)
+        for name in self.funcs:  # root / library functions (not called from outside): include cost
+            if name not in called_outside:
                 time = _max([time, self.function_time(name)])
         space = self._block_space(module, ONE)
         for name, fn in self.funcs.items():
@@ -347,14 +402,23 @@ def estimate_python(source: str) -> Optional[Estimate]:
     a = _PyAnalyzer(tree)
     time, space = a.program()
     _explain_loops(a.facts, time)
-    return Estimate(time, space, tuple(a.facts.reasons), "Python")
+    return Estimate(
+        time,
+        space,
+        tuple(a.facts.reasons),
+        "Python",
+        unknown=bool(a.unknown_reason),
+        unknown_reason=a.unknown_reason,
+    )
 
 
 # -- C ----------------------------------------------------------------------------
 
-_C_KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "do", "else", "case"}
-_FUNC_RE = re.compile(r"\b([A-Za-z_]\w*)\s*\(([^;{}()]*(?:\([^()]*\)[^;{}()]*)*)\)\s*\{")
-_INPUT_C = ("scanf", "fread", "getchar", "fgets", "getline", "argv")
+_C_KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "do", "else", "case", "catch"}
+_FUNC_RE = re.compile(
+    r"\b([A-Za-z_]\w*)\s*\(([^;{}()]*(?:\([^()]*\)[^;{}()]*)*)\)(?:\s*(?:const|noexcept|override|final))*\s*\{"
+)
+_INPUT_C = ("scanf", "fread", "getchar", "fgets", "getline", "argv", "cin")
 
 
 def _strip_c(source: str) -> str:
@@ -363,6 +427,7 @@ def _strip_c(source: str) -> str:
     out = re.sub(r'"(?:\\.|[^"\\])*"', '""', out)
     out = re.sub(r"'(?:\\.|[^'\\])*'", "''", out)
     out = re.sub(r"^\s*#[^\n]*", " ", out, flags=re.M)
+    out = re.sub(r"\btemplate\s*<[^>]*>", " ", out)
     return out
 
 
@@ -417,9 +482,12 @@ class _CAnalyzer:
             self.funcs.setdefault(name, body)
             self.params.setdefault(name, m.group(2))
         self.facts = _Facts()
+        self.unknown_reason: str = ""
         self._time: dict[str, Cost] = {}
         self._depth: dict[str, Cost] = {}
         self._busy: set[str] = set()
+        if re.search(r"\(\s*\*\s*\w+\s*\)\s*\(", self.text):
+            self.unknown_reason = "indirect function-pointer calls make complexity undecidable statically"
 
     def _calls(self, text: str, current: Optional[str], rec: Optional[_Recursion]) -> Cost:
         costs = [ONE]
@@ -434,11 +502,16 @@ class _CAnalyzer:
                     rec.halves = True
             elif name in self.funcs and name != current:
                 costs.append(self.function_time(name))
-            elif name == "qsort":
+            elif name in {"qsort", "sort", "stable_sort", "partial_sort"}:
                 costs.append(NLOGN)
-                self.facts.note("qsort is n log n")
-            elif name in {"memcpy", "memmove", "memset", "strlen", "strcpy", "strcmp"}:
+                self.facts.note(f"{name} is n log n")
+            elif name in {"lower_bound", "upper_bound", "binary_search", "equal_range"}:
+                costs.append(LOG)
+                self.facts.note(f"{name} is log n")
+            elif name in {"memcpy", "memmove", "memset", "strlen", "strcpy", "strcmp", "reverse", "fill", "accumulate"}:
                 costs.append(N)
+        if rec is not None and not rec.halves and re.search(r"\b\w+\s*=\s*[^;]*(?:/\s*2\b|>>\s*1\b)", text):
+            rec.halves = True
         return _max(costs)
 
     def block_time(self, text: str, current: Optional[str], rec: Optional[_Recursion]) -> Cost:
@@ -487,6 +560,9 @@ class _CAnalyzer:
                 factor = LOG if _HALVING_C.search(body) else N
                 if factor == LOG:
                     self.facts.note("a loop that halves its range is log n")
+                elif re.fullmatch(r"\s*(?:1|true)\s*", head) and factor == N:
+                    if any(tok in body for tok in ("scanf", "cin", "fgets", "getchar", "getline")):
+                        self.unknown_reason = "input-driven while(true) loop has unbounded iterations"
             inner = _max([self.block_time(body, current, rec), self._calls(head, current, rec)])
             costs.append(factor * inner)
             i = body_end
@@ -525,6 +601,17 @@ class _CAnalyzer:
             costs.append(N)
         if re.search(r"\b(?:int|long|double|float|char|short|unsigned)\s+\w+\s*\[\s*[A-Za-z_]\w*\s*\]", body):
             costs.append(N)  # a variable-length array
+        for m in re.finditer(r"\bnew\s+\w+(?:\s*<[^>]*>)?\s*\[\s*[A-Za-z_]\w*[^]]*\]", body):
+            owner = re.search(r"(\w+)\s*=\s*$", body[:m.start()])
+            if owner and self._filled_from_input(body, owner.group(1)):
+                continue
+            costs.append(N)
+        for m in re.finditer(r"\b(?:std::)?vector\s*<[^>]+>\s+(\w+)\s*(?:\([^)]*[A-Za-z_]\w*[^)]*\)|;|=)", body):
+            var = m.group(1)
+            if self._filled_from_input(body, var):
+                continue
+            if "(" in m.group(0) or re.search(rf"\b{re.escape(var)}\.(?:push_back|emplace_back|resize|assign)\b", body):
+                costs.append(N)
         return _max(costs)
 
     @staticmethod
@@ -533,6 +620,8 @@ class _CAnalyzer:
             args = body[m.end() - 1:_match(body, m.end() - 1, "(", ")")]
             if re.search(rf"\b{re.escape(var)}\b", args):
                 return True
+        if re.search(rf"\b(?:std::)?cin\s*>>[^\n;]*\b{re.escape(var)}\b", body):
+            return True
         return False
 
     def program(self) -> tuple[Cost, Cost]:
@@ -563,10 +652,19 @@ class _CAnalyzer:
 def estimate_c(source: str) -> Optional[Estimate]:
     a = _CAnalyzer(source)
     if not a.funcs:
+        if _strip_c(source).strip():
+            return Estimate(ONE, ONE, ("no functions recognised cleanly",), "C", unknown=True, unknown_reason="could not isolate C/C++ functions")
         return None
     time, space = a.program()
     _explain_loops(a.facts, time)
-    return Estimate(time, space, tuple(a.facts.reasons), "C")
+    return Estimate(
+        time,
+        space,
+        tuple(a.facts.reasons),
+        "C",
+        unknown=bool(a.unknown_reason),
+        unknown_reason=a.unknown_reason,
+    )
 
 
 def _explain_loops(facts: _Facts, time: Cost) -> None:

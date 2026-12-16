@@ -299,6 +299,23 @@ class WorkbenchPane(QWidget):
         self.tab_bar.tabMoved.connect(self._on_tab_moved)
         tl.addWidget(self.tab_bar, 1)
 
+        # v2.0 (spec 2.6/2.7): tool pages (Benchmark, Visualizer, Execution Lens, Machine
+        # Readiness) open as closable tabs with their own icon, beside the file tabs.
+        self.tool_tab_bar = LabTabBar(tab_strip)
+        self.tool_tab_bar.setObjectName("labToolTabs")
+        self.tool_tab_bar.setExpanding(False)
+        self.tool_tab_bar.setDocumentMode(True)
+        self.tool_tab_bar.setDrawBase(False)
+        self.tool_tab_bar.setAccessibleName("Open tool tabs")
+        self.tool_tab_bar.tabBarClicked.connect(self._on_tool_tab_clicked)
+        self.tool_tab_bar.tabCloseRequested.connect(self._close_tool_tab_at)
+        self.tool_tab_bar.hide()
+        tl.addWidget(self.tool_tab_bar)
+        self._tool_keys: list[str] = []
+        self._tool_pages: dict[str, QWidget] = {}
+        self._active_tool: Optional[str] = None
+        self.tab_bar.tabBarClicked.connect(lambda _i: self._show_tool(None))
+
         self.btn_new_file = QToolButton(tab_strip)
         chrome.decorate(self.btn_new_file, "plus")
         self.btn_new_file.setToolTip("New Source File (Ctrl+Shift+N)")
@@ -489,6 +506,10 @@ class WorkbenchPane(QWidget):
         self.code_overlay.raise_()
 
         cl.addWidget(self.editor_host, 1)
+        self.tool_stack = QStackedWidget(self.code_page)
+        self.tool_stack.setObjectName("labToolHost")
+        self.tool_stack.hide()
+        cl.addWidget(self.tool_stack, 1)
         self.stack.addWidget(self.code_page)
 
     # -- Notes Page -------------------------------------------------------
@@ -878,7 +899,9 @@ class WorkbenchPane(QWidget):
         lbl_img_ro = chrome.chip(im_bar, "Read-only", "chip")
         lbl_img_ro.setToolTip("Annotations never change the source image file")
         iml.addWidget(lbl_img_ro)
-        il.addWidget(im_bar)
+        # v2.0 (spec 2.4 / FIG C07): the window hosts Image controls in Home's Image group.
+        self.im_bar = im_bar
+        im_bar.hide()
 
         self.img_host = QWidget(self.image_page)
         imhl = QVBoxLayout(self.img_host)
@@ -1233,6 +1256,63 @@ class WorkbenchPane(QWidget):
         self.image_overlay.setGeometry(self.img_host.rect())
 
     # -- Internal Slots ---------------------------------------------------
+
+    # -- tool tabs (spec 2.6 / 2.7) ------------------------------------------
+
+    def open_tool_tab(self, key: str, page: QWidget, title: str, icon: str) -> None:
+        """Open (or bring forward) a tool page as a Lab tab and show it."""
+        if key not in self._tool_pages:
+            self._tool_pages[key] = page
+            self.tool_stack.addWidget(page)
+            self._tool_keys.append(key)
+            idx = self.tool_tab_bar.addTab(title)
+            self.tool_tab_bar.setTabIcon(idx, chrome.icon(icon, role="muted", size=16))
+            self.tool_tab_bar.setTabToolTip(idx, title)
+            self.tool_tab_bar.show()
+        if self._mode is not WorkbenchMode.CODE:
+            self.set_mode(WorkbenchMode.CODE)
+        self._show_tool(key)
+
+    def close_tool_tab(self, key: str) -> None:
+        if key in self._tool_keys:
+            self._close_tool_tab_at(self._tool_keys.index(key))
+
+    def has_tool_tab(self, key: str) -> bool:
+        return key in self._tool_pages
+
+    @property
+    def active_tool(self) -> Optional[str]:
+        return self._active_tool
+
+    def _close_tool_tab_at(self, idx: int) -> None:
+        if not (0 <= idx < len(self._tool_keys)):
+            return
+        key = self._tool_keys.pop(idx)
+        page = self._tool_pages.pop(key)
+        self.tool_stack.removeWidget(page)
+        page.setParent(None)  # the owner keeps the page; it can be opened again
+        self.tool_tab_bar.removeTab(idx)
+        self.tool_tab_bar.setVisible(bool(self._tool_keys))
+        if self._active_tool == key:
+            self._show_tool(None)
+
+    def _on_tool_tab_clicked(self, idx: int) -> None:
+        if 0 <= idx < len(self._tool_keys):
+            self._show_tool(self._tool_keys[idx])
+
+    def _show_tool(self, key: Optional[str]) -> None:
+        self._active_tool = key if key in self._tool_pages else None
+        on = self._active_tool is not None
+        if on:
+            self.tool_stack.setCurrentWidget(self._tool_pages[self._active_tool])
+            i = self._tool_keys.index(self._active_tool)
+            if self.tool_tab_bar.currentIndex() != i:
+                self.tool_tab_bar.setCurrentIndex(i)
+        self.tool_stack.setVisible(on)
+        self.editor_host.setVisible(not on)
+        self.tool_tab_bar.setProperty("toolActive", on)
+        self.tool_tab_bar.style().unpolish(self.tool_tab_bar)
+        self.tool_tab_bar.style().polish(self.tool_tab_bar)
 
     def _on_tab_current_changed(self, idx: int) -> None:
         if self._syncing_tabs or not (0 <= idx < len(self._tab_paths)):

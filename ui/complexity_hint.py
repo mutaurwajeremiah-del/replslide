@@ -99,7 +99,10 @@ class ComplexityHints:
             self._notify(f"{Path(path).name}: expected {est.summary}")
 
     def _show(self, path: str, est: Estimate, *, stale: bool) -> None:
-        self.button.setText(f"{est.time.label} · {est.space.label} space" + (" *" if stale else ""))
+        if est.unknown:
+            self.button.setText("?" + (" *" if stale else ""))
+        else:
+            self.button.setText(f"{est.time.label} · {est.space.label} space" + (" *" if stale else ""))
         why = "\n".join(f"• {r}" for r in est.reasons)
         note = "\n(* from the last save; save to update)" if stale else ""
         self.button.setToolTip(

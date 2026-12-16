@@ -44,6 +44,23 @@ class RunOutcome:
     elapsed_ns: int
     timed_out: bool = False
     peak_memory_bytes: Optional[int] = None  # (additive) peak memory of the run, when measurable
+    stderr: bytes = b""  # (additive, v2.0) what the program printed to stderr; first line names a failure
+
+
+def first_stderr_line(outcome: object) -> str:
+    """The first non-blank stderr line of a run, trimmed, or "" (spec 2.7 failure reasons)."""
+    raw = getattr(outcome, "stderr", b"") or b""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+    for line in text.splitlines():
+        if line.strip():
+            return line.strip()[:200]
+    return ""
+
+
+def _exit_note(prefix: str, outcome: object) -> str:
+    code = getattr(outcome, "exit_status", None)
+    line = first_stderr_line(outcome)
+    return f"{prefix} exited with code {code}" + (f": {line}" if line else "")
 
 
 class ImplementationRunner(Protocol):
@@ -93,6 +110,10 @@ class BenchmarkService:
         self._warnings: tuple[str, ...] = ()
         self._completed_trials = 0
         self._total_trials = 0
+        self._started_mono: Optional[float] = None
+        self._timing_started: Optional[float] = None
+        self._current_file = ""
+        self._input_size: Optional[int] = None
 
     def _make_records(
         self,
@@ -135,6 +156,10 @@ class BenchmarkService:
                     timestamp_utc=timestamp,
                     notes=" ".join(notes),
                     peak_memory_bytes=work.peak_memory,
+                    failure=next(
+                        (n for n in work.notes if "exited with code" in n or "timed out" in n or "failed" in n.lower()),
+                        "",
+                    ),
                 )
             )
         return records
@@ -159,12 +184,25 @@ class BenchmarkService:
 
     def view_state(self) -> BenchmarkViewState:
         """Return the current immutable rows, progress, caption, and warnings."""
+        elapsed = eta = None
+        if self._running and self._started_mono is not None:
+            elapsed = max(0.0, self._clock.monotonic() - self._started_mono)
+            if self._timing_started is not None and self._completed_trials and self._total_trials:
+                timed = max(0.0, self._clock.monotonic() - self._timing_started)
+                left = self._total_trials - self._completed_trials
+                eta = timed / self._completed_trials * left
         return BenchmarkViewState(
             rows=tuple(to_row(record) for record in self._records),
             caption=self._caption,
             running=self._running,
             progress=self._progress,
             warnings=self._warnings,
+            current_file=self._current_file if self._running else "",
+            input_size=self._input_size,
+            completed=self._completed_trials,
+            total=self._total_trials,
+            elapsed_s=elapsed,
+            eta_s=eta,
         )
 
     @staticmethod
@@ -195,6 +233,10 @@ class BenchmarkService:
         self._progress = 0.0
         self._completed_trials = 0
         self._total_trials = 0
+        self._started_mono = self._clock.monotonic()
+        self._timing_started = None
+        self._current_file = ""
+        self._input_size = spec.input_size
         self._caption = benchmark_caption(())
         self._warnings = ()
 
@@ -264,7 +306,7 @@ class BenchmarkService:
                 continue
             if outcome.exit_status != 0:
                 work.correctness = Correctness.FAILED
-                work.notes.append(f"Correctness check exited with code {outcome.exit_status}.")
+                work.notes.append(_exit_note("Correctness check", outcome) + ".")
                 continue
             normalized = self._normalise_output(outcome.stdout)
             outputs[work.impl.id] = normalized
@@ -298,6 +340,7 @@ class BenchmarkService:
             if work.correctness == Correctness.PASSED
         ]
         self._total_trials = len(timed_works) * spec.repetitions
+        self._timing_started = self._clock.monotonic()
         self._progress = 0.0 if self._total_trials else 1.0
 
         if not cancelled:
@@ -337,6 +380,8 @@ class BenchmarkService:
                         break
                     trial_number += 1
                     assert work.prepared is not None
+                    self._current_file = work.impl.path
+                    self._publish()  # the live view names the file running now
                     try:
                         outcome = self._runner.run_once(
                             work.prepared,
@@ -353,9 +398,7 @@ class BenchmarkService:
                         if outcome.timed_out:
                             work.notes.append(f"trial {trial_number}: timed out")
                         elif outcome.exit_status != 0:
-                            work.notes.append(
-                                f"trial {trial_number}: exited with code {outcome.exit_status}"
-                            )
+                            work.notes.append(_exit_note(f"trial {trial_number}:", outcome))
                         else:
                             work.raw_ns.append(max(0, int(outcome.elapsed_ns)))
                             peak = getattr(outcome, "peak_memory_bytes", None)

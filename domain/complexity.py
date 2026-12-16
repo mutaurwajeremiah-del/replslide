@@ -13,6 +13,7 @@ per size give quartile error bars.
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import random
 from dataclasses import dataclass, field
@@ -103,6 +104,7 @@ class FitResult:
     # The neighbouring model the verdict flips to when one size is left out: the choice
     # hinges on a single point, so the result is reported as a tie with it.
     fragile_with: Optional[str] = None
+    points: int = 0  # how many sizes the fit used (fit_models fills it in)
 
     @property
     def label(self) -> str:
@@ -115,7 +117,7 @@ class FitResult:
         """The same fits, reported as a flat curve (O(1)): used when start-up cost swamps
         the growth, so no growing model's fit means anything."""
         const = next((f for f in self.fits if f.model == "1"), self.best)
-        return FitResult(const, self.fits, self.support, flat=True)
+        return dataclasses.replace(self, best=const, flat=True, fragile_with=None)
 
     @property
     def runner_up(self) -> Optional[ModelFit]:
@@ -135,6 +137,31 @@ class FitResult:
             return False
         other = self.runner_up
         return other is None or other.aicc >= self.best.aicc + AICC_TIE
+
+    @property
+    def inconclusive_reason(self) -> Optional[str]:
+        """Why no Big-O class may be shown (spec 2.7), or None when the fit is usable.
+
+        A flat curve, two models the data can't separate, or too few sizes: the table then
+        says "Inconclusive" with this reason and never a class or a confidence %."""
+        if self.flat:
+            return "the runtime hardly changes with N (start-up and input reading dominate)"
+        if 0 < self.points < STABILITY_MIN_POINTS:
+            return f"only {self.points} sizes measured; at least {STABILITY_MIN_POINTS} are needed"
+        if not self.decisive:
+            other = self.runner_up
+            pair = f"O({self.best.model}) and O({other.model})" if other is not None else "several models"
+            return f"{pair} fit these sizes about equally well"
+        return None
+
+    @property
+    def conclusive(self) -> bool:
+        return self.inconclusive_reason is None
+
+    @property
+    def display(self) -> str:
+        """What the results table shows: a class, or "Inconclusive"."""
+        return self.verdict if self.conclusive else "Inconclusive"
 
     @property
     def verdict(self) -> str:
@@ -212,6 +239,13 @@ STABILITY_MIN_POINTS = 5
 
 
 def fit_models(ns: Sequence[float], ts: Sequence[float]) -> FitResult:
+    """Fit every model (see _fit_models) and record how many sizes the fit used."""
+    result = _fit_models(ns, ts)
+    k = sum(1 for n, t in zip(ns, ts) if n > 0 and t is not None and math.isfinite(t))
+    return dataclasses.replace(result, points=k)
+
+
+def _fit_models(ns: Sequence[float], ts: Sequence[float]) -> FitResult:
     """Fit every model; needs at least 3 points with N > 0.
 
     A decisive verdict must also survive leaving out any one size. When start-up jitter

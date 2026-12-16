@@ -80,6 +80,8 @@ class BenchmarkRecord:
     timestamp_utc: str
     notes: str = ""
     peak_memory_bytes: Optional[int] = None
+    # (additive, v2.0) the first failure note, e.g. "trial 1: exited with code 3: Segmentation fault"
+    failure: str = ""
 
 
 def to_row(record: BenchmarkRecord) -> BenchmarkRow:

@@ -139,6 +139,7 @@ HOME_TAB = RibbonTab(
         # The whiteboard's own tools (select, pens, shapes, text, colours, undo, zoom, clear,
         # export) are hosted here by the window; they have no command ids of their own.
         RibbonGroup("ctx_whiteboard", "Whiteboard", (), contextual="whiteboard"),
+        RibbonGroup("ctx_image", "Image", (), contextual="image"),
     ),
 )
 
@@ -258,7 +259,9 @@ TOOLS_TAB = RibbonTab(
         RibbonGroup("analysis", "Analysis", (
             _i("tools.complexity_studio", "Complexity", "activity", "large"),
             _i("tools.benchmark", "Benchmark", "bar-chart", "large"),
-            _i("run.trace", "Execution Lens", "eye", "large"),
+            _i("tools.visualizer", "Visualizer", "activity", "large"),
+            _i("tools.execution_lens", "Execution Lens", "eye", "large"),
+            _i("run.trace", "Trace file", "scan"),
         )),
         RibbonGroup("ai", "AI", (
             _i("tools.ai_studio", "AI Studio", "sparkles", "large"),

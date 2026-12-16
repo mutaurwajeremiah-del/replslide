@@ -252,6 +252,22 @@ def test_narrow_window_folds_groups_instead_of_squeezing(teacher_win) -> None:
     assert not any(gr.collapsed for gr in page.groups.values() if not gr.isHidden())
 
 
+def test_image_tools_are_in_the_ribbon(teacher_win) -> None:
+    w = teacher_win
+    w.resize(1920, 1080)
+    wb = w.workbench
+    wb.set_mode(WorkbenchMode.IMAGE)
+    _flush()
+    g = _group(w, "ctx_image")
+    assert g.isVisible()
+    assert _in_ribbon(w, wb.image_combo) and wb.image_combo.isVisible()
+    assert _in_ribbon(w, wb.btn_img_stage) and wb.btn_img_stage.isVisible()
+    assert wb.im_bar.isHidden()
+    wb.set_mode(WorkbenchMode.CODE)
+    _flush()
+    assert not g.isVisible()
+
+
 def test_annotation_settings_open_on_the_annotation_category(teacher_win, monkeypatch) -> None:
     w = teacher_win
     from ui.dialogs import settings_dialog

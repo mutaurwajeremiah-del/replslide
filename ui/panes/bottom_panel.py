@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from application.checkpoint_service import RunHistoryEntry
 from contracts.enums import DiagnosticCategory, RunState
+from contracts.view_states import WAITING_FOR_INPUT_HINT
 from core.units import format_bytes, format_duration
 from contracts.view_states import (
     BenchmarkViewState,
@@ -50,6 +51,29 @@ from ui.widgets.console_view import ConsoleView
 _FILE_LINE_RE = re.compile(r"([A-Za-z0-9_./\\-]+\.(?:c|cpp|cc|cxx|h|hpp|py)):(\d+)")
 
 
+
+def benchmark_live_text(state: BenchmarkViewState) -> str:
+    """"bubble_sort.c · N = 10,000 · run 3 of 20 · 0:04 elapsed · about 0:21 left"."""
+    parts = []
+    if state.current_file:
+        parts.append(state.current_file.replace("\\", "/").rsplit("/", 1)[-1])
+    if state.input_size is not None:
+        parts.append(f"N = {state.input_size:,}")
+    if state.total:
+        parts.append(f"run {min(state.completed + 1, state.total)} of {state.total}")
+    else:
+        parts.append("checking outputs")
+
+    def mmss(sec: float) -> str:
+        sec = int(round(sec))
+        return f"{sec // 60}:{sec % 60:02d}"
+
+    if state.elapsed_s is not None:
+        parts.append(f"{mmss(state.elapsed_s)} elapsed")
+    if state.eta_s is not None:
+        parts.append(f"about {mmss(state.eta_s)} left")
+    return " · ".join(parts)
+
 class BottomPanel(QWidget):
     """Collapsible bottom panel with Terminal, Output, Problems, and Benchmark Results (D5.6)."""
 
@@ -63,6 +87,11 @@ class BottomPanel(QWidget):
     intentional_problem_requested = Signal(str)
     restore_problem_requested = Signal(str)
     open_benchmark_dialog_requested = Signal()
+    # v2.0 (spec 2.7): Benchmark, Visualizer and Execution Lens are Lab tool tabs now; the
+    # panel asks the window to show one ("benchmark" | "visualizer" | "lens").
+    tool_page_requested = Signal(str)
+    bench_projector_requested = Signal(object)
+    add_implementation_requested = Signal()
     cancel_benchmark_requested = Signal()
 
     def __init__(
@@ -78,6 +107,7 @@ class BottomPanel(QWidget):
         self._tokens = tokens
         self._run_history_provider = run_history_provider
         self._collapsed = False
+        self._run_active = False
         self._last_run_id = ""
         self._expanded_height = tokens.size("bottom_panel_default")
 
@@ -193,7 +223,8 @@ class BottomPanel(QWidget):
         tl.setContentsMargins(8, 3, 8, 3)
         tl.setSpacing(6)
 
-        self.lbl_cmd_preview = QLabel("Ready to run.", tbar)
+        self.lbl_cmd_preview = QLabel(self.READY_TEXT, tbar)
+        self.lbl_cmd_preview.setObjectName("mutedLabel")
         self.lbl_cmd_preview.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         tl.addWidget(self.lbl_cmd_preview, 1)
 
@@ -221,7 +252,8 @@ class BottomPanel(QWidget):
 
         self.btn_term_clear = QToolButton(tbar)
         self.btn_term_clear.setText("Clear")
-        self.btn_term_clear.clicked.connect(lambda: self.console.clear())
+        self.btn_term_clear.setToolTip("Clear the terminal (the run stays in History)")
+        self.btn_term_clear.clicked.connect(self.clear_terminal)
         tl.addWidget(self.btn_term_clear)
 
         self.btn_history = QToolButton(tbar)
@@ -239,6 +271,11 @@ class BottomPanel(QWidget):
         self.console.input_submitted.connect(self.stdin_submitted.emit)
         self.console.eof_requested.connect(self.eof_requested.emit)
         pl.addWidget(self.console, 1)
+        # Spec 2.7: Stop, EOF, Clear and History sit in the terminal's own toolbar, to the right
+        # of its input line (they used to crowd the header row).
+        for b in (self.btn_term_stop, self.btn_term_eof, self.btn_term_clear, self.btn_history):
+            tl.removeWidget(b)
+        self.console.add_input_tools((self.btn_term_stop, self.btn_term_eof, self.btn_term_clear, self.btn_history))
         self.tabs.addTab(page, "Terminal")
 
     def _build_output_tab(self) -> None:
@@ -363,13 +400,50 @@ class BottomPanel(QWidget):
         self.btn_cancel_bench.hide()
         bl.addWidget(self.btn_cancel_bench)
 
+        # Live progress (spec 2.7): file running now, N, run k of m, elapsed and ETA.
+        self.lbl_bench_live = QLabel("", bbar)
+        self.lbl_bench_live.setObjectName("mutedLabel")
+        self.lbl_bench_live.setAccessibleName("Benchmark progress")
+        self.lbl_bench_live.hide()
+        bl.addWidget(self.lbl_bench_live)
+
         bl.addStretch(1)
+        # Stays available during a run, so the class can watch the chart fill in live.
+        self.btn_bench_projector = QPushButton("Show on Projector", bbar)
+        chrome.decorate(self.btn_bench_projector, "monitor")
+        self.btn_bench_projector.setToolTip("Draw this chart full size on the projector, live")
+        self.btn_bench_projector.clicked.connect(lambda: self.bench_projector_requested.emit(self.bench_chart))
+        bl.addWidget(self.btn_bench_projector)
         self.btn_export_csv = QPushButton("Export CSV…", bbar)
         self.btn_export_csv.clicked.connect(self._export_benchmark_csv)
         bl.addWidget(self.btn_export_csv)
         pl.addWidget(bbar)
 
-        split = QSplitter(Qt.Orientation.Horizontal, page)
+        # Empty state (fewer than two implementations): say why and offer the fix.
+        self.bench_empty = QFrame(page)
+        self.bench_empty.setObjectName("emptyStateCard")
+        el = QVBoxLayout(self.bench_empty)
+        el.setContentsMargins(24, 24, 24, 24)
+        self.lbl_bench_empty = QLabel(
+            "A benchmark compares two or more implementations of the same task. "
+            "This project has fewer than two runnable files in src/.",
+            self.bench_empty,
+        )
+        self.lbl_bench_empty.setWordWrap(True)
+        self.lbl_bench_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        el.addStretch(1)
+        el.addWidget(self.lbl_bench_empty)
+        self.btn_bench_add_impl = QPushButton("Add implementation…", self.bench_empty)
+        self.btn_bench_add_impl.setObjectName("primaryButton")
+        self.btn_bench_add_impl.clicked.connect(self.add_implementation_requested.emit)
+        el.addWidget(self.btn_bench_add_impl, 0, Qt.AlignmentFlag.AlignHCenter)
+        el.addStretch(1)
+        self.bench_empty.hide()
+        pl.addWidget(self.bench_empty, 1)
+
+        # Table above the chart: the full width keeps Peak memory and the legend from clipping.
+        split = QSplitter(Qt.Orientation.Vertical, page)
+        self.bench_split = split
         self.bench_model = BenchmarkTableModel(self)
         self.bench_sort = QSortFilterProxyModel(self)
         self.bench_sort.setSourceModel(self.bench_model)
@@ -380,14 +454,15 @@ class BottomPanel(QWidget):
         self.bench_table.setSortingEnabled(True)
         self.bench_table.setAccessibleName("Benchmark results table")
         self.bench_table.horizontalHeader().setStretchLastSection(True)
+        self.bench_table.verticalHeader().hide()
         # Numeric columns size to their content so IQR / Peak memory are not clipped.
         self.bench_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         split.addWidget(self.bench_table)
 
         self.bench_chart = BenchmarkChart(split)
         split.addWidget(self.bench_chart)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 3)
         pl.addWidget(split, 1)
 
         self.lbl_bench_disclaimer = QLabel(
@@ -398,20 +473,22 @@ class BottomPanel(QWidget):
         self.lbl_bench_disclaimer.setWordWrap(True)
         pl.addWidget(self.lbl_bench_disclaimer)
 
-        self.tabs.addTab(page, "Benchmark Results")
+        page.setAccessibleName("Benchmark results")
+        page.hide()
+        self.bench_page = page
 
     def _build_visualizer_tab(self) -> None:
         self.visualizer = VisualizerView(self)
         self.visualizer.setAccessibleName("Visualizer for @viz output")
         self.viz_enabled = True  # strip @viz lines from the Terminal and animate them here
-        self.tabs.addTab(self.visualizer, "Visualizer")
+        self.visualizer.hide()
 
     def _build_lens_tab(self) -> None:
         from ui.execution_lens import ExecutionLensPanel
 
         self.lens = ExecutionLensPanel(self)
         self.lens.setAccessibleName("Execution Lens: step through a recorded run")
-        self.tabs.addTab(self.lens, "Execution Lens")
+        self.lens.hide()
 
     # -- Public API -------------------------------------------------------
 
@@ -436,11 +513,44 @@ class BottomPanel(QWidget):
             self.resize(self.width(), self._expanded_height)
         self.collapsed_changed.emit(self._collapsed)
 
+    READY_TEXT = "Ready. Press Ctrl+F5 to run the current file."
+    TOOL_PAGES = {
+        "benchmark": ("Benchmark", "activity"),
+        "visualizer": ("Visualizer", "bar-chart"),
+        "lens": ("Execution Lens", "scan"),
+    }
+
+    def tool_page(self, key: str) -> QWidget:
+        return {"benchmark": self.bench_page, "visualizer": self.visualizer, "lens": self.lens}[key]
+
     def select_tab(self, name: str) -> None:
-        idx = {"terminal": 0, "output": 1, "problems": 2, "benchmark": 3, "visualizer": 4}.get(name.lower(), 0)
+        key = name.lower()
+        if key in ("benchmark", "visualizer", "lens", "execution lens"):
+            self.tool_page_requested.emit("lens" if key == "execution lens" else key)
+            return
+        idx = {"terminal": 0, "output": 1, "problems": 2}.get(key, 0)
         if self._collapsed:
             self.set_collapsed(False)
         self.tabs.setCurrentIndex(idx)
+
+    def has_clearable_content(self) -> bool:
+        """Clear has something to do: console text, or a finished run's status chip."""
+        return bool(self.console.output.document().characterCount() > 1) or self.lbl_status_chip.text() != "Idle"
+
+    def clear_terminal(self) -> None:
+        """Clear the console and, when nothing runs, put the status chip back to Idle.
+
+        Fixes the v1 bug where "Stopped" stayed after Clear: the chip is driven by run state
+        and nothing reset it. The finished run itself stays in History.
+        """
+        self.console.clear()
+        if self._run_active:
+            return
+        self.lbl_status_chip.setText("Idle")
+        chrome.set_chip_kind(self.lbl_status_chip, "chip")
+        self.console.waiting_label.hide()
+        self.lbl_cmd_preview.setText(self.READY_TEXT)
+        self.lbl_run_metrics.hide()
 
     def apply_theme(self, colors: dict[str, str]) -> None:
         self.console.set_colors(colors)
@@ -463,6 +573,7 @@ class BottomPanel(QWidget):
                 self.build_log.appendPlainText(line.text)
 
         active = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
+        self._run_active = active
         self._update_run_metrics(state)
         self.btn_term_stop.setEnabled(active)
         self.btn_term_eof.setEnabled(state.state is RunState.RUNNING)
@@ -481,6 +592,10 @@ class BottomPanel(QWidget):
         elif state.state is RunState.FINISHED and state.summary is not None:
             ok = state.summary.kind.value == "exit_code" and (state.summary.exit_code or 0) == 0
             kind = "chipSuccess" if ok else "chipError"
+        if state.state is RunState.RUNNING and state.waiting_hint == WAITING_FOR_INPUT_HINT:
+            self.lbl_status_chip.setText("Waiting for input")
+            kind = "chipWarning"
+            self.console.focus_input()
         chrome.set_chip_kind(self.lbl_status_chip, kind)
 
     def _route_viz_lines(self, state: RunViewState) -> RunViewState:
@@ -496,7 +611,7 @@ class BottomPanel(QWidget):
             else:
                 kept.append(line)
         if not had_frames and self.visualizer.timeline.frames:
-            self.tabs.setCurrentWidget(self.visualizer)  # first frame of this run: show it
+            self.tool_page_requested.emit("visualizer")  # first frame of this run: show it
         if len(kept) == len(state.output_stream):
             return state
         return dataclasses.replace(state, output_stream=tuple(kept))
@@ -524,12 +639,26 @@ class BottomPanel(QWidget):
             base = btn.text().split(" (")[0]
             btn.setText(f"{base} ({state.counts_by_category.get(cat, 0)})")
 
+    def set_benchmark_implementations(self, count: int) -> None:
+        """Fewer than two: the page explains and offers Add implementation… instead of results."""
+        few = count < 2 and self.bench_model.rowCount() == 0
+        self.bench_empty.setVisible(few)
+        self.bench_split.setVisible(not few)
+        self.btn_run_bench.setEnabled(count >= 2 and not self.btn_cancel_bench.isVisible())
+        self.btn_run_bench.setToolTip("" if count >= 2 else "Add at least two implementations first.")
+
     def apply_benchmark_state(self, state: BenchmarkViewState) -> None:
         self.bench_model.update_state(state)
         self.bench_chart.update_state(state)
         self.bench_progress.setVisible(state.running)
         self.btn_cancel_bench.setVisible(state.running)
         self.btn_run_bench.setEnabled(not state.running)
+        self.lbl_bench_live.setVisible(state.running)
+        if state.running:
+            self.lbl_bench_live.setText(benchmark_live_text(state))
+        if state.rows:
+            self.bench_empty.hide()
+            self.bench_split.show()
         if state.progress is not None:
             self.bench_progress.setValue(round(state.progress * 100))
         if state.caption:

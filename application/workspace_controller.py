@@ -46,7 +46,7 @@ from application.formula_import_service import FormulaImportService
 from application.math_ink_service import MathInkService
 from application.ai_studio.builders import export_diagram_to_whiteboard
 from application.ai_studio.service import AIStudioService
-from application.complexity_service import run_study
+from application.complexity_service import run_study, study_failure_reason
 from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode, looks_like_api_key
 from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
@@ -71,7 +71,7 @@ from contracts.enums import (
     TargetPane,
     TimerMode,
 )
-from contracts.errors import PersistenceError, ValidationError
+from contracts.errors import AppError, PersistenceError, ValidationError
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import (
     MathToolsViewState,
@@ -2445,7 +2445,9 @@ class WorkspaceController:
             records = self.benchmarks.run(bspec, chosen, data)
             by_id = {i.id: i.path for i in chosen}
             return {
-                by_id.get(r.implementation_id, r.implementation_id): (r.median_ns, r.peak_memory_bytes, r.raw_ns)
+                by_id.get(r.implementation_id, r.implementation_id): (
+                    r.median_ns, r.peak_memory_bytes, r.raw_ns, study_failure_reason(r),
+                )
                 for r in records
             }
 
@@ -2463,6 +2465,47 @@ class WorkspaceController:
                 self._gui_dispatch(lambda: on_done(result))
 
         self._bench_thread = threading.Thread(target=_worker, name="pw-complexity", daemon=True)
+        self._bench_thread.start()
+
+    def test_study_input_async(
+        self,
+        paths: Sequence[str],
+        input_bytes: bytes,
+        on_done: Callable[[list], None],
+        *,
+        timeout_s: float = 10.0,
+    ) -> None:
+        """Complexity Studio "Test with N=10" (spec 2.7): build and run each file once with
+        the exact stdin the study will send, and report (path, stdout, stderr, exit code).
+        Catches input-format mismatches before a long study."""
+        if self._bench_thread is not None and self._bench_thread.is_alive():
+            raise ValidationError("BENCHMARK_RUNNING", "A benchmark is already running.")
+        self.save_all()
+        self.invalidate_runnable_files()
+        all_impls = {imp.path: imp for imp in self.runnable_project_files()}
+        chosen = [all_impls[p] for p in paths if p in all_impls]
+        runner = self.benchmarks._runner
+        self._bench_cancel = False
+
+        def _worker() -> None:
+            rows: list = []
+            for impl in chosen:
+                try:
+                    prepared = runner.prepare(impl)
+                    out = runner.run_once(prepared, input_bytes, timeout_s=timeout_s)
+                    stdout = (out.stdout or b"").decode("utf-8", "replace")
+                    stderr = (getattr(out, "stderr", b"") or b"").decode("utf-8", "replace")
+                    if out.timed_out:
+                        stderr = (stderr + "\n" if stderr else "") + f"Timed out after {timeout_s:g} s."
+                    rows.append((impl.path, stdout, stderr, None if out.timed_out else out.exit_status))
+                except AppError as exc:
+                    rows.append((impl.path, "", exc.info.safe_message, None))
+                except Exception as exc:  # never leave the dialog waiting
+                    logger.exception("Study test run failed: %s", exc)
+                    rows.append((impl.path, "", str(exc), None))
+            self._gui_dispatch(lambda: on_done(rows))
+
+        self._bench_thread = threading.Thread(target=_worker, name="pw-study-test", daemon=True)
         self._bench_thread.start()
 
     def lesson_package_options(self, *, end_of_class: bool = False) -> PackageOptions:
@@ -2535,6 +2578,7 @@ class WorkspaceController:
         focus_zone: FocusZone = FocusZone.WORKBENCH,
         editor_focus: bool = False,
         console_focus: bool = False,
+        console_has_content: bool = False,
         stage_focus: bool = False,
         has_history: bool = False,
         annotation_view: Optional[AnnotationViewState] = None,
@@ -2582,6 +2626,7 @@ class WorkspaceController:
             focus_zone=focus_zone,
             editor_focus=editor_focus,
             console_focus=console_focus,
+            console_has_content=console_has_content,
             stage_focus=stage_focus,
             active_dirty=bool(active and self.tabs.is_dirty(active)),
             any_dirty=any(self.tabs.is_dirty(p) for p in self.tabs.order),
