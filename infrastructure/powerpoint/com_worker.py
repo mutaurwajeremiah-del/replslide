@@ -165,7 +165,9 @@ class ComWorker:
                 return
             self._started_event.clear()
             self._init_error = None
-            thread = threading.Thread(target=self._run, name=self._name, daemon=False)
+            # Daemon: a COM call or CoUninitialize that never returns (PowerPoint quitting while
+            # it still holds our proxies) must not keep ReplSlide running after its window closes.
+            thread = threading.Thread(target=self._run, name=self._name, daemon=True)
             self._thread = thread
         thread.start()
         self._started_event.wait()

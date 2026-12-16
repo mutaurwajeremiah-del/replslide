@@ -31,6 +31,7 @@ _PP_STATE_BLACK = 3
 _PP_STATE_WHITE = 4
 _PP_STATE_DONE = 5
 _MSO_FORCE_DISABLE = 3  # msoAutomationSecurityForceDisable
+_MSO_TRUE = -1  # msoTrue
 _MACRO_CAPABLE_SUFFIXES = frozenset({".pptm", ".ppsm", ".potm", ".ppt", ".pps", ".pot"})
 
 
@@ -371,6 +372,12 @@ class ComPresentationBackend:
                     applied["ShowScrollbar"] = "False"
                 except Exception as exc:
                     logger.debug("ShowScrollbar not supported: %s", exc)
+                try:
+                    # These settings mark the read-only copy as changed; when the show then ends
+                    # in PowerPoint (Esc) it closes the windowless deck and asks to save it.
+                    p.Saved = _MSO_TRUE
+                except Exception as exc:
+                    logger.debug("Presentation.Saved not set: %s", exc)
                 return sss.Run()
 
             self._end_leftover_shows_sta(pres)
