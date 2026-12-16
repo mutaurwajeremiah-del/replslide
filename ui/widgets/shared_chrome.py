@@ -287,7 +287,13 @@ class SquircleFrame(QFrame):
     def paintEvent(self, _event) -> None:  # noqa: N802
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        tl, tr, br, bl = self._corners
+        rect = QRectF(self.rect()).adjusted(
+            0.5 if (tl or bl) else -1.0,
+            0.5 if (tl or tr) else -1.0,
+            -0.5 if (tr or br) else 1.0,
+            -0.5 if (br or bl) else 1.0,
+        )
         path = squircle_path(rect, float(self._radius), corners=self._corners)
         colors = chrome.current_colors()
         if self._studio_gradient:

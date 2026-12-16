@@ -84,9 +84,9 @@ def test_ai_studio_sidebar_ask_build_bridge_and_consent_gate(ai_win, monkeypatch
         QTest.qWait(50)
     assert any(m.role == "assistant" for m in page._current_chat().messages)
 
-    # New chat returns to empty state + Build offline creates step & artifact cards
+    # New chat returns to empty state + composer returns to centered hero; Build docks composer at bottom
     page.new_chat()
-    assert page.empty_state.isVisible()
+    assert page.empty_state.isVisible() and page._composer_in_hero is True
     page.set_mode("build")
     page.prompt_edit.setPlainText("Binary search lecture")
     page.send_message()
@@ -97,6 +97,7 @@ def test_ai_studio_sidebar_ask_build_bridge_and_consent_gate(ai_win, monkeypatch
     msgs = page._current_chat().messages
     assert any(m.role == "step" for m in msgs)
     assert any(m.role == "artifact" for m in msgs)
+    assert page._composer_in_hero is False and page.bottom_composer_dock.isVisible()
     # Artifact preview opens when toggled
     page.set_preview_open(True)
     assert page.preview_pane.isVisible() and "Slides:" in page.preview_text.toPlainText()

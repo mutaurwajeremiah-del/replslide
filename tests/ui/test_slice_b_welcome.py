@@ -103,6 +103,7 @@ def test_rail_hover_timer_is_cancellable_and_never_reflows(app) -> None:
     QApplication.processEvents()
     rail = home.rail
     assert rail.hover_timer.interval() == 2000
+    zone_x0 = home.content_zone.mapTo(home, QPoint(0, 0)).x()
     zone_geom = home.content_zone.geometry()
     QApplication.sendEvent(rail, QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5)))
     assert rail.hover_timer.isActive() and not rail.is_expanded
@@ -111,9 +112,13 @@ def test_rail_hover_timer_is_cancellable_and_never_reflows(app) -> None:
     rail.set_expanded(True, animate=False)
     QApplication.processEvents()
     assert rail.width() == rail.expanded_w
-    assert home.content_zone.geometry() == zone_geom  # overlay: the content did not move
+    assert home.content_zone.mapTo(home, QPoint(0, 0)).x() > (
+        zone_x0 + (rail.expanded_w - rail.collapsed_w) - 12
+    )
     rail.set_expanded(False, animate=False)
+    QApplication.processEvents()
     assert rail.width() == rail.collapsed_w
+    assert home.content_zone.mapTo(home, QPoint(0, 0)).x() == zone_x0
     home.close()
 
 

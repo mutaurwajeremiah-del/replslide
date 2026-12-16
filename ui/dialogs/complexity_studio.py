@@ -27,15 +27,21 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QProgressBar,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -181,7 +187,9 @@ class ComplexityChart(QWidget):
             if c.isValid():
                 return c
         c = QColor(self._colors.get(_SERIES_KEYS[i % len(_SERIES_KEYS)], ""))
-        return c if c.isValid() else self.palette().color(self.foregroundRole())
+        if c.isValid():
+            return c
+        return QColor.fromHslF((0.58 + i * 0.6180339887498949) % 1.0, 0.78, 0.64)
 
     def _data(self) -> tuple[dict[str, list[Optional[float]]], dict]:
         r = self.result
@@ -716,132 +724,192 @@ class ComplexityStudioWidget(QWidget):
         self.study_result: Optional[StudyResult] = None
         self._suggested_max_n: Optional[int] = None
         self._test_run = test_run
+        self._impl_paths: list[str] = list(implementations)
+        if color_for is None:
+            from ui.file_colors import FileColors
+
+            color_for = FileColors(lambda: list(self._impl_paths)).color
         self._color_for = color_for
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
 
-        # Actions (spec 2.7): Run Study, Cancel, Metric, Log-log, Show on Projector, Export, Apply N.
-        row = QHBoxLayout()
-        self.btn_run = QPushButton("Run Study", self)
-        self.btn_run.setObjectName("primaryButton")
-        self.btn_run.clicked.connect(self.run)
-        self.btn_cancel = QPushButton("Cancel", self)
-        self.btn_cancel.setEnabled(False)
-        self.btn_cancel.clicked.connect(self._cancel)
-        self.btn_apply_n = QPushButton("Apply larger N", self)
-        self.btn_apply_n.setVisible(False)
-        self.btn_apply_n.setToolTip("Increase N to overcome start-up overhead and reveal curve growth")
-        self.btn_apply_n.clicked.connect(self._apply_suggested_n)
-        self.combo_metric = QComboBox(self)
+        # Top view bar: back-to-setup button, section title, results-only chart controls & progress.
+        top_bar = QFrame(self)
+        top_bar.setObjectName("toolbarStrip")
+        row = QHBoxLayout(top_bar)
+        row.setContentsMargins(10, 6, 10, 6)
+        row.setSpacing(10)
+        self.btn_back_setup = QPushButton("← Configure", top_bar)
+        self.btn_back_setup.setObjectName("ghostButton")
+        self.btn_back_setup.clicked.connect(lambda: self._show_page(0))
+        row.addWidget(self.btn_back_setup)
+        lbl_hdr = QLabel("Empirical Complexity Studio", top_bar)
+        lbl_hdr.setObjectName("sectionTitle")
+        row.addWidget(lbl_hdr)
+        row.addSpacing(8)
+        self.lbl_graph_hdr = QLabel("Graph:", top_bar)
+        row.addWidget(self.lbl_graph_hdr)
+        self.combo_metric = QComboBox(top_bar)
         self.combo_metric.addItem("Runtime", TIME)
         self.combo_metric.addItem("Peak memory", MEMORY)
         self.combo_metric.setAccessibleName("Graph")
         self.combo_metric.currentIndexChanged.connect(lambda _i: self._on_metric())
-        self.chk_log = QCheckBox("Log-log axes", self)
+        row.addWidget(self.combo_metric)
+        self.chk_log = QCheckBox("Log-log axes", top_bar)
         self.chk_log.toggled.connect(lambda on: self.chart.set_log_log(on))
-        self.btn_projector = QPushButton("Show on Projector", self)
-        self.btn_projector.setToolTip("Draw this graph full size on the projector")
-        self.btn_projector.setEnabled(False)
-        self.btn_projector.setVisible(show_on_projector is not None)
-        self.btn_projector.clicked.connect(self._project)
-        self.btn_csv = QPushButton("Export CSV…", self)
-        self.btn_csv.setObjectName("ghostButton")
-        self.btn_csv.setEnabled(False)
-        self.btn_csv.clicked.connect(self._export_csv)
-        self.btn_r = QPushButton("Export R script…", self)
-        self.btn_r.setObjectName("ghostButton")
-        self.btn_r.setToolTip("Save this graph as an R script (ggplot2 when installed, plain R otherwise)")
-        self.btn_r.setEnabled(False)
-        self.btn_r.clicked.connect(self._export_r)
-        self.progress = QProgressBar(self)
+        row.addWidget(self.chk_log)
+        self.btn_apply_n = QPushButton("Apply larger N", top_bar)
+        self.btn_apply_n.setVisible(False)
+        self.btn_apply_n.setToolTip("Increase N to overcome start-up overhead and reveal curve growth")
+        self.btn_apply_n.clicked.connect(self._apply_suggested_n)
+        row.addWidget(self.btn_apply_n)
+        self.btn_view_results = QPushButton("View Results →", top_bar)
+        self.btn_view_results.setObjectName("ghostButton")
+        self.btn_view_results.clicked.connect(lambda: self._show_page(1))
+        row.addWidget(self.btn_view_results)
+        row.addStretch(1)
+        self.progress = QProgressBar(top_bar)
         self.progress.setTextVisible(False)
-        for w in (
-            self.btn_run, self.btn_cancel, self.btn_apply_n, self.combo_metric, self.chk_log,
-            self.btn_projector, self.btn_csv, self.btn_r,
-        ):
-            row.addWidget(w)
-        row.addWidget(self.progress, 1)
-        lay.addLayout(row)
+        self.progress.setMaximumWidth(180)
+        self.progress.setFixedHeight(8)
+        row.addWidget(self.progress)
+        lay.addWidget(top_bar)
 
-        body = QSplitter(Qt.Orientation.Horizontal, self)
+        self.view_stack = QStackedWidget(self)
+        lay.addWidget(self.view_stack, 1)
+
+        # ---- Page 0: Full-width Configure Study (spacious 2-column horizontal split)
+        body = QSplitter(Qt.Orientation.Horizontal, self.view_stack)
         body.setChildrenCollapsible(False)
         self.body_split = body
 
-        # Left column: files with expected O(·), N range, sizes, runs, input + preview + test.
-        left_w = QWidget(body)
-        left = QVBoxLayout(left_w)
-        left.setContentsMargins(0, 0, 0, 0)
-        left.addWidget(QLabel("Code files to compare", left_w))
-        self.impl_list = QListWidget(left_w)
+        grp_files = QGroupBox("Files to compare", body)
+        gfl = QVBoxLayout(grp_files)
+        gfl.setContentsMargins(10, 10, 10, 10)
+        self.impl_list = QListWidget(grp_files)
         self.impl_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.impl_list.setMinimumHeight(140)
         self.set_implementations(implementations)
-        left.addWidget(self.impl_list, 1)
+        gfl.addWidget(self.impl_list)
 
-        form = QFormLayout()
-        self.spin_from = QSpinBox(left_w)
+        setup_right = QWidget(body)
+        left = QVBoxLayout(setup_right)
+        left.setContentsMargins(4, 0, 0, 0)
+        left.setSpacing(10)
+
+        grp_params = QGroupBox("Study parameters", setup_right)
+        grid = QGridLayout(grp_params)
+        grid.setContentsMargins(10, 10, 10, 10)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(8)
+        self.spin_from = QSpinBox(grp_params)
         self.spin_from.setRange(1, 10_000_000)
         self.spin_from.setValue(100)
         self.spin_from.setGroupSeparatorShown(True)
-        self.spin_to = QSpinBox(left_w)
+        self.spin_from.setMinimumWidth(106)
+        self.spin_to = QSpinBox(grp_params)
         self.spin_to.setRange(2, 10_000_000)
         self.spin_to.setValue(10_000)
         self.spin_to.setGroupSeparatorShown(True)
-        self.spin_count = QSpinBox(left_w)
+        self.spin_to.setMinimumWidth(106)
+        self.spin_count = QSpinBox(grp_params)
         self.spin_count.setRange(3, 30)
         self.spin_count.setValue(8)
-        self.spin_runs = QSpinBox(left_w)
+        self.spin_count.setMinimumWidth(106)
+        self.spin_runs = QSpinBox(grp_params)
         self.spin_runs.setRange(2, 20)
         self.spin_runs.setValue(5)
+        self.spin_runs.setMinimumWidth(106)
         self.spin_runs.setToolTip(
             "Each size is timed this many times: the point is the median, the error bar the middle half"
         )
-        self.combo_input = QComboBox(left_w)
+        grid.addWidget(QLabel("N from", grp_params), 0, 0)
+        grid.addWidget(self.spin_from, 0, 1)
+        grid.addWidget(QLabel("N to", grp_params), 0, 2)
+        grid.addWidget(self.spin_to, 0, 3)
+        grid.addWidget(QLabel("Sizes", grp_params), 1, 0)
+        grid.addWidget(self.spin_count, 1, 1)
+        grid.addWidget(QLabel("Runs / size", grp_params), 1, 2)
+        grid.addWidget(self.spin_runs, 1, 3)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+        left.addWidget(grp_params)
+
+        grp_in = QGroupBox("Input (stdin)", setup_right)
+        gil = QVBoxLayout(grp_in)
+        gil.setContentsMargins(10, 10, 10, 10)
+        gil.setSpacing(6)
+        self.combo_input = QComboBox(grp_in)
         for key, label in INPUT_KINDS.items():
             self.combo_input.addItem(label, key)
-        form.addRow("N from", self.spin_from)
-        form.addRow("N to", self.spin_to)
-        form.addRow("Sizes", self.spin_count)
-        form.addRow("Runs per size", self.spin_runs)
-        form.addRow("Input (stdin)", self.combo_input)
-        left.addLayout(form)
-        cap = QLabel("Exact stdin for N = 10", left_w)
+        gil.addWidget(self.combo_input)
+        in_hdr = QHBoxLayout()
+        cap = QLabel("Exact stdin for N = 10", grp_in)
         cap.setObjectName("captionLabel")
-        left.addWidget(cap)
-        self.input_preview = QPlainTextEdit(left_w)
-        self.input_preview.setReadOnly(True)
-        self.input_preview.setFont(chrome.monospace_font())
-        self.input_preview.setMaximumHeight(72)
-        self.input_preview.setAccessibleName("Input preview for N = 10")
-        left.addWidget(self.input_preview)
-        self.btn_test = QPushButton("Test with N=10", left_w)
+        in_hdr.addWidget(cap, 1)
+        self.btn_test = QPushButton("Test with N=10", grp_in)
+        self.btn_test.setObjectName("outlineButton")
         self.btn_test.setToolTip("Run each ticked file once with this input and show stdout, stderr and exit code")
         self.btn_test.setVisible(test_run is not None)
         self.btn_test.clicked.connect(self.test_small)
-        left.addWidget(self.btn_test)
-        self.test_output = QPlainTextEdit(left_w)
+        in_hdr.addWidget(self.btn_test)
+        gil.addLayout(in_hdr)
+        self.input_preview = QPlainTextEdit(grp_in)
+        self.input_preview.setReadOnly(True)
+        self.input_preview.setFont(chrome.monospace_font())
+        self.input_preview.setMaximumHeight(80)
+        self.input_preview.setAccessibleName("Input preview for N = 10")
+        gil.addWidget(self.input_preview)
+        self.test_output = QPlainTextEdit(grp_in)
         self.test_output.setReadOnly(True)
         self.test_output.setFont(chrome.monospace_font())
         self.test_output.setPlaceholderText("Test results appear here.")
         self.test_output.setAccessibleName("Test run results")
+        self.test_output.setMaximumHeight(100)
         self.test_output.setVisible(False)
-        left.addWidget(self.test_output, 1)
+        gil.addWidget(self.test_output)
+        left.addWidget(grp_in, 1)
+
+        self.lbl_setup_note = QLabel("", setup_right)
+        self.lbl_setup_note.setObjectName("captionLabel")
+        self.lbl_setup_note.setWordWrap(True)
+        left.addWidget(self.lbl_setup_note)
+
         self.combo_input.currentIndexChanged.connect(lambda _i: self._refresh_input_preview())
         self._refresh_input_preview()
+        body.addWidget(grp_files)
+        body.addWidget(setup_right)
+        body.setStretchFactor(0, 1)
+        body.setStretchFactor(1, 1)
+        body.setSizes([460, 520])
+        self.view_stack.addWidget(body)
 
-        # Right column: chart over results table, resizable.
-        right = QSplitter(Qt.Orientation.Vertical, body)
+        # ---- Page 1: Full-width Results (chart + full-width measured table, zero horizontal scroll)
+        right = QSplitter(Qt.Orientation.Vertical, self.view_stack)
         right.setChildrenCollapsible(False)
         self.right_split = right
-        self.chart = ComplexityChart(right)
+        chart_card = QFrame(right)
+        chart_card.setObjectName("ribbonCard")
+        ccl = QVBoxLayout(chart_card)
+        ccl.setContentsMargins(6, 6, 6, 6)
+        self.chart = ComplexityChart(chart_card)
         self.chart.color_for = color_for
         self.chart.expected_for = self._expected_for
         self.chart.set_colors(chrome.current_colors())
-        table_box = QWidget(right)
+        ccl.addWidget(self.chart)
+
+        table_box = QFrame(right)
+        table_box.setObjectName("ribbonCard")
         tl = QVBoxLayout(table_box)
-        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setContentsMargins(8, 8, 8, 8)
+        tl.setSpacing(6)
+        lbl_res = QLabel("Measured results", table_box)
+        lbl_res.setObjectName("crumbSection")
+        tl.addWidget(lbl_res)
         self.table = QTableWidget(0, 8, table_box)
         self.table.setHorizontalHeaderLabels(
-            ["File", "Measured time", "R²", "Sure", "Expected time (static)", "", "Measured memory",
-             "Expected extra space (static)"]
+            ["File", "Measured time", "R²", "Sure", "Expected time", "", "Memory", "Expected space"]
         )
         self.table.horizontalHeaderItem(1).setToolTip(
             "Measured from these runs: evidence for the N range tested, not a proof"
@@ -849,26 +917,82 @@ class ComplexityStudioWidget(QWidget):
         self.table.horizontalHeaderItem(3).setToolTip(
             "How strongly the runs support the measured curve over the other shapes (AICc weight)"
         )
-        self.table.horizontalHeaderItem(4).setToolTip("Read from the code without running it (static estimate)")
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeaderItem(4).setToolTip("Expected Big-O read from the code without running it (static estimate)")
+        self.table.horizontalHeaderItem(7).setToolTip("Expected extra space read from the code without running it (static estimate)")
+        self.table.verticalHeader().hide()
+        hh = self.table.horizontalHeader()
+        hh.setMinimumSectionSize(28)
+        hh.setStretchLastSection(False)
+        for col in (0, 1, 4, 6, 7):
+            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
+        for col in (2, 3):
+            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(5, 28)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         tl.addWidget(self.table, 1)
         self.lbl_cross = QLabel("", table_box)
         self.lbl_cross.setWordWrap(True)
         self.lbl_cross.setObjectName("captionLabel")
         tl.addWidget(self.lbl_cross)
-        right.addWidget(self.chart)
+        right.addWidget(chart_card)
         right.addWidget(table_box)
         right.setStretchFactor(0, 3)
         right.setStretchFactor(1, 2)
-        body.addWidget(left_w)
-        body.addWidget(right)
-        body.setStretchFactor(0, 0)
-        body.setStretchFactor(1, 1)
-        lay.addWidget(body, 1)
-        body.setSizes([320, 780])
+        self.view_stack.addWidget(right)
+
+        # Bottom pinned footer bar: export/projector utilities on left, primary Run CTA + Cancel on right.
+        footer = QFrame(self)
+        footer.setObjectName("toolbarStrip")
+        fl = QHBoxLayout(footer)
+        fl.setContentsMargins(10, 6, 10, 6)
+        fl.setSpacing(8)
+        self.btn_projector = QPushButton("Show on Projector", footer)
+        chrome.decorate(self.btn_projector, "monitor")
+        self.btn_projector.setToolTip("Draw this graph full size on the projector")
+        self.btn_projector.setEnabled(False)
+        self.btn_projector.setVisible(show_on_projector is not None)
+        self.btn_projector.clicked.connect(self._project)
+        self.btn_csv = QPushButton("Export CSV…", footer)
+        self.btn_csv.setObjectName("ghostButton")
+        self.btn_csv.setEnabled(False)
+        self.btn_csv.clicked.connect(self._export_csv)
+        self.btn_r = QPushButton("Export R script…", footer)
+        self.btn_r.setObjectName("ghostButton")
+        self.btn_r.setToolTip("Save this graph as an R script (ggplot2 when installed, plain R otherwise)")
+        self.btn_r.setEnabled(False)
+        self.btn_r.clicked.connect(self._export_r)
+        fl.addWidget(self.btn_projector)
+        fl.addWidget(self.btn_csv)
+        fl.addWidget(self.btn_r)
+        fl.addStretch(1)
+        self.btn_cancel = QPushButton("Cancel", footer)
+        self.btn_cancel.setEnabled(False)
+        self.btn_cancel.clicked.connect(self._cancel)
+        self.btn_run = QPushButton("Run Study", footer)
+        self.btn_run.setObjectName("primaryButton")
+        chrome.decorate(self.btn_run, "play", role="on-accent")
+        self.btn_run.clicked.connect(self.run)
+        fl.addWidget(self.btn_cancel)
+        fl.addWidget(self.btn_run)
+        lay.addWidget(footer)
+        self._show_page(0)
+
+    def _show_page(self, idx: int) -> None:
+        self.view_stack.setCurrentIndex(idx)
+        on_results = idx == 1
+        self.btn_back_setup.setVisible(on_results)
+        self.lbl_graph_hdr.setVisible(on_results)
+        self.combo_metric.setVisible(on_results)
+        self.chk_log.setVisible(on_results)
+        self.btn_view_results.setVisible((not on_results) and self.study_result is not None)
+        self.btn_projector.setVisible(self._show_on_projector is not None and on_results)
+        self.btn_csv.setVisible(on_results)
+        self.btn_r.setVisible(on_results)
+        self.btn_run.setText("Re-run Study" if on_results else "Run Study")
 
     def set_implementations(self, implementations: Sequence[str]) -> None:
+        self._impl_paths = list(implementations)
         checked = {
             str(self.impl_list.item(i).data(Qt.ItemDataRole.UserRole) or self.impl_list.item(i).text()):
             self.impl_list.item(i).checkState()
@@ -943,13 +1067,17 @@ class ComplexityStudioWidget(QWidget):
     def run(self) -> None:
         spec = self.spec()
         if not spec.implementations:
-            self.lbl_cross.setText("Tick at least one implementation.")
+            msg = "Tick at least one implementation."
+            self.lbl_cross.setText(msg)
+            self.lbl_setup_note.setText(msg)
             return
+        self.lbl_setup_note.setText("")
         self.btn_run.setEnabled(False)
         self.btn_cancel.setEnabled(True)
         self.progress.setRange(0, len(spec.sizes))
         self.progress.setValue(0)
         self.lbl_cross.setText("Running…")
+        self._show_page(1)
         try:
             self._start(spec, self._on_progress, self.show_result)
         except AppError as exc:  # e.g. a benchmark is already running: never leave Run disabled
@@ -973,6 +1101,7 @@ class ComplexityStudioWidget(QWidget):
         self.btn_run.setEnabled(True)
         self.btn_cancel.setEnabled(False)
         self.study_result = result
+        self._show_page(1)
         self.chart.set_result(result)
         sugg_map = getattr(result, "suggested_max_n", None) or {}
         self._suggested_max_n = max(sugg_map.values()) if sugg_map else None
@@ -1140,7 +1269,8 @@ class ComplexityStudioDialog(QDialog):
         )
         lay.addWidget(self.studio, 1)
         self._size_to_screen()
-        self.studio.body_split.setSizes([max(300, self.width() // 4), self.width() - max(300, self.width() // 4)])
+        half = max(380, self.width() // 2 - 40)
+        self.studio.body_split.setSizes([half, max(440, self.width() - half)])
 
     def _size_to_screen(self) -> None:
         """90% of the available screen, clamped (spec 2.7): nothing needs manual enlarging."""

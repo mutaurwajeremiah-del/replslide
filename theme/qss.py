@@ -531,4 +531,31 @@ QFrame#ribbonGroupPopup {{
 QToolButton#ribbonDisplayChevron {{ background: transparent; border: none; border-radius: {r_sm}px; }}
 QToolButton#ribbonDisplayChevron:hover {{ background: {hover_bg}; }}
 QLabel#runToolchainStatus {{ color: {c('text-muted')}; font-size: {caption}px; }}
+
+/* ---------- v2.0 AI Studio centered hero & mode pill ---------- */
+QLabel#aiHeroHeading {{
+    font-size: 28px; font-weight: 700; color: {c('text')};
+}}
+QFrame#aiHeroComposer {{
+    background: {c('surface-elevated')}; border: 1px solid {c('border-strong')}; border-radius: 22px;
+}}
+QFrame#aiHeroComposer QPlainTextEdit {{
+    background: transparent; border: none; padding: 6px 4px; color: {c('text')}; font-size: {body}px;
+}}
+QFrame#aiHeroComposer QPlainTextEdit:focus {{ border: none; }}
+QFrame#aiModePill {{
+    background: {c('surface-sunken')}; border: 1px solid {c('border')}; border-radius: 16px;
+}}
+QFrame#aiModePill QPushButton {{
+    background: transparent; border: none; border-radius: 13px; padding: 4px 14px; color: {c('text-muted')};
+}}
+QFrame#aiModePill QPushButton:hover {{ color: {c('text')}; background: {hover_bg}; }}
+QFrame#aiModePill QPushButton:checked {{
+    background: {c('surface-elevated')}; color: {c('text')}; font-weight: 600;
+}}
+QPushButton#aiPromptRow {{
+    background: transparent; border: none; border-radius: {r_sm}px; padding: 8px 12px;
+    text-align: left; color: {c('text')}; font-size: {body}px;
+}}
+QPushButton#aiPromptRow:hover {{ background: {hover_bg}; }}
 """

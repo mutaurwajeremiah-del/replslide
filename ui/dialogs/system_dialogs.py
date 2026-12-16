@@ -15,6 +15,8 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -92,32 +94,37 @@ class BenchmarkDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Run Classroom Benchmark")
         self.setModal(True)
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(720)
+        self.resize(840, 520)
         self._impls = list(implementations)
         self._result_spec: Optional[BenchmarkSpec] = None
         self._input_bytes: bytes = b""
 
         root = QVBoxLayout(self)
-        root.setSpacing(10)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(12)
 
         banner = QFrame(self)
         banner.setObjectName("bannerInfo")
         bl = QVBoxLayout(banner)
-        bl.setContentsMargins(10, 6, 10, 6)
+        bl.setContentsMargins(12, 8, 12, 8)
         lbl_note = QLabel(
             "Select at least two implementations to compare on identical stdin input. "
-            "Warm-up runs are excluded from median/IQR statistics, and output correctness "
-            "is checked against your chosen baseline.",
+            "Warm-up runs are excluded from median/IQR statistics and checked against your chosen baseline.",
             banner,
         )
         lbl_note.setWordWrap(True)
         bl.addWidget(lbl_note)
         root.addWidget(banner)
 
-        lbl_files = QLabel("Implementations to compare:", self)
-        root.addWidget(lbl_files)
+        cols = QHBoxLayout()
+        cols.setSpacing(12)
 
-        self.impl_list = QListWidget(self)
+        grp_impls = QGroupBox("Implementations to compare", self)
+        gil = QVBoxLayout(grp_impls)
+        gil.setContentsMargins(10, 10, 10, 10)
+        gil.setSpacing(8)
+        self.impl_list = QListWidget(grp_impls)
         self.impl_list.setAccessibleName("Benchmark implementations list")
         for imp in self._impls:
             it = QListWidgetItem(f"{imp.id} ({imp.language}) — {imp.path}")
@@ -130,61 +137,80 @@ class BenchmarkDialog(QDialog):
             it.setData(Qt.ItemDataRole.UserRole, imp.path)
             self.impl_list.addItem(it)
         self.impl_list.itemChanged.connect(self._sync_validation)
-        root.addWidget(self.impl_list, 1)
+        gil.addWidget(self.impl_list, 1)
 
-        form = QFormLayout()
-        self.baseline_combo = QComboBox(self)
+        base_row = QHBoxLayout()
+        base_row.addWidget(QLabel("Output baseline:", grp_impls))
+        self.baseline_combo = QComboBox(grp_impls)
         self.baseline_combo.setAccessibleName("Trusted baseline implementation")
         for imp in self._impls:
             self.baseline_combo.addItem(f"{imp.id} ({imp.path})", imp.path)
-        form.addRow("Output baseline:", self.baseline_combo)
+        base_row.addWidget(self.baseline_combo, 1)
+        gil.addLayout(base_row)
+        cols.addWidget(grp_impls, 1)
 
-        self.spin_warmups = QSpinBox(self)
+        right_col = QVBoxLayout()
+        right_col.setSpacing(10)
+
+        grp_timing = QGroupBox("Timing && trials", self)
+        tgrid = QGridLayout(grp_timing)
+        tgrid.setContentsMargins(10, 10, 10, 10)
+        tgrid.setHorizontalSpacing(10)
+        tgrid.setVerticalSpacing(8)
+        self.spin_warmups = QSpinBox(grp_timing)
         self.spin_warmups.setRange(0, 10)
         self.spin_warmups.setValue(max(0, int(default_warmups)))
         self.spin_warmups.setAccessibleName("Warmup runs")
-        form.addRow("Warm-up runs:", self.spin_warmups)
-
-        self.spin_reps = QSpinBox(self)
+        self.spin_reps = QSpinBox(grp_timing)
         self.spin_reps.setRange(1, 200)
         self.spin_reps.setValue(max(1, int(default_repetitions)))
         self.spin_reps.setAccessibleName("Measured repetitions")
-        form.addRow("Measured repetitions:", self.spin_reps)
-
-        self.spin_timeout = QDoubleSpinBox(self)
+        self.spin_timeout = QDoubleSpinBox(grp_timing)
         self.spin_timeout.setRange(1.0, 300.0)
         self.spin_timeout.setDecimals(1)
         self.spin_timeout.setSuffix(" s")
         self.spin_timeout.setValue(max(1.0, float(default_timeout_s)))
         self.spin_timeout.setAccessibleName("Per-trial timeout seconds")
-        form.addRow("Timeout per trial:", self.spin_timeout)
-
-        self.spin_size = QSpinBox(self)
+        self.spin_size = QSpinBox(grp_timing)
         self.spin_size.setRange(0, 10_000_000)
-        self.spin_size.setSpecialValueText("Not specified")
+        self.spin_size.setSpecialValueText("Auto")
         self.spin_size.setValue(0)
         self.spin_size.setAccessibleName("Nominal input size N")
-        form.addRow("Nominal input size (N):", self.spin_size)
+        tgrid.addWidget(QLabel("Warm-ups", grp_timing), 0, 0)
+        tgrid.addWidget(self.spin_warmups, 0, 1)
+        tgrid.addWidget(QLabel("Repetitions", grp_timing), 0, 2)
+        tgrid.addWidget(self.spin_reps, 0, 3)
+        tgrid.addWidget(QLabel("Timeout", grp_timing), 1, 0)
+        tgrid.addWidget(self.spin_timeout, 1, 1)
+        tgrid.addWidget(QLabel("Nominal N", grp_timing), 1, 2)
+        tgrid.addWidget(self.spin_size, 1, 3)
+        tgrid.setColumnStretch(1, 1)
+        tgrid.setColumnStretch(3, 1)
+        right_col.addWidget(grp_timing)
 
-        root.addLayout(form)
-
+        grp_stdin = QGroupBox("Standard input (optional)", self)
+        sil = QVBoxLayout(grp_stdin)
+        sil.setContentsMargins(10, 10, 10, 10)
+        sil.setSpacing(6)
         stdin_hdr = QHBoxLayout()
-        stdin_hdr.addWidget(QLabel("Standard input passed to every trial (optional):", self), 1)
-        btn_load_in = QPushButton("Load Input File…", self)
+        stdin_hdr.addWidget(QLabel("Fed identically to every trial:", grp_stdin), 1)
+        btn_load_in = QPushButton("Load Input File…", grp_stdin)
+        btn_load_in.setObjectName("outlineButton")
         btn_load_in.clicked.connect(self._load_input_file)
         stdin_hdr.addWidget(btn_load_in)
-        root.addLayout(stdin_hdr)
-
-        self.stdin_box = QPlainTextEdit(self)
-        self.stdin_box.setMaximumHeight(90)
+        sil.addLayout(stdin_hdr)
+        self.stdin_box = QPlainTextEdit(grp_stdin)
         self.stdin_box.setPlaceholderText("Optional stdin text fed identically to every implementation…")
         self.stdin_box.setAccessibleName("Benchmark standard input")
-        root.addWidget(self.stdin_box)
+        sil.addWidget(self.stdin_box, 1)
+        right_col.addWidget(grp_stdin, 1)
+        cols.addLayout(right_col, 1)
+        root.addLayout(cols, 1)
 
+        footer = QHBoxLayout()
         self.lbl_warn = QLabel("", self)
         self.lbl_warn.setWordWrap(True)
-        root.addWidget(self.lbl_warn)
-
+        footer.addWidget(self.lbl_warn, 1)
         btns = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             self,
@@ -194,7 +220,8 @@ class BenchmarkDialog(QDialog):
         self.btn_run.setObjectName("primaryButton")
         btns.accepted.connect(self._on_accept)
         btns.rejected.connect(self.reject)
-        root.addWidget(btns)
+        footer.addWidget(btns)
+        root.addLayout(footer)
 
         self._sync_validation()
 

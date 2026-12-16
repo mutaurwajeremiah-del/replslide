@@ -12,12 +12,18 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFileDialog,
+    QFrame,
+    QGridLayout,
+    QGroupBox,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
+    QScrollArea,
+    QSplitter,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -71,7 +77,7 @@ class LessonPackagerDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Export Student Lesson Pack")
-        self.resize(860, 620)
+        self.resize(920, 650)
         self._root = Path(project_root)
         self._base = base
         self._checkpoint_text = checkpoint_text
@@ -81,51 +87,91 @@ class LessonPackagerDialog(QDialog):
         self.written: Optional[Path] = None
 
         lay = QVBoxLayout(self)
-        cols = QHBoxLayout()
-        left = QVBoxLayout()
-        left.addWidget(QLabel("Slides", self))
-        self.slide_list = _checklist([(f"{s.index}. {s.title}", s.index) for s in base.slides], self)
-        left.addWidget(self.slide_list, 2)
-        self.chk_deck = QCheckBox("Include the .pptx deck", self)
-        left.addWidget(self.chk_deck)
-        left.addWidget(QLabel("Starter files", self))
-        self.starter_list = _checklist([(p, p) for p in base.starter_files], self)
-        left.addWidget(self.starter_list, 1)
-        self.chk_refs = QCheckBox(f"Include reference files ({len(base.reference_files)})", self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(12)
+
+        split = QSplitter(Qt.Orientation.Horizontal, self)
+        split.setChildrenCollapsible(False)
+
+        left_scroll = QScrollArea(split)
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        left_w = QWidget(left_scroll)
+        left = QVBoxLayout(left_w)
+        left.setContentsMargins(0, 0, 4, 0)
+        left.setSpacing(10)
+
+        grp_slides = QGroupBox("Slides && deck", left_w)
+        gsl = QVBoxLayout(grp_slides)
+        gsl.setContentsMargins(10, 10, 10, 10)
+        gsl.setSpacing(6)
+        self.slide_list = _checklist([(f"{s.index}. {s.title}", s.index) for s in base.slides], grp_slides)
+        self.slide_list.setMinimumHeight(80)
+        gsl.addWidget(self.slide_list, 1)
+        self.chk_deck = QCheckBox("Include the .pptx deck", grp_slides)
+        gsl.addWidget(self.chk_deck)
+        left.addWidget(grp_slides, 2)
+
+        grp_code = QGroupBox("Code && bundle options", left_w)
+        gcl = QVBoxLayout(grp_code)
+        gcl.setContentsMargins(10, 10, 10, 10)
+        gcl.setSpacing(8)
+        gcl.addWidget(QLabel("Starter files", grp_code))
+        self.starter_list = _checklist([(p, p) for p in base.starter_files], grp_code)
+        self.starter_list.setMinimumHeight(64)
+        gcl.addWidget(self.starter_list, 1)
+        opt_grid = QGridLayout()
+        opt_grid.setHorizontalSpacing(10)
+        opt_grid.setVerticalSpacing(4)
+        self.chk_refs = QCheckBox(f"Include references ({len(base.reference_files)})", grp_code)
         self.chk_refs.setEnabled(bool(base.reference_files))
-        left.addWidget(self.chk_refs)
-        self.chk_notes = QCheckBox("Include my private notes", self)
+        self.chk_notes = QCheckBox("Include private notes", grp_code)
         self.chk_notes.setToolTip("Off by default: your notes stay out of student packs")
-        left.addWidget(self.chk_notes)
-        self.chk_end = QCheckBox("End-of-class bundle (final code, diff, notes as HTML, whiteboard, benchmark CSV)", self)
-        left.addWidget(self.chk_end)
+        self.chk_end = QCheckBox("End-of-class bundle (final code, diff, HTML notes, board, CSV)", grp_code)
+        opt_grid.addWidget(self.chk_refs, 0, 0)
+        opt_grid.addWidget(self.chk_notes, 0, 1)
+        opt_grid.addWidget(self.chk_end, 1, 0, 1, 2)
+        gcl.addLayout(opt_grid)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Diff from checkpoint", self))
-        self.combo_cp = QComboBox(self)
+        row.addWidget(QLabel("Diff from checkpoint:", grp_code))
+        self.combo_cp = QComboBox(grp_code)
         self.combo_cp.addItem("(none)", "")
         for cid, label in checkpoints:
             self.combo_cp.addItem(label, cid)
         row.addWidget(self.combo_cp, 1)
-        left.addLayout(row)
-        left.addWidget(QLabel("Instructions for students", self))
-        self.instructions = QPlainTextEdit(self)
-        self.instructions.setPlaceholderText("What to do with these files…")
-        self.instructions.setMaximumHeight(90)
-        left.addWidget(self.instructions)
-        cols.addLayout(left, 1)
+        gcl.addLayout(row)
+        left.addWidget(grp_code, 2)
 
-        right = QVBoxLayout()
-        right.addWidget(QLabel("Preview — nothing is written until you click Export", self))
-        self.preview = QTreeWidget(self)
+        grp_inst = QGroupBox("Instructions for students", left_w)
+        gil = QVBoxLayout(grp_inst)
+        gil.setContentsMargins(10, 10, 10, 10)
+        self.instructions = QPlainTextEdit(grp_inst)
+        self.instructions.setPlaceholderText("What to do with these files…")
+        self.instructions.setMaximumHeight(64)
+        gil.addWidget(self.instructions)
+        left.addWidget(grp_inst)
+        left_scroll.setWidget(left_w)
+
+        grp_prev = QGroupBox("Package preview — nothing is written until you click Export", split)
+        right = QVBoxLayout(grp_prev)
+        right.setContentsMargins(10, 10, 10, 10)
+        right.setSpacing(6)
+        self.preview = QTreeWidget(grp_prev)
         self.preview.setHeaderLabels(["File", "Size"])
-        self.preview.setColumnWidth(0, 300)
+        ph = self.preview.header()
+        ph.setStretchLastSection(False)
+        ph.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        ph.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         right.addWidget(self.preview, 1)
-        self.lbl_total = QLabel("", self)
+        self.lbl_total = QLabel("", grp_prev)
         self.lbl_total.setObjectName("captionLabel")
         self.lbl_total.setWordWrap(True)
         right.addWidget(self.lbl_total)
-        cols.addLayout(right, 1)
-        lay.addLayout(cols, 1)
+
+        split.addWidget(left_scroll)
+        split.addWidget(grp_prev)
+        split.setSizes([430, 430])
+        lay.addWidget(split, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)
         self.btn_export = btns.addButton("Export…", QDialogButtonBox.ButtonRole.AcceptRole)

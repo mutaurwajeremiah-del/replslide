@@ -77,22 +77,24 @@ class PreflightDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Rehearsal and Preflight")
-        self.resize(620, 640)
+        self.resize(680, 620)
         self._run_checks = run_checks
         self._run_command = run_command
         self.results: list[CheckResult] = []
         self._closed = False  # closed while checks were still running
 
         lay = QVBoxLayout(self)
-        head = QHBoxLayout()
-        self.lbl_summary = QLabel("A two-minute check of your deck, displays, timer and toolchain.", self)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(12)
+
+        banner = QFrame(self)
+        banner.setObjectName("bannerInfo")
+        hl = QVBoxLayout(banner)
+        hl.setContentsMargins(12, 8, 12, 8)
+        self.lbl_summary = QLabel("A two-minute check of your deck, displays, timer and toolchain.", banner)
         self.lbl_summary.setWordWrap(True)
-        head.addWidget(self.lbl_summary, 1)
-        self.btn_run = QPushButton("Run Checks", self)
-        self.btn_run.setObjectName("primaryButton")
-        self.btn_run.clicked.connect(self.run)
-        head.addWidget(self.btn_run)
-        lay.addLayout(head)
+        hl.addWidget(self.lbl_summary)
+        lay.addWidget(banner)
 
         self.scroll = QScrollArea(self)
         self.scroll.setWidgetResizable(True)
@@ -105,9 +107,16 @@ class PreflightDialog(QDialog):
         self.scroll.setWidget(self.body)
         lay.addWidget(self.scroll, 1)
 
+        footer = QHBoxLayout()
+        footer.addStretch(1)
+        self.btn_run = QPushButton("Run Checks", self)
+        self.btn_run.setObjectName("primaryButton")
+        self.btn_run.clicked.connect(self.run)
+        footer.addWidget(self.btn_run)
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
         btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        footer.addWidget(btns)
+        lay.addLayout(footer)
 
     def _clear(self) -> None:
         while self.cards.count() > 1:

@@ -1498,6 +1498,7 @@ class MainWindow(QMainWindow):
             self.ai_studio_page.set_output_dir(self.controller.projects.root)
         if getattr(self, "_workspace_type_applied_for", None) != state.path:
             self._workspace_type_applied_for = state.path
+            self.file_colors.reset()
             QTimer.singleShot(0, self._apply_workspace_type_layout)
             # Spec 2.7: a freshly opened project starts on the Terminal tab.
             self.bottom_panel.tabs.setCurrentIndex(0)

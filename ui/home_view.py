@@ -303,9 +303,9 @@ class ActivityRail(QFrame):
         self._expanded = False
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 8, 0, 8)
+        lay.setContentsMargins(0, 8, 0, 12)
         lay.setSpacing(2)
-        lay.addStretch(1)  # "start in the middle": the whole column is centred as one group
+        lay.addStretch(1)  # icons sit anchored cleanly from the bottom upward
         self.avatar = _RailAvatar(self)
         lay.addWidget(self.avatar)
         lay.addSpacing(6)
@@ -326,7 +326,6 @@ class ActivityRail(QFrame):
             item.installEventFilter(self)
             self.items[key] = item
             lay.addWidget(item)
-        lay.addStretch(1)
 
         self.hover_timer = QTimer(self)
         self.hover_timer.setSingleShot(True)
@@ -335,7 +334,8 @@ class ActivityRail(QFrame):
 
         self._anim = QVariantAnimation(self)
         self._anim.valueChanged.connect(self._apply_progress)
-        self.resize(collapsed_w, self.height())
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
+        self.setFixedWidth(collapsed_w)
 
     # -- state -------------------------------------------------------------------------
     @property
@@ -374,14 +374,12 @@ class ActivityRail(QFrame):
             self._anim.setStartValue(self._progress)
             self._anim.setEndValue(target)
             self._anim.start()
-        if on:
-            self.raise_()
         self.expanded_changed.emit(on)
 
     def _apply_progress(self, value: object) -> None:
         self._progress = float(value)  # type: ignore[arg-type]
         w = int(round(self.collapsed_w + (self.expanded_w - self.collapsed_w) * self._progress))
-        self.resize(w, self.height())
+        self.setFixedWidth(w)
         self.avatar.set_progress(self._progress)
         for item in self.items.values():
             item.set_progress(self._progress)
@@ -786,19 +784,30 @@ class HomeView(QWidget):
         root = QHBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
-        root.addSpacing(rail_w)  # the rail floats above this reserved column
 
-        # ---- content zone (squircle, gradient, inset from the rail)
+        # ---- rail (pushes the content zone aside when expanded)
+        self.rail = ActivityRail(
+            self,
+            collapsed_w=rail_w,
+            expanded_w=_size("rail_expanded", 220),
+            hover_delay_ms=_motion(tokens, "rail-hover-delay", 2000),
+        )
+        self.rail.set_icons(icons)
+        self.rail.set_selected("home")
+        self.rail.item_clicked.connect(self._on_rail_clicked)
+        root.addWidget(self.rail, 0)
+
+        # ---- content zone (flush to right & bottom edges; meets chrome only on left rail & top)
         zone_holder = QWidget(self)
         zone_holder.setObjectName("welcomeZoneHolder")
         zh = QVBoxLayout(zone_holder)
-        zh.setContentsMargins(0, 8, 8, 8)
+        zh.setContentsMargins(0, 8, 0, 0)
         self.content_zone = SquircleFrame(
             zone_holder,
             radius=tokens.radius("r-xl") if _has_radius(tokens, "r-xl") else 16,
             fill_token="bg",
             border_token="border",
-            corners=(True, True, True, True),
+            corners=(True, False, False, False),
             studio_gradient=True,
         )
         self.content_zone.setObjectName("welcomeContentZone")
@@ -817,18 +826,6 @@ class HomeView(QWidget):
         self.details_page.copy_report_requested.connect(self.copy_report_requested.emit)
         self.details_page.preflight_requested.connect(self.preflight_requested.emit)
         self.pages.addWidget(self.details_page)
-
-        # ---- rail (overlay)
-        self.rail = ActivityRail(
-            self,
-            collapsed_w=rail_w,
-            expanded_w=_size("rail_expanded", 220),
-            hover_delay_ms=_motion(tokens, "rail-hover-delay", 2000),
-        )
-        self.rail.set_icons(icons)
-        self.rail.set_selected("home")
-        self.rail.item_clicked.connect(self._on_rail_clicked)
-        self.rail.raise_()
 
         # ---- readiness popover (anchored to the rail icon; double-click outside closes)
         self.readiness_panel = ReadinessPanel()
@@ -1302,8 +1299,6 @@ class HomeView(QWidget):
     # ------------------------------------------------------------------ geometry & keys
     def resizeEvent(self, e) -> None:  # noqa: N802
         super().resizeEvent(e)
-        self.rail.setGeometry(0, 0, self.rail.width() or self.rail.collapsed_w, self.height())
-        self.rail.raise_()
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802
         if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):

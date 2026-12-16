@@ -43,3 +43,24 @@ def test_both_themes_define_eight_distinct_file_colours() -> None:
         hexes = [palette_hex(i, colors) for i in range(len(PALETTE))]
         assert all(colors.get(k) for k in PALETTE) and len(set(hexes)) == len(PALETTE)
         assert palette_hex(len(PALETTE), colors) == hexes[0]  # wraps for bigger projects
+
+
+def test_file_colors_assigns_unique_persistent_colors_as_files_are_added() -> None:
+    from ui.file_colors import FileColors
+
+    files = ["src/bubble.c", "src/quick.c"]
+    fc = FileColors(lambda: list(files))
+    c_bubble = fc.hex("src/bubble.c")
+    c_quick = fc.hex("src/quick.c")
+    assert c_bubble != c_quick
+    assert fc.hex("bubble.c") == c_bubble
+
+    # Adding 12 more files (even an alphabetically earlier one) never reshuffles existing colors,
+    # and every file receives a distinct valid colour.
+    files.insert(0, "src/aaa_early.c")
+    for idx in range(11):
+        files.append(f"src/impl_{idx}.py")
+    assert fc.hex("src/bubble.c") == c_bubble
+    assert fc.hex("src/quick.c") == c_quick
+    assigned = [fc.hex(f) for f in files]
+    assert len(set(assigned)) == len(files)
