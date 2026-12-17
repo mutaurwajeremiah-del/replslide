@@ -72,6 +72,8 @@ class _Peek(QFrame):
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image.setMinimumSize(160, 90)
         self.image.setWordWrap(True)
+        # A screen reader otherwise announces just "image"; the description carries the slide.
+        self.image.setAccessibleName(f"{heading.capitalize()} preview")
         lay.addWidget(self.image, 1)
         self.caption = QLabel("", self)
         self.caption.setObjectName("captionLabel")
@@ -86,9 +88,11 @@ class _Peek(QFrame):
         if peek is None:
             self.image.clear()
             self.image.setText("No slide")
+            self.image.setAccessibleDescription("No slide")
             self.caption.setText("")
             return
         self.caption.setText(peek.caption + (f" — {peek.title}" if peek.title else ""))
+        self.image.setAccessibleDescription(self.caption.text())
         pix = QPixmap(peek.thumbnail_path) if peek.thumbnail_path and Path(peek.thumbnail_path).is_file() else QPixmap()
         if pix.isNull():
             self.image.setPixmap(QPixmap())
