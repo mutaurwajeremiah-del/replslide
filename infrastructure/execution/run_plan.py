@@ -44,6 +44,8 @@ class RunPlan:
     timeout_s: float
     encoding: str = "utf-8"
     label: str = "run"
+    memory_limit_bytes: Optional[int] = 512 * 1024 * 1024
+    output_max_bytes: Optional[int] = 10 * 1024 * 1024
 
     @property
     def argv(self) -> list[str]:
@@ -186,6 +188,8 @@ def build_python_plan(
     env: Optional[Mapping[str, str]] = None,
     timeout_s: float = 30.0,
     stdin_policy: InputPolicy = InputPolicy.INTERACTIVE,
+    memory_limit_bytes: Optional[int] = 512 * 1024 * 1024,
+    output_max_bytes: Optional[int] = 10 * 1024 * 1024,
 ) -> RunPlan:
     """Build a Python execution plan."""
     _validate_timeout(timeout_s)
@@ -211,6 +215,8 @@ def build_python_plan(
         stdin_policy=stdin_policy,
         timeout_s=timeout_s,
         label="run",
+        memory_limit_bytes=memory_limit_bytes,
+        output_max_bytes=output_max_bytes,
     )
 
 def ensure_unbuffered_stdout_stub(build_dir: Path, compiler_kind: str, *, cpp: bool = False) -> Path:
@@ -318,6 +324,8 @@ def build_c_compile_plan(
         stdin_policy=InputPolicy.NONE,
         timeout_s=timeout_s,
         label="compile",
+        memory_limit_bytes=None,
+        output_max_bytes=10 * 1024 * 1024,
     )
 
 def build_c_run_plan(
@@ -328,6 +336,8 @@ def build_c_run_plan(
     env: Optional[Mapping[str, str]] = None,
     timeout_s: float = 30.0,
     stdin_policy: InputPolicy = InputPolicy.INTERACTIVE,
+    memory_limit_bytes: Optional[int] = 512 * 1024 * 1024,
+    output_max_bytes: Optional[int] = 10 * 1024 * 1024,
 ) -> RunPlan:
     """Build a plan for executing a compiled C program."""
     _validate_timeout(timeout_s)
@@ -340,6 +350,8 @@ def build_c_run_plan(
         stdin_policy=stdin_policy,
         timeout_s=timeout_s,
         label="run",
+        memory_limit_bytes=memory_limit_bytes,
+        output_max_bytes=output_max_bytes,
     )
 
 

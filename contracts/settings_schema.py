@@ -110,6 +110,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("clip.narration", "Clip Studio", "Speak the narration with the Windows voice", True, APP, "bool"),  # P4-31
     SettingSpec("notes.equation_history", "Notes", "Keep equation history (source ink or picture, edits, final LaTeX)", True, PROJECT, "bool"),  # P4-32
     SettingSpec("run.timeout_s", "Run & Build", "Run timeout (s)", 30, PROJECT, "int", minimum=1, maximum=3600),
+    SettingSpec("run.memory_limit_mb", "Run & Build", "Process memory limit (MB)", 512, PROJECT, "int", minimum=64, maximum=8192),  # v2x-neon:
     SettingSpec("run.save_before_run", "Run & Build", "Save before run", True, APP, "bool"),
     SettingSpec("run.output_limit_mb", "Run & Build", "Output buffer limit (MB)", 5, APP, "int", minimum=1, maximum=100),
     SettingSpec("run.output_limit_lines", "Run & Build", "Output buffer limit (lines)", 50000, APP, "int", minimum=1000, maximum=1000000),
