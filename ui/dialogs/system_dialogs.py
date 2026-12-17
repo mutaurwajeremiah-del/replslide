@@ -426,6 +426,8 @@ class RecoveryDialog(QDialog):
         self,
         candidate_paths: Sequence[object],
         parent: Optional[QWidget] = None,
+        *,
+        diff_for: Optional[Callable[[str], str]] = None,
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Recover Unsaved Work")
@@ -477,6 +479,22 @@ class RecoveryDialog(QDialog):
         if not formatted:
             self.path_list.addItem("(Previous session closed uncleanly — lock recovered)")
         root.addWidget(self.path_list, 1)
+        # v2.1 A14 (Build File 3.2.6): show what restoring the picked file would change.
+        self._rels = [str(getattr(p, "rel_path", p)) for p in candidate_paths]
+        self._diff_for = diff_for
+        self.diff_view = QPlainTextEdit(self)
+        self.diff_view.setReadOnly(True)
+        self.diff_view.setAccessibleName("Changes the recovered copy would make")
+        self.diff_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        self.diff_view.setFont(mono)
+        self.diff_view.setMinimumHeight(160)
+        self.diff_view.setVisible(diff_for is not None and bool(self._rels))
+        root.addWidget(self.diff_view, 2)
+        if self.diff_view.isVisibleTo(self):
+            self.path_list.currentRowChanged.connect(self._show_diff)
+            self.path_list.setCurrentRow(0)
+            self.setMinimumWidth(680)
 
         btn_row = QHBoxLayout()
         self.btn_restore = QPushButton("Restore All Snapshots", self)
@@ -495,6 +513,15 @@ class RecoveryDialog(QDialog):
         btn_row.addStretch(1)
         btn_row.addWidget(self.btn_later)
         root.addLayout(btn_row)
+
+    def _show_diff(self, row: int) -> None:
+        if self._diff_for is None or not (0 <= row < len(self._rels)):
+            return
+        try:
+            text = self._diff_for(self._rels[row])
+        except Exception:  # a broken snapshot must not take the dialog down
+            text = "The changes could not be shown for this file."
+        self.diff_view.setPlainText(text)
 
     @property
     def choice(self) -> str:

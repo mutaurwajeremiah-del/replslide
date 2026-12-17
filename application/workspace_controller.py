@@ -427,6 +427,8 @@ def write_minimal_pptx(
     return dest
 
 
+from application.deck_open_problem import DeckOpenProblem  # noqa: E402  v2x-claude A13
+
 _TRANSIENT_COM_OPEN_ERRORS = frozenset({"COM_TIMEOUT", "COM_BUSY", "COM_BACKEND_GONE", "COM_WORKER_STUCK"})
 
 
@@ -618,6 +620,17 @@ class WorkspaceController:
             gui_dispatch=self._gui_dispatch,
             results_path=lambda: (self.projects.root / ".pw" / "poll_results.jsonl") if self.projects.root else None,
         )
+        # v2x-claude: Pause & Predict (Build File 3.1.13) on top of the poll; totals only.
+        from application.pause_predict import PredictService
+        from application.polls import PollViewState
+
+        self.predict = PredictService(
+            self.polls,
+            self.share,
+            publish=self.bus.publish,
+            results_path=lambda: (self.projects.root / ".pw" / "predict_results.jsonl") if self.projects.root else None,
+        )
+        self.bus.subscribe(PollViewState, self.predict.on_poll)
 
         # P3-28 optional language services: opt-in, discovered on PATH, never required.
         self.language_services = LanguageServices(
@@ -1485,6 +1498,8 @@ class WorkspaceController:
         forced_mode: Optional[BackendMode],
     ) -> None:
         """Retry a cold PowerPoint once, then fall back to Outline mode if the open failed."""
+        if st.session_state is not SessionState.ERROR and self.deck_open_problem is not None:
+            self._set_deck_open_problem(None)  # v2x-claude A13: opened fine now, no stale banner
         if (
             st.session_state is SessionState.ERROR
             and st.error is not None
@@ -1509,10 +1524,11 @@ class WorkspaceController:
             if st.error is not None:
                 # Keep the real cause (ACCESS_DENIED, elevation...) for Preflight's diagnosis.
                 self.record_error_code(st.error.code)
-            logger.warning(
+            full = str(deck_path.resolve())
+            logger.warning(  # v2x-claude A13: the full path and HRESULT, not just the name
                 "Primary presentation backend %s failed to open %s (%s: %s); falling back to Outline mode.",
                 backend.mode,
-                deck_path.name,
+                full,
                 st.error.code if st.error is not None else "?",
                 (st.error.detail or st.error.safe_message) if st.error is not None else "",
             )
@@ -1521,6 +1537,32 @@ class WorkspaceController:
             )
             self.presentation.set_backend(fallback_backend)
             self.presentation.open_deck(deck_path, cache_dir=cache_dir)
+            if st.error is not None:
+                self._set_deck_open_problem(DeckOpenProblem(st.error, full, BackendMode.OUTLINE_ONLY))
+
+    # -- v2x-claude A13: say why PowerPoint isn't showing the deck, and offer the fix
+    deck_open_problem: Optional["DeckOpenProblem"] = None
+
+    def _set_deck_open_problem(self, problem: Optional["DeckOpenProblem"]) -> None:
+        self.deck_open_problem = problem
+        self.bus.publish(problem if problem is not None else DeckOpenProblem())
+
+    def retry_powerpoint(self) -> None:
+        """"Try PowerPoint again" after a fall back (the deck reopens on a fresh instance)."""
+        self._set_deck_open_problem(None)
+        self.switch_presentation_mode(BackendMode.COM_LIVE)
+
+    def unblock_deck(self) -> bool:
+        """Remove the Mark of the Web from the deck (only on the lecturer's click), then retry."""
+        from infrastructure.powerpoint.open_diagnosis import unblock
+
+        problem = self.deck_open_problem
+        if problem is None or not problem.path:
+            return False
+        if not unblock(Path(problem.path)):
+            return False
+        self.retry_powerpoint()
+        return True
 
     def switch_presentation_mode(self, mode: BackendMode) -> None:
         """Switch active presentation backend to a user-chosen mode (e.g. COM_STILLS or OUTLINE_ONLY)."""
@@ -2062,6 +2104,23 @@ class WorkspaceController:
         if self.projects.root is None or self.projects.journal is None:
             return []
         return self.projects.recover("review")
+
+    def recovery_diff_for(self, rel_path: str) -> str:
+        """v2x-claude A14: what restoring ``rel_path`` would change (disk vs recovered copy)."""
+        from application.recovery_diff import recovery_diff
+
+        journal, root = self.projects.journal, self.projects.root
+        entry = journal.latest(rel_path) if journal is not None else None
+        if entry is None or root is None:
+            return "No recovered copy of this file."
+        try:
+            recovered = journal.read_snapshot(entry)
+        except Exception:
+            logger.warning("Could not read the recovered copy of %s", rel_path, exc_info=True)
+            return "The recovered copy could not be read."
+        target = root / rel_path
+        disk = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
+        return recovery_diff(rel_path, disk, recovered)
 
     def pending_recovery_candidates(self) -> list[Any]:
         """Return pending crash recovery candidates with direction and snapshot metadata."""

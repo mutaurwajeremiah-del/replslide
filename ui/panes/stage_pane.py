@@ -38,6 +38,7 @@ from contracts.view_states import PresentationViewState, SlideSummary
 from domain.presentation_state import NavSnapshot, step_label
 from theme.icons import IconProvider
 from theme.tokens import ThemeTokens
+import ui.labels.presenter as L
 from ui import chrome
 from ui.widgets.mini_filmstrip import MiniFilmstrip
 from ui.widgets.step_dots import StepDots
@@ -581,6 +582,8 @@ class StagePane(QWidget):
     retry_requested = Signal()
     mode_switch_requested = Signal(object)
     com_fallback_requested = Signal()  # P1-7
+    unblock_requested = Signal()  # v2.1 A13: remove the Mark of the Web, then retry
+    try_powerpoint_requested = Signal()  # v2.1 A13
     stage_mode_requested = Signal()
     stage_alignment_changed = Signal(object, float)
 
@@ -614,6 +617,11 @@ class StagePane(QWidget):
         self.lbl_deck = QLabel("Presentation Stage", hdr)
         self.lbl_deck.hide()  # accessible mirror of the full deck name (header title is elided)
 
+        # v2.1 A12 (Build File 3.2.14): say whether this is only a preview or live on the projector.
+        self.lbl_projection = chrome.chip(hdr, L.STAGE_PREVIEW, "chip")
+        self.lbl_projection.setToolTip(L.STAGE_PREVIEW_TIP)
+        self.lbl_projection.setAccessibleName("Stage: " + L.STAGE_PREVIEW)
+        hdr.insert_after_title(self.lbl_projection)
         self.lbl_badges = chrome.chip(hdr, "", "chipAccent")
         self.lbl_badges.hide()
         hdr.insert_after_title(self.lbl_badges)
@@ -632,10 +640,14 @@ class StagePane(QWidget):
         self.mode_combo.setFixedHeight(26)
         self.mode_combo.setAccessibleName("Presentation backend mode")
         self.mode_combo.setToolTip("How slides are shown: live PowerPoint, exported slide images, or text outline")
-        self.mode_combo.addItem("Live PowerPoint", BackendMode.COM_LIVE)
-        self.mode_combo.addItem("Slide Images", BackendMode.COM_STILLS)
-        self.mode_combo.addItem("PDF Preview", BackendMode.LIBREOFFICE_PDF)
-        self.mode_combo.addItem("Outline", BackendMode.OUTLINE_ONLY)
+        for text, mode, tip in (  # v2.1 A12: backend in words; Outline is approximate
+            (L.BACKEND_POWERPOINT, BackendMode.COM_LIVE, L.BACKEND_POWERPOINT_TIP),
+            (L.BACKEND_PICTURES, BackendMode.COM_STILLS, L.BACKEND_PICTURES_TIP),
+            (L.BACKEND_PDF, BackendMode.LIBREOFFICE_PDF, L.BACKEND_PICTURES_TIP),
+            (L.BACKEND_OUTLINE, BackendMode.OUTLINE_ONLY, L.BACKEND_OUTLINE_TIP),
+        ):
+            self.mode_combo.addItem(text, mode)
+            self.mode_combo.setItemData(self.mode_combo.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
         self.mode_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.mode_combo.setMinimumContentsLength(10)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_combo_changed)
@@ -693,6 +705,27 @@ class StagePane(QWidget):
         cbl.addWidget(self.btn_cap_close)
         self.cap_banner.hide()
         root.addWidget(self.cap_banner)
+        # v2.1 A13 (3.1.10): why PowerPoint isn't showing the deck, and the fix.
+        self.open_banner = QFrame(self)
+        self.open_banner.setObjectName("bannerWarning")
+        obl = QHBoxLayout(self.open_banner)
+        obl.setContentsMargins(12, 3, 4, 3)
+        obl.setSpacing(8)
+        self.lbl_open = QLabel("", self.open_banner)
+        self.lbl_open.setWordWrap(True)
+        obl.addWidget(self.lbl_open, 1)
+        self.btn_unblock = QPushButton(L.OPEN_UNBLOCK, self.open_banner)
+        self.btn_unblock.setToolTip(L.OPEN_UNBLOCK_TIP)
+        self.btn_unblock.clicked.connect(self.unblock_requested.emit)
+        obl.addWidget(self.btn_unblock)
+        self.btn_try_powerpoint = QPushButton(L.OPEN_TRY_POWERPOINT, self.open_banner)
+        self.btn_try_powerpoint.clicked.connect(self.try_powerpoint_requested.emit)
+        obl.addWidget(self.btn_try_powerpoint)
+        self.btn_open_close = chrome.tool_button(self.open_banner, icon="x", tip="Dismiss this notice", size=14)
+        self.btn_open_close.clicked.connect(self.open_banner.hide)
+        obl.addWidget(self.btn_open_close)
+        self.open_banner.hide()
+        root.addWidget(self.open_banner)
 
         # Canvas Host + In-Pane AnnotationOverlay
         self.canvas_host = QWidget(self)
@@ -914,6 +947,30 @@ class StagePane(QWidget):
     @property
     def has_temp_slide(self) -> bool:
         return self.canvas.has_temp_slide
+
+    def set_open_problem(self, problem) -> None:
+        """A13: a DeckOpenProblem (info None hides the banner)."""
+        info = getattr(problem, "info", None)
+        if info is None:
+            self.open_banner.hide()
+            return
+        self.lbl_open.setText(info.safe_message)
+        self.btn_unblock.setVisible(bool(getattr(problem, "can_unblock", False)))
+        self.btn_try_powerpoint.setVisible(info.code not in ("DECK_NOT_FOUND",))
+        self.open_banner.show()
+
+    def set_projection(self, output: Optional[str]) -> None:
+        """None: only a preview here. A name (or ""): live on the projector of that output."""
+        live = output is not None
+        text = L.stage_live(output or "") if live else L.STAGE_PREVIEW
+        self.lbl_projection.setText(text)
+        self.lbl_projection.setToolTip(text if live else L.STAGE_PREVIEW_TIP)
+        self.lbl_projection.setAccessibleName("Stage: " + text)
+        name = "chipLive" if live else "chip"
+        if self.lbl_projection.objectName() != name:
+            self.lbl_projection.setObjectName(name)
+            self.lbl_projection.style().unpolish(self.lbl_projection)
+            self.lbl_projection.style().polish(self.lbl_projection)
 
     def set_maximised(self, on: bool) -> None:
         """P3-29: header button shows Restore when the Stage fills the window."""

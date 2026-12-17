@@ -25,7 +25,7 @@ def test_commands_unique_op_ids_and_defaults():
 
 
 def test_command_table_is_consistent():
-    assert len(ALL_COMMAND_IDS) == len(COMMAND_TABLE) == 141  # +9 Slice I Part 2B commands; prior 132
+    assert len(ALL_COMMAND_IDS) == len(COMMAND_TABLE) == 142  # +1 v2.1 A11 share.predict; prior 141 (+9 Slice I Part 2B; 132)
     assert CommandId.PRESENT_NEXT == "present.next"
     assert CommandId.ANNOT_SPOTLIGHT_TOGGLE == "annot.spotlight_toggle"
     assert CommandId.TOOLS_EXTENSIONS == "tools.extensions"

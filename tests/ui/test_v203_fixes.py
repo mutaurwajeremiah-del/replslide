@@ -201,8 +201,8 @@ def test_control_code_or_app_keeps_a_way_back_and_a_way_to_end_the_show(teacher_
     assert bar.isVisible()
     bar.btn_end.click()
     _pump()
-    assert _running(w), "the first click only arms End Show"
-    bar.btn_end.click()
+    assert _running(w), "End show only asks (v2.1: Keep presenting / End show)"
+    bar.btn_end_confirm.click()
     _pump()
     assert not _running(w)
     assert not bar.isVisible() and not pc.view.isVisible()

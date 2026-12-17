@@ -397,6 +397,15 @@ class MainWindow(QMainWindow):
         from ui.polls import MainWindowPolls
 
         self.polls_ui = MainWindowPolls(self)  # P3-25 polls on the Stage
+        from ui.pause_predict import MainWindowPredict  # v2x-claude: Pause & Predict (3.1.13)
+
+        self.predict_ui = MainWindowPredict(self)
+        # v2x-claude: A13 deck open problems on the Stage (Build File 3.1.10)
+        from application.deck_open_problem import DeckOpenProblem
+
+        self.controller.bus.subscribe(DeckOpenProblem, self.stage.set_open_problem)
+        self.stage.try_powerpoint_requested.connect(lambda: self.controller.retry_powerpoint())
+        self.stage.unblock_requested.connect(self._unblock_deck)
         from ui.presenter_remote_ui import MainWindowRemote
 
         self.remote_ui = MainWindowRemote(self)  # presenter phone remote (pairing + approve/revoke)
@@ -431,6 +440,7 @@ class MainWindow(QMainWindow):
         self._subscribe_bus_and_signals()
         self.cue_ui = CueUi(self, chrome.tool_button)  # P1-1 Lecture Cue Engine
         self.presenter = PresenterCoordinator(self)  # P1-2 dual-display Presenter Command Center
+        self.presenter.set_activity_source(self.predict_ui.current)  # v2x-claude: Activities pressed state
         self.context_menus = ContextMenus(self)  # P1-3
         self.context_menus.install()
         self.pace_along = PaceAlong(self)  # P2-12
@@ -622,6 +632,10 @@ class MainWindow(QMainWindow):
             theme=self._cycle_theme,
         )
         rc.display_changed.connect(self._on_ribbon_display_changed)
+        # v2x-claude: Pause & Predict is a real ribbon command (share.predict) in Classroom ->
+        # Interactive, so Lane B's disabled placeholder slot would only show a second, dead button.
+        rc.classroom_pause_predict_slot.hide()
+        rc.pages["classroom"].invalidate_fit_cache()
         # The workbench's mode switcher and Build/Run/Annotate cluster now live in the ribbon as
         # command buttons. The old widgets stay alive (hidden) because they hold pane state.
         switcher, cluster = self.workbench.detach_commands()
@@ -1573,6 +1587,8 @@ class MainWindow(QMainWindow):
                 self.share_ui.toggle_join_slide()
             elif cmd_id == "share.poll":
                 self.polls_ui.start()
+            elif cmd_id == "share.predict":  # v2x-claude: Pause & Predict (3.1.13)
+                self.predict_ui.toggle()
             elif cmd_id == "share.remote":
                 self.remote_ui.open()
             elif cmd_id == "share.remote_revoke":
@@ -2598,6 +2614,21 @@ class MainWindow(QMainWindow):
         lay = self.stage_mode_window.projector_layout
         self.toast.show_toast("Projector shows: " + SOURCE_LABELS.get(lay.source, lay.source))
 
+    def _unblock_deck(self) -> None:  # v2x-claude A13: only on the lecturer's click
+        import ui.labels.presenter as PL
+
+        if not self.controller.unblock_deck():
+            self.toast.show_toast(PL.OPEN_UNBLOCK_FAILED)
+
+    def _presenter_activity(self, key: str) -> None:  # v2x-claude: Presenter View Activities row
+        if key == "predict":
+            self.predict_ui.toggle()
+        elif key == "poll":
+            if self.controller.polls.poll is not None and not self.predict_ui.active:
+                self.controller.polls.end()  # pressed again: end the running poll
+            else:
+                self.polls_ui.start()
+
     def _refresh_projector_layout(self, *_args) -> None:
         chosen = normalize_source(self.controller.settings.get("display.projector_source"))
         layout = resolve_layout(
@@ -2608,6 +2639,9 @@ class MainWindow(QMainWindow):
         )
         self.stage_mode_window.set_projector_layout(layout, chosen)
         self._refresh_projector_caption()
+        presenter = getattr(self, "presenter", None)  # v2x-claude: "Students see" + badge in words
+        if presenter is not None:
+            presenter.sync_header()
 
     # -- projector caption: which code file the room is looking at ------------
 
@@ -3195,65 +3229,73 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Import Failed", exc.info.safe_message)
 
     def _move_active_file_to_trash(self) -> None:
-        root = self.controller.projects.root
         active = self.controller.tabs.active
-        if root is None or not active or self.controller.is_buffer_read_only(active):
+        if not active or self.controller.is_buffer_read_only(active):
             return
+        self._trash_with_undo(active)
+
+    # -- v2x-claude A15 (Build File 3.2.7): every delete goes to the Recycle Bin with Undo
+    @staticmethod
+    def _os_trash(path: Path) -> Optional[str]:
+        ok, where = QFile.moveToTrash(str(path))
+        return (where or "") if ok else None
+
+    def _trash_with_undo(self, rel: str) -> bool:
+        from application.recycle_bin import UNDO_SECONDS, RecycleBin, TrashError
+
+        root = self.controller.projects.root
+        if root is None or self.controller.projects.read_only:
+            return False
+        rb = getattr(self, "_recycle_bin", None)
+        if rb is None:
+            rb = self._recycle_bin = RecycleBin(self._os_trash)
+        was_open = rel in self.controller.tabs.order
+        dirty_text: Optional[str] = None  # Undo brings back what the lecturer saw
+        if was_open:
+            shown = self.controller.buffer_text(rel)
+            try:
+                on_disk = (root / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                on_disk = None
+            if self.controller.tabs.is_dirty(rel) or shown != on_disk:
+                dirty_text = shown
         try:
-            full_path = resolve_inside(root, active)
-        except AppError:
-            return
-        if not full_path.is_file():
-            return
-        raw_bytes = full_path.read_bytes()
-        # Undo must bring back what the user saw, including unsaved edits.
-        dirty_text: Optional[str] = None
-        if self.controller.tabs.is_dirty(active):
-            dirty_text = self.controller.buffer_text(active)
-        rel_copy = active
-        ok, trash_path = QFile.moveToTrash(str(full_path))
-        if not ok:
-            QMessageBox.warning(
-                self,
-                "Cannot Move to Recycle Bin",
-                f"Windows could not move '{full_path.name}' to the Recycle Bin.",
-            )
-            return
-        self._deleted_file_backup = (full_path, raw_bytes)
-        project_at_delete = root
-        self.controller.close_tab(rel_copy)
+            item = rb.move(root, rel)
+        except TrashError as exc:
+            self.toast.show_toast(str(exc))
+            return False
+        if was_open:
+            self.controller.close_tab(rel)
         self.controller.invalidate_runnable_files()
+        self._refresh_explorer_files()
+        project_at_delete = root
 
-        def _undo_trash() -> None:
-            if self._deleted_file_backup is None:
-                return
+        def _undo() -> None:
             if self.controller.projects.root != project_at_delete:
-                # The project changed since the delete; never restore into another project.
-                self._deleted_file_backup = None
+                return  # never restore into another project
+            try:
+                rb.undo(item)
+            except TrashError as exc:
+                self.toast.show_toast(str(exc))
                 return
-            restore_p, data = self._deleted_file_backup
-            self._deleted_file_backup = None
-            restore_p.parent.mkdir(parents=True, exist_ok=True)
-            moved_back = False
-            if trash_path:
-                try:
-                    shutil.move(str(trash_path), str(restore_p))
-                    moved_back = True
-                except OSError:
-                    moved_back = False
-            if not moved_back:
-                restore_p.write_bytes(data)
             self.controller.invalidate_runnable_files()
-            key = self.controller.open_file(rel_copy, activate=True)
-            if dirty_text is not None:
-                self.controller.replace_buffer_text(key, dirty_text)
-            self.toast.show_toast(f"Restored {restore_p.name}.")
+            self._refresh_explorer_files()
+            if was_open:
+                key = self.controller.open_file(rel, activate=True)
+                if dirty_text is not None:
+                    self.controller.replace_buffer_text(key, dirty_text)
+            self.toast.show_toast(f"Restored {item.original.name}.")
 
-        self.toast.show_toast(
-            f"Moved '{full_path.name}' to Recycle Bin.",
-            duration_ms=8000,
-            undo_callback=_undo_trash,
-        )
+        where = "the Recycle Bin" if item.in_os_bin else "the project's trash folder (.pw/trash)"
+        self.toast.show_toast(f"Moved '{item.original.name}' to {where}.",
+                              duration_ms=UNDO_SECONDS * 1000, undo_callback=_undo)
+        return True
+
+    def _refresh_explorer_files(self) -> None:
+        try:
+            self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+        except Exception:
+            logger.debug("explorer refresh after delete failed", exc_info=True)
 
     def _open_settings_dialog(self, category: str = "") -> None:
         dlg = getattr(self, "_settings_dlg", None)
@@ -3507,7 +3549,7 @@ class MainWindow(QMainWindow):
 
     def _prompt_recovery_dialog(self) -> None:
         candidates = self.controller.pending_recovery_candidates()
-        dlg = RecoveryDialog(candidates, self)
+        dlg = RecoveryDialog(candidates, self, diff_for=self.controller.recovery_diff_for)  # v2x-claude A14
         try:
             if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.choice in ("restore_all", "discard"):
                 restored = self.controller.recover_project(dlg.choice)
@@ -3633,17 +3675,7 @@ class MainWindow(QMainWindow):
             self.toast.show_toast(f"Could not rename file: {exc}")
 
     def _delete_project_file(self, rel_path: str) -> None:
-        root = self.controller.projects.root
-        if root is None:
-            return
-        target = root / rel_path
-        if target.is_file():
-            try:
-                target.unlink()
-                self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
-                self.toast.show_toast(f"Deleted {target.name}.")
-            except OSError as exc:
-                self.toast.show_toast(f"Could not delete file: {exc}")
+        self._trash_with_undo(rel_path)  # v2x-claude A15: was a permanent unlink with no Undo
 
     def _navigate_problem(self, delta: int) -> None:
         items = [

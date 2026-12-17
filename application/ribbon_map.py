@@ -261,7 +261,7 @@ CLASSROOM_TAB = RibbonTab(
         ), priority=3),
         RibbonGroup("interactive", "Interactive", (
             _i("share.poll", "Poll", "bar-chart", "large"),
-            # Pause & Predict slot is hosted in this group by WorkspaceChrome (Lane A adds behaviour).
+            _i("share.predict", "Pause & Predict", "timer", "large"),  # v2x-claude: A11 (3.1.13)
         ), priority=3),
         RibbonGroup("remote", "Remote", (
             _i("share.remote", "Remote", "mouse-pointer"),

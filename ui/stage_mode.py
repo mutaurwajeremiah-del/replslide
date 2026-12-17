@@ -32,6 +32,7 @@ from contracts.enums import BackendMode, SessionState, WindowMode
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import PresentationViewState
 from ui import chrome
+from ui.labels import presenter as L
 from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost
 from ui.panes.stage_pane import _StageCanvas
 from ui.projector_mirror import ProjectorMirror
@@ -197,7 +198,7 @@ class StageModeWindow(QWidget):
         # "Projector shows": slides, a live surface, or both side by side.
         self.btn_source = QToolButton(self.pill)
         self.btn_source.setToolTip("What the projector shows (Ctrl+Alt+P for the next view)")
-        self.btn_source.setAccessibleName("Projector shows")
+        self.btn_source.setAccessibleName(L.STUDENTS_SEE)
         self.btn_source.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.btn_source.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.source_menu = QMenu(self.btn_source)
@@ -212,7 +213,7 @@ class StageModeWindow(QWidget):
             self._source_actions[key] = act
             act.triggered.connect(lambda _checked=False, k=key: self.source_chosen.emit(k))
         self.btn_source.setMenu(self.source_menu)
-        self.btn_source.setText("Shows: Slides")
+        self.btn_source.setText(L.students_see(L.STUDENTS_SEE_CHOICES["slides"]))
         pl.addWidget(self.btn_source)
 
         self.btn_exit = QPushButton("Exit", self.pill)
@@ -276,9 +277,9 @@ class StageModeWindow(QWidget):
         act = self._source_actions.get(chosen)
         if act is not None:
             act.setChecked(True)
-        label = SOURCE_LABELS.get(layout.source, layout.source)
-        prefix = "Follow: " if chosen == "follow" else "Shows: "
-        self.btn_source.setText(prefix + label)
+        label = L.students_see(SOURCE_LABELS.get(layout.source, layout.source))
+        # v2.1: say "following you" in words, not only by a different prefix.
+        self.btn_source.setText(label + (f" · {L.FOLLOWING_YOU.lower()}" if chosen == "follow" else ""))
         self._reposition_pill()
         if layout == self._layout:
             return
