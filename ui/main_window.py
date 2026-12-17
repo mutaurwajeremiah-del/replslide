@@ -666,8 +666,14 @@ class MainWindow(QMainWindow):
         rc.host_in_group("home", "ctx_code", code_tools)
         self._code_ribbon_tools = code_tools
 
-        self._whiteboard_ribbon_tools = regrid_strip(wb.wb_bar, rows=2)
-        rc.host_in_group("home", "ctx_whiteboard", self._whiteboard_ribbon_tools)
+        from ui.widgets.whiteboard_ribbon import split_whiteboard_toolbar  # v2x-neon:
+
+        drawing_strip, canvas_strip = split_whiteboard_toolbar(wb)  # v2x-neon:
+        self._whiteboard_drawing_tools = drawing_strip  # v2x-neon:
+        self._whiteboard_canvas_tools = canvas_strip  # v2x-neon:
+        self._whiteboard_ribbon_tools = drawing_strip  # v2x-neon:
+        rc.host_in_group("home", "ctx_whiteboard", drawing_strip)  # v2x-neon:
+        rc.host_in_group("home", "ctx_whiteboard_canvas", canvas_strip)  # v2x-neon:
         self._image_ribbon_tools = regrid_strip(wb.im_bar, rows=2)
         rc.host_in_group("home", "ctx_image", self._image_ribbon_tools)
         wb.notes_tools.show()

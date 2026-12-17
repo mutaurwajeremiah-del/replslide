@@ -714,7 +714,7 @@ class WorkbenchPane(QWidget):
             sw.setChecked(i == 0)
             sw.setToolTip(f"{label} ink")
             sw.setAccessibleName(f"{label} ink colour")
-            sw.setFixedSize(22, 22)
+            sw.setFixedSize(24, 24)
             sw.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             sw.clicked.connect(lambda _c=False, idx=i: self.wb_color_combo.setCurrentIndex(idx))
             self._wb_swatch_group.addButton(sw)
@@ -735,13 +735,15 @@ class WorkbenchPane(QWidget):
         wbl.addWidget(self.wb_width_combo)
 
         wbl.addStretch(1)
-        btn_wb_undo = chrome.tool_button(wb_bar, icon="undo", tip="Undo stroke (Ctrl+Z)")
-        btn_wb_undo.clicked.connect(lambda: self.whiteboard.undo())
-        wbl.addWidget(btn_wb_undo)
+        self.btn_wb_undo = chrome.tool_button(wb_bar, icon="undo", tip="Undo stroke (Ctrl+Z)")
+        self.btn_wb_undo.setAccessibleName("Undo whiteboard stroke")
+        self.btn_wb_undo.clicked.connect(lambda: self.whiteboard.undo())
+        wbl.addWidget(self.btn_wb_undo)
 
-        btn_wb_redo = chrome.tool_button(wb_bar, icon="redo", tip="Redo stroke (Ctrl+Y)")
-        btn_wb_redo.clicked.connect(lambda: self.whiteboard.redo())
-        wbl.addWidget(btn_wb_redo)
+        self.btn_wb_redo = chrome.tool_button(wb_bar, icon="redo", tip="Redo stroke (Ctrl+Y)")
+        self.btn_wb_redo.setAccessibleName("Redo whiteboard stroke")
+        self.btn_wb_redo.clicked.connect(lambda: self.whiteboard.redo())
+        wbl.addWidget(self.btn_wb_redo)
 
         # P2-20: board zoom and an app-independent light/dark board.
         self.btn_wb_zoom_out = chrome.tool_button(wb_bar, icon="zoom-out", tip="Zoom out (Ctrl+wheel)")
@@ -799,9 +801,10 @@ class WorkbenchPane(QWidget):
         self.btn_wb_stage.clicked.connect(lambda: self.send_to_stage_requested.emit("board"))
         wbl.addWidget(self.btn_wb_stage)
 
-        btn_wb_export = chrome.tool_button(wb_bar, icon="download", tip="Export board as PNG…")
-        btn_wb_export.clicked.connect(self._export_whiteboard_png)
-        wbl.addWidget(btn_wb_export)
+        self.btn_wb_export = chrome.tool_button(wb_bar, icon="download", tip="Export board as PNG…")
+        self.btn_wb_export.setAccessibleName("Export whiteboard as PNG")
+        self.btn_wb_export.clicked.connect(self._export_whiteboard_png)
+        wbl.addWidget(self.btn_wb_export)
 
         # v2.0 (spec 2.4): the window re-hosts these tools in the ribbon's Whiteboard group, so
         # the canvas keeps its full area.
