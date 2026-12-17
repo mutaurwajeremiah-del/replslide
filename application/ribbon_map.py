@@ -248,6 +248,7 @@ PRESENTATION_TAB = RibbonTab(
             _i("share.stop", "Stop", "x-circle"),
             _i("share.join_slide", "Join slide", "link"),
             _i("share.poll", "Poll", "bar-chart"),
+            _i("share.predict", "Pause & Predict", "help-circle"),  # v2x-claude: A11 (3.1.13)
             _i("share.remote", "Remote", "mouse-pointer"),
             _i("share.remote_revoke", "Revoke", "lock"),
         )),
