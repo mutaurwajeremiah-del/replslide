@@ -462,6 +462,25 @@ class PresenterControlBar(QWidget):
         self._arm_timer.setSingleShot(True)
         self._arm_timer.setInterval(4000)
         self._arm_timer.timeout.connect(self._disarm)
+        self._drag_from = None  # grab point while the teacher drags the bar aside
+        self.moved_by_hand = False
+        strip.setCursor(Qt.CursorShape.SizeAllCursor)
+        strip.setToolTip("Drag to move")
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_from = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self._drag_from is not None:
+            self.move(event.globalPosition().toPoint() - self._drag_from)
+            self.moved_by_hand = True
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._drag_from = None
+        super().mouseReleaseEvent(event)
 
     def _on_end_clicked(self) -> None:
         if not self._armed:  # two clicks, like Presenter View: a stray click never ends the show
@@ -478,8 +497,10 @@ class PresenterControlBar(QWidget):
         self.btn_end.setText("End Show")
 
     def place_on(self, area: QRect) -> None:
-        """Top centre of the laptop's free area, clear of the window's own title bar."""
+        """Top centre of the laptop's free area; where the teacher dragged it, once moved."""
         self.adjustSize()
+        if self.moved_by_hand:
+            return
         x = area.x() + (area.width() - self.width()) // 2
         self.move(x, area.y() + 6)
 

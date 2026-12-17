@@ -242,3 +242,28 @@ def test_title_bar_takes_the_accent_colour_when_windows_shows_accent_title_bars(
     art.apply_windows_titlebar_theme(w, True)
     assert calls == [(20, 1)], "accent title bars off: Windows draws the dark title bar itself"
     w.deleteLater()
+
+
+def test_the_show_control_bar_stays_where_the_teacher_dragged_it(app) -> None:
+    from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    from ui.presenter_window import PresenterControlBar
+
+    bar = PresenterControlBar()
+    bar.place_on(QRect(0, 0, 1280, 720))
+    start = bar.pos()
+
+    def mouse(kind, at: QPoint) -> QMouseEvent:
+        g = QPointF(at)
+        return QMouseEvent(kind, QPointF(at - bar.pos()), g, g, Qt.MouseButton.LeftButton,
+                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+
+    grab = start + QPoint(5, 5)
+    bar.mousePressEvent(mouse(QEvent.Type.MouseButtonPress, grab))
+    bar.mouseMoveEvent(mouse(QEvent.Type.MouseMove, grab + QPoint(-300, 500)))
+    bar.mouseReleaseEvent(mouse(QEvent.Type.MouseButtonRelease, grab + QPoint(-300, 500)))
+    assert bar.pos() == start + QPoint(-300, 500)
+    bar.place_on(QRect(0, 0, 1280, 720))  # Control changed again: it does not jump back
+    assert bar.pos() == start + QPoint(-300, 500)
+    bar.deleteLater()
