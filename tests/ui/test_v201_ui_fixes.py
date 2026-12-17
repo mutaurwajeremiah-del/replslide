@@ -102,8 +102,10 @@ def test_u2_u3_u4_command_row_alignment_clearance_and_placement(teacher_win) -> 
     assert row.btn_present.geometry().top() >= 4
 
 
-def test_u5_present_opens_presenter_view_directly_and_end_show_closes_it(teacher_win) -> None:
+def test_u5_present_opens_presenter_view_directly_and_end_show_closes_it(teacher_win, monkeypatch) -> None:
     w = teacher_win
+    # 2.0.3: one screen asks each time; the teacher picks Presenter View here.
+    monkeypatch.setattr(w, "_ask_single_screen_present", lambda: "presenter")
     w.btn_present.click()
     _pump(20)
     assert w.controller.presentation.view_state().session_state is SessionState.RUNNING

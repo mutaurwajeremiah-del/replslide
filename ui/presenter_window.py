@@ -322,6 +322,14 @@ class PresenterWindow(QWidget):
         if ok and mins > 0:
             self.target_duration_requested.emit(int(mins))
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        # Its own title bar: Minimise / Maximise were black on black with Windows' accent
+        # title bars on, like the main window's (2.0.3 live check).
+        from ui.studio_art import apply_windows_titlebar_theme, is_dark_colors
+
+        apply_windows_titlebar_theme(self, is_dark_colors(chrome.current_colors()))
+
     def _on_end_clicked(self) -> None:
         if not self._end_armed:
             self._end_armed = True
@@ -418,6 +426,93 @@ def qt_screens() -> list[ScreenInfo]:
     return out
 
 
+class PresenterControlBar(QWidget):
+    """While the laptop controls the whole app or the code, this small bar stays on top of
+    it: the way back to Presenter View, what the projector shows, and End Show. Without it
+    "Code only" (full screen, no status bar) had no way out of the show (2.0.3)."""
+
+    back_requested = Signal()
+    end_show_requested = Signal()
+
+    def __init__(self, owner: Optional[QWidget] = None) -> None:
+        super().__init__(
+            owner,
+            Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint,
+        )
+        self.setObjectName("presenterControlBar")
+        self.setAccessibleName("Slide show controls")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        strip = QFrame(self)
+        strip.setObjectName("toolbarStrip")
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(strip)
+        row = QHBoxLayout(strip)
+        row.setContentsMargins(8, 6, 8, 6)
+        row.setSpacing(6)
+        self.btn_back = QPushButton("Presenter View", strip)
+        self.btn_back.setObjectName("primaryButton")
+        self.btn_back.setAccessibleName("Back to the Presenter View")
+        self.btn_back.setToolTip("Back to the Presenter View (Ctrl+Alt+V)")
+        self.btn_back.clicked.connect(self.back_requested.emit)
+        self.btn_source = QPushButton("Shows: Slides", strip)
+        self.btn_source.setObjectName("outlineButton")
+        self.btn_source.setAccessibleName("Projector shows")
+        self.btn_end = QPushButton("End Show", strip)
+        self.btn_end.setAccessibleName("End Show")
+        self.btn_end.clicked.connect(self._on_end_clicked)
+        for b in (self.btn_back, self.btn_source, self.btn_end):
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # typing stays in the code
+            row.addWidget(b)
+        self._armed = False
+        self._arm_timer = QTimer(self)
+        self._arm_timer.setSingleShot(True)
+        self._arm_timer.setInterval(4000)
+        self._arm_timer.timeout.connect(self._disarm)
+        self._drag_from = None  # grab point while the teacher drags the bar aside
+        self.moved_by_hand = False
+        strip.setCursor(Qt.CursorShape.SizeAllCursor)
+        strip.setToolTip("Drag to move")
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._drag_from = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if self._drag_from is not None:
+            self.move(event.globalPosition().toPoint() - self._drag_from)
+            self.moved_by_hand = True
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
+        self._drag_from = None
+        super().mouseReleaseEvent(event)
+
+    def _on_end_clicked(self) -> None:
+        if not self._armed:  # two clicks, like Presenter View: a stray click never ends the show
+            self._armed = True
+            self.btn_end.setText("Confirm End Show")
+            self._arm_timer.start()
+            return
+        self._disarm()
+        self.end_show_requested.emit()
+
+    def _disarm(self) -> None:
+        self._arm_timer.stop()
+        self._armed = False
+        self.btn_end.setText("End Show")
+
+    def place_on(self, area: QRect) -> None:
+        """Top centre of the laptop's free area; where the teacher dragged it, once moved."""
+        self.adjustSize()
+        if self.moved_by_hand:
+            return
+        x = area.x() + (area.width() - self.width()) // 2
+        self.move(x, area.y() + 6)
+
+
 class PresenterCoordinator(QObject):
     """Opens/closes the presenter window around Stage Mode and keeps it in sync."""
 
@@ -450,6 +545,12 @@ class PresenterCoordinator(QObject):
         self.view.target_duration_requested.connect(self._set_target_duration)
         # One "Projector shows" menu, shared with the projector's pill.
         self.view.btn_source.setMenu(window.stage_mode_window.source_menu)
+        self.control_bar = PresenterControlBar(window)
+        self.control_bar.btn_source.setMenu(window.stage_mode_window.source_menu)
+        self.control_bar.back_requested.connect(lambda: self.set_mode(SLIDES))
+        self.control_bar.end_show_requested.connect(
+            getattr(window, "_end_show_from_presenter", window._exit_stage_mode)
+        )
         self._shown = False  # the projector is on another screen: controls are on the laptop
         self._present_single_screen = False
         self.mode = SLIDES
@@ -480,6 +581,22 @@ class PresenterCoordinator(QObject):
         smw = self._w.stage_mode_window
         self.view.btn_annot.setChecked(smw.btn_annot.isChecked())
         self.view.btn_source.setText(smw.btn_source.text())
+        self.control_bar.btn_source.setText(smw.btn_source.text())
+
+    def _sync_control_bar(self) -> None:
+        bar = self.control_bar
+        if self._shown and self.mode != SLIDES:
+            bar.btn_source.setText(self._w.stage_mode_window.btn_source.text())
+            area = self._target
+            if area is None:
+                scr = self._w.screen() or QGuiApplication.primaryScreen()
+                area = scr.availableGeometry() if scr is not None else QRect(0, 0, 1280, 720)
+            bar.place_on(area)
+            bar.show()
+            bar.raise_()
+        else:
+            bar._disarm()
+            bar.hide()
 
     @property
     def dual(self) -> bool:
@@ -494,11 +611,10 @@ class PresenterCoordinator(QObject):
         if act is not None and not act.isChecked():
             act.setChecked(True)
         w = self._w
-        if mode != SLIDES:
-            if mode == CODE:
-                w.code_focus.enter()
-            elif w.code_focus.active:
-                w.code_focus.exit()
+        if mode == CODE:
+            w.code_focus.enter()
+        elif w.code_focus.active:
+            w.code_focus.exit()  # back to Presenter View or the whole app leaves full-screen code
         self.refresh_placement()
         if mode != SLIDES and self._shown:
             w.raise_()
@@ -525,9 +641,12 @@ class PresenterCoordinator(QObject):
             self._shown = shown
             self._w.stage_mode_window.set_controls_elsewhere(shown)
         if not shown:
+            if self.mode == CODE and self._w.code_focus.active:
+                self._w.code_focus.exit()  # the show ended: no full-screen code left behind
             self.mode = SLIDES  # the next show opens on the Presenter View again
             self.view.control_actions[SLIDES].setChecked(True)
         self.view.btn_control.setText("Control: " + CONTROL_LABELS[self.mode].split(" (")[0])
+        self._sync_control_bar()
         hook = getattr(self._w, "_on_presenter_control_changed", None)
         if callable(hook):
             hook(self._shown, self.mode)

@@ -4,7 +4,7 @@ import logging
 import sys
 import threading
 from pathlib import Path
-from typing import Any, Mapping, Optional, Tuple
+from typing import Any, Callable, Mapping, Optional, Tuple
 
 from contracts.enums import BackendMode, BlankKind, CapabilityName, CapabilityStatus
 from contracts.errors import ComBackendError, MissingDependencyError, ValidationError
@@ -31,6 +31,9 @@ _PP_STATE_BLACK = 3
 _PP_STATE_WHITE = 4
 _PP_STATE_DONE = 5
 _MSO_FORCE_DISABLE = 3  # msoAutomationSecurityForceDisable
+# A show refused right after another ended is tried again this often before recovery.
+_RERUN_ATTEMPTS = 4
+_RERUN_WAIT_S = 0.4
 _MSO_TRUE = -1  # msoTrue
 _MACRO_CAPABLE_SUFFIXES = frozenset({".pptm", ".ppsm", ".potm", ".ppt", ".pps", ".pot"})
 
@@ -387,10 +390,20 @@ class ComPresentationBackend:
             except Exception as exc:
                 if hresult_of(exc) in BUSY_HRESULTS:
                     raise
-                logger.info("Slide show would not start (%s); clearing PowerPoint and retrying once.", exc)
-                pres = self._clear_stuck_show_sta(pres, exc)
+                # Right after a show ends PowerPoint can refuse a new one (E_FAIL) while it
+                # tears the old window down (2.0.3 hardware check: Present straight after End
+                # Show). Give it a moment before the heavy recovery, which closes the deck and
+                # may restart PowerPoint.
                 before_hwnds = snapshot_visible_hwnds()
-                self._ssw = _configure_and_run(pres)
+                ssw, exc = self._rerun_after_refusal_sta(_configure_and_run, exc)
+                if ssw is not None:
+                    self._ssw = ssw
+                    pres = self._pres or pres
+                else:
+                    logger.info("Slide show would not start (%s); clearing PowerPoint and retrying once.", exc)
+                    pres = self._clear_stuck_show_sta(pres, exc)
+                    before_hwnds = snapshot_visible_hwnds()
+                    self._ssw = _configure_and_run(pres)
             self._waiter.wait(0.20)
             self._pythoncom.PumpWaitingMessages()
 
@@ -450,6 +463,25 @@ class ComPresentationBackend:
             # Not awaited: the UI thread stays free while PowerPoint finishes opening the show.
             self._positioning = self._worker.submit(_goto_start, op="start_goto")
         return info
+
+    def _rerun_after_refusal_sta(self, run: Callable[[Any], Any], first: BaseException) -> tuple[Optional[Any], BaseException]:
+        """Try Run again a few times, a moment apart: (show window, _) or (None, last error).
+
+        A busy PowerPoint is re-raised at once: the caller reports it as busy, not stuck."""
+        exc = first
+        for attempt in range(1, _RERUN_ATTEMPTS + 1):
+            self._waiter.wait(_RERUN_WAIT_S)
+            self._pythoncom.PumpWaitingMessages()
+            try:
+                ssw = run(self._ensure_pres_sta())
+            except Exception as again:
+                if hresult_of(again) in BUSY_HRESULTS:
+                    raise
+                exc = again
+                continue
+            logger.info("Slide show started on try %d after: %s", attempt + 1, first)
+            return ssw, exc
+        return None, exc
 
     def _end_leftover_shows_sta(self, pres: Any) -> None:
         """End a show of this deck that is still running from an earlier ReplSlide.

@@ -256,3 +256,54 @@ def test_stuck_show_that_cannot_be_cleared_says_what_to_do() -> None:
     with pytest.raises(ComBackendError) as err:
         be._clear_stuck_show_sta(_Pres(app, "C:\\Lesson\\deck.pptx", log), RuntimeError("x"))
     assert "close PowerPoint, then press F5 again" in str(err.value)
+
+
+# --- 2.0.3: Present straight after End Show -----------------------------------------------
+
+def _e_fail() -> Exception:
+    import pywintypes  # noqa: F401  (the error PowerPoint raises through pywin32)
+
+    return pywintypes.com_error(-2147352567, "Exception occurred.", (0, None, None, None, 0, -2147467259), None)
+
+
+def test_show_refused_right_after_another_ended_is_tried_again_before_recovery() -> None:
+    pytest.importorskip("pywintypes")
+    app = _App([], open_decks=1)
+    be = _bare_backend(app, "deck")
+    tries: list[str] = []
+
+    def run(pres: Any) -> Any:
+        tries.append(pres)
+        if len(tries) < 3:
+            raise _e_fail()  # PowerPoint still tearing the old show down
+        return "show-window"
+
+    ssw, _ = be._rerun_after_refusal_sta(run, _e_fail())
+    assert ssw == "show-window"
+    assert tries == ["deck", "deck", "deck"]
+    assert app.quit_called is False and be.started == [], "no restart of PowerPoint"
+
+
+def test_show_still_refused_after_the_retries_falls_back_to_recovery() -> None:
+    pytest.importorskip("pywintypes")
+    be = _bare_backend(_App([], open_decks=1), "deck")
+
+    def run(_pres: Any) -> Any:
+        raise _e_fail()
+
+    ssw, last = be._rerun_after_refusal_sta(run, _e_fail())
+    assert ssw is None and last is not None
+
+
+def test_busy_powerpoint_during_the_retry_is_reported_as_busy() -> None:
+    pywintypes = pytest.importorskip("pywintypes")
+    from infrastructure.powerpoint.com_backend import BUSY_HRESULTS
+
+    be = _bare_backend(_App([], open_decks=1), "deck")
+    busy = next(iter(BUSY_HRESULTS))
+
+    def run(_pres: Any) -> Any:
+        raise pywintypes.com_error(busy, "busy", None, None)
+
+    with pytest.raises(pywintypes.com_error):
+        be._rerun_after_refusal_sta(run, _e_fail())

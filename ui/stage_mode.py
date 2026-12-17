@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QRegion
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QRegion, QScreen
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -18,7 +20,14 @@ from PySide6.QtWidgets import (
 )
 
 from application.presenter_timer import format_clock, timer_display_seconds
-from application.projector_layout import MIRROR_OUTPUT, PROJECTOR_SOURCES, SOURCE_LABELS, ProjectorLayout
+from application.projector_layout import (
+    MIRROR_CODE,
+    MIRROR_CODE_OUTPUT,
+    MIRROR_OUTPUT,
+    PROJECTOR_SOURCES,
+    SOURCE_LABELS,
+    ProjectorLayout,
+)
 from contracts.enums import BackendMode, SessionState, WindowMode
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import PresentationViewState
@@ -27,6 +36,23 @@ from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost
 from ui.panes.stage_pane import _StageCanvas
 from ui.projector_mirror import ProjectorMirror
 from ui.projector_output import ProjectorOutputView
+
+
+_log = logging.getLogger(__name__)
+
+
+def _screen_for(rect: QRect) -> Optional[QScreen]:
+    """The screen showing ``rect``: by its centre, else by the largest overlap. Right after
+    a display is connected screenAt() can miss it while the screen list already has it."""
+    found = QGuiApplication.screenAt(rect.center())
+    if found is not None:
+        return found
+    best, area = None, 0
+    for scr in QGuiApplication.screens():
+        inter = scr.geometry().intersected(rect)
+        if inter.width() * inter.height() > area:
+            best, area = scr, inter.width() * inter.height()
+    return best
 
 
 class StageModeWindow(QWidget):
@@ -79,26 +105,32 @@ class StageModeWindow(QWidget):
 
         self.body = QWidget(self)
         self.body.setObjectName("projectorBody")
-        body = QHBoxLayout(self.body)
+        # Slides on the left; on the right the copied surface above the program output.
+        body = QGridLayout(self.body)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
+        self._body_grid = body
         root.addWidget(self.body, 1)
 
         self.canvas = _StageCanvas(self.body)
         self.canvas.setMouseTracking(True)
         self.canvas.geometry_changed.connect(self._emit_alignment)
-        body.addWidget(self.canvas, 1)
+        body.addWidget(self.canvas, 0, 0, 2, 1)
 
         self.mirror = ProjectorMirror(self.body)
         self.mirror.setMouseTracking(True)
         self.mirror.hide()
-        body.addWidget(self.mirror, 1)
+        body.addWidget(self.mirror, 0, 1)
 
-        # "Output": program output and the @viz animation, drawn at projector size.
+        # "Output": program output and the @viz animation, drawn at projector size. Under
+        # the code for "Code + Output", so the room reads the output itself, not a copy of
+        # the laptop's terminal with its input box and buttons.
         self.output_view = ProjectorOutputView(self.body)
         self.output_view.setMouseTracking(True)
         self.output_view.hide()
-        body.addWidget(self.output_view, 1)
+        body.addWidget(self.output_view, 1, 1)
+        body.setColumnStretch(0, 1)
+        body.setColumnStretch(1, 1)
         self._layout = ProjectorLayout(source="slides", slides=True, mirror=None)
 
         # Ink and Spotlight live in a top-level tool window that tracks the slide canvas. A
@@ -252,10 +284,18 @@ class StageModeWindow(QWidget):
             return
         self._layout = layout
         self.canvas.setVisible(layout.slides)
-        drawn_here = layout.mirror == MIRROR_OUTPUT
-        self.output_view.setVisible(drawn_here)
-        self.mirror.setVisible(layout.mirror is not None and not drawn_here)
-        self.mirror.set_surface(None if drawn_here else layout.mirror)
+        with_output = layout.mirror in (MIRROR_OUTPUT, MIRROR_CODE_OUTPUT)
+        copied = {MIRROR_CODE_OUTPUT: MIRROR_CODE, MIRROR_OUTPUT: None}.get(layout.mirror, layout.mirror)
+        self.output_view.setVisible(with_output)
+        self.output_view.set_under_code(with_output and copied is not None)
+        self.mirror.setVisible(copied is not None)
+        self.mirror.set_surface(copied)
+        grid = self._body_grid
+        rows = (64, 36) if copied is not None and with_output else (0, 1) if with_output else (1, 0)
+        grid.setRowStretch(0, rows[0])
+        grid.setRowStretch(1, rows[1])
+        grid.setColumnStretch(0, 1 if layout.slides else 0)
+        grid.setColumnStretch(1, 1 if (copied is not None or with_output) else 0)
         self._sync_caption()
         self._place_overlay()
         self._emit_alignment()
@@ -272,12 +312,22 @@ class StageModeWindow(QWidget):
         if show != (not self.caption.isHidden()):
             self.caption.setVisible(show)
 
-    def enter_on_geometry(self, screen_rect: QRect) -> None:
+    def enter_on_geometry(self, screen_rect: QRect, screen: Optional[QScreen] = None) -> None:
         # The native window can exist before the first show (the live-show host takes its
         # winId early), and Qt then keeps it on the screen it was created on: setGeometry
         # alone would full-screen it on the laptop. Move the QWindow to the target screen first.
+        target = screen if screen is not None else _screen_for(screen_rect)
+        self._wanted_screen = target
+        self._place_on(target, screen_rect)
+        self._reposition_pill()
+        self._wake_controls()
+        self._emit_alignment()
+        # Re-place the pill, ink window and embedded show once the move has settled.
+        QTimer.singleShot(0, self, self._resync_native_children)
+        QTimer.singleShot(250, self, self._check_landed_screen)
+
+    def _place_on(self, target: Optional[QScreen], screen_rect: QRect) -> None:
         handle = self.windowHandle()
-        target = QGuiApplication.screenAt(screen_rect.center())
         if handle is not None:
             if self.isFullScreen():
                 self.showNormal()
@@ -286,10 +336,23 @@ class StageModeWindow(QWidget):
             handle.setGeometry(screen_rect)
         self.setGeometry(screen_rect)
         self.showFullScreen()
-        self._reposition_pill()
-        self._wake_controls()
-        self._emit_alignment()
-        # Re-place the pill, ink window and embedded show once the move has settled.
+
+    def _check_landed_screen(self) -> None:
+        """A projector plugged in after ReplSlide started got the slides full screen on the
+        laptop (2.0.3 live check): put the window where it was sent if it went elsewhere."""
+        target = getattr(self, "_wanted_screen", None)
+        if target is None or not self.isVisible():
+            return
+        landed = self.screen()
+        if landed is target:
+            _log.info("Projector on %s.", target.name())
+            return
+        _log.warning(
+            "Projector opened on %s instead of %s; moving it.",
+            landed.name() if landed is not None else "?", target.name(),
+        )
+        self._wanted_screen = None  # one correction, no loop
+        self._place_on(target, target.geometry())
         QTimer.singleShot(0, self, self._resync_native_children)
 
     def _resync_native_children(self) -> None:
