@@ -122,6 +122,7 @@ class ExecutionSettings:
     save_before_run: bool = True
     output_max_bytes: int = 5 * 1024 * 1024
     output_max_lines: int = 50_000
+    memory_limit_bytes: int = 512 * 1024 * 1024
     encoding: str = "utf-8"
     extra_flags: str = ""
     args: Tuple[str, ...] = ()
@@ -380,6 +381,8 @@ class ExecutionService:
                 env=settings.env,
                 timeout_s=settings.timeout_s,
                 stdin_policy=input_policy,
+                memory_limit_bytes=settings.memory_limit_bytes,
+                output_max_bytes=settings.output_max_bytes,
             )
 
             self._start_run(plan, interpreter.version)
@@ -727,6 +730,8 @@ class ExecutionService:
             env=settings.env,
             timeout_s=settings.timeout_s,
             stdin_policy=self._input_policy,
+            memory_limit_bytes=settings.memory_limit_bytes,
+            output_max_bytes=settings.output_max_bytes,
         )
 
         self._start_run(plan)
@@ -767,7 +772,10 @@ class ExecutionService:
         self._last_summary = summary
 
         if self._handle is not None:
-            self._handle.terminate()
+            if hasattr(self._handle, "close_job"):
+                self._handle.close_job()
+            else:
+                self._handle.terminate()
 
         self._schedule_kill()
 
@@ -818,7 +826,10 @@ class ExecutionService:
         self._machine.request_stop()
 
         if self._handle is not None:
-            self._handle.terminate()
+            if hasattr(self._handle, "close_job"):
+                self._handle.close_job()
+            else:
+                self._handle.terminate()
 
         self._schedule_kill()
 

@@ -6,6 +6,11 @@ from typing import Optional
 
 from contracts.errors import MissingDependencyError, ProcessExecutionError
 
+JOB_OBJECT_LIMIT_PROCESS_MEMORY = 0x00000100
+JOB_OBJECT_LIMIT_BREAKAWAY_OK = 0x00000800
+JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK = 0x00001000
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+
 
 def job_objects_available() -> bool:
     """Return whether Windows Job Object APIs are available."""
@@ -159,9 +164,14 @@ def _get_win32_job_api() -> tuple:
 
 
 class JobObject:
-    """Manage a Windows Job Object for process-tree lifetime control."""
+    """Manage a Windows Job Object for process-tree lifetime and memory control."""
 
-    def __init__(self, *, kill_on_close: bool = True) -> None:
+    def __init__(
+        self,
+        *,
+        kill_on_close: bool = True,
+        memory_limit_bytes: Optional[int] = None,
+    ) -> None:
         if not job_objects_available():
             raise MissingDependencyError(
                 "JOB_OBJECTS_UNAVAILABLE",
@@ -190,6 +200,17 @@ class JobObject:
         # Stop (GUI thread) and process exit (waiter thread) can race on the handle.
         self._lock = threading.RLock()
         self._kill_on_close = kill_on_close
+        self.memory_limit_bytes: Optional[int] = (
+            int(memory_limit_bytes) if memory_limit_bytes and int(memory_limit_bytes) > 0 else None
+        )
+        flags = 0
+        if kill_on_close:
+            flags |= JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if self.memory_limit_bytes is not None:
+            flags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY
+        # Explicitly never allow child processes to break away from containment.
+        assert (flags & (JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)) == 0
+        self.limit_flags: int = flags
 
         handle = kernel32.CreateJobObjectW(None, None)
 
@@ -201,8 +222,8 @@ class JobObject:
 
         self._handle = handle
 
-        if kill_on_close:
-            self._configure_kill_on_close()
+        if flags:
+            self._configure_limits(flags, self.memory_limit_bytes)
 
     def _windows_error_detail(self) -> str:
         """Return the last Windows API error code."""
@@ -224,8 +245,14 @@ class JobObject:
 
     def _configure_kill_on_close(self) -> None:
         """Configure automatic process-tree termination when the job closes."""
+        self._configure_limits(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, None)
+
+    def _configure_limits(self, flags: int, memory_limit_bytes: Optional[int]) -> None:
+        """Apply Windows extended limit flags and optional per-process memory cap."""
         info = self._EXTENDED_LIMIT_INFORMATION()
-        info.BasicLimitInformation.LimitFlags = 0x2000
+        info.BasicLimitInformation.LimitFlags = int(flags)
+        if memory_limit_bytes is not None and memory_limit_bytes > 0:
+            info.ProcessMemoryLimit = int(memory_limit_bytes)
 
         success = self._kernel32.SetInformationJobObject(
             self._handle,
@@ -240,7 +267,7 @@ class JobObject:
 
             raise ProcessExecutionError(
                 "JOB_CONFIGURATION_FAILED",
-                "Couldn't configure automatic process-group termination.",
+                "Couldn't configure process-group execution limits.",
                 recovery_action="restart",
                 detail=detail,
             )

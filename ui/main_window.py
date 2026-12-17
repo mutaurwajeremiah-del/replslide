@@ -95,7 +95,7 @@ from ui.dialogs.complexity_studio import ComplexityStudioDialog
 from ui.pace_along import PaceAlong
 from ui.dialogs.lesson_packager_dialog import LessonPackagerDialog
 from domain.layout_presets import preset as layout_preset, split_sizes
-from ui.layout_presets import build_layout_preset_button
+from ui.layout_presets import WorkspaceProfileCoordinator, WorkspaceProfilePicker, build_layout_preset_button  # v2x-neon:
 from ui.code_focus import CodeFocus
 from ui.complexity_hint import ComplexityHints
 from ui.labels.workflow import (
@@ -363,6 +363,7 @@ class MainWindow(QMainWindow):
         self.command_palette = CommandPaletteDialog(
             files_provider=self._project_rel_files,
             slides_provider=lambda: self.controller.presentation.view_state().slides,
+            symbols_provider=self._palette_symbols,  # v2x-neon:
             enablement_provider=self._palette_command_enablement,
             shortcuts_provider=self._command_shortcuts,
             parent=self,
@@ -370,6 +371,7 @@ class MainWindow(QMainWindow):
         self.command_palette.command_chosen.connect(self.execute_command)
         self.command_palette.file_chosen.connect(lambda p, ln: self._open_project_file_at_line(p, ln))
         self.command_palette.slide_chosen.connect(self.controller.presentation.goto_slide)
+        self.command_palette.symbol_chosen.connect(self._open_project_file_at_line)  # v2x-neon:
 
         self.bottom_panel.console.file_location_clicked.connect(
             lambda p, ln, col: self._open_project_file_at_line(p, ln, col)
@@ -658,7 +660,24 @@ class MainWindow(QMainWindow):
             Qt.AlignmentFlag.AlignVCenter,
         )
         self.command_bar = rc  # code focus hides the whole chrome (P2-16)
+        self.workspace_picker = WorkspaceProfilePicker(rc.utility_row)  # v2x-neon:
+        rc.mount_utility_left(self.workspace_picker)  # v2x-neon:
+        self.workspace_profile_coordinator = WorkspaceProfileCoordinator(self, self.workspace_picker)  # v2x-neon:
+        self._refresh_shell_chips()  # v2x-neon:
         page_layout.insertWidget(0, rc)
+
+    def _refresh_shell_chips(self) -> None:  # v2x-neon:
+        from ui.widgets.ribbon import format_projector_chip, format_toolchain_chip  # v2x-neon:
+        if not hasattr(self, "ribbon_chrome"):  # v2x-neon:
+            return  # v2x-neon:
+        active_path = getattr(self, "_caption_active", "") or ""  # v2x-neon:
+        if hasattr(self.controller, "environment_view"):  # v2x-neon:
+            env = self.controller.environment_view()  # v2x-neon:
+            tc_text, tc_ok = format_toolchain_chip(env, active_path)  # v2x-neon:
+            self.ribbon_chrome.set_toolchain_chip(tc_text, tc_ok, self._toolchain_status_full_text())  # v2x-neon:
+        if hasattr(self, "display_manager"):  # v2x-neon:
+            proj_text, proj_conn = format_projector_chip(self.display_manager.descriptors())  # v2x-neon:
+            self.ribbon_chrome.set_projector_chip(proj_text, proj_conn)  # v2x-neon:
 
     def _host_contextual_tools(self) -> None:
         from ui.widgets.ribbon import regrid_strip
@@ -694,8 +713,14 @@ class MainWindow(QMainWindow):
         rc.host_in_group("home", "ctx_code", code_tools)
         self._code_ribbon_tools = code_tools
 
-        self._whiteboard_ribbon_tools = regrid_strip(wb.wb_bar, rows=2)
-        rc.host_in_group("home", "ctx_whiteboard", self._whiteboard_ribbon_tools)
+        from ui.widgets.whiteboard_ribbon import split_whiteboard_toolbar  # v2x-neon:
+
+        drawing_strip, canvas_strip = split_whiteboard_toolbar(wb)  # v2x-neon:
+        self._whiteboard_drawing_tools = drawing_strip  # v2x-neon:
+        self._whiteboard_canvas_tools = canvas_strip  # v2x-neon:
+        self._whiteboard_ribbon_tools = drawing_strip  # v2x-neon:
+        rc.host_in_group("home", "ctx_whiteboard", drawing_strip)  # v2x-neon:
+        rc.host_in_group("home", "ctx_whiteboard_canvas", canvas_strip)  # v2x-neon:
         self._image_ribbon_tools = regrid_strip(wb.im_bar, rows=2)
         rc.host_in_group("home", "ctx_image", self._image_ribbon_tools)
         wb.notes_tools.show()
@@ -1523,6 +1548,7 @@ class MainWindow(QMainWindow):
                 self.controller.build_active()
             elif cmd_id == "run.run":
                 self.bottom_panel.select_tab("terminal")
+                self.bottom_panel.console.start_new_run_log()  # v2x-neon:
                 self.controller.run_active()
             elif cmd_id == "run.stop":
                 self.controller.execution.stop()
@@ -1610,7 +1636,7 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.toggle_ribbon":
                 self.ribbon_chrome.toggle_pinned()
             elif cmd_id == "view.command_palette":
-                self.command_palette.open_mode(">")
+                self.command_palette.open_mode("")  # v2x-neon:
             elif cmd_id == "file.quick_open":
                 self.command_palette.open_mode("")
             elif cmd_id == "view.toggle_explorer":
@@ -1624,7 +1650,7 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.notifications":
                 self.notifications.open_centre(self.btn_notifications)
             elif cmd_id == "view.keyboard_shortcuts":
-                self._open_settings_dialog("Keyboard")
+                self._open_shortcut_editor()  # v2x-neon:
             elif cmd_id == "editor.next_problem":
                 self._navigate_problem(1)
             elif cmd_id == "editor.prev_problem":
@@ -1662,6 +1688,8 @@ class MainWindow(QMainWindow):
             self.ai_studio_page.set_output_dir(self.controller.projects.root)
         if getattr(self, "_workspace_type_applied_for", None) != state.path:
             self._workspace_type_applied_for = state.path
+            if self.controller.projects.root is not None:  # v2x-neon:
+                self.bottom_panel.console.set_log_dir(self.controller.projects.root / ".replslide" / "logs")  # v2x-neon:
             self.file_colors.reset()
             QTimer.singleShot(0, self._apply_workspace_type_layout)
             # Spec 2.7: a freshly opened project starts on the Terminal tab.
@@ -1718,6 +1746,7 @@ class MainWindow(QMainWindow):
             if hasattr(self.workbench, "explorer_sidebar"):
                 self.workbench.explorer_sidebar.set_files(self._project_rel_files(), state.active_path or "")
             self._refresh_projector_caption()
+            self._refresh_shell_chips()  # v2x-neon:
         en_key = (
             state.active_path,
             state.selection is not None,
@@ -1759,7 +1788,7 @@ class MainWindow(QMainWindow):
             self._refresh_projector_layout_if_open()
             QTimer.singleShot(0, self._open_projector_for_show)
         self.btn_present.setEnabled(self.stage.btn_start_end.isEnabled())
-        self.btn_present.setText("End Show" if running else "Present")
+        self.ribbon_chrome.command_row.set_present_label(running, self._command_shortcuts().get("present.start", "F5"))  # v2x-neon:
         chrome.set_icon_name(self.btn_present, "square-filled" if running else "presentation")
         self.btn_present.setToolTip(
             "End the slide show (Esc)" if running else "Start slide show from the current slide (F5)"
@@ -1957,6 +1986,7 @@ class MainWindow(QMainWindow):
         if env.python.found:
             tip_lines.append(f"Python: {env.python.version}")
         self.btn_toolchain.setToolTip("\n".join(tip_lines + ["Click to choose a toolchain."]))
+        self._refresh_shell_chips()  # v2x-neon:
         self._refresh_enablement()
 
     def _on_slide_index_changed(self, _slide: int) -> None:
@@ -2058,11 +2088,13 @@ class MainWindow(QMainWindow):
             show_live=pres_vs.session_state is SessionState.RUNNING,
             drag_in_progress=False,
             cue_pending=self.cue_ui.pending,
+            program_input_focused=(fw is getattr(self.bottom_panel.console, "input", None)),  # v2x-neon:
         )
 
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
+        scope_overrides = dict(self.controller.settings.get("keyboard.scopes") or {})  # v2x-neon:
         bindings = effective_bindings(overrides)
-        cmd_id = route_key(chord, ctx, bindings)
+        cmd_id = route_key(chord, ctx, bindings, scope_overrides=scope_overrides)  # v2x-neon:
         if str(chord) == "Ctrl+Shift+P" and (cmd_id is None or (cmd_id == "annot.pin_last" and not ov.has_marks())):
             cmd_id = "view.command_palette"
         if cmd_id is None:
@@ -2108,31 +2140,9 @@ class MainWindow(QMainWindow):
         if self.pages.currentIndex() == 0:
             self.home_view.btn_new.setFocus()
             return
-        zones = [
-            FocusZone.WORKBENCH,
-            FocusZone.STAGE,
-            FocusZone.BOTTOM_PANEL,
-            FocusZone.STATUS_BAR,
-        ]
-        cur_idx = zones.index(self._focus_zone) if self._focus_zone in zones else 0
-        nxt_idx = (cur_idx + (1 if forward else -1)) % len(zones)
-        self._focus_zone = zones[nxt_idx]
-        if self._focus_zone is FocusZone.WORKBENCH:
-            if self.workbench.mode is WorkbenchMode.CODE:
-                self.workbench.editor.setFocus()
-            elif self.workbench.mode is WorkbenchMode.NOTES:
-                self.workbench.notes_view.editor.setFocus()
-            else:
-                self.workbench.btn_mode_code.setFocus()
-        elif self._focus_zone is FocusZone.STAGE:
-            self.stage.btn_start_end.setFocus()
-        elif self._focus_zone is FocusZone.BOTTOM_PANEL:
-            if self.bottom_panel.is_collapsed:
-                self.bottom_panel.btn_toggle.setFocus()
-            else:
-                self.bottom_panel.tabs.setFocus()
-        elif self._focus_zone is FocusZone.STATUS_BAR:
-            self.btn_toolchain.setFocus()
+        from ui.focus_cycle import FocusZoneCycler  # v2x-neon:
+
+        self._focus_zone = FocusZoneCycler.cycle(self, self._focus_zone, forward=forward)  # v2x-neon:
 
     # -- Enablement & Theme Synchronization -------------------------------
 
@@ -2571,18 +2581,17 @@ class MainWindow(QMainWindow):
     def _set_projector_source(self, key: str) -> None:
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
-        # Picking a workbench view for the room opens it on the laptop too: the projector
-        # copies the live pane, and a hidden pane gave a stale, stretched picture (2.0.3).
-        wanted = {
-            "code": WorkbenchMode.CODE,
-            "code_output": WorkbenchMode.CODE,
-            "slides_code": WorkbenchMode.CODE,
-            "whiteboard": WorkbenchMode.BOARD,
-            "slides_whiteboard": WorkbenchMode.BOARD,
-            "image": WorkbenchMode.IMAGE,
-        }.get(source)
-        if wanted is not None and self.workbench.mode is not wanted:
-            self.workbench.set_mode(wanted)
+        # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
+        # Students see never switches the laptop's active Workbench). Still ensure an unshown  # v2x-neon:
+        # target page has a non-zero size so live mirror grabs are not stretched.  # v2x-neon:
+        wb = self.workbench  # v2x-neon:
+        target_page = {  # v2x-neon:
+            "whiteboard": wb.board_page,  # v2x-neon:
+            "slides_whiteboard": wb.board_page,  # v2x-neon:
+            "image": wb.image_page,  # v2x-neon:
+        }.get(source)  # v2x-neon:
+        if target_page is not None and target_page.width() <= 0 and wb.stack.width() > 0:  # v2x-neon:
+            target_page.resize(wb.stack.size())  # v2x-neon:
         self._refresh_projector_layout()
         if not self.stage_mode_window.isVisible():
             self._toggle_stage_mode()
@@ -3550,6 +3559,29 @@ class MainWindow(QMainWindow):
             out.append(rel.as_posix())
         return out
 
+    def _palette_symbols(self) -> list[tuple[str, str, int, str]]:  # v2x-neon:
+        from ui.widgets.command_palette import extract_symbols  # v2x-neon:
+        root = self.controller.projects.root  # v2x-neon:
+        if root is None or not root.is_dir():  # v2x-neon:
+            return []  # v2x-neon:
+        exts = {".py", ".pyw", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp"}  # v2x-neon:
+        out: list[tuple[str, str, int, str]] = []  # v2x-neon:
+        for rel in self._project_rel_files():  # v2x-neon:
+            if Path(rel).suffix.lower() not in exts:  # v2x-neon:
+                continue  # v2x-neon:
+            p = root / rel  # v2x-neon:
+            try:  # v2x-neon:
+                if p.stat().st_size > 262_144:  # v2x-neon:
+                    continue  # v2x-neon:
+                text = p.read_text(encoding="utf-8", errors="replace")  # v2x-neon:
+            except OSError:  # v2x-neon:
+                continue  # v2x-neon:
+            for name, line_no, kind in extract_symbols(rel, text):  # v2x-neon:
+                out.append((name, rel, line_no, kind))  # v2x-neon:
+            if len(out) >= 500:  # v2x-neon:
+                break  # v2x-neon:
+        return out  # v2x-neon:
+
     def _open_project_file_at_line(self, path: str, line: int = 0, col: int = 1) -> None:
         if not path:
             return
@@ -3682,6 +3714,18 @@ class MainWindow(QMainWindow):
             dlg.exec()
         finally:
             dlg.deleteLater()
+
+    def _reload_shortcuts_from_settings(self) -> None:  # v2x-neon:
+        self._build_menus()  # v2x-neon:
+        self._refresh_enablement()  # v2x-neon:
+
+    def _open_shortcut_editor(self) -> None:  # v2x-neon:
+        from ui.dialogs.shortcut_editor_dialog import ShortcutEditorDialog  # v2x-neon:
+        dlg = ShortcutEditorDialog(self.controller.settings, on_saved=self._reload_shortcuts_from_settings, parent=self)  # v2x-neon:
+        try:  # v2x-neon:
+            dlg.exec()  # v2x-neon:
+        finally:  # v2x-neon:
+            dlg.deleteLater()  # v2x-neon:
 
     def _open_about_dialog(self) -> None:
         dlg = AboutLicensesDialog(APP_VERSION, self._third_party_notices, self)
@@ -3855,6 +3899,7 @@ class MainWindow(QMainWindow):
 
     def _on_screens_changed(self) -> None:
         self._fit_minimum_size_to_screen()
+        self._refresh_shell_chips()  # v2x-neon:
         descs = [
             (d.name, d.logical_geometry, d.available_geometry, d.dpr, d.is_primary)
             for d in self.display_manager.descriptors()

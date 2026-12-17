@@ -2813,6 +2813,7 @@ class WorkspaceController:
             save_before_run=bool(self.settings.get("run.save_before_run")),
             output_max_bytes=int(self.settings.get("run.output_limit_mb") or 5) * 1024 * 1024,
             output_max_lines=int(self.settings.get("run.output_limit_lines") or 50000),
+            memory_limit_bytes=int(self.settings.get("run.memory_limit_mb") or 512) * 1024 * 1024,
             encoding=enc,
             extra_flags=str(self.settings.get("run.extra_flags") or ""),
         )

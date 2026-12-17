@@ -57,6 +57,9 @@ _HIDDEN_KEYS = frozenset(
         "editor.line_ending",
         "annotation.palette",
         "annotation.pen_pressure",
+        "view.custom_workspace_profiles",
+        "view.active_workspace_profile",
+        "keyboard.scopes",
     }
 )
 
