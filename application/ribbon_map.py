@@ -130,7 +130,9 @@ HOME_TAB = RibbonTab(
             _i("annot.spotlight_pin", "Pin", "pin"),
             _i("annot.spotlight_larger", "Larger", "zoom-in"),
             _i("annot.spotlight_smaller", "Smaller", "zoom-out"),
-        ), contextual="spotlight", priority=5),
+        # v2.4 merge: outranks Annotation, so a tight ribbon folds the pens, not the Spotlight
+        # settings the lecturer just opened.
+        ), contextual="spotlight", priority=6),
         # Hosted contextual tool strips live in these groups without duplicating fixed-tab commands.
         RibbonGroup("ctx_code", "Code", (), contextual="code", priority=5),
         RibbonGroup("ctx_notes", "Notes", (), contextual="notes", priority=5),

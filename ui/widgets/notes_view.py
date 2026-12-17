@@ -4,6 +4,7 @@ import math
 import re
 from typing import Any, Optional
 
+import shiboken6
 from PySide6.QtCore import QSettings, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QImage, QPalette, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
@@ -189,7 +190,7 @@ class NotesView(QWidget):
             sync()
 
     def _restore_split_ratio(self) -> None:
-        if self._mode != "split":
+        if self._mode != "split" or not shiboken6.isValid(self._splitter):
             return
         available = self._splitter.width() - self._splitter.handleWidth()
         if available <= 0:
@@ -295,12 +296,12 @@ class NotesView(QWidget):
         if mode in {"preview", "split"}:
             self._preview_timer.start()
         if mode == "split":
-            QTimer.singleShot(0, self._restore_split_ratio)
+            QTimer.singleShot(0, self, self._restore_split_ratio)
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
         super().showEvent(event)
         if self._mode == "split":
-            QTimer.singleShot(0, self._restore_split_ratio)
+            QTimer.singleShot(0, self, self._restore_split_ratio)
 
     def revision(self) -> int:
         """Return the editor document's monotonically increasing revision number."""

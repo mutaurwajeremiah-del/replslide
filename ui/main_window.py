@@ -2034,7 +2034,7 @@ class MainWindow(QMainWindow):
         if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_routed_keypress(event):
                 return True
-        elif etype == QEvent.Type.MouseButtonPress and not shiboken6.isValid(self.stage_mode_window):
+        elif etype == QEvent.Type.MouseButtonPress and not self._stage_window_alive():
             # Torn down without closeEvent (the filter outlived its window): stand down for good.
             app = QApplication.instance()
             if app is not None:
@@ -2699,8 +2699,13 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.output_view.show_chart(chart)
         self._refresh_projector_caption()
 
+    def _stage_window_alive(self) -> bool:
+        """False once this window is torn down: its own late timers and signals must not touch
+        the already-deleted projector window (seen in the v2.4 merged test run)."""
+        return shiboken6.isValid(self.stage_mode_window)
+
     def _refresh_projector_layout_if_open(self, *_args) -> None:
-        if self.stage_mode_window.isVisible():
+        if self._stage_window_alive() and self.stage_mode_window.isVisible():
             self._refresh_projector_layout()
 
     def _on_app_focus_changed(self, _old, new) -> None:
@@ -2824,12 +2829,14 @@ class MainWindow(QMainWindow):
             self.external_stage_overlay.sync_geometry_and_styles()
 
     def _projector_window_active(self) -> bool:
+        if not self._stage_window_alive():
+            return False
         return self.stage_mode_window.isVisible() and self.stage_mode_window.isActiveWindow()
 
     def _projector_owns_ink(self) -> bool:
         """Ink/Spotlight go on the projector's slides unless a mirrored surface is in use:
         a mirror copies the laptop surface, so its own overlay is the one to draw on."""
-        if not self.stage_mode_window.isVisible():
+        if not self._stage_window_alive() or not self.stage_mode_window.isVisible():
             return False
         lay = self.stage_mode_window.projector_layout
         if not lay.slides:
