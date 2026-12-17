@@ -91,6 +91,9 @@ def test_command_palette_modes_and_quick_open(ide_win) -> None:
 def test_explorer_sidebar_and_search_view(ide_win) -> None:
     w = ide_win
     esb = w.workbench.explorer_sidebar
+    assert esb.isVisible(), "v2.x C3: the Explorer is open by default"
+    w.execute_command("view.toggle_explorer")
+    _flush()
     assert not esb.isVisible()
     w.execute_command("view.toggle_explorer")
     _flush()
@@ -150,7 +153,7 @@ def test_status_bar_squiggles_problem_nav_clickable_console_and_editor_options(i
         file=active, line=2, col=4,
     )
     w._on_problems_state(ProblemsViewState(items=(item,)))
-    assert "1E" in w.btn_problems.text()
+    assert "1 error" in w.btn_problems.text()  # v2.x C1: plain words, not "1E"
     sels = w.workbench.editor.extraSelections()
     assert any(s.format.underlineStyle() == QTextCharFormat.UnderlineStyle.WaveUnderline for s in sels)
     w.execute_command("editor.next_problem")

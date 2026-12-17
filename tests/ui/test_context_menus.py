@@ -140,8 +140,14 @@ def test_problems_row_menu(sample) -> None:
     QApplication.processEvents()
     # Find the first leaf (problem) row.
     model = tree.model()
-    group = model.index(0, 0)
-    leaf = model.index(0, 0, group) if model.hasChildren(group) else group
+    # v2.x C2: section -> file -> problem; sections can be empty, so take the first row two
+    # levels down.
+    leaf = next(
+        model.index(f, 0, model.index(s, 0, model.index(r, 0)))
+        for r in range(model.rowCount())
+        for s in range(model.rowCount(model.index(r, 0)))
+        for f in range(model.rowCount(model.index(s, 0, model.index(r, 0))))
+    )
     pos = tree.visualRect(leaf).center()
     menu = win.context_menus.problems_menu(pos)
     assert menu is not None

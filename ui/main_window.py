@@ -3,6 +3,8 @@ from __future__ import annotations
 import html
 import json
 import logging
+
+import shiboken6
 import re
 import shutil
 import tempfile
@@ -2032,6 +2034,12 @@ class MainWindow(QMainWindow):
         if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_routed_keypress(event):
                 return True
+        elif etype == QEvent.Type.MouseButtonPress and not shiboken6.isValid(self.stage_mode_window):
+            # Torn down without closeEvent (the filter outlived its window): stand down for good.
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+            return False
         elif (
             etype == QEvent.Type.MouseButtonPress
             and isinstance(watched, QWidget)
