@@ -40,9 +40,9 @@ def test_file_run_help_dropdowns_follow_the_spec_structure() -> None:
 
 
 def test_tabs_and_home_groups() -> None:
-    assert [t.label for t in rm.TABS] == ["Home", "Edit & View", "Presentation", "Tools"]
+    assert [t.label for t in rm.TABS] == ["Home", "Code", "Insert", "Slide Show", "Classroom", "Tools"]
     home = [g.caption for g in rm.HOME_TAB.groups if not g.contextual]
-    assert home == ["History", "Workbench", "Ink", "Layout"]
+    assert home == ["History", "Workbench", "Layout", "Students see", "Ink"]
 
 
 def test_ribbon_display_decision() -> None:
@@ -186,9 +186,9 @@ def test_adjust_automatically_collapses_below_860_and_reveals_as_overlay(teacher
     QApplication.processEvents()
     assert not c.is_pinned and not c.card.isVisible()
     split_before = w.v_splitter.geometry()
-    c.command_row.tab_buttons["presentation"].click()
+    c.command_row.tab_buttons["slide_show"].click()
     QApplication.processEvents()
-    assert c.overlay_open and c.card.isVisible() and c.current_tab == "presentation"
+    assert c.overlay_open and c.card.isVisible() and c.current_tab == "slide_show"
     assert w.v_splitter.geometry() == split_before  # overlay: no reflow
     QApplication.sendEvent(c.card, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
     QApplication.processEvents()

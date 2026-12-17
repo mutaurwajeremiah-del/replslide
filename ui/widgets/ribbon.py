@@ -378,7 +378,10 @@ class RibbonTabPage(QWidget):
             w.setVisible(on)
             self._dividers[gid].setVisible(on)
             if on:
-                w.set_caption(active[mode] or w.group.caption)
+                if w.group.id.startswith("ctx_whiteboard"):
+                    w.set_caption(w.group.caption)
+                else:
+                    w.set_caption(active[mode] or w.group.caption)
         self.fit()
 
     def set_single_line(self, single: bool) -> None:
@@ -774,7 +777,14 @@ class WorkspaceChrome(QWidget):
                 btn.setText(active)
             else:
                 btn.setText(active if on else plain)
-        tab_hints = {"home": "H", "edit_view": "E", "presentation": "S", "tools": "T"}
+        tab_hints = {
+            "home": "H",
+            "code": "C",
+            "insert": "N",
+            "slide_show": "S",
+            "classroom": "L",
+            "tools": "T",
+        }
         for tid, b in self.command_row.tab_buttons.items():
             label = rm.tab_by_id(tid).label.replace("&", "&&")
             b.setText(f"[{tab_hints.get(tid, '')}] {label}" if on else label)

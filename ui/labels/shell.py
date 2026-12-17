@@ -1,0 +1,84 @@
+"""Canonical shell labels for ReplSlide v2.x (Build File section 3.0).
+
+Pure Python with zero Qt or infrastructure imports so both application tables
+and UI widgets can share one source of truth, and unit tests can assert that
+no label collides across navigation systems.
+"""
+
+from __future__ import annotations
+
+RIBBON_TAB_SPECS: tuple[tuple[str, str], ...] = (
+    ("home", "Home"),
+    ("code", "Code"),
+    ("insert", "Insert"),
+    ("slide_show", "Slide Show"),
+    ("classroom", "Classroom"),
+    ("tools", "Tools"),
+)
+RIBBON_TABS: tuple[str, ...] = tuple(label for _tid, label in RIBBON_TAB_SPECS)
+
+WORKBENCH_MODES: tuple[str, ...] = ("Code", "Notes", "Whiteboard", "Image")
+
+LAYOUT_OPTIONS: tuple[str, ...] = ("Split", "Lab only", "Stage only", "Custom")
+
+WORKSPACE_PICKER_LABEL: str = "Set up for:"
+WORKSPACE_PROFILES: tuple[str, ...] = (
+    "Writing code",
+    "Preparing a lesson",
+    "Board work",
+    "Rehearsing",
+    "Debugging",
+)
+
+STUDENTS_SEE_LABEL: str = "Students see"
+STUDENTS_SEE_OPTIONS: tuple[str, ...] = (
+    "Follow me",
+    "Slides",
+    "Code",
+    "Code + Output",
+    "Output",
+    "Whiteboard",
+    "Image",
+    "Slides + Code",
+    "Slides + Whiteboard",
+)
+
+RUN_PROGRAM_LABEL: str = "Run program"
+PRESENT_LESSON_LABEL: str = "Present lesson"
+SEARCH_PLACEHOLDER: str = "Search files, commands, slides and tools… (Alt+Q)"
+NO_COMPILER_LABEL: str = "No compiler found"
+NO_PROJECTOR_LABEL: str = "No projector"
+PAUSE_AND_PREDICT_LABEL: str = "Pause & Predict"
+WB_GROUP_DRAWING: str = "Drawing tools"
+WB_GROUP_CANVAS: str = "Canvas tools"
+
+
+def navigation_label_collisions() -> list[tuple[str, str, str]]:
+    """Return any label string reused across distinct navigation systems."""
+    systems: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("ribbon_tabs", RIBBON_TABS),
+        ("workbench", WORKBENCH_MODES),
+        ("layout", LAYOUT_OPTIONS),
+        ("workspace_picker", WORKSPACE_PROFILES),
+        ("students_see", STUDENTS_SEE_OPTIONS),
+    )
+    collisions: list[tuple[str, str, str]] = []
+    # Note: Workbench and Students see intentionally share "Code", "Whiteboard", "Image"
+    # as media nouns (3.0 table); navigation systems that must never collide are
+    # ribbon_tabs vs workspace_picker, ribbon_tabs vs layout, workspace_picker vs layout,
+    # workspace_picker vs workbench, and layout vs workbench.
+    disjoint_pairs = (
+        ("ribbon_tabs", "workspace_picker"),
+        ("ribbon_tabs", "layout"),
+        ("workspace_picker", "layout"),
+        ("workspace_picker", "workbench"),
+        ("layout", "workbench"),
+        ("workspace_picker", "students_see"),
+        ("layout", "students_see"),
+    )
+    by_name = dict(systems)
+    for left, right in disjoint_pairs:
+        overlap = set(by_name[left]) & set(by_name[right])
+        for label in sorted(overlap):
+            collisions.append((left, right, label))
+    return collisions

@@ -2524,18 +2524,17 @@ class MainWindow(QMainWindow):
     def _set_projector_source(self, key: str) -> None:
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
-        # Picking a workbench view for the room opens it on the laptop too: the projector
-        # copies the live pane, and a hidden pane gave a stale, stretched picture (2.0.3).
-        wanted = {
-            "code": WorkbenchMode.CODE,
-            "code_output": WorkbenchMode.CODE,
-            "slides_code": WorkbenchMode.CODE,
-            "whiteboard": WorkbenchMode.BOARD,
-            "slides_whiteboard": WorkbenchMode.BOARD,
-            "image": WorkbenchMode.IMAGE,
-        }.get(source)
-        if wanted is not None and self.workbench.mode is not wanted:
-            self.workbench.set_mode(wanted)
+        # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
+        # Students see never switches the laptop's active Workbench). Still ensure an unshown
+        # target page has a non-zero size so live mirror grabs are not stretched.
+        wb = self.workbench  # v2x-neon:
+        target_page = {  # v2x-neon:
+            "whiteboard": wb.board_page,  # v2x-neon:
+            "slides_whiteboard": wb.board_page,  # v2x-neon:
+            "image": wb.image_page,  # v2x-neon:
+        }.get(source)  # v2x-neon:
+        if target_page is not None and target_page.width() <= 0 and wb.stack.width() > 0:  # v2x-neon:
+            target_page.resize(wb.stack.size())  # v2x-neon:
         self._refresh_projector_layout()
         if not self.stage_mode_window.isVisible():
             self._toggle_stage_mode()
