@@ -350,6 +350,7 @@ class MainWindow(QMainWindow):
         self.command_palette = CommandPaletteDialog(
             files_provider=self._project_rel_files,
             slides_provider=lambda: self.controller.presentation.view_state().slides,
+            symbols_provider=self._palette_symbols,  # v2x-neon:
             enablement_provider=self._palette_command_enablement,
             shortcuts_provider=self._command_shortcuts,
             parent=self,
@@ -357,6 +358,7 @@ class MainWindow(QMainWindow):
         self.command_palette.command_chosen.connect(self.execute_command)
         self.command_palette.file_chosen.connect(lambda p, ln: self._open_project_file_at_line(p, ln))
         self.command_palette.slide_chosen.connect(self.controller.presentation.goto_slide)
+        self.command_palette.symbol_chosen.connect(self._open_project_file_at_line)  # v2x-neon:
 
         self.bottom_panel.console.file_location_clicked.connect(
             lambda p, ln, col: self._open_project_file_at_line(p, ln, col)
@@ -1587,7 +1589,7 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.toggle_ribbon":
                 self.ribbon_chrome.toggle_pinned()
             elif cmd_id == "view.command_palette":
-                self.command_palette.open_mode(">")
+                self.command_palette.open_mode("")  # v2x-neon:
             elif cmd_id == "file.quick_open":
                 self.command_palette.open_mode("")
             elif cmd_id == "view.toggle_explorer":
@@ -3500,6 +3502,29 @@ class MainWindow(QMainWindow):
                 continue
             out.append(rel.as_posix())
         return out
+
+    def _palette_symbols(self) -> list[tuple[str, str, int, str]]:  # v2x-neon:
+        from ui.widgets.command_palette import extract_symbols  # v2x-neon:
+        root = self.controller.projects.root  # v2x-neon:
+        if root is None or not root.is_dir():  # v2x-neon:
+            return []  # v2x-neon:
+        exts = {".py", ".pyw", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp"}  # v2x-neon:
+        out: list[tuple[str, str, int, str]] = []  # v2x-neon:
+        for rel in self._project_rel_files():  # v2x-neon:
+            if Path(rel).suffix.lower() not in exts:  # v2x-neon:
+                continue  # v2x-neon:
+            p = root / rel  # v2x-neon:
+            try:  # v2x-neon:
+                if p.stat().st_size > 262_144:  # v2x-neon:
+                    continue  # v2x-neon:
+                text = p.read_text(encoding="utf-8", errors="replace")  # v2x-neon:
+            except OSError:  # v2x-neon:
+                continue  # v2x-neon:
+            for name, line_no, kind in extract_symbols(rel, text):  # v2x-neon:
+                out.append((name, rel, line_no, kind))  # v2x-neon:
+            if len(out) >= 500:  # v2x-neon:
+                break  # v2x-neon:
+        return out  # v2x-neon:
 
     def _open_project_file_at_line(self, path: str, line: int = 0, col: int = 1) -> None:
         if not path:
