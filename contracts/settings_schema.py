@@ -74,6 +74,8 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("presentation.timer_mode", "Presentation", "Presenter timer mode", "elapsed", PROJECT, "enum", choices=("elapsed", "countdown")),
     SettingSpec("presentation.timer_target_min", "Presentation", "Presenter timer target length (min)", None, PROJECT, "float", minimum=1, maximum=600),
     SettingSpec("view.layout_preset", "Appearance", "Workspace layout preset (empty = keep my split)", "", APP, "enum", choices=("", "presentation_focus", "balanced", "slide_heavy", "live_coding", "chalk_talk")),
+    SettingSpec("view.custom_workspace_profiles", "Appearance", "Saved custom 'Set up for:' arrangements", {}, APP, "dict"),  # v2x-neon:
+    SettingSpec("view.active_workspace_profile", "Appearance", "Active 'Set up for:' arrangement", "", APP, "str"),  # v2x-neon:
     SettingSpec("whiteboard.board_theme", "Appearance", "Whiteboard background (follow app / light / dark)", "auto", APP, "enum", choices=("auto", "light", "dark")),
     SettingSpec("whiteboard.ink_refine", "Appearance", "Whiteboard: auto-tidy handwriting", False, APP, "bool"),
     SettingSpec("whiteboard.ink_refine_size", "Appearance", "Whiteboard: tidied writing size (px)", 24, APP, "enum", choices=(16, 20, 24, 32, 40)),

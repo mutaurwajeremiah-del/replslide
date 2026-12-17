@@ -95,7 +95,7 @@ from ui.dialogs.complexity_studio import ComplexityStudioDialog
 from ui.pace_along import PaceAlong
 from ui.dialogs.lesson_packager_dialog import LessonPackagerDialog
 from domain.layout_presets import preset as layout_preset, split_sizes
-from ui.layout_presets import build_layout_preset_button
+from ui.layout_presets import WorkspaceProfileCoordinator, WorkspaceProfilePicker, build_layout_preset_button  # v2x-neon:
 from ui.code_focus import CodeFocus
 from ui.complexity_hint import ComplexityHints
 from ui.file_colors import FileColors
@@ -613,6 +613,9 @@ class MainWindow(QMainWindow):
         self.btn_present.clicked.connect(self.stage._on_start_or_end_clicked)
         self.command_row = rc.command_row
         self.command_bar = rc  # code focus hides the whole chrome (P2-16)
+        self.workspace_picker = WorkspaceProfilePicker(rc.utility_row)  # v2x-neon:
+        rc.mount_utility_left(self.workspace_picker)  # v2x-neon:
+        self.workspace_profile_coordinator = WorkspaceProfileCoordinator(self, self.workspace_picker)  # v2x-neon:
         page_layout.insertWidget(0, rc)
 
     def _host_contextual_tools(self) -> None:

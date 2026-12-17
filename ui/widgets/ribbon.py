@@ -889,8 +889,26 @@ class WorkspaceChrome(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        self.command_row = CommandRow(invoke, self, height=int(sizes.get("command_row", 42)))
+        self.command_row = CommandRow(invoke, self, height=int(sizes.get("command_row", 50)))
         lay.addWidget(self.command_row)
+
+        self.utility_row = QFrame(self)
+        self.utility_row.setObjectName("utilityRow")
+        self.utility_row.setFixedHeight(30)
+        ul = QHBoxLayout(self.utility_row)
+        ul.setContentsMargins(10, 2, 10, 2)
+        ul.setSpacing(8)
+        self._utility_left = QHBoxLayout()
+        self._utility_left.setContentsMargins(0, 0, 0, 0)
+        self._utility_left.setSpacing(6)
+        self._utility_right = QHBoxLayout()
+        self._utility_right.setContentsMargins(0, 0, 0, 0)
+        self._utility_right.setSpacing(8)
+        ul.addLayout(self._utility_left)
+        ul.addStretch(1)
+        ul.addLayout(self._utility_right)
+        self.utility_row.hide()
+        lay.addWidget(self.utility_row)
 
         self.card_holder = QWidget(self)
         self.card_holder.setObjectName("ribbonCardHolder")
@@ -994,6 +1012,18 @@ class WorkspaceChrome(QWidget):
         for tid, b in self.command_row.tab_buttons.items():
             label = rm.tab_by_id(tid).label.replace("&", "&&")
             b.setText(f"[{tab_hints.get(tid, '')}] {label}" if on else label)
+
+    def mount_utility_left(self, widget: QWidget) -> None:
+        """Place a compact control on the left side of the workspace utility row."""
+        widget.setParent(self.utility_row)
+        self._utility_left.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.utility_row.show()
+
+    def mount_utility_right(self, widget: QWidget) -> None:
+        """Place a compact chip/control on the right side of the workspace utility row."""
+        widget.setParent(self.utility_row)
+        self._utility_right.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.utility_row.show()
 
     def host_in_group(self, tab_id: str, group_id: str, widget: QWidget, *, replace_buttons: bool = False) -> None:
         self.pages[tab_id].groups[group_id].host(widget, replace_buttons=replace_buttons)
