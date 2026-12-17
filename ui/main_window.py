@@ -618,6 +618,20 @@ class MainWindow(QMainWindow):
         self.btn_present = rc.command_row.btn_present
         self.btn_present.clicked.connect(self.stage._on_start_or_end_clicked)
         self.command_row = rc.command_row
+        # v2x-luna: add the small, non-blocking readiness chip beside Present.
+        from ui.widgets.ready_to_present import ReadyToPresentChip
+
+        self.ready_to_present_chip = ReadyToPresentChip(
+            self.command_row,
+            controller=self.controller,
+        )
+        command_layout = self.command_row.layout()
+        command_layout.insertWidget(
+            command_layout.indexOf(self.btn_present),
+            self.ready_to_present_chip,
+            0,
+            Qt.AlignmentFlag.AlignVCenter,
+        )
         self.command_bar = rc  # code focus hides the whole chrome (P2-16)
         page_layout.insertWidget(0, rc)
 
