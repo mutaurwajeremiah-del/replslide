@@ -386,6 +386,8 @@ class PresenterWindow(QWidget):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(6)
         self.next = _Peek(L.NEXT_UP.upper(), right)
+        # The short heading "NEXT" would make a screen reader say only "Next preview".
+        self.next.image.setAccessibleName("Next slide preview")
         rl.addWidget(self.next, 2)
         # Pause & Predict takes Next up's place; the notes below stay visible (3.1.13 step 7).
         self.predict_host = QWidget(right)
