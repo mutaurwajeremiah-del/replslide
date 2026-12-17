@@ -1075,6 +1075,9 @@ class PresenterCoordinator(QObject):
         )
         view.btn_control.setText(L.my_screen(CONTROL_LABELS[self.mode]))
         output = self.projector_output() if (self._shown or self.disconnected) else ""
+        stage = getattr(w, "stage", None)  # A12: the Stage header says Preview or LIVE on Projector
+        if stage is not None and hasattr(stage, "set_projection"):
+            stage.set_projection((self.projector_output() or "") if smw.isVisible() and not self.disconnected else None)
         view.preview.set_heading(output)
         if self.disconnected:
             view.set_projector_status(None, connected=False)
@@ -1204,6 +1207,7 @@ class PresenterCoordinator(QObject):
                 self.refresh_placement()
             elif event.type() in (QEvent.Type.Hide, QEvent.Type.Close) and not self.disconnected:
                 self._set_shown(False)
+                QTimer.singleShot(0, self, self.sync_header)  # A12: the Stage is a preview again
         return False
 
     def open_for_present(self) -> None:

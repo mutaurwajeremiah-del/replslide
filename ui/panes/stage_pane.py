@@ -38,6 +38,7 @@ from contracts.view_states import PresentationViewState, SlideSummary
 from domain.presentation_state import NavSnapshot, step_label
 from theme.icons import IconProvider
 from theme.tokens import ThemeTokens
+import ui.labels.presenter as L
 from ui import chrome
 from ui.widgets.mini_filmstrip import MiniFilmstrip
 from ui.widgets.step_dots import StepDots
@@ -614,6 +615,11 @@ class StagePane(QWidget):
         self.lbl_deck = QLabel("Presentation Stage", hdr)
         self.lbl_deck.hide()  # accessible mirror of the full deck name (header title is elided)
 
+        # v2.1 A12 (Build File 3.2.14): say whether this is only a preview or live on the projector.
+        self.lbl_projection = chrome.chip(hdr, L.STAGE_PREVIEW, "chip")
+        self.lbl_projection.setToolTip(L.STAGE_PREVIEW_TIP)
+        self.lbl_projection.setAccessibleName("Stage: " + L.STAGE_PREVIEW)
+        hdr.insert_after_title(self.lbl_projection)
         self.lbl_badges = chrome.chip(hdr, "", "chipAccent")
         self.lbl_badges.hide()
         hdr.insert_after_title(self.lbl_badges)
@@ -632,10 +638,14 @@ class StagePane(QWidget):
         self.mode_combo.setFixedHeight(26)
         self.mode_combo.setAccessibleName("Presentation backend mode")
         self.mode_combo.setToolTip("How slides are shown: live PowerPoint, exported slide images, or text outline")
-        self.mode_combo.addItem("Live PowerPoint", BackendMode.COM_LIVE)
-        self.mode_combo.addItem("Slide Images", BackendMode.COM_STILLS)
-        self.mode_combo.addItem("PDF Preview", BackendMode.LIBREOFFICE_PDF)
-        self.mode_combo.addItem("Outline", BackendMode.OUTLINE_ONLY)
+        for text, mode, tip in (  # v2.1 A12: backend in words; Outline is approximate
+            (L.BACKEND_POWERPOINT, BackendMode.COM_LIVE, L.BACKEND_POWERPOINT_TIP),
+            (L.BACKEND_PICTURES, BackendMode.COM_STILLS, L.BACKEND_PICTURES_TIP),
+            (L.BACKEND_PDF, BackendMode.LIBREOFFICE_PDF, L.BACKEND_PICTURES_TIP),
+            (L.BACKEND_OUTLINE, BackendMode.OUTLINE_ONLY, L.BACKEND_OUTLINE_TIP),
+        ):
+            self.mode_combo.addItem(text, mode)
+            self.mode_combo.setItemData(self.mode_combo.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
         self.mode_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
         self.mode_combo.setMinimumContentsLength(10)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_combo_changed)
@@ -914,6 +924,19 @@ class StagePane(QWidget):
     @property
     def has_temp_slide(self) -> bool:
         return self.canvas.has_temp_slide
+
+    def set_projection(self, output: Optional[str]) -> None:
+        """None: only a preview here. A name (or ""): live on the projector of that output."""
+        live = output is not None
+        text = L.stage_live(output or "") if live else L.STAGE_PREVIEW
+        self.lbl_projection.setText(text)
+        self.lbl_projection.setToolTip(text if live else L.STAGE_PREVIEW_TIP)
+        self.lbl_projection.setAccessibleName("Stage: " + text)
+        name = "chipLive" if live else "chip"
+        if self.lbl_projection.objectName() != name:
+            self.lbl_projection.setObjectName(name)
+            self.lbl_projection.style().unpolish(self.lbl_projection)
+            self.lbl_projection.style().polish(self.lbl_projection)
 
     def set_maximised(self, on: bool) -> None:
         """P3-29: header button shows Restore when the Stage fills the window."""
