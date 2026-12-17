@@ -62,13 +62,16 @@ def _resume_process(proc: "subprocess.Popen[bytes]") -> bool:
         return False
 
 
-def launch_contained(kwargs: dict[str, object]) -> "tuple[subprocess.Popen[bytes], Optional[JobObject]]":
+def launch_contained(
+    kwargs: dict[str, object],
+    *,
+    memory_limit_bytes: Optional[int] = None,
+) -> "tuple[subprocess.Popen[bytes], Optional[JobObject]]":
     """Start a process whose whole tree is contained before any of its code runs.
 
     On Windows the process is created suspended, assigned to a kill-on-close Job
-    Object, and only then resumed, so it cannot spawn children outside the job.
-    When Job Objects are unavailable or assignment fails, the process still starts
-    (callers fall back to ``taskkill /T``), and the failure is logged as a warning.
+    Object (with optional memory limit), and only then resumed, so it cannot spawn
+    children outside the job.
     """
     if os.name != "nt" or not job_objects_available():
         return subprocess.Popen(**kwargs), None  # type: ignore[call-overload]
@@ -79,7 +82,7 @@ def launch_contained(kwargs: dict[str, object]) -> "tuple[subprocess.Popen[bytes
     proc: subprocess.Popen[bytes] = subprocess.Popen(**kwargs)  # type: ignore[call-overload]
     job: Optional[JobObject] = None
     try:
-        job = JobObject(kill_on_close=True)
+        job = JobObject(kill_on_close=True, memory_limit_bytes=memory_limit_bytes)
         job.assign_pid(proc.pid)
     except Exception as exc:
         logger.warning(
@@ -153,6 +156,17 @@ class _SubprocessHandle:
         except OSError as exc:
             logger.debug("terminate failed: %s", exc)
 
+    def close_job(self) -> None:
+        """Close the Job Object immediately, killing the process and all descendants."""
+        job = self._job
+        if job is not None:
+            try:
+                job.close()
+                return
+            except ProcessExecutionError as exc:
+                logger.warning("JobObject close_job failed, falling back to kill_tree: %s", exc)
+        self.kill_tree()
+
     def kill_tree(self) -> None:
         if self._job is not None:
             try:
@@ -213,7 +227,7 @@ class SubprocessProcessPort(ProcessPort):
             kwargs["creationflags"] = _CREATE_NO_WINDOW
 
         try:
-            proc, job = launch_contained(kwargs)
+            proc, job = launch_contained(kwargs, memory_limit_bytes=plan.memory_limit_bytes)
         except OSError as exc:
             err = ErrorInfo(
                 error_class=ErrorClass.PROCESS_EXECUTION,
@@ -233,6 +247,9 @@ class SubprocessProcessPort(ProcessPort):
 
         handle = _SubprocessHandle(proc, job)
         self._dispatch(lambda pid=proc.pid: handlers.on_started(pid))
+        output_cap = int(plan.output_max_bytes) if getattr(plan, "output_max_bytes", None) else 0
+        output_lock = threading.Lock()
+        output_state = {"bytes": 0, "capped": False}
 
         def _pump_stream(pipe, cb: Callable[[bytes], None]) -> None:
             if pipe is None:
@@ -257,6 +274,18 @@ class SubprocessProcessPort(ProcessPort):
                     chunk = pipe.read1(4096) if hasattr(pipe, "read1") else pipe.read(4096)
                     if not chunk:
                         break
+                    if output_cap > 0:
+                        with output_lock:
+                            if output_state["capped"]:
+                                continue
+                            remaining = output_cap - output_state["bytes"]
+                            if len(chunk) > remaining:
+                                part = chunk[: max(0, remaining)]
+                                chunk = part + b"\n[ReplSlide: output limit reached; further output truncated]\n"
+                                output_state["bytes"] = output_cap
+                                output_state["capped"] = True
+                            else:
+                                output_state["bytes"] += len(chunk)
                     with cond:
                         # Backpressure, never dropping: the run buffer behind cb feeds the
                         # Output tab and diagnostics. While the GUI thread is behind, stop

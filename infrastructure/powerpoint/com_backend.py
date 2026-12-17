@@ -18,6 +18,7 @@ from infrastructure.powerpoint.aligned_window import (
 )
 from infrastructure.powerpoint.backend import DeckInfo, ShowInfo
 from infrastructure.powerpoint.com_worker import BUSY_HRESULTS, ComWorker, hresult_of
+from infrastructure.powerpoint.open_diagnosis import open_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -255,7 +256,8 @@ class ComPresentationBackend:
         def _op() -> DeckInfo:
             self._close_deck_sta()
             app = self._ensure_app_sta()
-            pres = self._open_hardened_sta(app, target)
+            # v2.1 A13 (3.1.10): one retry for passing errors, then a plain diagnosis.
+            pres = open_with_retry(lambda p: self._open_hardened_sta(app, p), target)
             self._pres = pres
             self._deck_path = target
 

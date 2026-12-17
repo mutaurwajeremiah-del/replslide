@@ -8,12 +8,15 @@ from typing import Dict, Optional, Tuple
 
 
 def request(host: str, port: int, method: str, path: str, body: Optional[bytes] = None,
-            headers: Optional[Dict[str, str]] = None, timeout: float = 5.0) -> Tuple[int, bytes, Dict[str, str]]:
+            headers: Optional[Dict[str, str]] = None, timeout: float = 5.0,
+            source: Optional[str] = None) -> Tuple[int, bytes, Dict[str, str]]:
+    """``source``: connect from this loopback address (one per simulated phone)."""
     hdrs = {"Host": f"{host}:{port}", "Connection": "close", **(headers or {})}
     if body is not None:
         hdrs["Content-Length"] = str(len(body))
     head = f"{method} {path} HTTP/1.0\r\n" + "".join(f"{k}: {v}\r\n" for k, v in hdrs.items()) + "\r\n"
-    with socket.create_connection((host, port), timeout=timeout) as s:
+    with socket.create_connection((host, port), timeout=timeout,
+                                  source_address=(source, 0) if source else None) as s:
         s.sendall(head.encode("latin-1") + (body or b""))
         chunks = []
         while True:

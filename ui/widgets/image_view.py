@@ -1,12 +1,28 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Callable, Sequence
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QImageReader, QPainter, QPixmap, QWheelEvent
-from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView
+from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsScene, QGraphicsView, QLabel, QToolButton, QWidget
 
 from contracts.errors import ValidationError
+from ui import chrome
+from ui.labels.workflow import (
+    IMAGE_NEXT,
+    IMAGE_NEXT_ACCESSIBLE_NAME,
+    IMAGE_NEXT_TOOLTIP,
+    IMAGE_PREVIOUS,
+    IMAGE_PREVIOUS_ACCESSIBLE_NAME,
+    IMAGE_PREVIOUS_TOOLTIP,
+    IMAGE_PROJECTED_LABEL,
+    IMAGE_PROJECTED_TOOLTIP,
+    IMAGE_SHOW_ANNOTATIONS,
+    IMAGE_SIZE_ACCESSIBLE_NAME,
+    IMAGE_SIZE_FORMAT,
+    IMAGE_TEMP_SLIDE_LABEL_FORMAT,
+)
 
 
 class ImageView(QGraphicsView):
@@ -14,6 +30,8 @@ class ImageView(QGraphicsView):
 
     zoom_changed = Signal(float)
     view_changed = Signal()
+    image_selected = Signal(object)
+    annotations_visible_changed = Signal(bool)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -22,11 +40,128 @@ class ImageView(QGraphicsView):
         self._scene = QGraphicsScene(self)
         self.setScene(self._scene)
         self._item: QGraphicsPixmapItem | None = None
+        self._current_path: Path | None = None
+        self._navigation_provider: Callable[[], Sequence[Path]] | None = None
+        self._projected_state_provider: Callable[[], bool] | None = None
+        self._projected_label_provider: Callable[[], str] | None = None
+        self.previous_button: QToolButton | None = None
+        self.next_button: QToolButton | None = None
+        self.image_size_label: QLabel | None = None
+        self.annotations_button: QToolButton | None = None
+        self.projected_label: QLabel | None = None
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.grabGesture(Qt.GestureType.PinchGesture)
         self.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+    @property
+    def current_path(self) -> Path | None:
+        """Return the path of the image currently shown, if one has loaded."""
+        return self._current_path
+
+    def install_controls(self, toolbar: QWidget) -> None:
+        """Add project navigation, image details, and annotation visibility to a toolbar."""
+        layout = toolbar.layout()
+        if layout is None:
+            return
+
+        layout.addWidget(chrome.divider(toolbar))
+        self.previous_button = chrome.tool_button(
+            toolbar,
+            text=IMAGE_PREVIOUS,
+            tip=IMAGE_PREVIOUS_TOOLTIP,
+            object_name="imagePreviousButton",
+        )
+        self.previous_button.setAccessibleName(IMAGE_PREVIOUS_ACCESSIBLE_NAME)
+        self.previous_button.clicked.connect(lambda: self._navigate(-1))
+        layout.addWidget(self.previous_button)
+
+        self.next_button = chrome.tool_button(
+            toolbar,
+            text=IMAGE_NEXT,
+            tip=IMAGE_NEXT_TOOLTIP,
+            object_name="imageNextButton",
+        )
+        self.next_button.setAccessibleName(IMAGE_NEXT_ACCESSIBLE_NAME)
+        self.next_button.clicked.connect(lambda: self._navigate(1))
+        layout.addWidget(self.next_button)
+
+        self.image_size_label = chrome.chip(
+            toolbar,
+            IMAGE_SIZE_FORMAT.format(width=0, height=0),
+            "chip",
+        )
+        self.image_size_label.setAccessibleName(IMAGE_SIZE_ACCESSIBLE_NAME)
+        self.image_size_label.hide()
+        layout.addWidget(self.image_size_label)
+
+        self.annotations_button = chrome.tool_button(
+            toolbar,
+            text=IMAGE_SHOW_ANNOTATIONS,
+            tip=IMAGE_SHOW_ANNOTATIONS,
+            checkable=True,
+            object_name="imageAnnotationsButton",
+        )
+        self.annotations_button.setAccessibleName(IMAGE_SHOW_ANNOTATIONS)
+        self.annotations_button.setChecked(True)
+        self.annotations_button.toggled.connect(self.annotations_visible_changed.emit)
+        layout.addWidget(self.annotations_button)
+
+        self.projected_label = chrome.chip(toolbar, IMAGE_PROJECTED_LABEL, "chipLive")
+        self.projected_label.setToolTip(IMAGE_PROJECTED_TOOLTIP)
+        self.projected_label.hide()
+        layout.addWidget(self.projected_label)
+        self.refresh_navigation_controls()
+        self.refresh_projected()
+
+    def set_navigation_provider(self, provider: Callable[[], Sequence[Path]]) -> None:
+        """Set the provider for the current project's image paths."""
+        self._navigation_provider = provider
+        self.refresh_navigation_controls()
+
+    def set_projected_provider(
+        self,
+        active_provider: Callable[[], bool],
+        label_provider: Callable[[], str],
+    ) -> None:
+        """Set Stage state readers used to identify when the current image is projected."""
+        self._projected_state_provider = active_provider
+        self._projected_label_provider = label_provider
+        self.refresh_projected()
+
+    def refresh_navigation_controls(self) -> None:
+        """Refresh Previous/Next visibility and boundary enablement."""
+        if self.previous_button is None or self.next_button is None:
+            return
+        images = list(self._navigation_provider() or ()) if self._navigation_provider else []
+        if self._current_path is not None and not images:
+            self._scene.clear()
+            self._item = None
+            self._current_path = None
+            if self.image_size_label is not None:
+                self.image_size_label.hide()
+            self.refresh_projected()
+        has_multiple = len(images) > 1
+        self.previous_button.setVisible(has_multiple)
+        self.next_button.setVisible(has_multiple)
+        index = self._path_index(images)
+        self.previous_button.setEnabled(has_multiple and index > 0)
+        self.next_button.setEnabled(has_multiple and 0 <= index < len(images) - 1)
+
+    def refresh_projected(self) -> None:
+        """Refresh the Projected badge from the current Stage temporary-slide state."""
+        if self.projected_label is None:
+            return
+        projected = False
+        if (
+            self._current_path is not None
+            and self._projected_state_provider is not None
+            and self._projected_label_provider is not None
+        ):
+            expected = IMAGE_TEMP_SLIDE_LABEL_FORMAT.format(name=self._current_path.name)
+            projected = bool(self._projected_state_provider()) and self._projected_label_provider() == expected
+        self.projected_label.setVisible(projected)
 
     def load(self, path: Path, *, max_pixels: int = 100_000_000) -> None:
         """Read an image without modifying the source and reject unreadable or oversized files."""
@@ -41,7 +176,31 @@ class ImageView(QGraphicsView):
         self._scene.clear()
         self._item = self._scene.addPixmap(QPixmap.fromImage(image))
         self._scene.setSceneRect(self._item.boundingRect())
+        self._current_path = Path(path)
+        if self.image_size_label is not None:
+            self.image_size_label.setText(IMAGE_SIZE_FORMAT.format(width=image.width(), height=image.height()))
+            self.image_size_label.show()
+        self.refresh_navigation_controls()
+        self.refresh_projected()
         self.reset()
+
+    def _path_index(self, paths: Sequence[Path]) -> int:
+        if self._current_path is None:
+            return -1
+        current = str(self._current_path.resolve()).casefold()
+        for index, path in enumerate(paths):
+            if str(Path(path).resolve()).casefold() == current:
+                return index
+        return -1
+
+    def _navigate(self, offset: int) -> None:
+        if self._navigation_provider is None or self._current_path is None:
+            return
+        paths = list(self._navigation_provider() or ())
+        index = self._path_index(paths)
+        target = index + offset
+        if 0 <= target < len(paths):
+            self.image_selected.emit(Path(paths[target]))
 
     def content_viewport_rect(self) -> QRectF:
         """Return the displayed image's rectangle in widget-local logical coordinates."""

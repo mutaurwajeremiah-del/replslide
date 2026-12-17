@@ -151,7 +151,7 @@ def test_code_plus_output_draws_the_output_itself_under_the_code(teacher_win, mo
     _pump()
 
 
-def test_choosing_whiteboard_or_image_for_the_room_opens_it_on_the_laptop(teacher_win) -> None:
+def test_choosing_whiteboard_or_image_for_the_room_keeps_workbench_independent(teacher_win) -> None:
     from contracts.enums import WorkbenchMode
 
     w = teacher_win
@@ -159,14 +159,17 @@ def test_choosing_whiteboard_or_image_for_the_room_opens_it_on_the_laptop(teache
     assert w.workbench.mode is WorkbenchMode.CODE
     w.execute_command("projector.show_whiteboard")
     _pump()
-    assert w.workbench.mode is WorkbenchMode.BOARD
-    assert w.workbench.wb_host.isVisible(), "the projector copies a live, laid-out board"
+    assert w.workbench.mode is WorkbenchMode.CODE
+    assert w.controller.settings.get("display.projector_source") == "whiteboard"
+    assert pw.isVisible()
     w.execute_command("projector.show_image")
     _pump()
-    assert w.workbench.mode is WorkbenchMode.IMAGE and w.workbench.img_host.isVisible()
+    assert w.workbench.mode is WorkbenchMode.CODE
+    assert w.controller.settings.get("display.projector_source") == "image"
     w.execute_command("projector.show_code")
     _pump()
     assert w.workbench.mode is WorkbenchMode.CODE
+    assert w.controller.settings.get("display.projector_source") == "code"
     w.execute_command("view.stage_mode")
     _pump()
 
@@ -198,8 +201,8 @@ def test_control_code_or_app_keeps_a_way_back_and_a_way_to_end_the_show(teacher_
     assert bar.isVisible()
     bar.btn_end.click()
     _pump()
-    assert _running(w), "the first click only arms End Show"
-    bar.btn_end.click()
+    assert _running(w), "End show only asks (v2.1: Keep presenting / End show)"
+    bar.btn_end_confirm.click()
     _pump()
     assert not _running(w)
     assert not bar.isVisible() and not pc.view.isVisible()

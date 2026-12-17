@@ -237,7 +237,7 @@ def test_problems_tab_and_status_bar_counts_agree(teacher_win) -> None:
     w._on_problems_state(st)
     _pump()
     assert w.bottom_panel.tab_strip.tabText(2) == "Problems  1"
-    assert w.btn_problems.text() == "1 problem"
+    assert w.btn_problems.text() == "1 reference difference"  # v2.x C1: says which kind; same count as the tab
 
     w.btn_problems.click()
     _pump()

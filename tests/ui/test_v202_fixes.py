@@ -16,7 +16,8 @@ def test_presenter_slide_previews_have_screen_reader_names() -> None:
     _ = QApplication.instance() or QApplication([])
     pw = PresenterWindow()
     try:
-        assert pw.current.image.accessibleName() == "Current slide preview"
+        # v2.1 A1 replaced the "current slide" peek with the live "Students see now" picture.
+        assert pw.preview.image.accessibleName() == "Picture of what the projector shows"
         assert pw.next.image.accessibleName() == "Next slide preview"
         pw.next.show_peek(SlidePeek(slide=2, step=None, title="Bubble Sort", thumbnail_path="", caption="Slide 2 of 4"))
         assert pw.next.image.accessibleDescription() == "Slide 2 of 4 — Bubble Sort"

@@ -5,9 +5,18 @@ from types import MappingProxyType
 from typing import Optional
 
 from PySide6.QtCore import QAbstractItemModel, QModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtGui import QStandardItem, QStandardItemModel
 
 from contracts.enums import DiagnosticCategory
 from contracts.view_states import ProblemItem, ProblemsViewState
+from ui.labels.workflow import (
+    PROBLEM_FILE_COUNT_FORMAT,
+    PROBLEM_SECTION_ERRORS_WARNINGS,
+    PROBLEM_SECTION_LABELS,
+    PROBLEM_SECTION_REFERENCE_DIFFERENCES,
+    PROBLEM_SECTION_RUN_RESULTS,
+    PROBLEM_SECTION_COUNT_FORMAT,
+)
 
 
 STYLE_ROLE = int(Qt.ItemDataRole.UserRole) + 1
@@ -204,6 +213,112 @@ def _category_style(category: DiagnosticCategory) -> str:
     return "neutral"
 
 
+SECTION_ROLE = int(Qt.ItemDataRole.UserRole) + 3
+
+
+class ProblemsSectionModel(QStandardItemModel):
+    """Three counted diagnostic sections, grouped by file and then problem."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._section_counts = {label: 0 for label in PROBLEM_SECTION_LABELS}
+        self.setColumnCount(3)
+        self.setHorizontalHeaderLabels(("Category", "Message", "Line"))
+
+    def update_state(self, state: ProblemsViewState) -> None:
+        self.clear()
+        self.setColumnCount(3)
+        self.setHorizontalHeaderLabels(("Category", "Message", "Line"))
+
+        grouped: dict[str, list[ProblemItem]] = {label: [] for label in PROBLEM_SECTION_LABELS}
+        counts = {label: 0 for label in PROBLEM_SECTION_LABELS}
+        for problem in state.items:
+            label = self._section_for_item(problem)
+            grouped[label].append(problem)
+            if not problem.dismissed and not problem.intentional:
+                counts[label] += 1
+
+        for label in PROBLEM_SECTION_LABELS:
+            section = QStandardItem(
+                PROBLEM_SECTION_COUNT_FORMAT.format(label=label, count=counts[label])
+            )
+            section.setData(label, SECTION_ROLE)
+            section.setEditable(False)
+            self.appendRow([section, QStandardItem(), QStandardItem()])
+
+            files: dict[str, list[ProblemItem]] = {}
+            for problem in grouped[label]:
+                files.setdefault(problem.file or "(project)", []).append(problem)
+            for file_name, items in files.items():
+                file_item = QStandardItem(
+                    PROBLEM_FILE_COUNT_FORMAT.format(
+                        name=os.path.basename(file_name), count=len(items)
+                    )
+                )
+                file_item.setToolTip(file_name)
+                file_item.setEditable(False)
+                section.appendRow([file_item, QStandardItem(), QStandardItem()])
+                for problem in items:
+                    category_item = QStandardItem(
+                        _CATEGORY_LABELS.get(problem.category, problem.category.value)
+                    )
+                    category_item.setData(problem, ITEM_ROLE)
+                    category_item.setData(
+                        "muted"
+                        if problem.dismissed or problem.intentional
+                        else _category_style(problem.category),
+                        STYLE_ROLE,
+                    )
+                    message_item = QStandardItem(problem.message)
+                    message_item.setToolTip(problem.why)
+                    line_item = QStandardItem(str(problem.line))
+                    for item in (category_item, message_item, line_item):
+                        item.setEditable(False)
+                    file_item.appendRow([category_item, message_item, line_item])
+
+        self._section_counts = counts
+
+    @staticmethod
+    def _section_for_item(problem: ProblemItem) -> str:
+        if problem.id.startswith("run:"):
+            return PROBLEM_SECTION_RUN_RESULTS
+        if problem.category in {
+            DiagnosticCategory.DIFFERS_FROM_REFERENCE,
+            DiagnosticCategory.POSSIBLY_OMITTED,
+        }:
+            return PROBLEM_SECTION_REFERENCE_DIFFERENCES
+        return PROBLEM_SECTION_ERRORS_WARNINGS
+
+    def item_at(self, index: QModelIndex) -> Optional[ProblemItem]:
+        """Return a problem for any of its three column indexes."""
+        if not index.isValid():
+            return None
+        first_column = index.sibling(index.row(), 0)
+        item = self.data(first_column, ITEM_ROLE)
+        return item if isinstance(item, ProblemItem) else None
+
+    def section_key(self, index: QModelIndex) -> Optional[str]:
+        """Return the section containing a section, file, or problem row."""
+        current = index
+        while current.isValid():
+            first_column = current.sibling(current.row(), 0)
+            label = self.data(first_column, SECTION_ROLE)
+            if label is not None:
+                return str(label)
+            current = current.parent()
+        return None
+
+    def is_section(self, index: QModelIndex) -> bool:
+        return (
+            index.isValid()
+            and not index.parent().isValid()
+            and self.section_key(index) is not None
+        )
+
+    def section_counts(self) -> dict[str, int]:
+        return dict(self._section_counts)
+
+
 class ProblemsFilterProxy(QSortFilterProxyModel):
     """Filter grouped problem rows by category and dismissed state."""
 
@@ -211,12 +326,18 @@ class ProblemsFilterProxy(QSortFilterProxyModel):
         """Create a dynamic filter with all categories visible by default."""
         super().__init__(parent)
         self._categories: set[DiagnosticCategory] = set()
+        self._sections: Optional[set[str]] = None
         self._show_dismissed = False
         self.setDynamicSortFilter(True)
 
     def set_categories(self, categories: set[DiagnosticCategory]) -> None:
         """Set category filters; an empty selection means every category."""
         self._categories = set(categories)
+        self.invalidateFilter()
+
+    def set_sections(self, sections: set[str]) -> None:
+        """Show exactly the selected section names in a sectioned Problems model."""
+        self._sections = set(sections)
         self.invalidateFilter()
 
     def set_show_dismissed(self, show: bool) -> None:
@@ -229,6 +350,13 @@ class ProblemsFilterProxy(QSortFilterProxyModel):
         source = self.sourceModel()
         if source is None:
             return False
+        if isinstance(source, ProblemsSectionModel):
+            source_index = source.index(source_row, 0, source_parent)
+            if not source_parent.isValid():
+                section = source.section_key(source_index)
+                if self._sections is not None and section not in self._sections:
+                    return False
+            return self._sectioned_node_is_visible(source, source_index)
         if not source_parent.isValid():
             file_index = source.index(source_row, 0, source_parent)
             return any(
@@ -237,9 +365,21 @@ class ProblemsFilterProxy(QSortFilterProxyModel):
             )
         return self._accept_item(source.index(source_row, 0, source_parent))
 
+    def _sectioned_node_is_visible(
+        self, source: ProblemsSectionModel, source_index: QModelIndex
+    ) -> bool:
+        if source.item_at(source_index) is not None:
+            return self._accept_item(source_index)
+        if source.is_section(source_index):
+            return True
+        return any(
+            self._sectioned_node_is_visible(source, source.index(row, 0, source_index))
+            for row in range(source.rowCount(source_index))
+        )
+
     def _accept_item(self, source_index: QModelIndex) -> bool:
         source = self.sourceModel()
-        if source is None or not isinstance(source, ProblemsModel):
+        if source is None or not isinstance(source, (ProblemsModel, ProblemsSectionModel)):
             return True
         item = source.item_at(source_index)
         if item is None:

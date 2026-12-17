@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "scenes": [
+    {"id": "explain", "projector": "slides", "laptop": "slides"},
+    {"id": "show_code", "projector": "slides_code", "laptop": "code"},
+    {"id": "run_it", "projector": "code_output", "laptop": "app"},
+    {"id": "board", "projector": "whiteboard", "laptop": "app"}
+  ]
+}

@@ -396,7 +396,12 @@ def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeyp
         QApplication.processEvents()
 
     w.activateWindow()
-    for where in (w.workbench.editor, w.stage.canvas, w.ribbon_chrome.command_row.btn_file):
+    # v2.x B7: global shortcut without Ctrl+Alt does not steal typing in the code editor,
+    # while non-editor panes still open AI Studio and never stack duplicate dialogs.
+    press(w.workbench.editor)
+    assert w.pages.currentIndex() == 1
+
+    for where in (w.stage.canvas, w.ribbon_chrome.command_row.btn_file):
         press(where)
         assert w.pages.currentIndex() == 2, (where, w.pages.currentIndex())
         assert w.pages.currentWidget() is w.ai_studio_page
@@ -406,10 +411,10 @@ def test_ctrl_shift_a_opens_ai_studio_from_anywhere_and_never_twice(win, monkeyp
         assert w.pages.currentIndex() == 1
 
     # pressed again while it is already open: stays on the same full-window page with no duplicates
-    press(w.workbench.editor)
+    press(w.stage.canvas)
     first = w.ai_studio_page
     assert w.pages.currentIndex() == 2
-    press(w.ai_studio_page.prompt_edit)
+    press(w.stage.canvas)
     assert w.pages.currentWidget() is first
     assert not dialog_popups()
     w.ai_studio_page.btn_back.click()

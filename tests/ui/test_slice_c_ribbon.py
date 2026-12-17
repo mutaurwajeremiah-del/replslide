@@ -40,9 +40,9 @@ def test_file_run_help_dropdowns_follow_the_spec_structure() -> None:
 
 
 def test_tabs_and_home_groups() -> None:
-    assert [t.label for t in rm.TABS] == ["Home", "Edit & View", "Presentation", "Tools"]
+    assert [t.label for t in rm.TABS] == ["Home", "Code", "Insert", "Slide Show", "Classroom", "Tools"]
     home = [g.caption for g in rm.HOME_TAB.groups if not g.contextual]
-    assert home == ["History", "Workbench", "Ink", "Layout"]
+    assert home == ["History", "Workbench", "Layout", "Students see", "Ink"]
 
 
 def test_ribbon_display_decision() -> None:
@@ -160,7 +160,7 @@ def test_run_split_and_dropdown(teacher_win, monkeypatch) -> None:
     assert [r.item.command_id for r in pop.row_widgets] == [e.command_id for e in rm.RUN_MENU if e.command_id != "-"]
     pop.close_popover()
     assert real  # main part is wired to run.run
-    assert _chrome(w).command_row.btn_run.text() == "Run"
+    assert _chrome(w).command_row.btn_run.text().startswith("Run program")
 
 
 def test_display_options_persist_and_ctrl_f1_toggles(teacher_win) -> None:
@@ -186,9 +186,9 @@ def test_adjust_automatically_collapses_below_860_and_reveals_as_overlay(teacher
     QApplication.processEvents()
     assert not c.is_pinned and not c.card.isVisible()
     split_before = w.v_splitter.geometry()
-    c.command_row.tab_buttons["presentation"].click()
+    c.command_row.tab_buttons["slide_show"].click()
     QApplication.processEvents()
-    assert c.overlay_open and c.card.isVisible() and c.current_tab == "presentation"
+    assert c.overlay_open and c.card.isVisible() and c.current_tab == "slide_show"
     assert w.v_splitter.geometry() == split_before  # overlay: no reflow
     QApplication.sendEvent(c.card, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier))
     QApplication.processEvents()
@@ -222,7 +222,7 @@ def test_f10_focuses_the_command_row(teacher_win) -> None:
 def test_present_button_lives_on_the_command_row(teacher_win) -> None:
     w = teacher_win
     assert w.btn_present.parentWidget() is _chrome(w).command_row
-    assert w.btn_present.text() in ("Present", "End Show")
+    assert w.btn_present.text().startswith("Present lesson") or w.btn_present.text() == "End Show"
 
 
 def test_ribbon_buttons_are_ribbon_buttons(teacher_win) -> None:

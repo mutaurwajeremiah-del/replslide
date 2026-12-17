@@ -34,6 +34,7 @@ def sample(tmp_path: Path):
     try:
         yield boot, win
     finally:
+        win._confirm_unsaved_before_close = lambda: True
         win.stage_mode_window.close()
         win.close()
         boot.uninstall_crash_hook()
@@ -62,11 +63,11 @@ def test_dual_display_opens_on_laptop_and_unplug_falls_back(sample) -> None:
     QApplication.processEvents()
     assert coord.view.isVisible()
     assert coord.view.geometry().center().x() < 1366  # on the laptop, not the projector
-    assert coord.view.current.caption.text().startswith("Slide 1 of")
+    assert coord.view.lbl_position.accessibleName().startswith("Slide 1 of")
 
     boot.controller.presentation.goto_slide(2)
     QApplication.processEvents()
-    assert coord.view.current.caption.text().startswith("Slide 2 of")
+    assert coord.view.lbl_position.accessibleName().startswith("Slide 2 of")
     assert "Next" in coord.view.next.caption.text()
 
     # Buttons drive the show. Next follows PowerPoint: reveal each build on the slide first,
@@ -88,17 +89,20 @@ def test_dual_display_opens_on_laptop_and_unplug_falls_back(sample) -> None:
     QApplication.processEvents()
     assert boot.controller.presentation.view_state().slide_index == 2
 
-    # Projector unplugged mid-show.
+    # Projector unplugged mid-show (v2.1): the Presenter View stays with a banner; the
+    # projector window closes rather than covering the laptop.
     coord._fake["screens"] = [LAPTOP]
     coord._fake["stage"] = "laptop"
     win.display_manager.screens_changed.emit()
     QApplication.processEvents()
-    assert not coord.view.isVisible()
+    assert coord.view.isVisible() and coord.view.banner.isVisible()
+    assert not win.stage_mode_window.isVisible()
 
-    # Leaving Stage Mode always closes it.
+    # Plugged back in: the projector reopens; leaving Stage Mode always closes it.
     coord._fake.update(screens=[LAPTOP, PROJ], stage="proj")
     coord.refresh_placement()
-    assert coord.view.isVisible()
+    QApplication.processEvents()
+    assert coord.view.isVisible() and win.stage_mode_window.isVisible()
     win.stage_mode_window.close()
     QApplication.processEvents()
     assert not coord.view.isVisible()
@@ -151,23 +155,25 @@ def test_projector_pill_moves_to_the_presenter_view_on_dual_displays(sample) -> 
     assert coord.view.btn_source.menu() is smw.source_menu
     assert coord.view.btn_source.text() == smw.btn_source.text()
 
-    # Projector unplugged: the pill comes back on the only screen.
+    # Projector unplugged, then "Show on laptop": the pill comes back on the only screen.
     coord._fake["screens"] = [LAPTOP]
     coord._fake["stage"] = "laptop"
     win.display_manager.screens_changed.emit()
     QApplication.processEvents()
-    assert not coord.view.isVisible()
+    coord.view.btn_show_on_laptop.click()
+    QApplication.processEvents()
+    assert not coord.view.isVisible() and smw.isVisible()
     assert not smw.controls_elsewhere and smw.pill.isVisible()
 
-    # Back to two screens, then 2-click End Show closes the projector (spec 2.9).
+    # Back to two screens, then End show (asks first, v2.1) closes the projector.
     coord._fake.update(screens=[LAPTOP, PROJ], stage="proj")
     coord.refresh_placement()
     QApplication.processEvents()
     assert smw.controls_elsewhere and not smw.pill.isVisible()
     coord.view.btn_end.click()
     QApplication.processEvents()
-    assert coord.view.btn_end.text() == "Confirm End Show" and smw.isVisible()
-    coord.view.btn_end.click()
+    assert coord.view.asking_end and smw.isVisible()
+    coord.view.btn_end_confirm.click()
     QApplication.processEvents()
     assert not smw.isVisible() and not coord.view.isVisible()
     assert not smw.controls_elsewhere
@@ -181,7 +187,7 @@ def test_control_menu_switches_what_the_laptop_controls(sample) -> None:
     win.presenter = coord  # the app's Ctrl+Alt+V and status button talk to this coordinator
     smw.enter_on_geometry(QRect(1366, 0, 1280, 720))
     QApplication.processEvents()
-    assert coord.view.isVisible() and coord.view.btn_control.text() == "Control: Slides"
+    assert coord.view.isVisible() and coord.view.btn_control.text() == "My screen: Presenter View"
     layout_before = smw.projector_layout
 
     coord.view.control_actions["app"].trigger()

@@ -1,15 +1,20 @@
-"""VS Code-style Command Palette & Quick Open dialog (Slice I, spec 2.13)."""
+"""Unified VS Code-style Command Palette & Quick Open dialog (Slice I + v2.x B10).
+
+Unified index of commands ('>'), project files, slides ('#'), and symbols ('@')
+with recent-first ranking, fuzzy subsequence scoring, shortcut display, and
+natural "go to slide <N>" navigation. Zero hex colour literals, zero infrastructure imports.
+"""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
     QDialog,
-    QFrame,
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -20,30 +25,73 @@ from PySide6.QtWidgets import (
 
 from contracts.commands import COMMAND_TABLE
 from contracts.view_states import SlideSummary
+from ui.labels import shell as shell_labels
 from ui.widgets.shared_chrome import clamp_dialog_to_screen
+
+_GOTO_SLIDE_RE = re.compile(r"^(?:go\s+to\s+)?slide\s+(\d+)$", re.IGNORECASE)
+_PY_SYM_RE = re.compile(r"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)\b")
+_C_TYPE_RE = re.compile(r"^[ \t]*(?:typedef[ \t]+)?(?:struct|class|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
+_C_FUNC_RE = re.compile(
+    r"^(?:[A-Za-z_][A-Za-z0-9_*\s:<>&]+?\s+)([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*\)\s*(?:\{|$)"
+)
+_C_KEYWORDS = frozenset({"if", "else", "for", "while", "switch", "return", "sizeof", "catch"})
+
+
+def extract_symbols(path: str, text: str) -> list[tuple[str, int, str]]:
+    """Extract function/class/type symbols from Python or C/C++ source text."""
+    suffix = Path(path).suffix.lower()
+    out: list[tuple[str, int, str]] = []
+    lines = text.splitlines()
+    if suffix in (".py", ".pyw"):
+        for lineno, line in enumerate(lines, 1):
+            m = _PY_SYM_RE.match(line)
+            if m:
+                stripped = line.lstrip()
+                kind = "class" if stripped.startswith("class ") else "def"
+                out.append((m.group(1), lineno, kind))
+        return out
+    if suffix in (".c", ".h", ".cpp", ".cc", ".cxx", ".hpp"):
+        for lineno, line in enumerate(lines, 1):
+            s = line.strip()
+            if not s or s.startswith(("#", "//", "/*", "*")):
+                continue
+            tm = _C_TYPE_RE.match(line)
+            if tm:
+                out.append((tm.group(1), lineno, "type"))
+                continue
+            if line[:1].isspace():
+                continue
+            fm = _C_FUNC_RE.match(line)
+            if fm and fm.group(1) not in _C_KEYWORDS:
+                out.append((fm.group(1), lineno, "fn"))
+    return out
 
 
 @dataclass(frozen=True)
 class PaletteEntry:
-    kind: str  # "command" | "file" | "slide"
+    kind: str  # "command" | "file" | "slide" | "symbol"
     label: str
     detail: str
     payload: object
     enabled: bool = True
+    key: str = ""
+    shortcut: str = ""
 
 
 class CommandPaletteDialog(QDialog):
-    """Unified floating palette: '>' commands, bare/<path>:N Quick Open files, '#' slides."""
+    """Unified floating palette: unified search + '>' commands, '#' slides, '@' symbols."""
 
     command_chosen = Signal(str)
     file_chosen = Signal(str, int)  # (path, 1-based line or 0)
     slide_chosen = Signal(int)  # 1-based slide index
+    symbol_chosen = Signal(str, int)  # (path, 1-based line)
 
     def __init__(
         self,
         *,
         files_provider: Callable[[], Sequence[str]] = lambda: (),
         slides_provider: Callable[[], Sequence[SlideSummary]] = lambda: (),
+        symbols_provider: Callable[[], Sequence[tuple[str, str, int, str]]] = lambda: (),
         enablement_provider: Callable[[str], tuple[bool, str]] = lambda _cid: (True, ""),
         shortcuts_provider: Callable[[], dict[str, str]] = lambda: {},
         parent: Optional[QWidget] = None,
@@ -54,20 +102,27 @@ class CommandPaletteDialog(QDialog):
         self.setAccessibleName("Command Palette")
         self._files_provider = files_provider
         self._slides_provider = slides_provider
+        self._symbols_provider = symbols_provider
         self._enablement_provider = enablement_provider
         self._shortcuts_provider = shortcuts_provider
+        self._recent_keys: list[str] = []
+        self._cached_symbols: Optional[list[tuple[str, str, int, str]]] = None
+        self._clamped_once = False
 
-        self.setMinimumSize(560, 380)
+        self.setMinimumSize(580, 400)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
 
-        hdr = QLabel("Type > for commands, a file path (with :line), or # for slides", self)
+        hdr = QLabel(
+            "Unified search across commands, files, slides & symbols — prefix > commands, # slides, @ symbols",
+            self,
+        )
         hdr.setObjectName("captionLabel")
         lay.addWidget(hdr)
 
         self.ed_query = QLineEdit(self)
-        self.ed_query.setPlaceholderText("> Type a command, file:line, or #slide…")
+        self.ed_query.setPlaceholderText(shell_labels.SEARCH_PLACEHOLDER)
         self.ed_query.setAccessibleName("Command palette search")
         self.ed_query.textChanged.connect(self._refresh)
         self.ed_query.returnPressed.connect(self._activate_current)
@@ -81,11 +136,28 @@ class CommandPaletteDialog(QDialog):
         lay.addWidget(self.list_results, 1)
 
         clamp_dialog_to_screen(self)
+        self.ensurePolished()
+        self._clamped_once = True
 
-    def open_mode(self, initial_text: str = ">") -> None:
+    def record_recent(self, key: str) -> None:
+        """Record a recently executed item key for top-of-list prioritization."""
+        if not key:
+            return
+        if key in self._recent_keys:
+            self._recent_keys.remove(key)
+        self._recent_keys.insert(0, key)
+        if len(self._recent_keys) > 30:
+            self._recent_keys = self._recent_keys[:30]
+
+    def open_mode(self, initial_text: str = "") -> None:
+        self._cached_symbols = None
+        self.ed_query.blockSignals(True)
         self.ed_query.setText(initial_text)
+        self.ed_query.blockSignals(False)
         self._refresh(initial_text)
-        clamp_dialog_to_screen(self)
+        if not self._clamped_once:
+            clamp_dialog_to_screen(self)
+            self._clamped_once = True
         self.show()
         self.raise_()
         self.activateWindow()
@@ -111,86 +183,257 @@ class CommandPaletteDialog(QDialog):
 
     @staticmethod
     def _fuzzy_score(query: str, text: str) -> int:
-        """Simple ordered-subsequence match score (higher is better; -1 no match)."""
+        """Fuzzy match score with prefix, contiguous, and word-boundary bonuses (-1 no match)."""
         q = query.strip().lower()
         if not q:
             return 0
         t = text.lower()
+        if t.startswith(q):
+            return 220 - min(len(t), 40)
         if q in t:
-            return 100 + (0 if t.startswith(q) else -t.index(q))
+            idx = t.index(q)
+            boundary_bonus = 30 if idx == 0 or not t[idx - 1].isalnum() else 0
+            return 160 + boundary_bonus - min(idx, 50)
         pos = 0
+        prev_idx = -2
+        consec = 0
+        boundary = 0
+        first_idx = -1
         for ch in q:
             idx = t.find(ch, pos)
             if idx < 0:
                 return -1
+            if first_idx < 0:
+                first_idx = idx
+            if idx == prev_idx + 1:
+                consec += 1
+            if idx == 0 or not t[idx - 1].isalnum():
+                boundary += 1
+            prev_idx = idx
             pos = idx + 1
-        return 10
+        span = max(1, prev_idx - first_idx + 1)
+        return max(10, 80 + consec * 14 + boundary * 10 - span)
+
+    def _recent_boost(self, key: str) -> int:
+        if not key or key not in self._recent_keys:
+            return 0
+        return 1000 - self._recent_keys.index(key)
+
+    def _symbols(self) -> Sequence[tuple[str, str, int, str]]:
+        if self._cached_symbols is None:
+            self._cached_symbols = list(self._symbols_provider())
+        return self._cached_symbols
+
+    def _command_entries(self, needle: str) -> list[tuple[int, PaletteEntry]]:
+        shortcuts = self._shortcuts_provider()
+        out: list[tuple[int, PaletteEntry]] = []
+        for spec in COMMAND_TABLE:
+            enabled, reason = self._enablement_provider(spec.id)
+            sc_str = shortcuts.get(spec.id, spec.shortcut or "")
+            hay = f"{spec.label} {spec.id} {spec.scope}"
+            sc = self._fuzzy_score(needle, hay)
+            if sc < 0:
+                continue
+            key = f"cmd:{spec.id}"
+            label = f"{spec.label}    [{sc_str}]" if sc_str else spec.label
+            score = sc + self._recent_boost(key) + (20 if enabled else -50)
+            out.append(
+                (
+                    score,
+                    PaletteEntry(
+                        "command",
+                        label,
+                        "" if enabled else reason,
+                        spec.id,
+                        enabled=enabled,
+                        key=key,
+                        shortcut=sc_str,
+                    ),
+                )
+            )
+        return out
+
+    def _file_entries(self, needle: str, target_line: int = 0) -> list[tuple[int, PaletteEntry]]:
+        out: list[tuple[int, PaletteEntry]] = []
+        for path in self._files_provider():
+            sc = self._fuzzy_score(needle, path)
+            if sc < 0:
+                continue
+            key = f"file:{path}"
+            out.append(
+                (
+                    sc + self._recent_boost(key),
+                    PaletteEntry(
+                        "file",
+                        path if not target_line else f"{path}:{target_line}",
+                        f"Line {target_line}" if target_line else "File",
+                        (path, target_line),
+                        key=key,
+                    ),
+                )
+            )
+        return out
+
+    def _slide_entries(self, needle: str) -> list[tuple[int, PaletteEntry]]:
+        slides = list(self._slides_provider())
+        m_go = _GOTO_SLIDE_RE.match(needle.strip())
+        if m_go:
+            target_num = max(1, int(m_go.group(1)))
+            found = next((s for s in slides if s.index == target_num), None)
+            title = found.title if found is not None and found.title else f"Slide {target_num}"
+            key = f"slide:{target_num}"
+            return [
+                (
+                    10_000 + self._recent_boost(key),
+                    PaletteEntry(
+                        "slide",
+                        f"Go to Slide #{target_num}: {title}",
+                        "Hidden" if (found and found.hidden) else "Slide",
+                        target_num,
+                        key=key,
+                    ),
+                )
+            ]
+
+        out: list[tuple[int, PaletteEntry]] = []
+        for s in slides:
+            text = f"#{s.index} {s.title or f'Slide {s.index}'}"
+            sc = self._fuzzy_score(needle, text)
+            if needle.isdigit() and str(s.index) == needle.strip():
+                sc = max(sc, 300)
+            if sc < 0:
+                continue
+            key = f"slide:{s.index}"
+            out.append(
+                (
+                    sc + self._recent_boost(key),
+                    PaletteEntry("slide", text, "Hidden" if s.hidden else "Slide", s.index, key=key),
+                )
+            )
+        return out
+
+    def _symbol_entries(self, needle: str) -> list[tuple[int, PaletteEntry]]:
+        out: list[tuple[int, PaletteEntry]] = []
+        for name, path, line, kind in self._symbols():
+            hay = f"{name} {path}"
+            sc = self._fuzzy_score(needle, name)
+            if sc < 0:
+                sc = self._fuzzy_score(needle, hay)
+                if sc >= 0:
+                    sc = max(1, sc // 2)
+            if sc < 0:
+                continue
+            key = f"sym:{path}:{name}:{line}"
+            out.append(
+                (
+                    sc + self._recent_boost(key),
+                    PaletteEntry("symbol", f"@{name}", f"{kind} · {path}:{line}", (path, line), key=key),
+                )
+            )
+        return out
 
     def _build_entries(self, raw: str) -> list[PaletteEntry]:
         q = raw.lstrip()
         if q.startswith("#"):
-            needle = q[1:].strip()
-            entries: list[tuple[int, PaletteEntry]] = []
-            for s in self._slides_provider():
-                text = f"#{s.index} {s.title or f'Slide {s.index}'}"
-                sc = self._fuzzy_score(needle, text)
-                if sc >= 0:
-                    entries.append((sc, PaletteEntry("slide", text, "Hidden" if s.hidden else "Slide", s.index)))
+            entries = self._slide_entries(q[1:].strip())
             entries.sort(key=lambda pair: -pair[0])
             return [e for _, e in entries[:40]]
 
         if q.startswith(">"):
-            needle = q[1:].strip()
+            entries = self._command_entries(q[1:].strip())
+            entries.sort(key=lambda pair: -pair[0])
+            return [e for _, e in entries[:40]]
+
+        if q.startswith("@"):
+            entries = self._symbol_entries(q[1:].strip())
+            entries.sort(key=lambda pair: -pair[0])
+            return [e for _, e in entries[:40]]
+
+        # Fast empty-query path: keep open_mode("") well under 100 ms even on large projects.
+        if not q:
+            fast: list[tuple[int, PaletteEntry]] = []
+            seen_keys: set[str] = set()
+            recent_cmd_ids = {k[4:] for k in self._recent_keys if k.startswith("cmd:")}
             shortcuts = self._shortcuts_provider()
-            scored: list[tuple[int, PaletteEntry]] = []
             for spec in COMMAND_TABLE:
-                enabled, reason = self._enablement_provider(spec.id)
-                sc_str = shortcuts.get(spec.id, spec.shortcut or "")
-                hay = f"{spec.label} {spec.id} {spec.scope}"
-                sc = self._fuzzy_score(needle, hay)
-                if sc >= 0:
+                if spec.id in recent_cmd_ids or len(fast) < 20:
+                    key = f"cmd:{spec.id}"
+                    seen_keys.add(key)
+                    en, reason = self._enablement_provider(spec.id)
+                    sc_str = shortcuts.get(spec.id, spec.shortcut or "")
                     label = f"{spec.label}    [{sc_str}]" if sc_str else spec.label
-                    scored.append(
+                    fast.append(
                         (
-                            sc + (20 if enabled else 0),
-                            PaletteEntry("command", label, "" if enabled else reason, spec.id, enabled=enabled),
+                            self._recent_boost(key) + (15 if en else -50),
+                            PaletteEntry("command", label, "" if en else reason, spec.id, enabled=en, key=key, shortcut=sc_str),
                         )
                     )
-            scored.sort(key=lambda pair: -pair[0])
-            return [e for _, e in scored[:50]]
-
-        # File Quick Open mode (supports path:line)
-        file_part, _, line_part = q.partition(":")
-        target_line = int(line_part) if line_part.strip().isdigit() else 0
-        scored_files: list[tuple[int, PaletteEntry]] = []
-        for path in self._files_provider():
-            sc = self._fuzzy_score(file_part.strip(), path)
-            if sc >= 0:
-                scored_files.append(
-                    (
-                        sc,
-                        PaletteEntry(
-                            "file",
-                            path if not target_line else f"{path}:{target_line}",
-                            f"Line {target_line}" if target_line else "File",
-                            (path, target_line),
-                        ),
+            for path in tuple(self._files_provider())[:15]:
+                key = f"file:{path}"
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    fast.append((self._recent_boost(key) + 10, PaletteEntry("file", path, "File", (path, 0), key=key)))
+            for s in tuple(self._slides_provider())[:10]:
+                key = f"slide:{s.index}"
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    fast.append(
+                        (
+                            self._recent_boost(key) + 5,
+                            PaletteEntry("slide", f"#{s.index} {s.title or f'Slide {s.index}'}", "Hidden" if s.hidden else "Slide", s.index, key=key),
+                        )
                     )
-                )
-        scored_files.sort(key=lambda pair: -pair[0])
-        return [e for _, e in scored_files[:50]]
+            for name, path, line, kind in tuple(self._symbols())[:10]:
+                key = f"sym:{path}:{name}:{line}"
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    fast.append(
+                        (
+                            self._recent_boost(key) + 5,
+                            PaletteEntry("symbol", f"@{name}", f"{kind} · {path}:{line}", (path, line), key=key),
+                        )
+                    )
+            fast.sort(key=lambda pair: -pair[0])
+            return [e for _, e in fast[:40]]
+
+        # File:line quick-open jump when query explicitly contains ':' + digits
+        if ":" in q:
+            file_part, _, line_part = q.partition(":")
+            if line_part.strip().isdigit():
+                entries = self._file_entries(file_part.strip(), int(line_part))
+                entries.sort(key=lambda pair: -pair[0])
+                return [e for _, e in entries[:40]]
+
+        # Natural "go to slide <N>" jump
+        if _GOTO_SLIDE_RE.match(q.strip()):
+            entries = self._slide_entries(q.strip())
+            entries.sort(key=lambda pair: -pair[0])
+            return [e for _, e in entries[:20]]
+
+        # Unified search across files, commands, slides, and symbols
+        unified: list[tuple[int, PaletteEntry]] = []
+        unified.extend(self._file_entries(q))
+        unified.extend(self._command_entries(q))
+        unified.extend(self._slide_entries(q))
+        unified.extend(self._symbol_entries(q))
+        unified.sort(key=lambda pair: -pair[0])
+        return [e for _, e in unified[:40]]
 
     def _refresh(self, text: str) -> None:
-        self.list_results.clear()
-        for entry in self._build_entries(text):
-            lbl = entry.label if not entry.detail else f"{entry.label}  —  {entry.detail}"
-            it = QListWidgetItem(lbl)
-            it.setData(Qt.ItemDataRole.UserRole, entry)
-            if not entry.enabled:
-                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
-            self.list_results.addItem(it)
-        if self.list_results.count():
-            self.list_results.setCurrentRow(0)
+        self.list_results.setUpdatesEnabled(False)
+        try:
+            self.list_results.clear()
+            for entry in self._build_entries(text):
+                lbl = entry.label if not entry.detail else f"{entry.label}  —  {entry.detail}"
+                it = QListWidgetItem(lbl)
+                it.setData(Qt.ItemDataRole.UserRole, entry)
+                if not entry.enabled:
+                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+                self.list_results.addItem(it)
+            if self.list_results.count():
+                self.list_results.setCurrentRow(0)
+        finally:
+            self.list_results.setUpdatesEnabled(True)
 
     def _activate_current(self) -> None:
         it = self.list_results.currentItem()
@@ -199,6 +442,7 @@ class CommandPaletteDialog(QDialog):
         entry = it.data(Qt.ItemDataRole.UserRole)
         if not isinstance(entry, PaletteEntry) or not entry.enabled:
             return
+        self.record_recent(entry.key)
         self.accept()
         if entry.kind == "command":
             self.command_chosen.emit(str(entry.payload))
@@ -207,3 +451,6 @@ class CommandPaletteDialog(QDialog):
             self.file_chosen.emit(str(path), int(line))
         elif entry.kind == "slide":
             self.slide_chosen.emit(int(entry.payload))
+        elif entry.kind == "symbol":
+            path, line = entry.payload
+            self.symbol_chosen.emit(str(path), int(line))

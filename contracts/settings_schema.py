@@ -74,11 +74,15 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("presentation.timer_mode", "Presentation", "Presenter timer mode", "elapsed", PROJECT, "enum", choices=("elapsed", "countdown")),
     SettingSpec("presentation.timer_target_min", "Presentation", "Presenter timer target length (min)", None, PROJECT, "float", minimum=1, maximum=600),
     SettingSpec("view.layout_preset", "Appearance", "Workspace layout preset (empty = keep my split)", "", APP, "enum", choices=("", "presentation_focus", "balanced", "slide_heavy", "live_coding", "chalk_talk")),
+    SettingSpec("view.custom_workspace_profiles", "Appearance", "Saved custom 'Set up for:' arrangements", {}, APP, "dict"),  # v2x-neon:
+    SettingSpec("view.active_workspace_profile", "Appearance", "Active 'Set up for:' arrangement", "", APP, "str"),  # v2x-neon:
     SettingSpec("whiteboard.board_theme", "Appearance", "Whiteboard background (follow app / light / dark)", "auto", APP, "enum", choices=("auto", "light", "dark")),
     SettingSpec("whiteboard.ink_refine", "Appearance", "Whiteboard: auto-tidy handwriting", False, APP, "bool"),
     SettingSpec("whiteboard.ink_refine_size", "Appearance", "Whiteboard: tidied writing size (px)", 24, APP, "enum", choices=(16, 20, 24, 32, 40)),
     SettingSpec("whiteboard.ink_refine_strength", "Appearance", "Whiteboard: tidy strength", "balanced", APP, "enum", choices=("conservative", "balanced", "enhanced")),
     SettingSpec("presentation.stage_display", "Presentation", "Stage display preference", "primary", APP, "str"),
+    SettingSpec("presenter.notes_font_px", "Presentation", "Presenter View notes text size (px)", 15, APP, "int", minimum=11, maximum=28),  # v2.1 A7
+    SettingSpec("presenter.splitter_state", "Presentation", "Presenter View preview / notes split", "", APP, "str"),  # v2.1 A7
     SettingSpec("cues.mode", "Presentation", "Lecture cues (Prompt / Auto-Sync / Off)", "prompt", APP, "enum", choices=("prompt", "auto", "off")),
     # Annotation
     SettingSpec("annotation.duration_s", "Annotation", "Default display duration (s, 0 = until cleared)", 2.5, APP, "float", minimum=0, maximum=60),
@@ -108,12 +112,14 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("clip.narration", "Clip Studio", "Speak the narration with the Windows voice", True, APP, "bool"),  # P4-31
     SettingSpec("notes.equation_history", "Notes", "Keep equation history (source ink or picture, edits, final LaTeX)", True, PROJECT, "bool"),  # P4-32
     SettingSpec("run.timeout_s", "Run & Build", "Run timeout (s)", 30, PROJECT, "int", minimum=1, maximum=3600),
+    SettingSpec("run.memory_limit_mb", "Run & Build", "Process memory limit (MB)", 512, PROJECT, "int", minimum=64, maximum=8192),  # v2x-neon:
     SettingSpec("run.save_before_run", "Run & Build", "Save before run", True, APP, "bool"),
     SettingSpec("run.output_limit_mb", "Run & Build", "Output buffer limit (MB)", 5, APP, "int", minimum=1, maximum=100),
     SettingSpec("run.output_limit_lines", "Run & Build", "Output buffer limit (lines)", 50000, APP, "int", minimum=1000, maximum=1000000),
     SettingSpec("run.output_encoding", "Run & Build", "Output encoding", "utf-8", PROJECT, "enum", choices=("utf-8", "oem", "ansi")),
     # Keyboard
     SettingSpec("keyboard.overrides", "Keyboard", "Shortcut overrides (command id -> shortcut)", {}, APP, "dict"),
+    SettingSpec("keyboard.scopes", "Keyboard", "Shortcut scope overrides (command id -> global|presenter|editor)", {}, APP, "dict"),  # v2x-neon:
     # Display
     SettingSpec("display.stage_on_external", "Display", "Stage on external display when available", True, APP, "bool"),
     SettingSpec("display.projector_source", "Display", "Projector shows (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "output", "whiteboard", "image", "slides_code", "slides_whiteboard")),

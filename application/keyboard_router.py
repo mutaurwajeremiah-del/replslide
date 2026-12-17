@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
+import json
 from types import MappingProxyType
 from typing import Mapping, Optional
 
@@ -94,10 +95,33 @@ _POWERPOINT_SHOW_KEYS = frozenset(
     {"B", "W", "N", "P", "Space", "Enter", "PageDown", "PageUp", "Home", "End"}
 )
 _EDITOR_SCOPES = frozenset(
-    {"Editor", "Active editor", "Editor, Notes", "Focused text view"}
+    {"Editor", "Active editor", "Editor, Notes", "Focused text view", "Notes", "Console"}
 )
 _STAGE_SCOPES = frozenset({"Stage", "Overlay"})
-_GLOBAL_SCOPES = frozenset({"Window", "App", "Global"})
+_GLOBAL_SCOPES = frozenset({"Window", "App", "Global", "Project", "Run", "Workbench"})
+CANONICAL_SCOPES: tuple[str, ...] = ("global", "presenter", "editor")
+
+
+def canonical_scope(raw: str) -> str:
+    """Normalise a command's catalogue scope into 'global', 'presenter', or 'editor'."""
+    val = str(raw or "").strip()
+    low = val.casefold()
+    if low in CANONICAL_SCOPES:
+        return low
+    if val in _STAGE_SCOPES or low == "presenter":
+        return "presenter"
+    if val in _EDITOR_SCOPES or low == "editor":
+        return "editor"
+    return "global"
+
+
+def effective_scope(command_id: str, scope_overrides: Optional[Mapping[str, str]] = None) -> str:
+    """Return the active canonical scope ('global' | 'presenter' | 'editor') for a command."""
+    if scope_overrides and command_id in scope_overrides:
+        override = str(scope_overrides[command_id] or "").strip().casefold()
+        if override in CANONICAL_SCOPES:
+            return override
+    return canonical_scope(_COMMAND_SCOPES.get(command_id, "App"))
 
 
 def _bad_shortcut() -> ValidationError:
@@ -229,6 +253,7 @@ class RoutingContext:
     show_live: bool = False
     drag_in_progress: bool = False
     cue_pending: bool = False  # P1-1: a Prompt-mode cue pill is showing
+    program_input_focused: bool = False
 
 
 class EscapeAction(str, Enum):
@@ -282,8 +307,32 @@ def _show_gated(command_id: Optional[str], ctx: RoutingContext) -> Optional[str]
     return command_id
 
 
+def _apply_scope_gate(
+    command_id: Optional[str],
+    chord: KeyChord,
+    ctx: RoutingContext,
+    scope_overrides: Optional[Mapping[str, str]] = None,
+) -> Optional[str]:
+    if command_id is None:
+        return None
+    has_ctrl_alt = {"Ctrl", "Alt"}.issubset(chord.modifiers)
+    if ctx.program_input_focused and not has_ctrl_alt:
+        return None
+    if command_id == "cue.apply" and ctx.cue_pending and not ctx.program_input_focused:
+        return _show_gated(command_id, ctx)
+    if ctx.text_input_focused:
+        scope = effective_scope(command_id, scope_overrides)
+        if scope in ("global", "presenter") and not has_ctrl_alt:
+            return None
+    return _show_gated(command_id, ctx)
+
+
 def route_key(
-    chord: KeyChord, ctx: RoutingContext, bindings: Mapping[str, str]
+    chord: KeyChord,
+    ctx: RoutingContext,
+    bindings: Mapping[str, str],
+    *,
+    scope_overrides: Optional[Mapping[str, str]] = None,
 ) -> Optional[str]:
     """Route a key with modal, IME, global, stage, and editor rules in order."""
     if ctx.dialog_open or ctx.ime_composing:
@@ -310,7 +359,7 @@ def route_key(
         return action_to_command[escape_action(ctx)]
 
     if chord.modifiers:
-        return _show_gated(bindings.get(canonical), ctx)
+        return _apply_scope_gate(bindings.get(canonical), chord, ctx, scope_overrides)
 
     if ctx.spotlight_active and not ctx.text_input_focused and key == "F":
         return bindings.get("F", "annot.spotlight_pin")
@@ -342,22 +391,20 @@ def route_key(
         if annotation_command is not None:
             return annotation_command
 
-    if key == "Tab" and ctx.text_input_focused:
+    if key == "Tab" and ctx.text_input_focused and not ctx.program_input_focused:
         return _show_gated(bindings.get(canonical, "edit.suggest"), ctx)
 
     if key.startswith("F") and key[1:].isdigit():
-        return _show_gated(bindings.get(canonical), ctx)
-    return None
+        return _apply_scope_gate(bindings.get(canonical), chord, ctx, scope_overrides)
+    return _apply_scope_gate(bindings.get(canonical), chord, ctx, scope_overrides) if not ctx.text_input_focused and key in _PUNCTUATION_KEYS else None
 
 
 def _scopes_overlap(first: str, second: str) -> bool:
-    if first == second:
+    c1 = canonical_scope(first)
+    c2 = canonical_scope(second)
+    if c1 == c2:
         return True
-    if first in _GLOBAL_SCOPES or second in _GLOBAL_SCOPES:
-        return True
-    if first in _EDITOR_SCOPES and second in _EDITOR_SCOPES:
-        return True
-    if first in _STAGE_SCOPES and second in _STAGE_SCOPES:
+    if c1 == "global" or c2 == "global":
         return True
     return False
 
@@ -377,7 +424,11 @@ def _binding_pairs(bindings: Mapping[str, str]) -> list[tuple[str, str]]:
     return pairs
 
 
-def audit_shortcuts(bindings: Mapping[str, str]) -> list[Conflict]:
+def audit_shortcuts(
+    bindings: Mapping[str, str],
+    *,
+    scope_overrides: Optional[Mapping[str, str]] = None,
+) -> list[Conflict]:
     """Report overlapping duplicate bindings and known platform shortcut risks."""
     pairs = _binding_pairs(bindings)
     by_chord: dict[str, list[str]] = {}
@@ -418,8 +469,8 @@ def audit_shortcuts(bindings: Mapping[str, str]) -> list[Conflict]:
                     "This shortcut is reserved by Windows.",
                 )
             )
-        scope = _COMMAND_SCOPES.get(command_id, "App")
-        if not modifiers and key in _POWERPOINT_SHOW_KEYS and scope not in _STAGE_SCOPES:
+        scope = effective_scope(command_id, scope_overrides)
+        if not modifiers and key in _POWERPOINT_SHOW_KEYS and scope != "presenter":
             conflicts.append(
                 Conflict(
                     shortcut,
@@ -440,8 +491,8 @@ def audit_shortcuts(bindings: Mapping[str, str]) -> list[Conflict]:
             continue
         overlaps = any(
             _scopes_overlap(
-                _COMMAND_SCOPES.get(command_ids[i], "App"),
-                _COMMAND_SCOPES.get(command_ids[j], "App"),
+                effective_scope(command_ids[i], scope_overrides),
+                effective_scope(command_ids[j], scope_overrides),
             )
             for i in range(len(command_ids))
             for j in range(i + 1, len(command_ids))
@@ -456,3 +507,49 @@ def audit_shortcuts(bindings: Mapping[str, str]) -> list[Conflict]:
                 )
             )
     return conflicts
+
+
+def export_bindings_json(
+    overrides: Mapping[str, str],
+    scopes: Mapping[str, str] = (),
+) -> str:
+    """Serialize shortcut and scope overrides as deterministic JSON."""
+    payload = {
+        "version": 1,
+        "overrides": {str(k): str(v) for k, v in sorted(overrides.items()) if k in ALL_COMMAND_IDS},
+        "scopes": {
+            str(k): canonical_scope(str(v))
+            for k, v in sorted(dict(scopes or {}).items())
+            if k in ALL_COMMAND_IDS
+        },
+    }
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
+def import_bindings_json(raw: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Parse and validate shortcut overrides + scope overrides from JSON."""
+    try:
+        data = json.loads(raw)
+    except Exception as exc:
+        raise ValidationError("BAD_SHORTCUT_IMPORT", "The imported shortcut file is not valid JSON.") from exc
+    if not isinstance(data, Mapping):
+        raise ValidationError("BAD_SHORTCUT_IMPORT", "Shortcut JSON must be an object.")
+    raw_overrides = data.get("overrides", {})
+    raw_scopes = data.get("scopes", {})
+    if not isinstance(raw_overrides, Mapping) or not isinstance(raw_scopes, Mapping):
+        raise ValidationError("BAD_SHORTCUT_IMPORT", "Shortcut overrides and scopes must be objects.")
+    overrides: dict[str, str] = {}
+    for cmd_id, chord_txt in raw_overrides.items():
+        if cmd_id not in ALL_COMMAND_IDS:
+            raise ValidationError("UNKNOWN_COMMAND", f"Unknown command id in import: {cmd_id}")
+        txt = str(chord_txt or "").strip()
+        overrides[str(cmd_id)] = str(parse_chord(txt)) if txt else ""
+    scopes: dict[str, str] = {}
+    for cmd_id, scope_txt in raw_scopes.items():
+        if cmd_id not in ALL_COMMAND_IDS:
+            raise ValidationError("UNKNOWN_COMMAND", f"Unknown command id in import: {cmd_id}")
+        low = str(scope_txt or "").strip().casefold()
+        if low not in CANONICAL_SCOPES:
+            raise ValidationError("BAD_SHORTCUT_IMPORT", f"Unsupported scope '{scope_txt}' for {cmd_id}.")
+        scopes[str(cmd_id)] = low
+    return overrides, scopes

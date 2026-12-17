@@ -17,6 +17,7 @@ datas = [
     (str(ROOT / "resources" / "app.ico"), "resources"),
     (str(ROOT / "resources" / "brand"), "resources/brand"),
     (str(ROOT / "resources" / "skills"), "resources/skills"),
+    (str(ROOT / "resources" / "presenter"), "resources/presenter"),  # v2.1 Teaching Scenes
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."),
 ]

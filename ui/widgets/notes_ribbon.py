@@ -66,6 +66,7 @@ class NotesRibbonControls(QWidget):
         self.heading_combo.setObjectName("ribbonCombo")
         self.heading_combo.setAccessibleName("Heading style")
         self.heading_combo.setToolTip("Style: Normal text or a heading")
+        self.heading_combo.setFixedHeight(24)
         for label, level in (("Normal", 0), ("Heading 1", 1), ("Heading 2", 2), ("Heading 3", 3)):
             self.heading_combo.addItem(label, level)
         self.heading_combo.activated.connect(lambda _i: self._apply(lambda t, s, e: md.set_heading(t, s, e, int(self.heading_combo.currentData()))))
@@ -79,6 +80,8 @@ class NotesRibbonControls(QWidget):
             b.setObjectName("ribbonButton")
             b.setAutoRaise(True)
             b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            b.setMinimumSize(24, 24)
+            b.setFixedHeight(24)
             b.setToolTip(tip)
             b.setAccessibleName(tip)
             if icon:
@@ -114,17 +117,23 @@ class NotesRibbonControls(QWidget):
         self._mode_group.setExclusive(True)
         self.mode_buttons: dict[str, QToolButton] = {}
         mode_btns = []
+        from PySide6.QtWidgets import QSizePolicy
+
         for label, mode in (("Edit", "edit"), ("Split", "split"), ("Preview", "preview")):
             b = QToolButton(self)
             b.setText(label)
             b.setCheckable(True)
             b.setChecked(mode == "split")
+            b.setMinimumSize(max(42, b.fontMetrics().horizontalAdvance(label) + 16), 24)
+            b.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             b.setAccessibleName(f"Notes {label} view")
             b.clicked.connect(lambda _c=False, m=mode: self.notes_view.set_mode(m))
             self._mode_group.addButton(b)
             self.mode_buttons[mode] = b
             mode_btns.append(b)
-        grid.addWidget(chrome.segmented(self, mode_btns), 0, 8, 1, 3)
+        seg = chrome.segmented(self, mode_btns)
+        seg.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        grid.addWidget(seg, 0, 8, 1, 3)
         add("size_down", "Smaller text (view only)", "", 1, 8, lambda: self.zoom(-1), text="A−")
         add("size_up", "Larger text (view only)", "", 1, 9, lambda: self.zoom(1), text="A+")
         add("size_reset", "Reset text size", "rotate-ccw", 1, 10, lambda: self.zoom(-self._zoom))

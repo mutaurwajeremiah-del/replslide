@@ -57,7 +57,7 @@ def test_follow_me_tracks_the_working_surface_and_never_projects_notes(tmp_path:
         w.workbench.set_mode(WorkbenchMode.BOARD)
         QApplication.processEvents()
         assert pw.projector_layout.mirror == "whiteboard"
-        assert pw.btn_source.text().startswith("Follow:")
+        assert pw.btn_source.text() == "Students see: Whiteboard · following you"
 
         w.workbench.set_mode(WorkbenchMode.NOTES)
         QApplication.processEvents()
@@ -105,7 +105,7 @@ def test_projector_output_only_draws_terminal_and_viz_full_size(tmp_path: Path) 
         out = pw.output_view
         assert out.isVisible() and not pw.mirror.isVisible() and not pw.canvas.isVisible()
         assert out.width() > 0.9 * pw.width(), "the output fills the projector"
-        assert pw.btn_source.text() == "Shows: Output"
+        assert pw.btn_source.text() == "Students see: Output"
 
         lines = ["sorting 4 values", "@viz array [4,3,2,1]", "@viz array swap=0,3", "done"]
         w.bottom_panel.apply_run_state(

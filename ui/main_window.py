@@ -3,6 +3,8 @@ from __future__ import annotations
 import html
 import json
 import logging
+
+import shiboken6
 import re
 import shutil
 import tempfile
@@ -95,9 +97,15 @@ from ui.dialogs.complexity_studio import ComplexityStudioDialog
 from ui.pace_along import PaceAlong
 from ui.dialogs.lesson_packager_dialog import LessonPackagerDialog
 from domain.layout_presets import preset as layout_preset, split_sizes
-from ui.layout_presets import build_layout_preset_button
+from ui.layout_presets import WorkspaceProfileCoordinator, WorkspaceProfilePicker, build_layout_preset_button  # v2x-neon:
 from ui.code_focus import CodeFocus
 from ui.complexity_hint import ComplexityHints
+from ui.labels.workflow import (
+    STATUS_NO_PROBLEMS,
+    problem_summary_counts,
+    problem_summary_text,
+    problem_summary_tooltip,
+)
 from ui.file_colors import FileColors
 from domain.workspace_types import workspace_type
 from ui.dialogs import (
@@ -221,6 +229,13 @@ def qt_event_to_chord(event: QKeyEvent) -> Optional[KeyChord]:
         return KeyChord(key_name, frozenset(mods))
     except AppError:
         return None
+
+
+def _reserve_button_label_widths(buttons) -> None:
+    """Give dialog buttons their label width plus 16 px of padding per side."""
+    for button in buttons:
+        text_width = button.fontMetrics().horizontalAdvance(button.text())
+        button.setMinimumWidth(text_width + 32)
 
 
 class MainWindow(QMainWindow):
@@ -350,6 +365,7 @@ class MainWindow(QMainWindow):
         self.command_palette = CommandPaletteDialog(
             files_provider=self._project_rel_files,
             slides_provider=lambda: self.controller.presentation.view_state().slides,
+            symbols_provider=self._palette_symbols,  # v2x-neon:
             enablement_provider=self._palette_command_enablement,
             shortcuts_provider=self._command_shortcuts,
             parent=self,
@@ -357,6 +373,7 @@ class MainWindow(QMainWindow):
         self.command_palette.command_chosen.connect(self.execute_command)
         self.command_palette.file_chosen.connect(lambda p, ln: self._open_project_file_at_line(p, ln))
         self.command_palette.slide_chosen.connect(self.controller.presentation.goto_slide)
+        self.command_palette.symbol_chosen.connect(self._open_project_file_at_line)  # v2x-neon:
 
         self.bottom_panel.console.file_location_clicked.connect(
             lambda p, ln, col: self._open_project_file_at_line(p, ln, col)
@@ -382,12 +399,39 @@ class MainWindow(QMainWindow):
         from ui.polls import MainWindowPolls
 
         self.polls_ui = MainWindowPolls(self)  # P3-25 polls on the Stage
+        from ui.pause_predict import MainWindowPredict  # v2x-claude: Pause & Predict (3.1.13)
+
+        self.predict_ui = MainWindowPredict(self)
+        # v2x-claude: A13 deck open problems on the Stage (Build File 3.1.10)
+        from application.deck_open_problem import DeckOpenProblem
+
+        self.controller.bus.subscribe(DeckOpenProblem, self.stage.set_open_problem)
+        self.stage.try_powerpoint_requested.connect(lambda: self.controller.retry_powerpoint())
+        self.stage.unblock_requested.connect(self._unblock_deck)
         from ui.presenter_remote_ui import MainWindowRemote
 
         self.remote_ui = MainWindowRemote(self)  # presenter phone remote (pairing + approve/revoke)
         from ui.board_to_slide import BoardToSlide
 
         self.board_to_slide = BoardToSlide(self)  # P3-26 send to Stage + trace-over underlay
+        # v2x-luna: connect Image controls to project selection, annotations, and Stage state.
+        image_view = self.workbench.image_view
+        image_view.install_controls(self.workbench.im_bar)
+        image_view.set_navigation_provider(self.controller.project_images)
+        image_view.image_selected.connect(
+            lambda path: self.workbench.image_combo.setCurrentIndex(
+                self.workbench.image_combo.findData(str(path))
+            )
+        )
+        image_view.annotations_visible_changed.connect(self.workbench.image_overlay.setVisible)
+        image_view.set_projected_provider(
+            lambda: self.stage.has_temp_slide,
+            lambda: self.stage.lbl_temp_slide.text(),
+        )
+        self.workbench.send_to_stage_requested.connect(
+            lambda source: image_view.refresh_projected() if source == "image" else None
+        )
+        self.stage.temp_slide_closed.connect(image_view.refresh_projected)
         from ui.equation_history import MainWindowEquationHistory
 
         self.equation_history_ui = MainWindowEquationHistory(self)  # P4-32
@@ -398,6 +442,7 @@ class MainWindow(QMainWindow):
         self._subscribe_bus_and_signals()
         self.cue_ui = CueUi(self, chrome.tool_button)  # P1-1 Lecture Cue Engine
         self.presenter = PresenterCoordinator(self)  # P1-2 dual-display Presenter Command Center
+        self.presenter.set_activity_source(self.predict_ui.current)  # v2x-claude: Activities pressed state
         self.context_menus = ContextMenus(self)  # P1-3
         self.context_menus.install()
         self.pace_along = PaceAlong(self)  # P2-12
@@ -589,6 +634,10 @@ class MainWindow(QMainWindow):
             theme=self._cycle_theme,
         )
         rc.display_changed.connect(self._on_ribbon_display_changed)
+        # v2x-claude: Pause & Predict is a real ribbon command (share.predict) in Classroom ->
+        # Interactive, so Lane B's disabled placeholder slot would only show a second, dead button.
+        rc.classroom_pause_predict_slot.hide()
+        rc.pages["classroom"].invalidate_fit_cache()
         # The workbench's mode switcher and Build/Run/Annotate cluster now live in the ribbon as
         # command buttons. The old widgets stay alive (hidden) because they hold pane state.
         switcher, cluster = self.workbench.detach_commands()
@@ -612,8 +661,39 @@ class MainWindow(QMainWindow):
         self.btn_present = rc.command_row.btn_present
         self.btn_present.clicked.connect(self.stage._on_start_or_end_clicked)
         self.command_row = rc.command_row
+        # v2x-luna: add the small, non-blocking readiness chip beside Present.
+        from ui.widgets.ready_to_present import ReadyToPresentChip
+
+        self.ready_to_present_chip = ReadyToPresentChip(
+            self.command_row,
+            controller=self.controller,
+        )
+        command_layout = self.command_row.layout()
+        command_layout.insertWidget(
+            command_layout.indexOf(self.btn_present),
+            self.ready_to_present_chip,
+            0,
+            Qt.AlignmentFlag.AlignVCenter,
+        )
         self.command_bar = rc  # code focus hides the whole chrome (P2-16)
+        self.workspace_picker = WorkspaceProfilePicker(rc.utility_row)  # v2x-neon:
+        rc.mount_utility_left(self.workspace_picker)  # v2x-neon:
+        self.workspace_profile_coordinator = WorkspaceProfileCoordinator(self, self.workspace_picker)  # v2x-neon:
+        self._refresh_shell_chips()  # v2x-neon:
         page_layout.insertWidget(0, rc)
+
+    def _refresh_shell_chips(self) -> None:  # v2x-neon:
+        from ui.widgets.ribbon import format_projector_chip, format_toolchain_chip  # v2x-neon:
+        if not hasattr(self, "ribbon_chrome"):  # v2x-neon:
+            return  # v2x-neon:
+        active_path = getattr(self, "_caption_active", "") or ""  # v2x-neon:
+        if hasattr(self.controller, "environment_view"):  # v2x-neon:
+            env = self.controller.environment_view()  # v2x-neon:
+            tc_text, tc_ok = format_toolchain_chip(env, active_path)  # v2x-neon:
+            self.ribbon_chrome.set_toolchain_chip(tc_text, tc_ok, self._toolchain_status_full_text())  # v2x-neon:
+        if hasattr(self, "display_manager"):  # v2x-neon:
+            proj_text, proj_conn = format_projector_chip(self.display_manager.descriptors())  # v2x-neon:
+            self.ribbon_chrome.set_projector_chip(proj_text, proj_conn)  # v2x-neon:
 
     def _host_contextual_tools(self) -> None:
         from ui.widgets.ribbon import regrid_strip
@@ -649,8 +729,14 @@ class MainWindow(QMainWindow):
         rc.host_in_group("home", "ctx_code", code_tools)
         self._code_ribbon_tools = code_tools
 
-        self._whiteboard_ribbon_tools = regrid_strip(wb.wb_bar, rows=2)
-        rc.host_in_group("home", "ctx_whiteboard", self._whiteboard_ribbon_tools)
+        from ui.widgets.whiteboard_ribbon import split_whiteboard_toolbar  # v2x-neon:
+
+        drawing_strip, canvas_strip = split_whiteboard_toolbar(wb)  # v2x-neon:
+        self._whiteboard_drawing_tools = drawing_strip  # v2x-neon:
+        self._whiteboard_canvas_tools = canvas_strip  # v2x-neon:
+        self._whiteboard_ribbon_tools = drawing_strip  # v2x-neon:
+        rc.host_in_group("home", "ctx_whiteboard", drawing_strip)  # v2x-neon:
+        rc.host_in_group("home", "ctx_whiteboard_canvas", canvas_strip)  # v2x-neon:
         self._image_ribbon_tools = regrid_strip(wb.im_bar, rows=2)
         rc.host_in_group("home", "ctx_image", self._image_ribbon_tools)
         wb.notes_tools.show()
@@ -946,10 +1032,12 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.lbl_save_pill)
 
         self.btn_problems = QToolButton(sb)
-        self.btn_problems.setText("0 problems")
+        # v2x-luna: use the shared plain-language status label.
+        self.btn_problems.setText(STATUS_NO_PROBLEMS)
         chrome.decorate(self.btn_problems, "alert-triangle", size=13)
         self.btn_problems.setAccessibleName("Problems summary")
-        self.btn_problems.setToolTip("Open Problems panel")
+        # v2x-luna: expose the full count breakdown.
+        self.btn_problems.setToolTip(problem_summary_tooltip(0, 0, 0, 0))
         self.btn_problems.clicked.connect(self._open_problems_panel)
         sb.addWidget(self.btn_problems)
 
@@ -1476,6 +1564,7 @@ class MainWindow(QMainWindow):
                 self.controller.build_active()
             elif cmd_id == "run.run":
                 self.bottom_panel.select_tab("terminal")
+                self.bottom_panel.console.start_new_run_log()  # v2x-neon:
                 self.controller.run_active()
             elif cmd_id == "run.stop":
                 self.controller.execution.stop()
@@ -1500,6 +1589,8 @@ class MainWindow(QMainWindow):
                 self.share_ui.toggle_join_slide()
             elif cmd_id == "share.poll":
                 self.polls_ui.start()
+            elif cmd_id == "share.predict":  # v2x-claude: Pause & Predict (3.1.13)
+                self.predict_ui.toggle()
             elif cmd_id == "share.remote":
                 self.remote_ui.open()
             elif cmd_id == "share.remote_revoke":
@@ -1563,7 +1654,7 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.toggle_ribbon":
                 self.ribbon_chrome.toggle_pinned()
             elif cmd_id == "view.command_palette":
-                self.command_palette.open_mode(">")
+                self.command_palette.open_mode("")  # v2x-neon:
             elif cmd_id == "file.quick_open":
                 self.command_palette.open_mode("")
             elif cmd_id == "view.toggle_explorer":
@@ -1577,7 +1668,7 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.notifications":
                 self.notifications.open_centre(self.btn_notifications)
             elif cmd_id == "view.keyboard_shortcuts":
-                self._open_settings_dialog("Keyboard")
+                self._open_shortcut_editor()  # v2x-neon:
             elif cmd_id == "editor.next_problem":
                 self._navigate_problem(1)
             elif cmd_id == "editor.prev_problem":
@@ -1615,6 +1706,8 @@ class MainWindow(QMainWindow):
             self.ai_studio_page.set_output_dir(self.controller.projects.root)
         if getattr(self, "_workspace_type_applied_for", None) != state.path:
             self._workspace_type_applied_for = state.path
+            if self.controller.projects.root is not None:  # v2x-neon:
+                self.bottom_panel.console.set_log_dir(self.controller.projects.root / ".replslide" / "logs")  # v2x-neon:
             self.file_colors.reset()
             QTimer.singleShot(0, self._apply_workspace_type_layout)
             # Spec 2.7: a freshly opened project starts on the Terminal tab.
@@ -1653,7 +1746,13 @@ class MainWindow(QMainWindow):
 
         self._refresh_home_data()
         if hasattr(self.workbench, "explorer_sidebar"):
-            self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+            # v2x-luna: show Explorer once this project has multiple source files.
+            self.workbench.explorer_sidebar.set_files(
+                self._project_rel_files(),
+                self.controller.tabs.active or "",
+                project_key=state.path,
+                source_file_count=len(self.controller.runnable_project_files()),
+            )
         self._refresh_enablement()
 
     def _on_editor_state(self, state: EditorViewState) -> None:
@@ -1665,6 +1764,7 @@ class MainWindow(QMainWindow):
             if hasattr(self.workbench, "explorer_sidebar"):
                 self.workbench.explorer_sidebar.set_files(self._project_rel_files(), state.active_path or "")
             self._refresh_projector_caption()
+            self._refresh_shell_chips()  # v2x-neon:
         en_key = (
             state.active_path,
             state.selection is not None,
@@ -1706,7 +1806,7 @@ class MainWindow(QMainWindow):
             self._refresh_projector_layout_if_open()
             QTimer.singleShot(0, self._open_projector_for_show)
         self.btn_present.setEnabled(self.stage.btn_start_end.isEnabled())
-        self.btn_present.setText("End Show" if running else "Present")
+        self.ribbon_chrome.command_row.set_present_label(running, self._command_shortcuts().get("present.start", "F5"))  # v2x-neon:
         chrome.set_icon_name(self.btn_present, "square-filled" if running else "presentation")
         self.btn_present.setToolTip(
             "End the slide show (Esc)" if running else "Start slide show from the current slide (F5)"
@@ -1805,22 +1905,14 @@ class MainWindow(QMainWindow):
         self.bottom_panel.apply_problems_state(state)
         self.workbench.update_gutter_diagnostics(state.items)
         if hasattr(self, "btn_problems"):
-            from ui.panes.bottom_panel import problems_total
-
-            total = problems_total(state)
-            active = [it for it in state.items if not it.dismissed and not it.intentional]
-            errs = sum(1 for it in active if it.category.value == "compiler_error")
-            warns = sum(1 for it in active if it.category.value in ("warning", "incomplete"))
-            other = max(0, total - errs - warns)
-            if total == 0:
-                self.btn_problems.setText("0 problems")
-            elif errs or warns:
-                txt = f"{errs}E · {warns}W"
-                if other:
-                    txt += f" · {other}R"
-                self.btn_problems.setText(txt)
-            else:
-                self.btn_problems.setText("1 problem" if total == 1 else f"{total} problems")
+            # v2x-luna: use the same category breakdown for plain text and its tooltip.
+            errors, warnings, reference_differences, other = problem_summary_counts(state)
+            self.btn_problems.setText(
+                problem_summary_text(errors, warnings, reference_differences, other)
+            )
+            self.btn_problems.setToolTip(
+                problem_summary_tooltip(errors, warnings, reference_differences, other)
+            )
 
     def _on_benchmark_state(self, state: BenchmarkViewState) -> None:
         self.bottom_panel.apply_benchmark_state(state)
@@ -1912,6 +2004,7 @@ class MainWindow(QMainWindow):
         if env.python.found:
             tip_lines.append(f"Python: {env.python.version}")
         self.btn_toolchain.setToolTip("\n".join(tip_lines + ["Click to choose a toolchain."]))
+        self._refresh_shell_chips()  # v2x-neon:
         self._refresh_enablement()
 
     def _on_slide_index_changed(self, _slide: int) -> None:
@@ -1941,6 +2034,12 @@ class MainWindow(QMainWindow):
         if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_routed_keypress(event):
                 return True
+        elif etype == QEvent.Type.MouseButtonPress and not self._stage_window_alive():
+            # Torn down without closeEvent (the filter outlived its window): stand down for good.
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+            return False
         elif (
             etype == QEvent.Type.MouseButtonPress
             and isinstance(watched, QWidget)
@@ -2013,11 +2112,13 @@ class MainWindow(QMainWindow):
             show_live=pres_vs.session_state is SessionState.RUNNING,
             drag_in_progress=False,
             cue_pending=self.cue_ui.pending,
+            program_input_focused=(fw is getattr(self.bottom_panel.console, "input", None)),  # v2x-neon:
         )
 
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
+        scope_overrides = dict(self.controller.settings.get("keyboard.scopes") or {})  # v2x-neon:
         bindings = effective_bindings(overrides)
-        cmd_id = route_key(chord, ctx, bindings)
+        cmd_id = route_key(chord, ctx, bindings, scope_overrides=scope_overrides)  # v2x-neon:
         if str(chord) == "Ctrl+Shift+P" and (cmd_id is None or (cmd_id == "annot.pin_last" and not ov.has_marks())):
             cmd_id = "view.command_palette"
         if cmd_id is None:
@@ -2063,31 +2164,9 @@ class MainWindow(QMainWindow):
         if self.pages.currentIndex() == 0:
             self.home_view.btn_new.setFocus()
             return
-        zones = [
-            FocusZone.WORKBENCH,
-            FocusZone.STAGE,
-            FocusZone.BOTTOM_PANEL,
-            FocusZone.STATUS_BAR,
-        ]
-        cur_idx = zones.index(self._focus_zone) if self._focus_zone in zones else 0
-        nxt_idx = (cur_idx + (1 if forward else -1)) % len(zones)
-        self._focus_zone = zones[nxt_idx]
-        if self._focus_zone is FocusZone.WORKBENCH:
-            if self.workbench.mode is WorkbenchMode.CODE:
-                self.workbench.editor.setFocus()
-            elif self.workbench.mode is WorkbenchMode.NOTES:
-                self.workbench.notes_view.editor.setFocus()
-            else:
-                self.workbench.btn_mode_code.setFocus()
-        elif self._focus_zone is FocusZone.STAGE:
-            self.stage.btn_start_end.setFocus()
-        elif self._focus_zone is FocusZone.BOTTOM_PANEL:
-            if self.bottom_panel.is_collapsed:
-                self.bottom_panel.btn_toggle.setFocus()
-            else:
-                self.bottom_panel.tabs.setFocus()
-        elif self._focus_zone is FocusZone.STATUS_BAR:
-            self.btn_toolchain.setFocus()
+        from ui.focus_cycle import FocusZoneCycler  # v2x-neon:
+
+        self._focus_zone = FocusZoneCycler.cycle(self, self._focus_zone, forward=forward)  # v2x-neon:
 
     # -- Enablement & Theme Synchronization -------------------------------
 
@@ -2410,6 +2489,8 @@ class MainWindow(QMainWindow):
         btn_slides = box.addButton("Slides only", QMessageBox.ButtonRole.AcceptRole)
         btn_presenter = box.addButton("Presenter View (notes)", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Stay in ReplSlide", QMessageBox.ButtonRole.RejectRole)
+        # v2x-luna: reserve space for the full label plus 16 px on each side.
+        _reserve_button_label_widths(box.buttons())
         box.setDefaultButton(btn_slides)
         box.exec()
         clicked = box.clickedButton()
@@ -2524,23 +2605,37 @@ class MainWindow(QMainWindow):
     def _set_projector_source(self, key: str) -> None:
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
-        # Picking a workbench view for the room opens it on the laptop too: the projector
-        # copies the live pane, and a hidden pane gave a stale, stretched picture (2.0.3).
-        wanted = {
-            "code": WorkbenchMode.CODE,
-            "code_output": WorkbenchMode.CODE,
-            "slides_code": WorkbenchMode.CODE,
-            "whiteboard": WorkbenchMode.BOARD,
-            "slides_whiteboard": WorkbenchMode.BOARD,
-            "image": WorkbenchMode.IMAGE,
-        }.get(source)
-        if wanted is not None and self.workbench.mode is not wanted:
-            self.workbench.set_mode(wanted)
+        # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
+        # Students see never switches the laptop's active Workbench). Still ensure an unshown  # v2x-neon:
+        # target page has a non-zero size so live mirror grabs are not stretched.  # v2x-neon:
+        wb = self.workbench  # v2x-neon:
+        target_page = {  # v2x-neon:
+            "whiteboard": wb.board_page,  # v2x-neon:
+            "slides_whiteboard": wb.board_page,  # v2x-neon:
+            "image": wb.image_page,  # v2x-neon:
+        }.get(source)  # v2x-neon:
+        if target_page is not None and target_page.width() <= 0 and wb.stack.width() > 0:  # v2x-neon:
+            target_page.resize(wb.stack.size())  # v2x-neon:
         self._refresh_projector_layout()
         if not self.stage_mode_window.isVisible():
             self._toggle_stage_mode()
         lay = self.stage_mode_window.projector_layout
         self.toast.show_toast("Projector shows: " + SOURCE_LABELS.get(lay.source, lay.source))
+
+    def _unblock_deck(self) -> None:  # v2x-claude A13: only on the lecturer's click
+        import ui.labels.presenter as PL
+
+        if not self.controller.unblock_deck():
+            self.toast.show_toast(PL.OPEN_UNBLOCK_FAILED)
+
+    def _presenter_activity(self, key: str) -> None:  # v2x-claude: Presenter View Activities row
+        if key == "predict":
+            self.predict_ui.toggle()
+        elif key == "poll":
+            if self.controller.polls.poll is not None and not self.predict_ui.active:
+                self.controller.polls.end()  # pressed again: end the running poll
+            else:
+                self.polls_ui.start()
 
     def _refresh_projector_layout(self, *_args) -> None:
         chosen = normalize_source(self.controller.settings.get("display.projector_source"))
@@ -2552,6 +2647,9 @@ class MainWindow(QMainWindow):
         )
         self.stage_mode_window.set_projector_layout(layout, chosen)
         self._refresh_projector_caption()
+        presenter = getattr(self, "presenter", None)  # v2x-claude: "Students see" + badge in words
+        if presenter is not None:
+            presenter.sync_header()
 
     # -- projector caption: which code file the room is looking at ------------
 
@@ -2601,8 +2699,13 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.output_view.show_chart(chart)
         self._refresh_projector_caption()
 
+    def _stage_window_alive(self) -> bool:
+        """False once this window is torn down: its own late timers and signals must not touch
+        the already-deleted projector window (seen in the v2.4 merged test run)."""
+        return shiboken6.isValid(self.stage_mode_window)
+
     def _refresh_projector_layout_if_open(self, *_args) -> None:
-        if self.stage_mode_window.isVisible():
+        if self._stage_window_alive() and self.stage_mode_window.isVisible():
             self._refresh_projector_layout()
 
     def _on_app_focus_changed(self, _old, new) -> None:
@@ -2726,12 +2829,14 @@ class MainWindow(QMainWindow):
             self.external_stage_overlay.sync_geometry_and_styles()
 
     def _projector_window_active(self) -> bool:
+        if not self._stage_window_alive():
+            return False
         return self.stage_mode_window.isVisible() and self.stage_mode_window.isActiveWindow()
 
     def _projector_owns_ink(self) -> bool:
         """Ink/Spotlight go on the projector's slides unless a mirrored surface is in use:
         a mirror copies the laptop surface, so its own overlay is the one to draw on."""
-        if not self.stage_mode_window.isVisible():
+        if not self._stage_window_alive() or not self.stage_mode_window.isVisible():
             return False
         lay = self.stage_mode_window.projector_layout
         if not lay.slides:
@@ -3021,6 +3126,15 @@ class MainWindow(QMainWindow):
             self.controller.load_whiteboard(),
             self.controller.project_images(),
         )
+        # v2x-luna: clear stale image controls when the activated project has no images.
+        self.workbench.image_view.refresh_navigation_controls()
+        # v2x-luna: refresh Explorer after project activation populates runnable files.
+        self.workbench.explorer_sidebar.set_files(
+            self._project_rel_files(),
+            self.controller.tabs.active or "",
+            project_key=str(self.controller.projects.root or ""),
+            source_file_count=len(self.controller.runnable_project_files()),
+        )
         self.pages.setCurrentIndex(1)
         self._refresh_enablement()
         if getattr(self.controller.projects, "open_warnings", ()):
@@ -3130,65 +3244,73 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Import Failed", exc.info.safe_message)
 
     def _move_active_file_to_trash(self) -> None:
-        root = self.controller.projects.root
         active = self.controller.tabs.active
-        if root is None or not active or self.controller.is_buffer_read_only(active):
+        if not active or self.controller.is_buffer_read_only(active):
             return
+        self._trash_with_undo(active)
+
+    # -- v2x-claude A15 (Build File 3.2.7): every delete goes to the Recycle Bin with Undo
+    @staticmethod
+    def _os_trash(path: Path) -> Optional[str]:
+        ok, where = QFile.moveToTrash(str(path))
+        return (where or "") if ok else None
+
+    def _trash_with_undo(self, rel: str) -> bool:
+        from application.recycle_bin import UNDO_SECONDS, RecycleBin, TrashError
+
+        root = self.controller.projects.root
+        if root is None or self.controller.projects.read_only:
+            return False
+        rb = getattr(self, "_recycle_bin", None)
+        if rb is None:
+            rb = self._recycle_bin = RecycleBin(self._os_trash)
+        was_open = rel in self.controller.tabs.order
+        dirty_text: Optional[str] = None  # Undo brings back what the lecturer saw
+        if was_open:
+            shown = self.controller.buffer_text(rel)
+            try:
+                on_disk = (root / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                on_disk = None
+            if self.controller.tabs.is_dirty(rel) or shown != on_disk:
+                dirty_text = shown
         try:
-            full_path = resolve_inside(root, active)
-        except AppError:
-            return
-        if not full_path.is_file():
-            return
-        raw_bytes = full_path.read_bytes()
-        # Undo must bring back what the user saw, including unsaved edits.
-        dirty_text: Optional[str] = None
-        if self.controller.tabs.is_dirty(active):
-            dirty_text = self.controller.buffer_text(active)
-        rel_copy = active
-        ok, trash_path = QFile.moveToTrash(str(full_path))
-        if not ok:
-            QMessageBox.warning(
-                self,
-                "Cannot Move to Recycle Bin",
-                f"Windows could not move '{full_path.name}' to the Recycle Bin.",
-            )
-            return
-        self._deleted_file_backup = (full_path, raw_bytes)
-        project_at_delete = root
-        self.controller.close_tab(rel_copy)
+            item = rb.move(root, rel)
+        except TrashError as exc:
+            self.toast.show_toast(str(exc))
+            return False
+        if was_open:
+            self.controller.close_tab(rel)
         self.controller.invalidate_runnable_files()
+        self._refresh_explorer_files()
+        project_at_delete = root
 
-        def _undo_trash() -> None:
-            if self._deleted_file_backup is None:
-                return
+        def _undo() -> None:
             if self.controller.projects.root != project_at_delete:
-                # The project changed since the delete; never restore into another project.
-                self._deleted_file_backup = None
+                return  # never restore into another project
+            try:
+                rb.undo(item)
+            except TrashError as exc:
+                self.toast.show_toast(str(exc))
                 return
-            restore_p, data = self._deleted_file_backup
-            self._deleted_file_backup = None
-            restore_p.parent.mkdir(parents=True, exist_ok=True)
-            moved_back = False
-            if trash_path:
-                try:
-                    shutil.move(str(trash_path), str(restore_p))
-                    moved_back = True
-                except OSError:
-                    moved_back = False
-            if not moved_back:
-                restore_p.write_bytes(data)
             self.controller.invalidate_runnable_files()
-            key = self.controller.open_file(rel_copy, activate=True)
-            if dirty_text is not None:
-                self.controller.replace_buffer_text(key, dirty_text)
-            self.toast.show_toast(f"Restored {restore_p.name}.")
+            self._refresh_explorer_files()
+            if was_open:
+                key = self.controller.open_file(rel, activate=True)
+                if dirty_text is not None:
+                    self.controller.replace_buffer_text(key, dirty_text)
+            self.toast.show_toast(f"Restored {item.original.name}.")
 
-        self.toast.show_toast(
-            f"Moved '{full_path.name}' to Recycle Bin.",
-            duration_ms=8000,
-            undo_callback=_undo_trash,
-        )
+        where = "the Recycle Bin" if item.in_os_bin else "the project's trash folder (.pw/trash)"
+        self.toast.show_toast(f"Moved '{item.original.name}' to {where}.",
+                              duration_ms=UNDO_SECONDS * 1000, undo_callback=_undo)
+        return True
+
+    def _refresh_explorer_files(self) -> None:
+        try:
+            self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+        except Exception:
+            logger.debug("explorer refresh after delete failed", exc_info=True)
 
     def _open_settings_dialog(self, category: str = "") -> None:
         dlg = getattr(self, "_settings_dlg", None)
@@ -3442,7 +3564,7 @@ class MainWindow(QMainWindow):
 
     def _prompt_recovery_dialog(self) -> None:
         candidates = self.controller.pending_recovery_candidates()
-        dlg = RecoveryDialog(candidates, self)
+        dlg = RecoveryDialog(candidates, self, diff_for=self.controller.recovery_diff_for)  # v2x-claude A14
         try:
             if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.choice in ("restore_all", "discard"):
                 restored = self.controller.recover_project(dlg.choice)
@@ -3494,6 +3616,29 @@ class MainWindow(QMainWindow):
             out.append(rel.as_posix())
         return out
 
+    def _palette_symbols(self) -> list[tuple[str, str, int, str]]:  # v2x-neon:
+        from ui.widgets.command_palette import extract_symbols  # v2x-neon:
+        root = self.controller.projects.root  # v2x-neon:
+        if root is None or not root.is_dir():  # v2x-neon:
+            return []  # v2x-neon:
+        exts = {".py", ".pyw", ".c", ".h", ".cpp", ".cc", ".cxx", ".hpp"}  # v2x-neon:
+        out: list[tuple[str, str, int, str]] = []  # v2x-neon:
+        for rel in self._project_rel_files():  # v2x-neon:
+            if Path(rel).suffix.lower() not in exts:  # v2x-neon:
+                continue  # v2x-neon:
+            p = root / rel  # v2x-neon:
+            try:  # v2x-neon:
+                if p.stat().st_size > 262_144:  # v2x-neon:
+                    continue  # v2x-neon:
+                text = p.read_text(encoding="utf-8", errors="replace")  # v2x-neon:
+            except OSError:  # v2x-neon:
+                continue  # v2x-neon:
+            for name, line_no, kind in extract_symbols(rel, text):  # v2x-neon:
+                out.append((name, rel, line_no, kind))  # v2x-neon:
+            if len(out) >= 500:  # v2x-neon:
+                break  # v2x-neon:
+        return out  # v2x-neon:
+
     def _open_project_file_at_line(self, path: str, line: int = 0, col: int = 1) -> None:
         if not path:
             return
@@ -3522,6 +3667,9 @@ class MainWindow(QMainWindow):
                             return
         if line > 0:
             self.workbench.editor.goto_line(line)
+        # v2x-luna: keep Recent synchronized with every existing file-open path.
+        if self.controller.tabs.active:
+            self.workbench.explorer_sidebar.record_recent(self.controller.tabs.active)
 
     def _rename_project_file(self, rel_path: str) -> None:
         root = self.controller.projects.root
@@ -3542,17 +3690,7 @@ class MainWindow(QMainWindow):
             self.toast.show_toast(f"Could not rename file: {exc}")
 
     def _delete_project_file(self, rel_path: str) -> None:
-        root = self.controller.projects.root
-        if root is None:
-            return
-        target = root / rel_path
-        if target.is_file():
-            try:
-                target.unlink()
-                self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
-                self.toast.show_toast(f"Deleted {target.name}.")
-            except OSError as exc:
-                self.toast.show_toast(f"Could not delete file: {exc}")
+        self._trash_with_undo(rel_path)  # v2x-claude A15: was a permanent unlink with no Undo
 
     def _navigate_problem(self, delta: int) -> None:
         items = [
@@ -3623,6 +3761,18 @@ class MainWindow(QMainWindow):
             dlg.exec()
         finally:
             dlg.deleteLater()
+
+    def _reload_shortcuts_from_settings(self) -> None:  # v2x-neon:
+        self._build_menus()  # v2x-neon:
+        self._refresh_enablement()  # v2x-neon:
+
+    def _open_shortcut_editor(self) -> None:  # v2x-neon:
+        from ui.dialogs.shortcut_editor_dialog import ShortcutEditorDialog  # v2x-neon:
+        dlg = ShortcutEditorDialog(self.controller.settings, on_saved=self._reload_shortcuts_from_settings, parent=self)  # v2x-neon:
+        try:  # v2x-neon:
+            dlg.exec()  # v2x-neon:
+        finally:  # v2x-neon:
+            dlg.deleteLater()  # v2x-neon:
 
     def _open_about_dialog(self) -> None:
         dlg = AboutLicensesDialog(APP_VERSION, self._third_party_notices, self)
@@ -3796,6 +3946,7 @@ class MainWindow(QMainWindow):
 
     def _on_screens_changed(self) -> None:
         self._fit_minimum_size_to_screen()
+        self._refresh_shell_chips()  # v2x-neon:
         descs = [
             (d.name, d.logical_geometry, d.available_geometry, d.dpr, d.is_primary)
             for d in self.display_manager.descriptors()
