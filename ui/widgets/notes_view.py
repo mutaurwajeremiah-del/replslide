@@ -1,11 +1,20 @@
 from __future__ import annotations
 
+import math
 import re
-from typing import Optional
+from typing import Any, Optional
 
-from PySide6.QtCore import QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QImage, QPalette
-from PySide6.QtWidgets import QHBoxLayout, QPlainTextEdit, QPushButton, QSplitter, QTextBrowser, QWidget
+from PySide6.QtCore import QSettings, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QImage, QPalette, QTextCursor, QTextFormat
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTextBrowser,
+    QTextEdit,
+    QWidget,
+)
 
 from application.notes_sections import SECTION_RE, heading_line, insert_section, section_at_line
 
@@ -15,6 +24,7 @@ from application.math_notes import URL_SCHEME, CachedRenderer, MathRenderer, has
 _FRONT_MATTER_LINE = re.compile(r"^([A-Za-z0-9_-]+):\s*(.*?)\s*$")
 _DISPLAY_MATH = re.compile(r"\$\$(.+?)\$\$", re.DOTALL)
 _INLINE_MATH = re.compile(r"(?<!\$)\$(?!\s)([^$\n]*?\S)\$(?!\$)")
+_SPLIT_RATIO_SETTING = "appearance.notes_split_ratio"
 
 
 def _inline_source(match: re.Match[str]) -> str:
@@ -72,7 +82,7 @@ class NotesView(QWidget):
     slide_linked = Signal(int)
     jump_requested = Signal(int)  # P2-17: "Jump to slide N" chip clicked
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, split_settings: Any = None) -> None:
         super().__init__(parent)
         self.setObjectName("notesView")
         self.setAccessibleName("Slide notes")
@@ -87,8 +97,12 @@ class NotesView(QWidget):
         self.preview.setOpenLinks(False)
         self.preview.setOpenExternalLinks(False)
         self._splitter = QSplitter(self)
+        self._splitter.setChildrenCollapsible(False)
         self._splitter.addWidget(self.editor)
         self._splitter.addWidget(self.preview)
+        self._split_settings = split_settings if split_settings is not None else QSettings()
+        self._split_ratio = self._read_split_ratio()
+        self._splitter.splitterMoved.connect(self._save_split_ratio)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._splitter)
@@ -125,6 +139,7 @@ class NotesView(QWidget):
         self._last_linked_slide = self._front_matter_slide(text)
         self.editor.setPlainText(text)
         self._link_timer.stop()
+        self._highlight_slide_section(self._stage_slide if self.follow_slides else 0)
         # P2-17: notes loaded after the Stage already moved - follow it now.
         if self.follow_slides and self._stage_slide > 0 and not self.editor.hasFocus():
             self.scroll_to_slide(self._stage_slide)
@@ -138,11 +153,68 @@ class NotesView(QWidget):
         """Stage moved: scroll Notes to ``## Slide N`` (never while the lecturer is typing).
         Returns True when it scrolled."""
         self._stage_slide = int(slide or 0)
+        self._highlight_slide_section(self._stage_slide if self.follow_slides else 0)
         scrolled = False
         if self.follow_slides and not self.editor.hasFocus():
             scrolled = self.scroll_to_slide(self._stage_slide)
         self._update_jump_chip()
         return scrolled
+
+    @staticmethod
+    def _normalise_split_ratio(value: object) -> float:
+        try:
+            ratio = float(value)
+        except (TypeError, ValueError):
+            return 0.5
+        if not math.isfinite(ratio):
+            return 0.5
+        return min(0.9, max(0.1, ratio))
+
+    def _read_split_ratio(self) -> float:
+        return self._normalise_split_ratio(
+            self._split_settings.value(_SPLIT_RATIO_SETTING, 0.5)
+        )
+
+    def _save_split_ratio(self, _position: int, _index: int) -> None:
+        if self._mode != "split":
+            return
+        sizes = self._splitter.sizes()
+        total = sum(sizes)
+        if total <= 0 or len(sizes) < 2:
+            return
+        self._split_ratio = self._normalise_split_ratio(sizes[0] / total)
+        self._split_settings.setValue(_SPLIT_RATIO_SETTING, self._split_ratio)
+        sync = getattr(self._split_settings, "sync", None)
+        if callable(sync):
+            sync()
+
+    def _restore_split_ratio(self) -> None:
+        if self._mode != "split":
+            return
+        available = self._splitter.width() - self._splitter.handleWidth()
+        if available <= 0:
+            return
+        left = round(available * self._split_ratio)
+        self._splitter.setSizes([left, available - left])
+
+    def _highlight_slide_section(self, slide: int) -> None:
+        line = heading_line(self.text(), slide) if slide > 0 else None
+        if line is None:
+            self.editor.setExtraSelections([])
+            return
+        block = self.editor.document().findBlockByNumber(line)
+        if not block.isValid():
+            self.editor.setExtraSelections([])
+            return
+        cursor = QTextCursor(block)
+        cursor.select(QTextCursor.SelectionType.LineUnderCursor)
+        selection = QTextEdit.ExtraSelection()
+        selection.cursor = cursor
+        selection.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+        palette = self.editor.palette()
+        selection.format.setBackground(palette.color(QPalette.ColorRole.Highlight))
+        selection.format.setForeground(palette.color(QPalette.ColorRole.HighlightedText))
+        self.editor.setExtraSelections([selection])
 
     def scroll_to_slide(self, slide: int) -> bool:
         line = heading_line(self.text(), slide)
@@ -222,6 +294,13 @@ class NotesView(QWidget):
         self.preview.setVisible(mode in {"preview", "split"})
         if mode in {"preview", "split"}:
             self._preview_timer.start()
+        if mode == "split":
+            QTimer.singleShot(0, self._restore_split_ratio)
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt naming
+        super().showEvent(event)
+        if self._mode == "split":
+            QTimer.singleShot(0, self._restore_split_ratio)
 
     def revision(self) -> int:
         """Return the editor document's monotonically increasing revision number."""

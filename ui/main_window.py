@@ -98,6 +98,12 @@ from domain.layout_presets import preset as layout_preset, split_sizes
 from ui.layout_presets import build_layout_preset_button
 from ui.code_focus import CodeFocus
 from ui.complexity_hint import ComplexityHints
+from ui.labels.workflow import (
+    STATUS_NO_PROBLEMS,
+    problem_summary_counts,
+    problem_summary_text,
+    problem_summary_tooltip,
+)
 from ui.file_colors import FileColors
 from domain.workspace_types import workspace_type
 from ui.dialogs import (
@@ -221,6 +227,13 @@ def qt_event_to_chord(event: QKeyEvent) -> Optional[KeyChord]:
         return KeyChord(key_name, frozenset(mods))
     except AppError:
         return None
+
+
+def _reserve_button_label_widths(buttons) -> None:
+    """Give dialog buttons their label width plus 16 px of padding per side."""
+    for button in buttons:
+        text_width = button.fontMetrics().horizontalAdvance(button.text())
+        button.setMinimumWidth(text_width + 32)
 
 
 class MainWindow(QMainWindow):
@@ -388,6 +401,24 @@ class MainWindow(QMainWindow):
         from ui.board_to_slide import BoardToSlide
 
         self.board_to_slide = BoardToSlide(self)  # P3-26 send to Stage + trace-over underlay
+        # v2x-luna: connect Image controls to project selection, annotations, and Stage state.
+        image_view = self.workbench.image_view
+        image_view.install_controls(self.workbench.im_bar)
+        image_view.set_navigation_provider(self.controller.project_images)
+        image_view.image_selected.connect(
+            lambda path: self.workbench.image_combo.setCurrentIndex(
+                self.workbench.image_combo.findData(str(path))
+            )
+        )
+        image_view.annotations_visible_changed.connect(self.workbench.image_overlay.setVisible)
+        image_view.set_projected_provider(
+            lambda: self.stage.has_temp_slide,
+            lambda: self.stage.lbl_temp_slide.text(),
+        )
+        self.workbench.send_to_stage_requested.connect(
+            lambda source: image_view.refresh_projected() if source == "image" else None
+        )
+        self.stage.temp_slide_closed.connect(image_view.refresh_projected)
         from ui.equation_history import MainWindowEquationHistory
 
         self.equation_history_ui = MainWindowEquationHistory(self)  # P4-32
@@ -612,6 +643,20 @@ class MainWindow(QMainWindow):
         self.btn_present = rc.command_row.btn_present
         self.btn_present.clicked.connect(self.stage._on_start_or_end_clicked)
         self.command_row = rc.command_row
+        # v2x-luna: add the small, non-blocking readiness chip beside Present.
+        from ui.widgets.ready_to_present import ReadyToPresentChip
+
+        self.ready_to_present_chip = ReadyToPresentChip(
+            self.command_row,
+            controller=self.controller,
+        )
+        command_layout = self.command_row.layout()
+        command_layout.insertWidget(
+            command_layout.indexOf(self.btn_present),
+            self.ready_to_present_chip,
+            0,
+            Qt.AlignmentFlag.AlignVCenter,
+        )
         self.command_bar = rc  # code focus hides the whole chrome (P2-16)
         page_layout.insertWidget(0, rc)
 
@@ -946,10 +991,12 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.lbl_save_pill)
 
         self.btn_problems = QToolButton(sb)
-        self.btn_problems.setText("0 problems")
+        # v2x-luna: use the shared plain-language status label.
+        self.btn_problems.setText(STATUS_NO_PROBLEMS)
         chrome.decorate(self.btn_problems, "alert-triangle", size=13)
         self.btn_problems.setAccessibleName("Problems summary")
-        self.btn_problems.setToolTip("Open Problems panel")
+        # v2x-luna: expose the full count breakdown.
+        self.btn_problems.setToolTip(problem_summary_tooltip(0, 0, 0, 0))
         self.btn_problems.clicked.connect(self._open_problems_panel)
         sb.addWidget(self.btn_problems)
 
@@ -1653,7 +1700,13 @@ class MainWindow(QMainWindow):
 
         self._refresh_home_data()
         if hasattr(self.workbench, "explorer_sidebar"):
-            self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+            # v2x-luna: show Explorer once this project has multiple source files.
+            self.workbench.explorer_sidebar.set_files(
+                self._project_rel_files(),
+                self.controller.tabs.active or "",
+                project_key=state.path,
+                source_file_count=len(self.controller.runnable_project_files()),
+            )
         self._refresh_enablement()
 
     def _on_editor_state(self, state: EditorViewState) -> None:
@@ -1805,22 +1858,14 @@ class MainWindow(QMainWindow):
         self.bottom_panel.apply_problems_state(state)
         self.workbench.update_gutter_diagnostics(state.items)
         if hasattr(self, "btn_problems"):
-            from ui.panes.bottom_panel import problems_total
-
-            total = problems_total(state)
-            active = [it for it in state.items if not it.dismissed and not it.intentional]
-            errs = sum(1 for it in active if it.category.value == "compiler_error")
-            warns = sum(1 for it in active if it.category.value in ("warning", "incomplete"))
-            other = max(0, total - errs - warns)
-            if total == 0:
-                self.btn_problems.setText("0 problems")
-            elif errs or warns:
-                txt = f"{errs}E · {warns}W"
-                if other:
-                    txt += f" · {other}R"
-                self.btn_problems.setText(txt)
-            else:
-                self.btn_problems.setText("1 problem" if total == 1 else f"{total} problems")
+            # v2x-luna: use the same category breakdown for plain text and its tooltip.
+            errors, warnings, reference_differences, other = problem_summary_counts(state)
+            self.btn_problems.setText(
+                problem_summary_text(errors, warnings, reference_differences, other)
+            )
+            self.btn_problems.setToolTip(
+                problem_summary_tooltip(errors, warnings, reference_differences, other)
+            )
 
     def _on_benchmark_state(self, state: BenchmarkViewState) -> None:
         self.bottom_panel.apply_benchmark_state(state)
@@ -2410,6 +2455,8 @@ class MainWindow(QMainWindow):
         btn_slides = box.addButton("Slides only", QMessageBox.ButtonRole.AcceptRole)
         btn_presenter = box.addButton("Presenter View (notes)", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Stay in ReplSlide", QMessageBox.ButtonRole.RejectRole)
+        # v2x-luna: reserve space for the full label plus 16 px on each side.
+        _reserve_button_label_widths(box.buttons())
         box.setDefaultButton(btn_slides)
         box.exec()
         clicked = box.clickedButton()
@@ -3021,6 +3068,15 @@ class MainWindow(QMainWindow):
             self.controller.load_whiteboard(),
             self.controller.project_images(),
         )
+        # v2x-luna: clear stale image controls when the activated project has no images.
+        self.workbench.image_view.refresh_navigation_controls()
+        # v2x-luna: refresh Explorer after project activation populates runnable files.
+        self.workbench.explorer_sidebar.set_files(
+            self._project_rel_files(),
+            self.controller.tabs.active or "",
+            project_key=str(self.controller.projects.root or ""),
+            source_file_count=len(self.controller.runnable_project_files()),
+        )
         self.pages.setCurrentIndex(1)
         self._refresh_enablement()
         if getattr(self.controller.projects, "open_warnings", ()):
@@ -3522,6 +3578,9 @@ class MainWindow(QMainWindow):
                             return
         if line > 0:
             self.workbench.editor.goto_line(line)
+        # v2x-luna: keep Recent synchronized with every existing file-open path.
+        if self.controller.tabs.active:
+            self.workbench.explorer_sidebar.record_recent(self.controller.tabs.active)
 
     def _rename_project_file(self, rel_path: str) -> None:
         root = self.controller.projects.root

@@ -21,6 +21,11 @@ from PySide6.QtWidgets import (
 )
 
 from ui import chrome
+from ui.labels.workflow import (
+    EXPLORER_FILTER_ACCESSIBLE_NAME,
+    EXPLORER_FILTER_PLACEHOLDER,
+    EXPLORER_RECENT_SECTION,
+)
 
 
 class ExplorerSidebar(QFrame):
@@ -45,6 +50,10 @@ class ExplorerSidebar(QFrame):
         self.setMaximumWidth(340)
         self._search_fn = search_fn
         self._active_path = ""
+        self._file_paths: tuple[str, ...] = ()
+        self._recent_paths: list[str] = []
+        self._project_key: Optional[str] = None
+        self._default_explorer_opened = False
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
@@ -71,15 +80,26 @@ class ExplorerSidebar(QFrame):
         self.stack = QStackedWidget(self)
         lay.addWidget(self.stack, 1)
 
-        # Page 0: Explorer Tree
-        self.tree = QTreeWidget(self)
+        # Page 0: Filterable Explorer Tree
+        explorer_page = QWidget(self)
+        explorer_layout = QVBoxLayout(explorer_page)
+        explorer_layout.setContentsMargins(0, 0, 0, 0)
+        explorer_layout.setSpacing(6)
+        self.ed_filter = QLineEdit(explorer_page)
+        self.ed_filter.setPlaceholderText(EXPLORER_FILTER_PLACEHOLDER)
+        self.ed_filter.setAccessibleName(EXPLORER_FILTER_ACCESSIBLE_NAME)
+        self.ed_filter.textChanged.connect(self._rebuild_tree)
+        explorer_layout.addWidget(self.ed_filter)
+
+        self.tree = QTreeWidget(explorer_page)
         self.tree.setHeaderHidden(True)
         self.tree.setAccessibleName("Project files")
         self.tree.itemActivated.connect(self._on_tree_item)
         self.tree.itemClicked.connect(self._on_tree_item)
         self.tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self._show_tree_menu)
-        self.stack.addWidget(self.tree)
+        explorer_layout.addWidget(self.tree, 1)
+        self.stack.addWidget(explorer_page)
 
         # Page 1: Debounced Search
         search_page = QWidget(self)
@@ -121,11 +141,76 @@ class ExplorerSidebar(QFrame):
     def set_search_fn(self, fn: Callable[[str], Sequence[object]]) -> None:
         self._search_fn = fn
 
-    def set_files(self, paths: Sequence[str], active_path: str = "") -> None:
+    def set_files(
+        self,
+        paths: Sequence[str],
+        active_path: str = "",
+        *,
+        project_key: Optional[str] = None,
+        source_file_count: Optional[int] = None,
+    ) -> None:
+        if project_key is not None and project_key != self._project_key:
+            self._project_key = project_key
+            self._recent_paths.clear()
+            self._active_path = ""
+            self._default_explorer_opened = False
+
+        self._file_paths = tuple(self._normalise_path(path) for path in paths)
+        valid_paths = set(self._file_paths)
+        self._recent_paths = [path for path in self._recent_paths if path in valid_paths][:5]
+        active_path = self._normalise_path(active_path)
+        if active_path and active_path != self._active_path and active_path in valid_paths:
+            self._remember_recent(active_path)
         self._active_path = active_path
+        self._rebuild_tree()
+
+        if (
+            source_file_count is not None
+            and source_file_count > 1
+            and not self._default_explorer_opened
+        ):
+            self.show()
+            self._default_explorer_opened = True
+
+    @staticmethod
+    def _normalise_path(path: str) -> str:
+        return str(path).replace("\\", "/")
+
+    def _remember_recent(self, rel_path: str) -> None:
+        self._recent_paths = [path for path in self._recent_paths if path != rel_path]
+        self._recent_paths.insert(0, rel_path)
+        del self._recent_paths[5:]
+
+    def record_recent(self, rel_path: str) -> None:
+        """Remember a file opened through Quick Open, search, or a location jump."""
+        path = self._normalise_path(rel_path)
+        if path not in self._file_paths or (self._recent_paths and self._recent_paths[0] == path):
+            return
+        self._remember_recent(path)
+        self._rebuild_tree()
+
+    def _rebuild_tree(self, _text: str = "") -> None:
         self.tree.clear()
+        needle = self.ed_filter.text().strip().casefold()
+        visible_paths = [
+            path for path in self._file_paths if needle in Path(path).name.casefold()
+        ]
+
+        recent_paths = [path for path in self._recent_paths if path in visible_paths]
+        if recent_paths:
+            recent_root = QTreeWidgetItem([EXPLORER_RECENT_SECTION])
+            recent_root.setData(0, Qt.ItemDataRole.UserRole, None)
+            self.tree.addTopLevelItem(recent_root)
+            for rel in recent_paths:
+                leaf = QTreeWidgetItem([Path(rel).name])
+                leaf.setData(0, Qt.ItemDataRole.UserRole, rel)
+                leaf.setToolTip(0, rel)
+                recent_root.addChild(leaf)
+                if rel == self._active_path:
+                    self.tree.setCurrentItem(leaf)
+
         dirs: dict[str, QTreeWidgetItem] = {}
-        for rel in sorted(paths, key=str.lower):
+        for rel in sorted(visible_paths, key=str.lower):
             parts = Path(rel).parts
             parent_item: Optional[QTreeWidgetItem] = None
             acc = []
@@ -148,7 +233,7 @@ class ExplorerSidebar(QFrame):
                 self.tree.addTopLevelItem(leaf)
             else:
                 parent_item.addChild(leaf)
-            if rel == active_path:
+            if rel == self._active_path:
                 self.tree.setCurrentItem(leaf)
         self.tree.expandAll()
 
