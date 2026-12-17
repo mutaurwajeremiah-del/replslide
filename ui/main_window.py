@@ -1499,6 +1499,7 @@ class MainWindow(QMainWindow):
                 self.controller.build_active()
             elif cmd_id == "run.run":
                 self.bottom_panel.select_tab("terminal")
+                self.bottom_panel.console.start_new_run_log()  # v2x-neon:
                 self.controller.run_active()
             elif cmd_id == "run.stop":
                 self.controller.execution.stop()
@@ -1638,6 +1639,8 @@ class MainWindow(QMainWindow):
             self.ai_studio_page.set_output_dir(self.controller.projects.root)
         if getattr(self, "_workspace_type_applied_for", None) != state.path:
             self._workspace_type_applied_for = state.path
+            if self.controller.projects.root is not None:  # v2x-neon:
+                self.bottom_panel.console.set_log_dir(self.controller.projects.root / ".replslide" / "logs")  # v2x-neon:
             self.file_colors.reset()
             QTimer.singleShot(0, self._apply_workspace_type_layout)
             # Spec 2.7: a freshly opened project starts on the Terminal tab.

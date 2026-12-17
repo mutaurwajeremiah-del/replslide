@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 import time
 from collections import deque
+from pathlib import Path
 from typing import Mapping, Optional
 
-from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QMouseEvent, QPalette, QTextCharFormat, QTextCursor, QKeyEvent
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QMouseEvent, QPalette, QTextCharFormat, QTextCursor, QKeyEvent
 from PySide6.QtWidgets import (
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -26,9 +30,13 @@ class ConsoleView(QWidget):
 
     from PySide6.QtCore import Signal
 
+    _FLUSH_INTERVAL_MS = 40
+    _MAX_VISIBLE_LINES = 50_000
+
     input_submitted = Signal(str)
     eof_requested = Signal()
     file_location_clicked = Signal(str, int, int)  # (path, line, col)
+    full_log_requested = Signal(Path)
 
     _FILE_LOC_RE = re.compile(
         r"(?P<path>(?:[A-Za-z]:[\\/])?[A-Za-z0-9_./\\-]+\.(?:py|pyw|c|cpp|cc|cxx|h|hpp|md|txt)):(?P<line>\d+)(?::(?P<col>\d+))?"
@@ -39,20 +47,43 @@ class ConsoleView(QWidget):
         super().__init__(parent)
         self._last_seq = 0
         self._colors: dict[str, str] = {}
-        self._queued_lines: deque[tuple[str, StreamTag]] = deque(maxlen=50_000)
+        self._queued_lines: deque[tuple[str, StreamTag]] = deque(maxlen=self._MAX_VISIBLE_LINES)
         self._pending_text = ""
         self._pending_start: Optional[int] = None
         self._scroll_pending = False
+        self._total_lines = 0
+        self._log_dir: Optional[Path] = None
+        self._log_path: Optional[Path] = None
+        self._log_seq = 0
         # True once a finished line is on screen: the next one starts a new block. (Checking
         # "is the last block empty?" instead lost every blank line a program printed.)
         self._has_lines = False
 
         self.setObjectName("consoleView")
+        self.truncation_bar = QFrame(self)
+        self.truncation_bar.setObjectName("bannerWarning")
+        tl = QHBoxLayout(self.truncation_bar)
+        tl.setContentsMargins(10, 4, 10, 4)
+        tl.setSpacing(8)
+        self.lbl_truncation = QLabel(
+            f"Showing the latest {self._MAX_VISIBLE_LINES:,} lines.",
+            self.truncation_bar,
+        )
+        self.btn_open_full_log = QPushButton("Output truncated: open full log", self.truncation_bar)
+        self.btn_open_full_log.setObjectName("linkButton")
+        self.btn_open_full_log.setAccessibleName("Output truncated: open full log")
+        self.btn_open_full_log.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_full_log.clicked.connect(self.open_full_log)
+        tl.addWidget(self.lbl_truncation)
+        tl.addWidget(self.btn_open_full_log)
+        tl.addStretch(1)
+        self.truncation_bar.hide()
+
         self.output = QPlainTextEdit(self)
         self.output.setObjectName("programOutput")
         self.output.setAccessibleName("Program output")
         self.output.setReadOnly(True)
-        self.output.setMaximumBlockCount(50_000)
+        self.output.setMaximumBlockCount(self._MAX_VISIBLE_LINES)
         self.output.setUndoRedoEnabled(False)  # output is never edited; don't keep a copy of it
         from ui.chrome import monospace_font
 
@@ -83,13 +114,14 @@ class ConsoleView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
+        layout.addWidget(self.truncation_bar)
         layout.addWidget(self.output, 1)
         layout.addWidget(self.waiting_label)
         layout.addLayout(input_row)
 
         self._flush_timer = QTimer(self)
         self._flush_timer.setSingleShot(True)
-        self._flush_timer.setInterval(33)
+        self._flush_timer.setInterval(self._FLUSH_INTERVAL_MS)
         self._flush_timer.timeout.connect(self._on_flush_tick)
         self.input.returnPressed.connect(self._submit_input)
         self.send_button.clicked.connect(self._submit_input)
@@ -122,22 +154,70 @@ class ConsoleView(QWidget):
         if self._at_tail:
             self.output.verticalScrollBar().setValue(hi)
 
+    def set_log_dir(self, path: Path | str) -> None:
+        """Set the directory where full per-run logs are stored."""
+        self._log_dir = Path(path)
+
+    def full_log_path(self) -> Optional[Path]:
+        return self._log_path
+
+    def start_new_run_log(self) -> Path:
+        """Start a fresh full log file on disk and reset UI truncation state."""
+        base = self._log_dir or (Path(tempfile.gettempdir()) / "replslide_run_logs")
+        base.mkdir(parents=True, exist_ok=True)
+        self._log_seq += 1
+        target = base / f"run_{int(time.time() * 1000)}_{self._log_seq}.log"
+        target.write_text("", encoding="utf-8")
+        self._log_path = target
+        self._total_lines = 0
+        self.truncation_bar.hide()
+        return target
+
+    def _append_log_lines(self, lines) -> None:
+        if not lines:
+            return
+        if self._log_path is None:
+            self.start_new_run_log()
+        if self._log_path is not None:
+            try:
+                with self._log_path.open("a", encoding="utf-8", errors="replace") as fp:
+                    fp.write("".join(f"{line.text}\n" for line in lines))
+            except OSError:
+                pass
+
+    def open_full_log(self) -> Optional[Path]:
+        """Emit ``full_log_requested`` and open the run's full log file on desktop."""
+        if self._log_path is None:
+            return None
+        self.full_log_requested.emit(self._log_path)
+        if os.environ.get("QT_QPA_PLATFORM", "") != "offscreen":
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._log_path)))
+        return self._log_path
+
     def apply_run_state(self, state: RunViewState) -> None:
         """Queue only unseen output lines and refresh live prompt and run controls."""
         stream = state.output_stream
         if stream:
             if stream[-1].seq <= self._last_seq:
-                pass
+                new_lines = ()
             elif stream[0].seq > self._last_seq:
-                self._queued_lines.extend((line.text, line.stream) for line in stream)
+                new_lines = stream
                 self._last_seq = stream[-1].seq
             else:
                 last = self._last_seq
-                for line in stream:
-                    if line.seq > last:
-                        self._queued_lines.append((line.text, line.stream))
-                        last = line.seq
-                self._last_seq = last
+                new_lines = tuple(line for line in stream if line.seq > last)
+                if new_lines:
+                    self._last_seq = new_lines[-1].seq
+            if new_lines:
+                self._append_log_lines(new_lines)
+                self._total_lines += len(new_lines)
+                max_blocks = self.output.maximumBlockCount() or self._MAX_VISIBLE_LINES
+                if len(new_lines) > max_blocks:
+                    self._queued_lines.extend((line.text, line.stream) for line in new_lines[-max_blocks:])
+                else:
+                    self._queued_lines.extend((line.text, line.stream) for line in new_lines)
+                if self._total_lines > max_blocks and self.truncation_bar.isHidden():
+                    self.truncation_bar.show()
         self._pending_text = state.pending_text
         if state.summary is not None and state.summary.message:
             self.waiting_label.setText(state.summary.message)
@@ -217,6 +297,8 @@ class ConsoleView(QWidget):
         self._pending_text = ""
         self._pending_start = None
         self._has_lines = False
+        self._total_lines = 0
+        self.truncation_bar.hide()
 
     def eventFilter(self, watched, event) -> bool:
         """Map Ctrl+D in the input field to an end-of-input request."""
@@ -353,7 +435,7 @@ class ConsoleView(QWidget):
         else:
             scrollbar.setValue(min(old_value, scrollbar.maximum()))
         if self._queued_lines and not self._flush_timer.isActive():
-            self._flush_timer.start(16)
+            self._flush_timer.start(self._FLUSH_INTERVAL_MS)
 
     def _submit_input(self) -> None:
         text = self.input.text()
