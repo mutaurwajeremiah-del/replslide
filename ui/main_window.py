@@ -2088,31 +2088,9 @@ class MainWindow(QMainWindow):
         if self.pages.currentIndex() == 0:
             self.home_view.btn_new.setFocus()
             return
-        zones = [
-            FocusZone.WORKBENCH,
-            FocusZone.STAGE,
-            FocusZone.BOTTOM_PANEL,
-            FocusZone.STATUS_BAR,
-        ]
-        cur_idx = zones.index(self._focus_zone) if self._focus_zone in zones else 0
-        nxt_idx = (cur_idx + (1 if forward else -1)) % len(zones)
-        self._focus_zone = zones[nxt_idx]
-        if self._focus_zone is FocusZone.WORKBENCH:
-            if self.workbench.mode is WorkbenchMode.CODE:
-                self.workbench.editor.setFocus()
-            elif self.workbench.mode is WorkbenchMode.NOTES:
-                self.workbench.notes_view.editor.setFocus()
-            else:
-                self.workbench.btn_mode_code.setFocus()
-        elif self._focus_zone is FocusZone.STAGE:
-            self.stage.btn_start_end.setFocus()
-        elif self._focus_zone is FocusZone.BOTTOM_PANEL:
-            if self.bottom_panel.is_collapsed:
-                self.bottom_panel.btn_toggle.setFocus()
-            else:
-                self.bottom_panel.tabs.setFocus()
-        elif self._focus_zone is FocusZone.STATUS_BAR:
-            self.btn_toolchain.setFocus()
+        from ui.focus_cycle import FocusZoneCycler  # v2x-neon:
+
+        self._focus_zone = FocusZoneCycler.cycle(self, self._focus_zone, forward=forward)  # v2x-neon:
 
     # -- Enablement & Theme Synchronization -------------------------------
 

@@ -1657,9 +1657,10 @@ class WorkbenchPane(QWidget):
         for sw, tok in getattr(self, "_wb_swatches", ()):
             fill = board_colors.get(tok, "") or app.get(tok, "")
             sw.setStyleSheet(
-                f"QToolButton#swatch {{ background: {fill}; border: 2px solid {ring}; border-radius: 11px; min-height: 0; padding: 0; }}"
+                f"QToolButton#swatch {{ background: {fill}; border: 2px solid {ring}; border-radius: 12px; min-width: 20px; min-height: 20px; padding: 0; }}"
                 f"QToolButton#swatch:checked {{ border: 2px solid {sel}; }}"
                 f"QToolButton#swatch:hover {{ border: 2px solid {app.get('border-strong', sel)}; }}"
+                f"QToolButton#swatch:focus {{ border: 2px solid {app.get('accent', sel)}; }}"
             )
 
     def _export_whiteboard_png(self) -> None:

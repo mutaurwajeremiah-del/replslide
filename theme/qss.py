@@ -392,7 +392,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
     font-size: {body}px;
 }}
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {{ border-color: {c('border-strong')}; background: {c('surface-elevated')}; }}
-QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus {{ border: 2px solid {c('accent')}; padding: 0 10px; background: {c('surface-elevated')}; }}
+QLineEdit:focus, QLineEdit:focus:hover, QSpinBox:focus, QSpinBox:focus:hover, QDoubleSpinBox:focus, QDoubleSpinBox:focus:hover, QComboBox:focus, QComboBox:focus:hover {{ border: 2px solid {c('accent')}; padding: 0 10px; background: {c('surface-elevated')}; }}
 QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{ color: {c('text-disabled')}; background: {c('surface-sunken')}; }}
 QLineEdit[readOnly="true"] {{ background: {c('surface-sunken')}; }}
 QLineEdit#commandSearchBox {{
@@ -400,7 +400,7 @@ QLineEdit#commandSearchBox {{
     background: {c('surface')}; border: 1px solid {c('border')}; padding: 0 10px; font-size: {sub}px;
 }}
 QLineEdit#commandSearchBox:hover {{ border-color: {c('border-strong')}; background: {c('surface-elevated')}; }}
-QLineEdit#commandSearchBox:focus {{ border: 2px solid {c('accent')}; background: {c('surface-elevated')}; }}
+QLineEdit#commandSearchBox:focus, QLineEdit#commandSearchBox:focus:hover {{ border: 2px solid {c('accent')}; background: {c('surface-elevated')}; }}
 QComboBox {{ padding-right: 26px; }}
 QComboBox:focus {{ padding-right: 25px; }}
 QComboBox::drop-down {{ border: none; width: 22px; subcontrol-origin: padding; subcontrol-position: center right; }}
@@ -536,7 +536,7 @@ QFrame#ribbonGroup[contextual="true"] {{ background: {c('accent-subtle')}; borde
 QFrame#ribbonDivider {{ background: {c('border')}; border: none; margin: 6px 0 6px 0; }}
 QToolButton#ribbonButton, QToolButton#ribbonButtonLarge, QToolButton#ribbonMoreButton {{ color: {c('text')}; background: transparent; border: 1px solid transparent; border-radius: {r_sm}px; padding: 1px 5px; font-size: {sub}px; }}
 QToolButton#ribbonButtonLarge, QToolButton#ribbonMoreButton {{ padding: 3px 6px; min-width: 44px; min-height: 44px; }}
-QToolButton#ribbonButton, QToolButton#ribbonButtonLarge[display="small"], QToolButton#ribbonButtonLarge[display="icon"] {{ min-height: 22px; max-height: 24px; min-width: 24px; padding: 0 5px; }}
+QToolButton#ribbonButton, QToolButton#ribbonButtonLarge[display="small"], QToolButton#ribbonButtonLarge[display="icon"] {{ min-height: 24px; max-height: 24px; min-width: 24px; padding: 0 5px; }}
 QToolButton#ribbonButton:hover, QToolButton#ribbonButtonLarge:hover, QToolButton#ribbonMoreButton:hover {{ background: {hover_bg}; }}
 QToolButton#ribbonButton:checked, QToolButton#ribbonButtonLarge:checked {{ background: {c('accent-subtle')}; border: 1px solid {c('accent')}; color: {c('accent')}; }}
 QToolButton#ribbonButton:disabled, QToolButton#ribbonButtonLarge:disabled {{ color: {c('text-disabled')}; }}
@@ -576,21 +576,44 @@ QPushButton#aiPromptRow {{
 QPushButton#aiPromptRow:hover {{ background: {hover_bg}; }}
 
 /* ---------- Keyboard focus rings (override widget-specific border rules) ---------- */
-QPushButton#primaryButton:focus, QDialog QPushButton:default:focus {{
+QPushButton:focus, QPushButton:focus:hover,
+QToolButton:focus, QToolButton:focus:hover,
+QComboBox:focus, QComboBox:focus:hover {{
+    border: 2px solid {c('accent')};
+}}
+QDialog QPlainTextEdit:focus, QDialog QPlainTextEdit:focus:hover,
+QDialog QTextEdit:focus, QDialog QTextEdit:focus:hover {{
+    border: 2px solid {c('accent')};
+}}
+QPushButton#primaryButton:focus, QPushButton#primaryButton:focus:hover, QDialog QPushButton:default:focus, QDialog QPushButton:default:focus:hover {{
     border: 2px solid {c('text')};
 }}
 QFrame#commandRow QToolButton:focus,
+QFrame#commandRow QToolButton:focus:hover,
 QFrame#commandRow QToolButton#ribbonTab:focus,
+QFrame#commandRow QToolButton#ribbonTab:focus:hover,
 QFrame#commandRow QToolButton#outlineButton:focus,
+QFrame#commandRow QToolButton#outlineButton:focus:hover,
 QFrame#commandRow QToolButton#commandRowFile:focus,
+QFrame#commandRow QToolButton#commandRowFile:focus:hover,
 QFrame#commandRow QToolButton#commandRowHelp:focus,
+QFrame#commandRow QToolButton#commandRowHelp:focus:hover,
 QFrame#runSplit QToolButton#runSplitMain:focus,
+QFrame#runSplit QToolButton#runSplitMain:focus:hover,
 QFrame#runSplit QToolButton#runSplitChevron:focus,
+QFrame#runSplit QToolButton#runSplitChevron:focus:hover,
 QFrame#segmented QToolButton:focus,
+QFrame#segmented QToolButton:focus:hover,
 QToolButton#sectionToggle:focus,
+QToolButton#sectionToggle:focus:hover,
 QToolButton#ribbonButton:focus,
+QToolButton#ribbonButton:focus:hover,
 QToolButton#ribbonButtonLarge:focus,
+QToolButton#ribbonButtonLarge:focus:hover,
+QToolButton#ribbonMoreButton:focus,
+QToolButton#ribbonMoreButton:focus:hover,
 QToolButton#ribbonDisplayChevron:focus,
+QToolButton#ribbonDisplayChevron:focus:hover,
 QToolButton#outlineButton:focus,
 QToolButton#outlineButton:focus:hover,
 QToolButton#chip:focus,
@@ -604,7 +627,7 @@ QToolButton#chipWarning:focus:hover {{
 QTabBar:focus,
 QTabBar#panelTabs:focus,
 QTabBar#labTabs:focus {{
-    border: 1px solid {c('accent')};
+    border: 2px solid {c('accent')};
     border-radius: {r_sm}px;
 }}
 QScrollArea#stageFilmstrip {{
@@ -613,6 +636,7 @@ QScrollArea#stageFilmstrip {{
 }}
 QScrollArea#stageFilmstrip:focus,
 QListWidget:focus,
+QListWidget:focus:hover,
 QListView:focus,
 QTreeView:focus,
 QTableView:focus {{

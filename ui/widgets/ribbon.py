@@ -786,6 +786,7 @@ class CommandRow(QFrame):
         self.btn_run_menu = QToolButton(run_box)
         self.btn_run_menu.setObjectName("runSplitChevron")
         self.btn_run_menu.setFixedHeight(btn_h - 2)
+        self.btn_run_menu.setMinimumWidth(26)
         self.btn_run_menu.setAccessibleName("Run options")
         self.btn_run_menu.setToolTip("Run options")
         chrome.bind_icon(self.btn_run_menu, "chevron-down", size=12)
