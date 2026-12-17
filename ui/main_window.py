@@ -3160,65 +3160,73 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Import Failed", exc.info.safe_message)
 
     def _move_active_file_to_trash(self) -> None:
-        root = self.controller.projects.root
         active = self.controller.tabs.active
-        if root is None or not active or self.controller.is_buffer_read_only(active):
+        if not active or self.controller.is_buffer_read_only(active):
             return
+        self._trash_with_undo(active)
+
+    # -- v2x-claude A15 (Build File 3.2.7): every delete goes to the Recycle Bin with Undo
+    @staticmethod
+    def _os_trash(path: Path) -> Optional[str]:
+        ok, where = QFile.moveToTrash(str(path))
+        return (where or "") if ok else None
+
+    def _trash_with_undo(self, rel: str) -> bool:
+        from application.recycle_bin import UNDO_SECONDS, RecycleBin, TrashError
+
+        root = self.controller.projects.root
+        if root is None or self.controller.projects.read_only:
+            return False
+        rb = getattr(self, "_recycle_bin", None)
+        if rb is None:
+            rb = self._recycle_bin = RecycleBin(self._os_trash)
+        was_open = rel in self.controller.tabs.order
+        dirty_text: Optional[str] = None  # Undo brings back what the lecturer saw
+        if was_open:
+            shown = self.controller.buffer_text(rel)
+            try:
+                on_disk = (root / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                on_disk = None
+            if self.controller.tabs.is_dirty(rel) or shown != on_disk:
+                dirty_text = shown
         try:
-            full_path = resolve_inside(root, active)
-        except AppError:
-            return
-        if not full_path.is_file():
-            return
-        raw_bytes = full_path.read_bytes()
-        # Undo must bring back what the user saw, including unsaved edits.
-        dirty_text: Optional[str] = None
-        if self.controller.tabs.is_dirty(active):
-            dirty_text = self.controller.buffer_text(active)
-        rel_copy = active
-        ok, trash_path = QFile.moveToTrash(str(full_path))
-        if not ok:
-            QMessageBox.warning(
-                self,
-                "Cannot Move to Recycle Bin",
-                f"Windows could not move '{full_path.name}' to the Recycle Bin.",
-            )
-            return
-        self._deleted_file_backup = (full_path, raw_bytes)
-        project_at_delete = root
-        self.controller.close_tab(rel_copy)
+            item = rb.move(root, rel)
+        except TrashError as exc:
+            self.toast.show_toast(str(exc))
+            return False
+        if was_open:
+            self.controller.close_tab(rel)
         self.controller.invalidate_runnable_files()
+        self._refresh_explorer_files()
+        project_at_delete = root
 
-        def _undo_trash() -> None:
-            if self._deleted_file_backup is None:
-                return
+        def _undo() -> None:
             if self.controller.projects.root != project_at_delete:
-                # The project changed since the delete; never restore into another project.
-                self._deleted_file_backup = None
+                return  # never restore into another project
+            try:
+                rb.undo(item)
+            except TrashError as exc:
+                self.toast.show_toast(str(exc))
                 return
-            restore_p, data = self._deleted_file_backup
-            self._deleted_file_backup = None
-            restore_p.parent.mkdir(parents=True, exist_ok=True)
-            moved_back = False
-            if trash_path:
-                try:
-                    shutil.move(str(trash_path), str(restore_p))
-                    moved_back = True
-                except OSError:
-                    moved_back = False
-            if not moved_back:
-                restore_p.write_bytes(data)
             self.controller.invalidate_runnable_files()
-            key = self.controller.open_file(rel_copy, activate=True)
-            if dirty_text is not None:
-                self.controller.replace_buffer_text(key, dirty_text)
-            self.toast.show_toast(f"Restored {restore_p.name}.")
+            self._refresh_explorer_files()
+            if was_open:
+                key = self.controller.open_file(rel, activate=True)
+                if dirty_text is not None:
+                    self.controller.replace_buffer_text(key, dirty_text)
+            self.toast.show_toast(f"Restored {item.original.name}.")
 
-        self.toast.show_toast(
-            f"Moved '{full_path.name}' to Recycle Bin.",
-            duration_ms=8000,
-            undo_callback=_undo_trash,
-        )
+        where = "the Recycle Bin" if item.in_os_bin else "the project's trash folder (.pw/trash)"
+        self.toast.show_toast(f"Moved '{item.original.name}' to {where}.",
+                              duration_ms=UNDO_SECONDS * 1000, undo_callback=_undo)
+        return True
+
+    def _refresh_explorer_files(self) -> None:
+        try:
+            self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+        except Exception:
+            logger.debug("explorer refresh after delete failed", exc_info=True)
 
     def _open_settings_dialog(self, category: str = "") -> None:
         dlg = getattr(self, "_settings_dlg", None)
@@ -3572,17 +3580,7 @@ class MainWindow(QMainWindow):
             self.toast.show_toast(f"Could not rename file: {exc}")
 
     def _delete_project_file(self, rel_path: str) -> None:
-        root = self.controller.projects.root
-        if root is None:
-            return
-        target = root / rel_path
-        if target.is_file():
-            try:
-                target.unlink()
-                self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
-                self.toast.show_toast(f"Deleted {target.name}.")
-            except OSError as exc:
-                self.toast.show_toast(f"Could not delete file: {exc}")
+        self._trash_with_undo(rel_path)  # v2x-claude A15: was a permanent unlink with no Undo
 
     def _navigate_problem(self, delta: int) -> None:
         items = [
