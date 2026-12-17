@@ -7,6 +7,7 @@ from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QRegion
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -18,7 +19,14 @@ from PySide6.QtWidgets import (
 )
 
 from application.presenter_timer import format_clock, timer_display_seconds
-from application.projector_layout import MIRROR_OUTPUT, PROJECTOR_SOURCES, SOURCE_LABELS, ProjectorLayout
+from application.projector_layout import (
+    MIRROR_CODE,
+    MIRROR_CODE_OUTPUT,
+    MIRROR_OUTPUT,
+    PROJECTOR_SOURCES,
+    SOURCE_LABELS,
+    ProjectorLayout,
+)
 from contracts.enums import BackendMode, SessionState, WindowMode
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import PresentationViewState
@@ -79,26 +87,32 @@ class StageModeWindow(QWidget):
 
         self.body = QWidget(self)
         self.body.setObjectName("projectorBody")
-        body = QHBoxLayout(self.body)
+        # Slides on the left; on the right the copied surface above the program output.
+        body = QGridLayout(self.body)
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
+        self._body_grid = body
         root.addWidget(self.body, 1)
 
         self.canvas = _StageCanvas(self.body)
         self.canvas.setMouseTracking(True)
         self.canvas.geometry_changed.connect(self._emit_alignment)
-        body.addWidget(self.canvas, 1)
+        body.addWidget(self.canvas, 0, 0, 2, 1)
 
         self.mirror = ProjectorMirror(self.body)
         self.mirror.setMouseTracking(True)
         self.mirror.hide()
-        body.addWidget(self.mirror, 1)
+        body.addWidget(self.mirror, 0, 1)
 
-        # "Output": program output and the @viz animation, drawn at projector size.
+        # "Output": program output and the @viz animation, drawn at projector size. Under
+        # the code for "Code + Output", so the room reads the output itself, not a copy of
+        # the laptop's terminal with its input box and buttons.
         self.output_view = ProjectorOutputView(self.body)
         self.output_view.setMouseTracking(True)
         self.output_view.hide()
-        body.addWidget(self.output_view, 1)
+        body.addWidget(self.output_view, 1, 1)
+        body.setColumnStretch(0, 1)
+        body.setColumnStretch(1, 1)
         self._layout = ProjectorLayout(source="slides", slides=True, mirror=None)
 
         # Ink and Spotlight live in a top-level tool window that tracks the slide canvas. A
@@ -252,10 +266,17 @@ class StageModeWindow(QWidget):
             return
         self._layout = layout
         self.canvas.setVisible(layout.slides)
-        drawn_here = layout.mirror == MIRROR_OUTPUT
-        self.output_view.setVisible(drawn_here)
-        self.mirror.setVisible(layout.mirror is not None and not drawn_here)
-        self.mirror.set_surface(None if drawn_here else layout.mirror)
+        with_output = layout.mirror in (MIRROR_OUTPUT, MIRROR_CODE_OUTPUT)
+        copied = {MIRROR_CODE_OUTPUT: MIRROR_CODE, MIRROR_OUTPUT: None}.get(layout.mirror, layout.mirror)
+        self.output_view.setVisible(with_output)
+        self.mirror.setVisible(copied is not None)
+        self.mirror.set_surface(copied)
+        grid = self._body_grid
+        rows = (64, 36) if copied is not None and with_output else (0, 1) if with_output else (1, 0)
+        grid.setRowStretch(0, rows[0])
+        grid.setRowStretch(1, rows[1])
+        grid.setColumnStretch(0, 1 if layout.slides else 0)
+        grid.setColumnStretch(1, 1 if (copied is not None or with_output) else 0)
         self._sync_caption()
         self._place_overlay()
         self._emit_alignment()

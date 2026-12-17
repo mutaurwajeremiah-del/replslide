@@ -1,0 +1,244 @@
+"""Regression tests for ReplSlide 2.0.3: the morning hardware check of 2026-12-17."""
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from contracts.enums import SessionState
+
+
+def _pump(n: int = 20) -> None:
+    for _ in range(n):
+        QApplication.processEvents()
+
+
+def _two_screens(w, monkeypatch) -> None:
+    one = list(w.display_manager.descriptors())
+    monkeypatch.setattr(w.display_manager, "descriptors", lambda: one * 2)
+
+
+def _running(w) -> bool:
+    return w.controller.presentation.view_state().session_state is SessionState.RUNNING
+
+
+def test_end_show_from_the_main_window_closes_the_projector_present_opened(teacher_win, monkeypatch) -> None:
+    w = teacher_win
+    _two_screens(w, monkeypatch)
+    w.btn_present.click()
+    _pump()
+    assert _running(w) and w.stage_mode_window.isVisible()
+
+    w.btn_present.click()  # now "End Show"
+    _pump()
+    assert not _running(w)
+    assert not w.stage_mode_window.isVisible(), "the projector stayed up after End Show"
+    assert not w.presenter.view.isVisible()
+
+
+def test_end_show_keeps_a_projector_the_teacher_opened_before_the_show(teacher_win, monkeypatch) -> None:
+    w = teacher_win
+    _two_screens(w, monkeypatch)
+    w.execute_command("view.stage_mode")  # F11 first
+    _pump()
+    assert w.stage_mode_window.isVisible()
+    w.btn_present.click()
+    _pump()
+    w.btn_present.click()
+    _pump()
+    assert not _running(w)
+    assert w.stage_mode_window.isVisible()
+    w.execute_command("view.stage_mode")
+    _pump()
+
+
+def test_present_puts_a_projector_left_on_the_whiteboard_back_on_the_slides(teacher_win, monkeypatch) -> None:
+    w = teacher_win
+    _two_screens(w, monkeypatch)
+    w.controller.settings.set("display.projector_source", "whiteboard")
+    w.btn_present.click()
+    _pump()
+    assert w.controller.settings.get("display.projector_source") == "follow"
+    assert w.stage_mode_window.projector_layout.slides
+
+    # A layout that already shows slides is the teacher's choice and stays.
+    w.btn_present.click()
+    _pump()
+    w.controller.settings.set("display.projector_source", "slides_code")
+    w.btn_present.click()
+    _pump()
+    assert w.controller.settings.get("display.projector_source") == "slides_code"
+
+
+def test_one_screen_present_asks_each_time(teacher_win, monkeypatch) -> None:
+    w = teacher_win
+    answers = ["slides", "presenter", ""]
+    asked: list[str] = []
+
+    def ask() -> str:
+        asked.append("asked")
+        return answers[len(asked) - 1]
+
+    monkeypatch.setattr(w, "_ask_single_screen_present", ask)
+
+    w.btn_present.click()  # Slides only: the projector window on this screen
+    _pump()
+    assert _running(w) and w.stage_mode_window.isVisible() and not w.presenter.view.isVisible()
+    w.btn_present.click()
+    _pump()
+    assert not w.stage_mode_window.isVisible(), "Slides only closes with the show"
+
+    w.btn_present.click()  # Presenter View
+    _pump()
+    assert w.presenter.view.isVisible() and not w.stage_mode_window.isVisible()
+    w.btn_present.click()
+    _pump()
+    assert not w.presenter.view.isVisible()
+
+    w.btn_present.click()  # Stay in ReplSlide: the show runs in the Stage pane
+    _pump()
+    assert _running(w)
+    assert not w.presenter.view.isVisible() and not w.stage_mode_window.isVisible()
+    assert asked == ["asked"] * 3
+
+
+def test_a_show_started_without_present_does_not_ask(teacher_win, monkeypatch) -> None:
+    w = teacher_win
+    monkeypatch.setattr(w, "_ask_single_screen_present", lambda: (_ for _ in ()).throw(AssertionError("asked")))
+    w.controller.presentation.start_show(from_current=True)
+    _pump()
+    assert _running(w)
+
+
+# -- projector views ----------------------------------------------------------------------
+
+def test_code_on_the_projector_fills_the_width_instead_of_a_thin_strip(app) -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+
+    from ui.projector_mirror import ProjectorMirror
+
+    pane = QPixmap(300, 900)  # a tall, narrow code pane
+    pane.fill(QColor("red"))
+    mirror = ProjectorMirror()
+    img = QImage(1600, 450, QImage.Format.Format_RGB32)  # a wide projector
+    img.fill(QColor("black"))
+    p = QPainter(img)
+    mirror._draw_filled(p, pane, QRect(0, 0, 1600, 450), (850, 870), 0)
+    p.end()
+    # Letterboxed, the copy was 150 px wide in the middle; filled, it is 750 px wide
+    # (scaled up at most 2.5x), centred.
+    assert img.pixelColor(450, 225) == QColor("red")
+    assert img.pixelColor(1150, 225) == QColor("red")
+    assert img.pixelColor(200, 225) == QColor("black")
+    assert mirror._tops[0] > 0, "the caret band near the bottom scrolled into view"
+
+
+def test_code_plus_output_draws_the_output_itself_under_the_code(teacher_win, monkeypatch) -> None:
+    w = teacher_win
+    pw = w.stage_mode_window
+    w.execute_command("projector.show_code_output")
+    _pump()
+    assert pw.isVisible()
+    assert pw.mirror.surface == "code"
+    assert pw.output_view.isVisible() and pw.mirror.isVisible()
+    assert pw.output_view.geometry().top() >= pw.mirror.geometry().bottom()
+    assert pw.mirror.height() > pw.output_view.height(), "the code gets more room than the output"
+    assert pw.mirror.width() == pw.body.width()
+    w.execute_command("view.stage_mode")
+    _pump()
+
+
+def test_choosing_whiteboard_or_image_for_the_room_opens_it_on_the_laptop(teacher_win) -> None:
+    from contracts.enums import WorkbenchMode
+
+    w = teacher_win
+    pw = w.stage_mode_window
+    assert w.workbench.mode is WorkbenchMode.CODE
+    w.execute_command("projector.show_whiteboard")
+    _pump()
+    assert w.workbench.mode is WorkbenchMode.BOARD
+    assert w.workbench.wb_host.isVisible(), "the projector copies a live, laid-out board"
+    w.execute_command("projector.show_image")
+    _pump()
+    assert w.workbench.mode is WorkbenchMode.IMAGE and w.workbench.img_host.isVisible()
+    w.execute_command("projector.show_code")
+    _pump()
+    assert w.workbench.mode is WorkbenchMode.CODE
+    w.execute_command("view.stage_mode")
+    _pump()
+
+
+# -- Control: Whole app / Code only --------------------------------------------------------
+
+def test_control_code_or_app_keeps_a_way_back_and_a_way_to_end_the_show(teacher_win) -> None:
+    w = teacher_win
+    w.btn_present.click()  # one screen: the fixture answers "Presenter View"
+    _pump()
+    pc = w.presenter
+    bar = pc.control_bar
+    assert pc.view.isVisible() and not bar.isVisible()
+
+    pc.view.control_actions["code"].trigger()  # Control: Code only (full screen)
+    _pump()
+    assert w.code_focus.active and not pc.view.isVisible()
+    assert bar.isVisible(), "full-screen code hides the status bar: the bar is the way out"
+    assert bar.btn_source.menu() is w.stage_mode_window.source_menu
+
+    bar.btn_back.click()
+    _pump()
+    assert pc.mode == "slides" and pc.view.isVisible()
+    assert not w.code_focus.active, "back to Presenter View leaves full-screen code"
+    assert not bar.isVisible()
+
+    pc.view.control_actions["app"].trigger()  # Control: Whole app
+    _pump()
+    assert bar.isVisible()
+    bar.btn_end.click()
+    _pump()
+    assert _running(w), "the first click only arms End Show"
+    bar.btn_end.click()
+    _pump()
+    assert not _running(w)
+    assert not bar.isVisible() and not pc.view.isVisible()
+
+
+def test_the_show_ending_in_code_only_leaves_no_full_screen_code(teacher_win) -> None:
+    w = teacher_win
+    w.btn_present.click()
+    _pump()
+    w.presenter.view.control_actions["code"].trigger()
+    _pump()
+    assert w.code_focus.active
+    w.controller.presentation.end_show()
+    _pump()
+    assert not w.code_focus.active
+    assert not w.presenter.control_bar.isVisible()
+
+
+# -- title bar -------------------------------------------------------------------------------
+
+def test_title_bar_takes_the_accent_colour_when_windows_shows_accent_title_bars(app, monkeypatch) -> None:
+    import sys
+
+    from PySide6.QtWidgets import QWidget
+
+    import ui.studio_art as art
+
+    calls: list[tuple[int, int]] = []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(art, "_dwm_set", lambda hwnd, attr, value: calls.append((attr, value)) or 0)
+    w = QWidget()
+
+    monkeypatch.setattr(art, "titlebar_accent_colorref", lambda: 0x4C6899)
+    art.apply_windows_titlebar_theme(w, True)
+    # Dark title bar asked for, then the accent caption that keeps Minimise/Maximise visible.
+    assert calls == [(20, 1), (35, 0x4C6899)]
+
+    calls.clear()
+    monkeypatch.setattr(art, "titlebar_accent_colorref", lambda: None)
+    art.apply_windows_titlebar_theme(w, True)
+    assert calls == [(20, 1)], "accent title bars off: Windows draws the dark title bar itself"
+    w.deleteLater()

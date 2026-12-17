@@ -69,8 +69,39 @@ def is_dark_colors(colors: Mapping[str, str]) -> bool:
     return bg.lightnessF() < 0.5
 
 
+_DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+_DWMWA_USE_IMMERSIVE_DARK_MODE_OLD = 19
+_DWMWA_CAPTION_COLOR = 35
+
+
+def _dwm_set(hwnd: int, attribute: int, value: int) -> int:
+    """DwmSetWindowAttribute with a 4-byte value; returns the HRESULT (0 = done)."""
+    val = ctypes.c_int(value)
+    return int(ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(val), ctypes.sizeof(val)))
+
+
+def titlebar_accent_colorref() -> Optional[int]:
+    """The Windows accent colour (0x00BBGGRR) when "Show accent colour on title and window
+    borders" is on, else None."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\DWM") as key:
+            if int(winreg.QueryValueEx(key, "ColorPrevalence")[0]) != 1:
+                return None
+            return int(winreg.QueryValueEx(key, "AccentColor")[0]) & 0xFFFFFF
+    except (OSError, ValueError):
+        return None
+
+
 def apply_windows_titlebar_theme(widget: QWidget, is_dark: bool) -> None:
-    """Ask Windows DWM to tint the native window titlebar to match dark/light mode."""
+    """Ask Windows DWM to tint the native window titlebar to match dark/light mode.
+
+    With "accent colour on title bars" on, a dark title bar drew the Minimise and Maximise
+    glyphs black on black (2.0.3 hardware check): the caption then takes the accent colour,
+    as Windows' own windows do, and all three buttons show."""
     if sys.platform != "win32":
         return
     try:
@@ -79,11 +110,12 @@ def apply_windows_titlebar_theme(widget: QWidget, is_dark: bool) -> None:
         hwnd = int(widget.winId())
         if not hwnd:
             return
-        value = ctypes.c_int(1 if is_dark else 0)
-        dwmapi = ctypes.windll.dwmapi
-        hr = dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(value), ctypes.sizeof(value))
-        if hr != 0:
-            dwmapi.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(value), ctypes.sizeof(value))
+        flag = 1 if is_dark else 0
+        if _dwm_set(hwnd, _DWMWA_USE_IMMERSIVE_DARK_MODE, flag) != 0:
+            _dwm_set(hwnd, _DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, flag)
+        accent = titlebar_accent_colorref()
+        if accent is not None:
+            _dwm_set(hwnd, _DWMWA_CAPTION_COLOR, accent)
     except Exception as exc:  # cosmetic only: an unthemed title bar is harmless
         logging.getLogger(__name__).debug("Title bar theming skipped: %s", exc)
 

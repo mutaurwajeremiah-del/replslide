@@ -42,7 +42,13 @@ from application.keyboard_router import (
     route_key,
 )
 from application.presenter_timer import format_clock, timer_display_seconds
-from application.projector_layout import SOURCE_LABELS, next_source, normalize_source, resolve_layout
+from application.projector_layout import (
+    FOLLOW,
+    SOURCE_LABELS,
+    next_source,
+    normalize_source,
+    resolve_layout,
+)
 from application.workspace_controller import APP_VERSION, WorkspaceController
 from contracts.commands import COMMAND_BY_ID, COMMAND_TABLE
 from contracts.enums import (
@@ -1347,12 +1353,14 @@ class MainWindow(QMainWindow):
             elif cmd_id == "present.start":
                 # U5: Present (button or F5) opens Presenter View; other show starts don't.
                 self._present_command_pending = True
+                self._projector_back_to_slides()
                 self.controller.presentation.start_show(from_current=False)
                 self._hint_projector()
                 self.focus_tip.maybe_show()
             elif cmd_id == "present.start_current":
                 # U5: Present (button or F5) opens Presenter View; other show starts don't.
                 self._present_command_pending = True
+                self._projector_back_to_slides()
                 self.controller.presentation.start_show(from_current=True)
                 self._hint_projector()
                 self.focus_tip.maybe_show()
@@ -1656,6 +1664,9 @@ class MainWindow(QMainWindow):
         running = state.session_state is SessionState.RUNNING
         was_running = getattr(self, "_show_was_running", False)
         self._show_was_running = running
+        if was_running and not running and getattr(self, "_projector_for_show", False):
+            # The projector Present opened goes away with the show (and Presenter View with it).
+            QTimer.singleShot(0, self._exit_stage_mode)
         if was_running and not running and state.ended_outside_on_slide:
             self.toast.show_toast(
                 "The slide show was closed outside ReplSlide (in PowerPoint, or PowerPoint "
@@ -2349,14 +2360,54 @@ class MainWindow(QMainWindow):
         ):
             self._present_command_pending = False
             self._toggle_stage_mode()
+            self._projector_for_show = self.stage_mode_window.isVisible()
             return
-        # One screen: only an explicit Present opens Presenter View. A show started any other
+        # One screen: only an explicit Present asks how to present. A show started any other
         # way stays in the Stage pane, so the lecturer can keep coding with PageDown driving the
         # slides (the mirrored-projector classroom flow).
         requested = getattr(self, "_present_command_pending", False)
         self._present_command_pending = False
-        if requested and not self.stage_mode_window.isVisible():
+        if not requested or self.stage_mode_window.isVisible():
+            return
+        if self.controller.presentation.view_state().session_state is not SessionState.RUNNING:
+            return
+        # On a mirrored projector the class sees this screen, so the teacher picks each time:
+        # their notes (Presenter View) or only the slides.
+        choice = self._ask_single_screen_present()
+        if choice == "presenter":
             self.presenter.open_for_present()
+        elif choice == "slides":
+            self._toggle_stage_mode()
+            self._projector_for_show = self.stage_mode_window.isVisible()
+
+    def _ask_single_screen_present(self) -> str:
+        """One screen: "presenter", "slides", or "" (keep the show in the Stage pane)."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Present on this screen")
+        box.setText("How should the slide show appear on this screen?")
+        box.setInformativeText(
+            "If the projector mirrors this screen, the class sees everything on it, "
+            "including Presenter View's notes."
+        )
+        btn_slides = box.addButton("Slides only", QMessageBox.ButtonRole.AcceptRole)
+        btn_presenter = box.addButton("Presenter View (notes)", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Stay in ReplSlide", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(btn_slides)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is btn_slides:
+            return "slides"
+        if clicked is btn_presenter:
+            return "presenter"
+        return ""
+
+    def _projector_back_to_slides(self) -> None:
+        """Present means "look at the slides": a projector left on a view without slides
+        (Whiteboard, Code, Output, Image) goes back to Follow me, which shows the slides."""
+        chosen = normalize_source(self.controller.settings.get("display.projector_source"))
+        if chosen != FOLLOW and not chosen.startswith("slides"):
+            self.controller.settings.set("display.projector_source", FOLLOW)
+            self._refresh_projector_layout_if_open()
 
     def _end_show_from_presenter(self) -> None:
         """End Show from Presenter View closes Stage Mode (if open) and ends a running show."""
@@ -2429,18 +2480,37 @@ class MainWindow(QMainWindow):
 
     def _projector_surfaces(self, surface: str):
         wb = self.workbench
-        if surface == "code":
-            return [(wb.editor_host, 1.0)]
-        if surface == "code_output":
-            return [(wb.editor_host, 0.64), (self.bottom_panel.console, 0.36)]
+        if surface in ("code", "code_output"):
+            # The output of "Code + Output" is drawn by the projector itself, under the code.
+            return [(wb.editor_host, 1.0, self._editor_caret_band)]
         if surface == "whiteboard":
             return [(wb.wb_host, 1.0)]
         if surface == "image":
             return [(wb.img_host, 1.0)]
         return []
 
+    def _editor_caret_band(self) -> Optional[tuple[int, int]]:
+        """The caret line in the code pane's pixels: the projector keeps it in view."""
+        ed = self.workbench.editor
+        r = ed.cursorRect()
+        top = ed.viewport().mapTo(self.workbench.editor_host, r.topLeft()).y()
+        return (top, top + r.height())
+
     def _set_projector_source(self, key: str) -> None:
-        self.controller.settings.set("display.projector_source", normalize_source(key))
+        source = normalize_source(key)
+        self.controller.settings.set("display.projector_source", source)
+        # Picking a workbench view for the room opens it on the laptop too: the projector
+        # copies the live pane, and a hidden pane gave a stale, stretched picture (2.0.3).
+        wanted = {
+            "code": WorkbenchMode.CODE,
+            "code_output": WorkbenchMode.CODE,
+            "slides_code": WorkbenchMode.CODE,
+            "whiteboard": WorkbenchMode.BOARD,
+            "slides_whiteboard": WorkbenchMode.BOARD,
+            "image": WorkbenchMode.IMAGE,
+        }.get(source)
+        if wanted is not None and self.workbench.mode is not wanted:
+            self.workbench.set_mode(wanted)
         self._refresh_projector_layout()
         if not self.stage_mode_window.isVisible():
             self._toggle_stage_mode()
@@ -2560,6 +2630,7 @@ class MainWindow(QMainWindow):
         self.stage.set_live_elsewhere(False)
 
     def _exit_stage_mode(self) -> None:
+        self._projector_for_show = False
         if self.stage_mode_window.isVisible():
             self._unpin_show()
             self.stage_mode_window.close()

@@ -66,7 +66,9 @@ def test_follow_me_tracks_the_working_surface_and_never_projects_notes(tmp_path:
         w._focus_zone = FocusZone.BOTTOM_PANEL
         w._refresh_projector_layout()
         assert pw.projector_layout.mirror == "code_output"
-        assert len(w._projector_surfaces("code_output")) == 2
+        # 2.0.3: the code is copied; the output under it is drawn by the projector itself.
+        assert len(w._projector_surfaces("code_output")) == 1
+        assert pw.mirror.surface == "code" and pw.output_view.isVisible()
     finally:
         w.close()
 

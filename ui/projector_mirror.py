@@ -12,10 +12,16 @@ from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-# surface name -> widgets to stack top to bottom with their share of the height
-SurfaceProvider = Callable[[str], Sequence[tuple[QWidget, float]]]
+# The part of a surface (top, bottom in its own pixels) that must stay on the projector.
+FocusRange = Callable[[], Optional[tuple[int, int]]]
+
+# surface name -> widgets to stack top to bottom with their share of the height, and
+# optionally the range to keep in view (text surfaces: then the copy fills the width).
+SurfaceProvider = Callable[[str], Sequence[tuple]]
 
 _FRAME_MS = 33
+# A narrow pane filling a wide projector is scaled up at most this much.
+_MAX_UPSCALE = 2.5
 
 
 class ProjectorMirror(QWidget):
@@ -28,7 +34,8 @@ class ProjectorMirror(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._provider: Optional[SurfaceProvider] = None
         self._surface: Optional[str] = None
-        self._frames: list[tuple[QPixmap, float]] = []
+        self._frames: list[tuple[QPixmap, float, Optional[tuple[int, int]]]] = []
+        self._tops: dict[int, float] = {}  # per frame: the source line shown at the top
         self._bg = QColor(Qt.GlobalColor.black)
         self._gap = QColor(Qt.GlobalColor.darkGray)
         self._timer = QTimer(self)
@@ -48,6 +55,7 @@ class ProjectorMirror(QWidget):
     def set_surface(self, surface: Optional[str]) -> None:
         self._surface = surface
         self._frames = []
+        self._tops = {}
         self._sync_timer()
         self.refresh()
 
@@ -60,11 +68,21 @@ class ProjectorMirror(QWidget):
     def refresh(self) -> None:
         if self._provider is None or not self._surface or not self.isVisible():
             return
-        frames: list[tuple[QPixmap, float]] = []
-        for widget, share in self._provider(self._surface):
+        frames: list[tuple[QPixmap, float, Optional[tuple[int, int]]]] = []
+        for entry in self._provider(self._surface):
+            widget, share = entry[0], entry[1]
+            focus_fn = entry[2] if len(entry) > 2 else None
             if widget is None or widget.width() < 2 or widget.height() < 2:
                 continue
-            frames.append((widget.grab(), max(0.05, float(share))))
+            focus = None
+            if focus_fn is not None:
+                try:
+                    focus = focus_fn()
+                except RuntimeError:  # the widget went away mid-refresh
+                    focus = None
+                if focus is None:
+                    focus = (0, 0)
+            frames.append((widget.grab(), max(0.05, float(share)), focus))
         self._frames = frames
         self.update()
 
@@ -76,14 +94,17 @@ class ProjectorMirror(QWidget):
             return
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        total = sum(share for _pm, share in self._frames)
+        total = sum(f[1] for f in self._frames)
         gap = 10 if len(self._frames) > 1 else 0
         avail_h = self.height() - gap * (len(self._frames) - 1)
         y = 0
-        for i, (pm, share) in enumerate(self._frames):
+        for i, (pm, share, focus) in enumerate(self._frames):
             h = int(round(avail_h * share / total)) if i < len(self._frames) - 1 else self.height() - y
             cell = QRect(0, y, self.width(), max(1, h))
-            self._draw_fitted(p, pm, cell)
+            if focus is None:
+                self._draw_fitted(p, pm, cell)
+            else:
+                self._draw_filled(p, pm, cell, focus, i)
             y += h
             if gap and i < len(self._frames) - 1:
                 p.fillRect(QRect(0, y, self.width(), gap), self._gap)
@@ -101,6 +122,34 @@ class ProjectorMirror(QWidget):
         x = cell.x() + (cell.width() - w) / 2.0
         y = cell.y() + (cell.height() - h) / 2.0
         p.drawPixmap(QRectF(x, y, w, h), pm, QRectF(pm.rect()))
+
+    def _draw_filled(self, p: QPainter, pm: QPixmap, cell: QRect, focus: tuple[int, int], idx: int) -> None:
+        """Text surfaces: fill the width so the code is as big as the room can read, and show
+        the band of lines around ``focus``. A tall narrow pane letterboxed into a wide
+        projector left the code as a thin strip in the middle (2.0.3)."""
+        dpr = pm.devicePixelRatio() or 1.0
+        sw, sh = pm.width() / dpr, pm.height() / dpr
+        if sw <= 0 or sh <= 0:
+            return
+        if sw / sh >= cell.width() / max(1, cell.height()):
+            self._draw_fitted(p, pm, cell)  # already wider than the cell: show it whole
+            return
+        scale = min(cell.width() / sw, _MAX_UPSCALE)
+        view_h = min(sh, cell.height() / scale)
+        top = self._tops.get(idx, 0.0)
+        lo, hi = focus
+        margin = min(view_h / 4.0, 48.0)
+        if lo - margin < top:
+            top = lo - margin
+        elif hi + margin > top + view_h:
+            top = hi + margin - view_h
+        top = max(0.0, min(top, sh - view_h))
+        self._tops[idx] = top
+        w = sw * scale
+        x = cell.x() + (cell.width() - w) / 2.0
+        h = view_h * scale
+        y = cell.y() + (cell.height() - h) / 2.0
+        p.drawPixmap(QRectF(x, y, w, h), pm, QRectF(0, top * dpr, sw * dpr, view_h * dpr))
 
     # -- lifecycle --------------------------------------------------------
 

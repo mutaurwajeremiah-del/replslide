@@ -17,6 +17,15 @@ def app() -> QApplication:
 
 
 @pytest.fixture(autouse=True)
+def _one_screen_present_answers_presenter_view(monkeypatch):
+    """One-screen Present asks how to present (2.0.3) in a modal box nobody can click offscreen.
+    Tests answer "Presenter View" unless they set their own answer on the window."""
+    from ui.main_window import MainWindow
+
+    monkeypatch.setattr(MainWindow, "_ask_single_screen_present", lambda self: "presenter")
+
+
+@pytest.fixture(autouse=True)
 def _destroy_closed_windows():
     """Destroy windows a test closed. Closed top-levels otherwise stay alive for the whole
     session, and every stylesheet change re-polishes all of them, so later tests crawl."""
