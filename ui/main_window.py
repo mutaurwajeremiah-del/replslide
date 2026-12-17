@@ -394,6 +394,24 @@ class MainWindow(QMainWindow):
         from ui.board_to_slide import BoardToSlide
 
         self.board_to_slide = BoardToSlide(self)  # P3-26 send to Stage + trace-over underlay
+        # v2x-luna: connect Image controls to project selection, annotations, and Stage state.
+        image_view = self.workbench.image_view
+        image_view.install_controls(self.workbench.im_bar)
+        image_view.set_navigation_provider(self.controller.project_images)
+        image_view.image_selected.connect(
+            lambda path: self.workbench.image_combo.setCurrentIndex(
+                self.workbench.image_combo.findData(str(path))
+            )
+        )
+        image_view.annotations_visible_changed.connect(self.workbench.image_overlay.setVisible)
+        image_view.set_projected_provider(
+            lambda: self.stage.has_temp_slide,
+            lambda: self.stage.lbl_temp_slide.text(),
+        )
+        self.workbench.send_to_stage_requested.connect(
+            lambda source: image_view.refresh_projected() if source == "image" else None
+        )
+        self.stage.temp_slide_closed.connect(image_view.refresh_projected)
         from ui.equation_history import MainWindowEquationHistory
 
         self.equation_history_ui = MainWindowEquationHistory(self)  # P4-32
@@ -3041,6 +3059,8 @@ class MainWindow(QMainWindow):
             self.controller.load_whiteboard(),
             self.controller.project_images(),
         )
+        # v2x-luna: clear stale image controls when the activated project has no images.
+        self.workbench.image_view.refresh_navigation_controls()
         # v2x-luna: refresh Explorer after project activation populates runnable files.
         self.workbench.explorer_sidebar.set_files(
             self._project_rel_files(),

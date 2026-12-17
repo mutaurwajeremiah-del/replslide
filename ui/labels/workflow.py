@@ -75,6 +75,19 @@ READY_NO_UNSAVED_FILES = "No unsaved files."
 READY_ONE_UNSAVED_FILE = "1 file has unsaved changes."
 READY_MANY_UNSAVED_FILES = "{count} files have unsaved changes."
 
+IMAGE_PREVIOUS = "Previous"
+IMAGE_NEXT = "Next"
+IMAGE_PREVIOUS_ACCESSIBLE_NAME = "Show previous project image"
+IMAGE_NEXT_ACCESSIBLE_NAME = "Show next project image"
+IMAGE_PREVIOUS_TOOLTIP = "Show the previous image in this project"
+IMAGE_NEXT_TOOLTIP = "Show the next image in this project"
+IMAGE_SIZE_FORMAT = "{width} × {height} px"
+IMAGE_SIZE_ACCESSIBLE_NAME = "Image size in pixels"
+IMAGE_SHOW_ANNOTATIONS = "Show annotations"
+IMAGE_PROJECTED_LABEL = "Projected"
+IMAGE_PROJECTED_TOOLTIP = "This image is on the Stage."
+IMAGE_TEMP_SLIDE_LABEL_FORMAT = "{name} (temporary slide)"
+
 
 def problem_summary_counts(state: ProblemsViewState) -> tuple[int, int, int, int]:
     """Return active compiler errors, warnings, reference differences, and other items."""
