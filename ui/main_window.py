@@ -229,6 +229,13 @@ def qt_event_to_chord(event: QKeyEvent) -> Optional[KeyChord]:
         return None
 
 
+def _reserve_button_label_widths(buttons) -> None:
+    """Give dialog buttons their label width plus 16 px of padding per side."""
+    for button in buttons:
+        text_width = button.fontMetrics().horizontalAdvance(button.text())
+        button.setMinimumWidth(text_width + 32)
+
+
 class MainWindow(QMainWindow):
     """Top-level ReplSlide desktop shell unifying Home, Workbench, Stage, and Panels."""
 
@@ -2448,6 +2455,8 @@ class MainWindow(QMainWindow):
         btn_slides = box.addButton("Slides only", QMessageBox.ButtonRole.AcceptRole)
         btn_presenter = box.addButton("Presenter View (notes)", QMessageBox.ButtonRole.AcceptRole)
         box.addButton("Stay in ReplSlide", QMessageBox.ButtonRole.RejectRole)
+        # v2x-luna: reserve space for the full label plus 16 px on each side.
+        _reserve_button_label_widths(box.buttons())
         box.setDefaultButton(btn_slides)
         box.exec()
         clicked = box.clickedButton()
