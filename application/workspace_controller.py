@@ -2105,6 +2105,23 @@ class WorkspaceController:
             return []
         return self.projects.recover("review")
 
+    def recovery_diff_for(self, rel_path: str) -> str:
+        """v2x-claude A14: what restoring ``rel_path`` would change (disk vs recovered copy)."""
+        from application.recovery_diff import recovery_diff
+
+        journal, root = self.projects.journal, self.projects.root
+        entry = journal.latest(rel_path) if journal is not None else None
+        if entry is None or root is None:
+            return "No recovered copy of this file."
+        try:
+            recovered = journal.read_snapshot(entry)
+        except Exception:
+            logger.warning("Could not read the recovered copy of %s", rel_path, exc_info=True)
+            return "The recovered copy could not be read."
+        target = root / rel_path
+        disk = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
+        return recovery_diff(rel_path, disk, recovered)
+
     def pending_recovery_candidates(self) -> list[Any]:
         """Return pending crash recovery candidates with direction and snapshot metadata."""
         if self.projects.root is None or self.projects.journal is None:

@@ -3472,7 +3472,7 @@ class MainWindow(QMainWindow):
 
     def _prompt_recovery_dialog(self) -> None:
         candidates = self.controller.pending_recovery_candidates()
-        dlg = RecoveryDialog(candidates, self)
+        dlg = RecoveryDialog(candidates, self, diff_for=self.controller.recovery_diff_for)  # v2x-claude A14
         try:
             if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.choice in ("restore_all", "discard"):
                 restored = self.controller.recover_project(dlg.choice)
