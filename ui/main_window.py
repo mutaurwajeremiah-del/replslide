@@ -1600,7 +1600,7 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.notifications":
                 self.notifications.open_centre(self.btn_notifications)
             elif cmd_id == "view.keyboard_shortcuts":
-                self._open_settings_dialog("Keyboard")
+                self._open_shortcut_editor()  # v2x-neon:
             elif cmd_id == "editor.next_problem":
                 self._navigate_problem(1)
             elif cmd_id == "editor.prev_problem":
@@ -2038,11 +2038,13 @@ class MainWindow(QMainWindow):
             show_live=pres_vs.session_state is SessionState.RUNNING,
             drag_in_progress=False,
             cue_pending=self.cue_ui.pending,
+            program_input_focused=(fw is getattr(self.bottom_panel.console, "input", None)),  # v2x-neon:
         )
 
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
+        scope_overrides = dict(self.controller.settings.get("keyboard.scopes") or {})  # v2x-neon:
         bindings = effective_bindings(overrides)
-        cmd_id = route_key(chord, ctx, bindings)
+        cmd_id = route_key(chord, ctx, bindings, scope_overrides=scope_overrides)  # v2x-neon:
         if str(chord) == "Ctrl+Shift+P" and (cmd_id is None or (cmd_id == "annot.pin_last" and not ov.has_marks())):
             cmd_id = "view.command_palette"
         if cmd_id is None:
@@ -3625,6 +3627,18 @@ class MainWindow(QMainWindow):
             dlg.exec()
         finally:
             dlg.deleteLater()
+
+    def _reload_shortcuts_from_settings(self) -> None:  # v2x-neon:
+        self._build_menus()  # v2x-neon:
+        self._refresh_enablement()  # v2x-neon:
+
+    def _open_shortcut_editor(self) -> None:  # v2x-neon:
+        from ui.dialogs.shortcut_editor_dialog import ShortcutEditorDialog  # v2x-neon:
+        dlg = ShortcutEditorDialog(self.controller.settings, on_saved=self._reload_shortcuts_from_settings, parent=self)  # v2x-neon:
+        try:  # v2x-neon:
+            dlg.exec()  # v2x-neon:
+        finally:  # v2x-neon:
+            dlg.deleteLater()  # v2x-neon:
 
     def _open_about_dialog(self) -> None:
         dlg = AboutLicensesDialog(APP_VERSION, self._third_party_notices, self)

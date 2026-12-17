@@ -116,6 +116,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("run.output_encoding", "Run & Build", "Output encoding", "utf-8", PROJECT, "enum", choices=("utf-8", "oem", "ansi")),
     # Keyboard
     SettingSpec("keyboard.overrides", "Keyboard", "Shortcut overrides (command id -> shortcut)", {}, APP, "dict"),
+    SettingSpec("keyboard.scopes", "Keyboard", "Shortcut scope overrides (command id -> global|presenter|editor)", {}, APP, "dict"),  # v2x-neon:
     # Display
     SettingSpec("display.stage_on_external", "Display", "Stage on external display when available", True, APP, "bool"),
     SettingSpec("display.projector_source", "Display", "Projector shows (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "output", "whiteboard", "image", "slides_code", "slides_whiteboard")),
