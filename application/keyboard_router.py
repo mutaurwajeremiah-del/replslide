@@ -318,6 +318,8 @@ def _apply_scope_gate(
     has_ctrl_alt = {"Ctrl", "Alt"}.issubset(chord.modifiers)
     if ctx.program_input_focused and not has_ctrl_alt:
         return None
+    if command_id == "cue.apply" and ctx.cue_pending and not ctx.program_input_focused:
+        return _show_gated(command_id, ctx)
     if ctx.text_input_focused:
         scope = effective_scope(command_id, scope_overrides)
         if scope in ("global", "presenter") and not has_ctrl_alt:
