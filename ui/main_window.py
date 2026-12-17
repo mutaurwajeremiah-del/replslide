@@ -1661,7 +1661,13 @@ class MainWindow(QMainWindow):
 
         self._refresh_home_data()
         if hasattr(self.workbench, "explorer_sidebar"):
-            self.workbench.explorer_sidebar.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+            # v2x-luna: show Explorer once this project has multiple source files.
+            self.workbench.explorer_sidebar.set_files(
+                self._project_rel_files(),
+                self.controller.tabs.active or "",
+                project_key=state.path,
+                source_file_count=len(self.controller.runnable_project_files()),
+            )
         self._refresh_enablement()
 
     def _on_editor_state(self, state: EditorViewState) -> None:
@@ -3021,6 +3027,13 @@ class MainWindow(QMainWindow):
             self.controller.load_whiteboard(),
             self.controller.project_images(),
         )
+        # v2x-luna: refresh Explorer after project activation populates runnable files.
+        self.workbench.explorer_sidebar.set_files(
+            self._project_rel_files(),
+            self.controller.tabs.active or "",
+            project_key=str(self.controller.projects.root or ""),
+            source_file_count=len(self.controller.runnable_project_files()),
+        )
         self.pages.setCurrentIndex(1)
         self._refresh_enablement()
         if getattr(self.controller.projects, "open_warnings", ()):
@@ -3522,6 +3535,9 @@ class MainWindow(QMainWindow):
                             return
         if line > 0:
             self.workbench.editor.goto_line(line)
+        # v2x-luna: keep Recent synchronized with every existing file-open path.
+        if self.controller.tabs.active:
+            self.workbench.explorer_sidebar.record_recent(self.controller.tabs.active)
 
     def _rename_project_file(self, rel_path: str) -> None:
         root = self.controller.projects.root

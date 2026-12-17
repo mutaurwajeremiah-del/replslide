@@ -39,6 +39,10 @@ PROBLEM_SECTION_COUNT_FORMAT = "{label} ({count})"
 PROBLEM_SECTION_TOGGLE_NAME_FORMAT = "Show or hide {label}"
 PROBLEM_FILE_COUNT_FORMAT = "{name} ({count})"
 
+EXPLORER_FILTER_PLACEHOLDER = "Filter files…"
+EXPLORER_FILTER_ACCESSIBLE_NAME = "Filter project files"
+EXPLORER_RECENT_SECTION = "Recent"
+
 
 def problem_summary_counts(state: ProblemsViewState) -> tuple[int, int, int, int]:
     """Return active compiler errors, warnings, reference differences, and other items."""
