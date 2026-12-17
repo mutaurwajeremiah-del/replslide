@@ -582,6 +582,8 @@ class StagePane(QWidget):
     retry_requested = Signal()
     mode_switch_requested = Signal(object)
     com_fallback_requested = Signal()  # P1-7
+    unblock_requested = Signal()  # v2.1 A13: remove the Mark of the Web, then retry
+    try_powerpoint_requested = Signal()  # v2.1 A13
     stage_mode_requested = Signal()
     stage_alignment_changed = Signal(object, float)
 
@@ -703,6 +705,27 @@ class StagePane(QWidget):
         cbl.addWidget(self.btn_cap_close)
         self.cap_banner.hide()
         root.addWidget(self.cap_banner)
+        # v2.1 A13 (3.1.10): why PowerPoint isn't showing the deck, and the fix.
+        self.open_banner = QFrame(self)
+        self.open_banner.setObjectName("bannerWarning")
+        obl = QHBoxLayout(self.open_banner)
+        obl.setContentsMargins(12, 3, 4, 3)
+        obl.setSpacing(8)
+        self.lbl_open = QLabel("", self.open_banner)
+        self.lbl_open.setWordWrap(True)
+        obl.addWidget(self.lbl_open, 1)
+        self.btn_unblock = QPushButton(L.OPEN_UNBLOCK, self.open_banner)
+        self.btn_unblock.setToolTip(L.OPEN_UNBLOCK_TIP)
+        self.btn_unblock.clicked.connect(self.unblock_requested.emit)
+        obl.addWidget(self.btn_unblock)
+        self.btn_try_powerpoint = QPushButton(L.OPEN_TRY_POWERPOINT, self.open_banner)
+        self.btn_try_powerpoint.clicked.connect(self.try_powerpoint_requested.emit)
+        obl.addWidget(self.btn_try_powerpoint)
+        self.btn_open_close = chrome.tool_button(self.open_banner, icon="x", tip="Dismiss this notice", size=14)
+        self.btn_open_close.clicked.connect(self.open_banner.hide)
+        obl.addWidget(self.btn_open_close)
+        self.open_banner.hide()
+        root.addWidget(self.open_banner)
 
         # Canvas Host + In-Pane AnnotationOverlay
         self.canvas_host = QWidget(self)
@@ -924,6 +947,17 @@ class StagePane(QWidget):
     @property
     def has_temp_slide(self) -> bool:
         return self.canvas.has_temp_slide
+
+    def set_open_problem(self, problem) -> None:
+        """A13: a DeckOpenProblem (info None hides the banner)."""
+        info = getattr(problem, "info", None)
+        if info is None:
+            self.open_banner.hide()
+            return
+        self.lbl_open.setText(info.safe_message)
+        self.btn_unblock.setVisible(bool(getattr(problem, "can_unblock", False)))
+        self.btn_try_powerpoint.setVisible(info.code not in ("DECK_NOT_FOUND",))
+        self.open_banner.show()
 
     def set_projection(self, output: Optional[str]) -> None:
         """None: only a preview here. A name (or ""): live on the projector of that output."""

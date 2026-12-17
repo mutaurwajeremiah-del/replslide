@@ -189,3 +189,9 @@ BACKEND_PICTURES = "Slide pictures"
 BACKEND_PDF = "Slide pictures (PDF)"
 BACKEND_POWERPOINT_TIP = "PowerPoint draws the slides, with its animations."
 BACKEND_PICTURES_TIP = "Pictures of the slides exported from the deck; no animations."
+
+# A13 (3.1.10): deck open problems
+OPEN_UNBLOCK = "Unblock"
+OPEN_UNBLOCK_TIP = "Remove the internet mark from this deck (Properties > Unblock) and open it in PowerPoint again."
+OPEN_TRY_POWERPOINT = "Try PowerPoint again"
+OPEN_UNBLOCK_FAILED = "Couldn't unblock the deck. Right-click it, choose Properties, tick Unblock."

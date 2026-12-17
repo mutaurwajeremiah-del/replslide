@@ -76,3 +76,36 @@ def test_backend_is_named_in_words_and_outline_says_approximate(app) -> None:
     assert names[BackendMode.OUTLINE_ONLY] == L.BACKEND_OUTLINE
     i = combo.findData(BackendMode.OUTLINE_ONLY)
     assert "approximate" in combo.itemData(i, 3).lower()  # Qt.ToolTipRole
+
+
+def test_deck_open_problem_banner_offers_the_fix(app) -> None:
+    """A13: the plain reason stays on the Stage after the fall back; Unblock only for MotW."""
+    from application.deck_open_problem import DeckOpenProblem
+    from contracts.enums import ErrorClass
+    from contracts.errors import ErrorInfo
+
+    boot, win = app
+    stage, c = win.stage, boot.controller
+    assert not stage.open_banner.isVisible()
+    calls: list[str] = []
+    c.retry_powerpoint = lambda: calls.append("retry")
+    c.unblock_deck = lambda: calls.append("unblock") or True
+
+    info = ErrorInfo(ErrorClass.COM_BACKEND, "DECK_UNREADABLE", "Windows couldn't read this deck just now.", "retry", "d")
+    c.bus.publish(DeckOpenProblem(info, r"C:\deck.pptx", BackendMode.OUTLINE_ONLY))
+    _pump()
+    assert stage.open_banner.isVisible() and stage.lbl_open.text().startswith("Windows couldn't read")
+    assert stage.btn_try_powerpoint.isVisible() and not stage.btn_unblock.isVisible()
+    stage.btn_try_powerpoint.click()
+    assert calls == ["retry"]
+
+    blocked = ErrorInfo(ErrorClass.COM_BACKEND, "DECK_BLOCKED", "Windows blocked it.", "unblock", "d")
+    c.bus.publish(DeckOpenProblem(blocked, r"C:\deck.pptx", BackendMode.OUTLINE_ONLY))
+    _pump()
+    assert stage.btn_unblock.isVisible()
+    stage.btn_unblock.click()
+    assert calls == ["retry", "unblock"]
+
+    c.bus.publish(DeckOpenProblem())
+    _pump()
+    assert not stage.open_banner.isVisible()

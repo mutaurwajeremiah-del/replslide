@@ -385,6 +385,12 @@ class MainWindow(QMainWindow):
         from ui.pause_predict import MainWindowPredict  # v2x-claude: Pause & Predict (3.1.13)
 
         self.predict_ui = MainWindowPredict(self)
+        # v2x-claude: A13 deck open problems on the Stage (Build File 3.1.10)
+        from application.deck_open_problem import DeckOpenProblem
+
+        self.controller.bus.subscribe(DeckOpenProblem, self.stage.set_open_problem)
+        self.stage.try_powerpoint_requested.connect(lambda: self.controller.retry_powerpoint())
+        self.stage.unblock_requested.connect(self._unblock_deck)
         from ui.presenter_remote_ui import MainWindowRemote
 
         self.remote_ui = MainWindowRemote(self)  # presenter phone remote (pairing + approve/revoke)
@@ -2547,6 +2553,12 @@ class MainWindow(QMainWindow):
             self._toggle_stage_mode()
         lay = self.stage_mode_window.projector_layout
         self.toast.show_toast("Projector shows: " + SOURCE_LABELS.get(lay.source, lay.source))
+
+    def _unblock_deck(self) -> None:  # v2x-claude A13: only on the lecturer's click
+        import ui.labels.presenter as PL
+
+        if not self.controller.unblock_deck():
+            self.toast.show_toast(PL.OPEN_UNBLOCK_FAILED)
 
     def _presenter_activity(self, key: str) -> None:  # v2x-claude: Presenter View Activities row
         if key == "predict":

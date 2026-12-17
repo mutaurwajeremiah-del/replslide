@@ -427,6 +427,8 @@ def write_minimal_pptx(
     return dest
 
 
+from application.deck_open_problem import DeckOpenProblem  # noqa: E402  v2x-claude A13
+
 _TRANSIENT_COM_OPEN_ERRORS = frozenset({"COM_TIMEOUT", "COM_BUSY", "COM_BACKEND_GONE", "COM_WORKER_STUCK"})
 
 
@@ -1496,6 +1498,8 @@ class WorkspaceController:
         forced_mode: Optional[BackendMode],
     ) -> None:
         """Retry a cold PowerPoint once, then fall back to Outline mode if the open failed."""
+        if st.session_state is not SessionState.ERROR and self.deck_open_problem is not None:
+            self._set_deck_open_problem(None)  # v2x-claude A13: opened fine now, no stale banner
         if (
             st.session_state is SessionState.ERROR
             and st.error is not None
@@ -1520,10 +1524,11 @@ class WorkspaceController:
             if st.error is not None:
                 # Keep the real cause (ACCESS_DENIED, elevation...) for Preflight's diagnosis.
                 self.record_error_code(st.error.code)
-            logger.warning(
+            full = str(deck_path.resolve())
+            logger.warning(  # v2x-claude A13: the full path and HRESULT, not just the name
                 "Primary presentation backend %s failed to open %s (%s: %s); falling back to Outline mode.",
                 backend.mode,
-                deck_path.name,
+                full,
                 st.error.code if st.error is not None else "?",
                 (st.error.detail or st.error.safe_message) if st.error is not None else "",
             )
@@ -1532,6 +1537,32 @@ class WorkspaceController:
             )
             self.presentation.set_backend(fallback_backend)
             self.presentation.open_deck(deck_path, cache_dir=cache_dir)
+            if st.error is not None:
+                self._set_deck_open_problem(DeckOpenProblem(st.error, full, BackendMode.OUTLINE_ONLY))
+
+    # -- v2x-claude A13: say why PowerPoint isn't showing the deck, and offer the fix
+    deck_open_problem: Optional["DeckOpenProblem"] = None
+
+    def _set_deck_open_problem(self, problem: Optional["DeckOpenProblem"]) -> None:
+        self.deck_open_problem = problem
+        self.bus.publish(problem if problem is not None else DeckOpenProblem())
+
+    def retry_powerpoint(self) -> None:
+        """"Try PowerPoint again" after a fall back (the deck reopens on a fresh instance)."""
+        self._set_deck_open_problem(None)
+        self.switch_presentation_mode(BackendMode.COM_LIVE)
+
+    def unblock_deck(self) -> bool:
+        """Remove the Mark of the Web from the deck (only on the lecturer's click), then retry."""
+        from infrastructure.powerpoint.open_diagnosis import unblock
+
+        problem = self.deck_open_problem
+        if problem is None or not problem.path:
+            return False
+        if not unblock(Path(problem.path)):
+            return False
+        self.retry_powerpoint()
+        return True
 
     def switch_presentation_mode(self, mode: BackendMode) -> None:
         """Switch active presentation backend to a user-chosen mode (e.g. COM_STILLS or OUTLINE_ONLY)."""
