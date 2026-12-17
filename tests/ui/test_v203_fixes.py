@@ -237,10 +237,16 @@ def test_title_bar_takes_the_accent_colour_when_windows_shows_accent_title_bars(
     # Dark title bar asked for, then the accent caption that keeps Minimise/Maximise visible.
     assert calls == [(20, 1), (35, 0x4C6899)]
 
+    # Windows drops a caption colour set before the window's first show: set it again
+    # once the event loop has run.
+    _pump()
+    assert calls == [(20, 1), (35, 0x4C6899), (20, 1), (35, 0x4C6899)]
+
     calls.clear()
     monkeypatch.setattr(art, "titlebar_accent_colorref", lambda: None)
     art.apply_windows_titlebar_theme(w, True)
-    assert calls == [(20, 1)], "accent title bars off: Windows draws the dark title bar itself"
+    _pump()
+    assert calls == [(20, 1), (20, 1)], "accent title bars off: Windows draws the dark title bar itself"
     w.deleteLater()
 
 
@@ -267,3 +273,16 @@ def test_the_show_control_bar_stays_where_the_teacher_dragged_it(app) -> None:
     bar.place_on(QRect(0, 0, 1280, 720))  # Control changed again: it does not jump back
     assert bar.pos() == start + QPoint(-300, 500)
     bar.deleteLater()
+
+
+def test_presenter_view_themes_its_own_title_bar(app, monkeypatch) -> None:
+    import ui.studio_art as art
+    from ui.presenter_window import PresenterWindow
+
+    themed: list[object] = []
+    monkeypatch.setattr(art, "apply_windows_titlebar_theme", lambda w, dark: themed.append(w))
+    pv = PresenterWindow()
+    pv.show()
+    _pump()
+    assert pv in themed
+    pv.close()

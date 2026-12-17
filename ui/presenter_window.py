@@ -322,6 +322,14 @@ class PresenterWindow(QWidget):
         if ok and mins > 0:
             self.target_duration_requested.emit(int(mins))
 
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        # Its own title bar: Minimise / Maximise were black on black with Windows' accent
+        # title bars on, like the main window's (2.0.3 live check).
+        from ui.studio_art import apply_windows_titlebar_theme, is_dark_colors
+
+        apply_windows_titlebar_theme(self, is_dark_colors(chrome.current_colors()))
+
     def _on_end_clicked(self) -> None:
         if not self._end_armed:
             self._end_armed = True

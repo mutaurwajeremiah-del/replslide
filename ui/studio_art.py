@@ -101,9 +101,22 @@ def apply_windows_titlebar_theme(widget: QWidget, is_dark: bool) -> None:
 
     With "accent colour on title bars" on, a dark title bar drew the Minimise and Maximise
     glyphs black on black (2.0.3 hardware check): the caption then takes the accent colour,
-    as Windows' own windows do, and all three buttons show."""
+    as Windows' own windows do, and all three buttons show.
+
+    Windows drops a caption colour set before (or during) a window's first show, which is
+    when the app themes itself, so it is set again once the event loop has shown it."""
     if sys.platform != "win32":
         return
+    _apply_titlebar_now(widget, is_dark)
+    try:
+        from PySide6.QtCore import QTimer
+
+        QTimer.singleShot(0, widget, lambda: _apply_titlebar_now(widget, is_dark))
+    except Exception as exc:  # cosmetic only
+        logging.getLogger(__name__).debug("Title bar re-theme not scheduled: %s", exc)
+
+
+def _apply_titlebar_now(widget: QWidget, is_dark: bool) -> None:
     try:
         if widget.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen):
             return
