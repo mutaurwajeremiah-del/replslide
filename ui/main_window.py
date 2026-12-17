@@ -131,6 +131,24 @@ from ui.stage_mode import StageModeWindow
 
 logger = logging.getLogger(__name__)
 
+
+_GEOMETRY_MAGIC = b"\x01\xd9\xd0\xcb"
+
+
+def window_geometry_without_full_screen(blob: bytes) -> bytes:
+    """Qt saved window geometry with its full-screen flag dropped.
+
+    ReplSlide only goes full screen for Code Focus and full-screen code during a show. A
+    window closed in that state was saved full screen, and every later start opened with no
+    title bar or Minimise/Maximise/Close (2.0.3 report). The window then comes back at the
+    size it had before it went full screen; anything else is returned unchanged."""
+    if len(blob) < 46 or blob[:4] != _GEOMETRY_MAGIC or not blob[45] & 0x04:
+        return blob
+    fixed = bytearray(blob)
+    fixed[45] = 0
+    fixed[8:24] = blob[24:40]  # frame rectangle <- the normal (not full-screen) rectangle
+    return bytes(fixed)
+
 _QT_KEY_NAMES: dict[int, str] = {
     int(Qt.Key.Key_Escape): "Esc",
     int(Qt.Key.Key_Tab): "Tab",
@@ -3968,7 +3986,8 @@ class MainWindow(QMainWindow):
             return
         try:
             data = json.loads(self._placement_file().read_text(encoding="utf-8"))
-            geom = QByteArray.fromBase64(str(data.get("geometry", "")).encode("ascii"))
+            raw = bytes(QByteArray.fromBase64(str(data.get("geometry", "")).encode("ascii")).data())
+            geom = QByteArray(window_geometry_without_full_screen(raw))
             if not geom.isEmpty():
                 self.restoreGeometry(geom)
                 self._on_screens_changed()  # clamp if that monitor is gone
@@ -3981,7 +4000,8 @@ class MainWindow(QMainWindow):
         if not bool(self.controller.settings.get("display.restore_window_placement")):
             return
         try:
-            payload = {"geometry": bytes(self.saveGeometry().toBase64()).decode("ascii")}
+            geom = QByteArray(window_geometry_without_full_screen(bytes(self.saveGeometry().data())))
+            payload = {"geometry": bytes(geom.toBase64()).decode("ascii")}
             atomic_write_text(self._placement_file(), json.dumps(payload) + chr(10))
         except Exception as exc:
             logger.debug("Window placement not saved: %s", exc)
