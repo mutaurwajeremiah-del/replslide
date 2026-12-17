@@ -536,7 +536,7 @@ QFrame#ribbonGroup[contextual="true"] {{ background: {c('accent-subtle')}; borde
 QFrame#ribbonDivider {{ background: {c('border')}; border: none; margin: 6px 0 6px 0; }}
 QToolButton#ribbonButton, QToolButton#ribbonButtonLarge, QToolButton#ribbonMoreButton {{ color: {c('text')}; background: transparent; border: 1px solid transparent; border-radius: {r_sm}px; padding: 1px 5px; font-size: {sub}px; }}
 QToolButton#ribbonButtonLarge, QToolButton#ribbonMoreButton {{ padding: 3px 6px; min-width: 44px; min-height: 44px; }}
-QToolButton#ribbonButton, QToolButton#ribbonButtonLarge[display="small"], QToolButton#ribbonButtonLarge[display="icon"] {{ min-height: 24px; max-height: 24px; min-width: 24px; padding: 0 5px; }}
+QToolButton#ribbonButton, QToolButton#ribbonButtonLarge[display="small"], QToolButton#ribbonButtonLarge[display="icon"] {{ min-height: 22px; max-height: 22px; min-width: 22px; padding: 0 5px; }}
 QToolButton#ribbonButton:hover, QToolButton#ribbonButtonLarge:hover, QToolButton#ribbonMoreButton:hover {{ background: {hover_bg}; }}
 QToolButton#ribbonButton:checked, QToolButton#ribbonButtonLarge:checked {{ background: {c('accent-subtle')}; border: 1px solid {c('accent')}; color: {c('accent')}; }}
 QToolButton#ribbonButton:disabled, QToolButton#ribbonButtonLarge:disabled {{ color: {c('text-disabled')}; }}

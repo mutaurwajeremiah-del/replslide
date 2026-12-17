@@ -131,44 +131,50 @@ def apply_workspace_profile(window, profile: WorkspaceProfile) -> float:
     Returns the elapsed time in milliseconds.
     """
     t0 = time.perf_counter()
+    was_updates = window.updatesEnabled()
+    window.setUpdatesEnabled(False)
+    try:
+        # 1. Workbench mode
+        target_mode = _WB_MODE_MAP.get(profile.workbench, WorkbenchMode.CODE)
+        if window.workbench.mode is not target_mode:
+            window.workbench.set_mode(target_mode)
 
-    # 1. Workbench mode
-    target_mode = _WB_MODE_MAP.get(profile.workbench, WorkbenchMode.CODE)
-    if window.workbench.mode is not target_mode:
-        window.workbench.set_mode(target_mode)
+        # 2. Layout & split share
+        if profile.layout == "lab_only":
+            window._maximise_pane("workbench")
+        elif profile.layout == "stage_only":
+            window._maximise_pane("stage")
+        else:
+            window._saved_h_sizes = None
+            if window.workbench.isHidden():
+                window.workbench.show()
+            if window.stage.isHidden():
+                window.stage.show()
+            total = max(800, sum(window.h_splitter.sizes()) or window.width() - 6)
+            window.h_splitter.setSizes(list(split_sizes(total, profile.workbench_share)))
+            window._sync_layout_buttons()
 
-    # 2. Layout & split share
-    if profile.layout == "lab_only":
-        window._maximise_pane("workbench")
-    elif profile.layout == "stage_only":
-        window._maximise_pane("stage")
-    else:
-        window._saved_h_sizes = None
-        if window.workbench.isHidden():
-            window.workbench.show()
-        if window.stage.isHidden():
-            window.stage.show()
-        total = max(800, sum(window.h_splitter.sizes()) or window.width() - 6)
-        window.h_splitter.setSizes(list(split_sizes(total, profile.workbench_share)))
-        window._sync_layout_buttons()
+        # 3. Project Explorer sidebar
+        esb = window.workbench.explorer_sidebar
+        if bool(esb.isVisible()) != bool(profile.explorer_visible):
+            esb.setVisible(bool(profile.explorer_visible))
+            if profile.explorer_visible:
+                esb.set_files(window._project_rel_files(), window.controller.tabs.active or "")
 
-    # 3. Project Explorer sidebar
-    esb = window.workbench.explorer_sidebar
-    if bool(esb.isVisible()) != bool(profile.explorer_visible):
-        esb.setVisible(bool(profile.explorer_visible))
-        if profile.explorer_visible:
-            esb.set_files(window._project_rel_files(), window.controller.tabs.active or "")
+        # 4. Bottom panel
+        bp = window.bottom_panel
+        if bool(bp.isVisible()) and bool(bp.is_collapsed) != bool(profile.bottom_panel_collapsed):
+            bp.set_collapsed(bool(profile.bottom_panel_collapsed))
+        elif bool(bp.is_collapsed) != bool(profile.bottom_panel_collapsed):
+            bp.set_collapsed(bool(profile.bottom_panel_collapsed))
+        if not profile.bottom_panel_collapsed and hasattr(window, "_apply_bottom_panel_size"):
+            window._apply_bottom_panel_size(profile.bottom_panel_size)
 
-    # 4. Bottom panel
-    bp = window.bottom_panel
-    if bool(bp.is_collapsed) != bool(profile.bottom_panel_collapsed):
-        bp.set_collapsed(bool(profile.bottom_panel_collapsed))
-    if not profile.bottom_panel_collapsed and hasattr(window, "_apply_bottom_panel_size"):
-        window._apply_bottom_panel_size(profile.bottom_panel_size)
-
-    # 5. Speaker notes drawer
-    if bool(window.stage.btn_notes.isChecked()) != bool(profile.speaker_notes):
-        window.stage.btn_notes.setChecked(bool(profile.speaker_notes))
+        # 5. Speaker notes drawer
+        if bool(window.stage.btn_notes.isChecked()) != bool(profile.speaker_notes):
+            window.stage.btn_notes.setChecked(bool(profile.speaker_notes))
+    finally:
+        window.setUpdatesEnabled(was_updates)
 
     return (time.perf_counter() - t0) * 1000.0
 

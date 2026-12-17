@@ -78,8 +78,8 @@ class ShortcutEditorDialog(QDialog):
         root.setSpacing(10)
 
         hdr = QLabel(
-            "Double-click a shortcut to rebind. Global shortcuts never hijack typing in the "
-            "code editor or terminal input unless Ctrl+Alt is held.",
+            "Double-click a shortcut to rebind, or click Scope to change scope. Global shortcuts never "
+            "hijack typing in the code editor or terminal input unless Ctrl+Alt is held.",
             self,
         )
         hdr.setObjectName("captionLabel")
@@ -98,6 +98,18 @@ class ShortcutEditorDialog(QDialog):
         self.btn_edit.setAccessibleName("Edit selected command shortcut")
         self.btn_edit.clicked.connect(self._edit_selected)
         top_bar.addWidget(self.btn_edit)
+
+        self.scope_combo = QComboBox(self)
+        self.scope_combo.setAccessibleName("Selected command scope")
+        for scope_name in CANONICAL_SCOPES:
+            self.scope_combo.addItem(scope_name, scope_name)
+        self.scope_combo.currentIndexChanged.connect(self._on_selected_scope_changed)
+        top_bar.addWidget(self.scope_combo)
+
+        self.btn_reset_one = QPushButton("Reset", self)
+        self.btn_reset_one.setAccessibleName("Reset selected command shortcut and scope")
+        self.btn_reset_one.clicked.connect(self._reset_selected)
+        top_bar.addWidget(self.btn_reset_one)
         root.addLayout(top_bar)
 
         self.banner_conflict = QFrame(self)
@@ -110,8 +122,8 @@ class ShortcutEditorDialog(QDialog):
         self.banner_conflict.hide()
         root.addWidget(self.banner_conflict)
 
-        self.table = QTableWidget(len(COMMAND_TABLE), 5, self)
-        self.table.setHorizontalHeaderLabels(["Command", "Category", "Shortcut", "Scope", "Reset"])
+        self.table = QTableWidget(len(COMMAND_TABLE), 4, self)
+        self.table.setHorizontalHeaderLabels(["Command", "Category", "Shortcut", "Scope"])
         self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -122,8 +134,8 @@ class ShortcutEditorDialog(QDialog):
         hdr_view.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hdr_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         hdr_view.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        hdr_view.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.cellDoubleClicked.connect(lambda r, _c: self._prompt_row(r))
+        self.table.cellDoubleClicked.connect(self._on_cell_double_clicked)
+        self.table.currentCellChanged.connect(lambda row, *_rest: self._sync_selection_controls(row))
         root.addWidget(self.table, 1)
 
         footer = QHBoxLayout()
@@ -153,8 +165,10 @@ class ShortcutEditorDialog(QDialog):
         footer.addWidget(self.btn_save)
         root.addLayout(footer)
 
-        self._row_by_cmd: dict[str, int] = {cmd.id: i for i, cmd in enumerate(COMMAND_TABLE)}
         self._populate_table()
+        if COMMAND_TABLE:
+            self.table.selectRow(0)
+            self._sync_selection_controls(0)
 
     # -- Table & conflict evaluation -------------------------------------------------------
 
@@ -165,7 +179,7 @@ class ShortcutEditorDialog(QDialog):
         }
 
     def _populate_table(self) -> None:
-        self._populating = True
+        self.table.setUpdatesEnabled(False)
         try:
             for row, cmd in enumerate(COMMAND_TABLE):
                 lbl_item = QTableWidgetItem(cmd.label)
@@ -180,44 +194,43 @@ class ShortcutEditorDialog(QDialog):
                 sc_item.setData(Qt.ItemDataRole.UserRole, cmd.id)
                 self.table.setItem(row, 2, sc_item)
 
-                combo = QComboBox(self.table)
-                combo.setAccessibleName(f"Scope for {cmd.label}")
-                for scope_name in CANONICAL_SCOPES:
-                    combo.addItem(scope_name, scope_name)
-                active_scope = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
-                combo.setCurrentIndex(max(0, combo.findData(active_scope)))
-                combo.currentIndexChanged.connect(
-                    lambda _idx, cid=cmd.id, cb=combo: self.set_command_scope(cid, str(cb.currentData()))
-                )
-                self.table.setCellWidget(row, 3, combo)
-
-                btn_reset = QPushButton("Reset", self.table)
-                btn_reset.setAccessibleName(f"Reset {cmd.label}")
-                btn_reset.clicked.connect(lambda _c=False, cid=cmd.id: self.reset_command(cid))
-                self.table.setCellWidget(row, 4, btn_reset)
+                scope_val = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
+                self.table.setItem(row, 3, QTableWidgetItem(scope_val))
         finally:
-            self._populating = False
+            self.table.setUpdatesEnabled(True)
         self._refresh_rows_and_conflicts()
         self._apply_filter(self.search_edit.text())
 
+    def _sync_selection_controls(self, row: int) -> None:
+        if not (0 <= row < len(COMMAND_TABLE)):
+            self.scope_combo.setEnabled(False)
+            self.btn_reset_one.setEnabled(False)
+            return
+        cmd = COMMAND_TABLE[row]
+        self.scope_combo.setEnabled(True)
+        scope_val = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
+        idx = self.scope_combo.findData(scope_val)
+        if idx >= 0 and self.scope_combo.currentIndex() != idx:
+            self.scope_combo.blockSignals(True)
+            self.scope_combo.setCurrentIndex(idx)
+            self.scope_combo.blockSignals(False)
+        self.btn_reset_one.setEnabled(cmd.id in self._overrides or cmd.id in self._scopes)
+
     def _refresh_rows_and_conflicts(self) -> None:
         by_cmd = self._effective_map()
-        for row, cmd in enumerate(COMMAND_TABLE):
-            sc = by_cmd[cmd.id]
-            item = self.table.item(row, 2)
-            if item is not None:
-                item.setText(sc or "—")
-            combo = self.table.cellWidget(row, 3)
-            if isinstance(combo, QComboBox):
-                target = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
-                idx = combo.findData(target)
-                if idx >= 0 and combo.currentIndex() != idx:
-                    combo.blockSignals(True)
-                    combo.setCurrentIndex(idx)
-                    combo.blockSignals(False)
-            btn = self.table.cellWidget(row, 4)
-            if isinstance(btn, QPushButton):
-                btn.setEnabled(cmd.id in self._overrides or cmd.id in self._scopes)
+        self.table.setUpdatesEnabled(False)
+        try:
+            for row, cmd in enumerate(COMMAND_TABLE):
+                sc = by_cmd[cmd.id]
+                sc_item = self.table.item(row, 2)
+                if sc_item is not None:
+                    sc_item.setText(sc or "—")
+                scope_item = self.table.item(row, 3)
+                if scope_item is not None:
+                    scope_item.setText(self._scopes.get(cmd.id, canonical_scope(cmd.scope)))
+        finally:
+            self.table.setUpdatesEnabled(True)
+        self._sync_selection_controls(self.table.currentRow())
 
         conflicts = audit_shortcuts(
             {cid: sc for cid, sc in by_cmd.items() if sc},
@@ -269,7 +282,7 @@ class ShortcutEditorDialog(QDialog):
         self._refresh_rows_and_conflicts()
 
     def set_command_scope(self, command_id: str, scope: str) -> None:
-        if command_id not in COMMAND_BY_ID or getattr(self, "_populating", False):
+        if command_id not in COMMAND_BY_ID:
             return
         norm = str(scope or "").strip().casefold()
         if norm not in CANONICAL_SCOPES:
@@ -308,6 +321,27 @@ class ShortcutEditorDialog(QDialog):
         self._on_saved()
 
     # -- Slots -----------------------------------------------------------------------------
+
+    def _on_selected_scope_changed(self, _idx: int) -> None:
+        row = self.table.currentRow()
+        if 0 <= row < len(COMMAND_TABLE):
+            self.set_command_scope(COMMAND_TABLE[row].id, str(self.scope_combo.currentData()))
+
+    def _reset_selected(self) -> None:
+        row = self.table.currentRow()
+        if 0 <= row < len(COMMAND_TABLE):
+            self.reset_command(COMMAND_TABLE[row].id)
+
+    def _on_cell_double_clicked(self, row: int, col: int) -> None:
+        if not (0 <= row < len(COMMAND_TABLE)):
+            return
+        if col == 3:
+            cmd = COMMAND_TABLE[row]
+            cur = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
+            nxt = CANONICAL_SCOPES[(CANONICAL_SCOPES.index(cur) + 1) % len(CANONICAL_SCOPES)]
+            self.set_command_scope(cmd.id, nxt)
+            return
+        self._prompt_row(row)
 
     def _edit_selected(self) -> None:
         row = self.table.currentRow()

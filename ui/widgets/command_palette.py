@@ -107,6 +107,7 @@ class CommandPaletteDialog(QDialog):
         self._shortcuts_provider = shortcuts_provider
         self._recent_keys: list[str] = []
         self._cached_symbols: Optional[list[tuple[str, str, int, str]]] = None
+        self._clamped_once = False
 
         self.setMinimumSize(580, 400)
         lay = QVBoxLayout(self)
@@ -135,6 +136,8 @@ class CommandPaletteDialog(QDialog):
         lay.addWidget(self.list_results, 1)
 
         clamp_dialog_to_screen(self)
+        self.ensurePolished()
+        self._clamped_once = True
 
     def record_recent(self, key: str) -> None:
         """Record a recently executed item key for top-of-list prioritization."""
@@ -152,7 +155,9 @@ class CommandPaletteDialog(QDialog):
         self.ed_query.setText(initial_text)
         self.ed_query.blockSignals(False)
         self._refresh(initial_text)
-        clamp_dialog_to_screen(self)
+        if not self._clamped_once:
+            clamp_dialog_to_screen(self)
+            self._clamped_once = True
         self.show()
         self.raise_()
         self.activateWindow()
@@ -337,12 +342,59 @@ class CommandPaletteDialog(QDialog):
         if q.startswith(">"):
             entries = self._command_entries(q[1:].strip())
             entries.sort(key=lambda pair: -pair[0])
-            return [e for _, e in entries[:50]]
+            return [e for _, e in entries[:40]]
 
         if q.startswith("@"):
             entries = self._symbol_entries(q[1:].strip())
             entries.sort(key=lambda pair: -pair[0])
-            return [e for _, e in entries[:50]]
+            return [e for _, e in entries[:40]]
+
+        # Fast empty-query path: keep open_mode("") well under 100 ms even on large projects.
+        if not q:
+            fast: list[tuple[int, PaletteEntry]] = []
+            seen_keys: set[str] = set()
+            recent_cmd_ids = {k[4:] for k in self._recent_keys if k.startswith("cmd:")}
+            shortcuts = self._shortcuts_provider()
+            for spec in COMMAND_TABLE:
+                if spec.id in recent_cmd_ids or len(fast) < 20:
+                    key = f"cmd:{spec.id}"
+                    seen_keys.add(key)
+                    en, reason = self._enablement_provider(spec.id)
+                    sc_str = shortcuts.get(spec.id, spec.shortcut or "")
+                    label = f"{spec.label}    [{sc_str}]" if sc_str else spec.label
+                    fast.append(
+                        (
+                            self._recent_boost(key) + (15 if en else -50),
+                            PaletteEntry("command", label, "" if en else reason, spec.id, enabled=en, key=key, shortcut=sc_str),
+                        )
+                    )
+            for path in tuple(self._files_provider())[:15]:
+                key = f"file:{path}"
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    fast.append((self._recent_boost(key) + 10, PaletteEntry("file", path, "File", (path, 0), key=key)))
+            for s in tuple(self._slides_provider())[:10]:
+                key = f"slide:{s.index}"
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    fast.append(
+                        (
+                            self._recent_boost(key) + 5,
+                            PaletteEntry("slide", f"#{s.index} {s.title or f'Slide {s.index}'}", "Hidden" if s.hidden else "Slide", s.index, key=key),
+                        )
+                    )
+            for name, path, line, kind in tuple(self._symbols())[:10]:
+                key = f"sym:{path}:{name}:{line}"
+                if key not in seen_keys:
+                    seen_keys.add(key)
+                    fast.append(
+                        (
+                            self._recent_boost(key) + 5,
+                            PaletteEntry("symbol", f"@{name}", f"{kind} · {path}:{line}", (path, line), key=key),
+                        )
+                    )
+            fast.sort(key=lambda pair: -pair[0])
+            return [e for _, e in fast[:40]]
 
         # File:line quick-open jump when query explicitly contains ':' + digits
         if ":" in q:
@@ -350,7 +402,7 @@ class CommandPaletteDialog(QDialog):
             if line_part.strip().isdigit():
                 entries = self._file_entries(file_part.strip(), int(line_part))
                 entries.sort(key=lambda pair: -pair[0])
-                return [e for _, e in entries[:50]]
+                return [e for _, e in entries[:40]]
 
         # Natural "go to slide <N>" jump
         if _GOTO_SLIDE_RE.match(q.strip()):
@@ -365,19 +417,23 @@ class CommandPaletteDialog(QDialog):
         unified.extend(self._slide_entries(q))
         unified.extend(self._symbol_entries(q))
         unified.sort(key=lambda pair: -pair[0])
-        return [e for _, e in unified[:60]]
+        return [e for _, e in unified[:40]]
 
     def _refresh(self, text: str) -> None:
-        self.list_results.clear()
-        for entry in self._build_entries(text):
-            lbl = entry.label if not entry.detail else f"{entry.label}  —  {entry.detail}"
-            it = QListWidgetItem(lbl)
-            it.setData(Qt.ItemDataRole.UserRole, entry)
-            if not entry.enabled:
-                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
-            self.list_results.addItem(it)
-        if self.list_results.count():
-            self.list_results.setCurrentRow(0)
+        self.list_results.setUpdatesEnabled(False)
+        try:
+            self.list_results.clear()
+            for entry in self._build_entries(text):
+                lbl = entry.label if not entry.detail else f"{entry.label}  —  {entry.detail}"
+                it = QListWidgetItem(lbl)
+                it.setData(Qt.ItemDataRole.UserRole, entry)
+                if not entry.enabled:
+                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+                self.list_results.addItem(it)
+            if self.list_results.count():
+                self.list_results.setCurrentRow(0)
+        finally:
+            self.list_results.setUpdatesEnabled(True)
 
     def _activate_current(self) -> None:
         it = self.list_results.currentItem()

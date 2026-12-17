@@ -146,17 +146,21 @@ def test_infinite_loop_stops_within_1s_on_timeout(tmp_path: Path) -> None:
 
 
 def test_2gb_allocation_stopped_by_memory_limit_within_1s(tmp_path: Path) -> None:
-    code = "b = bytearray(2 * 1024 * 1024 * 1024)\nprint('ALLOC_OK', len(b))\n"
-    t0 = time.perf_counter()
+    code = "print('READY', flush=True)\nb = bytearray(2 * 1024 * 1024 * 1024)\nprint('ALLOC_OK', len(b))\n"
     handle, out, _err, done, res = _run_script(
         tmp_path,
         code,
         memory_limit_bytes=256 * 1024 * 1024,
     )
+    deadline = time.perf_counter() + 5.0
+    while b"READY" not in out and time.perf_counter() < deadline:
+        time.sleep(0.01)
+    assert b"READY" in out
+    t_alloc = time.perf_counter()
     assert done.wait(timeout=2.0)
+    assert (time.perf_counter() - t_alloc) <= 1.0
     assert b"ALLOC_OK" not in out
     assert int(res["code"]) != 0
-    assert (time.perf_counter() - t0) <= 2.0
 
 
 def test_normal_program_unaffected_and_output_cap_enforced(tmp_path: Path) -> None:
