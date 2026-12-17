@@ -69,7 +69,10 @@ def _visible_after(st: PresentationViewState, index: int) -> Optional[int]:
     return None
 
 
-def current_peek(st: PresentationViewState) -> Optional[SlidePeek]:
+def slide_picture_peek(st: PresentationViewState) -> Optional[SlidePeek]:
+    """The current slide's exported picture. Not what the projector shows (it may show code
+    or a board): the Presenter View uses it only as the labelled fallback when the live
+    PowerPoint window can't be captured, and for the slide strip."""
     if st.slide_index <= 0:
         return None
     s = _summary(st, st.slide_index)
@@ -119,6 +122,57 @@ def private_notes(notes_markdown: str, st: PresentationViewState) -> str:
     if section:
         return section
     return st.current_notes.strip()
+
+
+# ---------------------------------------------------------------- v2.1 console rules
+
+def badge_for(chosen_source: object) -> str:
+    """"following" when the projector follows the lecturer (Follow me), else "fixed"."""
+    from application.projector_layout import FOLLOW, normalize_source
+
+    return "following" if normalize_source(chosen_source) == FOLLOW else "fixed"
+
+
+def parse_slide_jump(typed: str, slide_count: int) -> Optional[int]:
+    """Digits typed in the Presenter View, then Enter: the slide to go to (PowerPoint
+    behaviour), or None when the number is not a slide of this deck."""
+    text = (typed or "").strip()
+    if not text.isdigit() or len(text) > 4:
+        return None
+    n = int(text)
+    return n if 1 <= n <= max(0, int(slide_count)) else None
+
+
+@dataclass(frozen=True)
+class TimerReadout:
+    elapsed: str
+    remaining: Optional[str]  # None: no target, so no remaining time and no schedule label
+    target: Optional[str]
+    over: bool
+
+
+def timer_readout(timer: TimerState) -> TimerReadout:
+    from application.presenter_timer import format_clock
+
+    p = pacing(timer)
+    if p.remaining_s is None:
+        return TimerReadout(format_clock(p.elapsed_s), None, None, False)
+    return TimerReadout(
+        format_clock(p.elapsed_s),
+        format_clock(abs(p.remaining_s)),
+        format_clock(float(timer.target_s or 0)),
+        p.remaining_s < 0,
+    )
+
+
+@dataclass(frozen=True)
+class ShowSnapshot:
+    """What the room was looking at when the projector dropped, restored when it returns."""
+
+    source: str  # the "Students see" setting (may be follow)
+    mode: str  # the "My screen" choice
+    slide: int
+    step: int
 
 
 # ---------------------------------------------------------------- screens

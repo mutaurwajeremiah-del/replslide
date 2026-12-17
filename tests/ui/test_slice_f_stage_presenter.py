@@ -107,10 +107,13 @@ def test_presenter_view_conditional_pacing_notes_zoom_and_two_click_end(stage_wi
     view.btn_notes_smaller.click()
     assert view.notes.font().pixelSize() == before_px
 
-    # Two-click End Show
+    # v2.1: End show asks in a bar (Keep presenting / End show) that never expires
     ended: list[str] = []
     view.end_show_requested.connect(lambda: ended.append("ended"))
     view.btn_end.click()
-    assert ended == [] and view.btn_end.text() == "Confirm End Show"
+    assert ended == [] and view.asking_end
+    view.btn_keep.click()
+    assert ended == [] and not view.asking_end
     view.btn_end.click()
-    assert ended == ["ended"] and view.btn_end.text() == "End Show"
+    view.btn_end_confirm.click()
+    assert ended == ["ended"] and not view.asking_end

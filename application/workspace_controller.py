@@ -618,6 +618,17 @@ class WorkspaceController:
             gui_dispatch=self._gui_dispatch,
             results_path=lambda: (self.projects.root / ".pw" / "poll_results.jsonl") if self.projects.root else None,
         )
+        # v2x-claude: Pause & Predict (Build File 3.1.13) on top of the poll; totals only.
+        from application.pause_predict import PredictService
+        from application.polls import PollViewState
+
+        self.predict = PredictService(
+            self.polls,
+            self.share,
+            publish=self.bus.publish,
+            results_path=lambda: (self.projects.root / ".pw" / "predict_results.jsonl") if self.projects.root else None,
+        )
+        self.bus.subscribe(PollViewState, self.predict.on_poll)
 
         # P3-28 optional language services: opt-in, discovered on PATH, never required.
         self.language_services = LanguageServices(

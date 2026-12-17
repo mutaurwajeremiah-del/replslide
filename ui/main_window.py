@@ -382,6 +382,9 @@ class MainWindow(QMainWindow):
         from ui.polls import MainWindowPolls
 
         self.polls_ui = MainWindowPolls(self)  # P3-25 polls on the Stage
+        from ui.pause_predict import MainWindowPredict  # v2x-claude: Pause & Predict (3.1.13)
+
+        self.predict_ui = MainWindowPredict(self)
         from ui.presenter_remote_ui import MainWindowRemote
 
         self.remote_ui = MainWindowRemote(self)  # presenter phone remote (pairing + approve/revoke)
@@ -398,6 +401,7 @@ class MainWindow(QMainWindow):
         self._subscribe_bus_and_signals()
         self.cue_ui = CueUi(self, chrome.tool_button)  # P1-1 Lecture Cue Engine
         self.presenter = PresenterCoordinator(self)  # P1-2 dual-display Presenter Command Center
+        self.presenter.set_activity_source(self.predict_ui.current)  # v2x-claude: Activities pressed state
         self.context_menus = ContextMenus(self)  # P1-3
         self.context_menus.install()
         self.pace_along = PaceAlong(self)  # P2-12
@@ -1500,6 +1504,8 @@ class MainWindow(QMainWindow):
                 self.share_ui.toggle_join_slide()
             elif cmd_id == "share.poll":
                 self.polls_ui.start()
+            elif cmd_id == "share.predict":  # v2x-claude: Pause & Predict (3.1.13)
+                self.predict_ui.toggle()
             elif cmd_id == "share.remote":
                 self.remote_ui.open()
             elif cmd_id == "share.remote_revoke":
@@ -2542,6 +2548,15 @@ class MainWindow(QMainWindow):
         lay = self.stage_mode_window.projector_layout
         self.toast.show_toast("Projector shows: " + SOURCE_LABELS.get(lay.source, lay.source))
 
+    def _presenter_activity(self, key: str) -> None:  # v2x-claude: Presenter View Activities row
+        if key == "predict":
+            self.predict_ui.toggle()
+        elif key == "poll":
+            if self.controller.polls.poll is not None and not self.predict_ui.active:
+                self.controller.polls.end()  # pressed again: end the running poll
+            else:
+                self.polls_ui.start()
+
     def _refresh_projector_layout(self, *_args) -> None:
         chosen = normalize_source(self.controller.settings.get("display.projector_source"))
         layout = resolve_layout(
@@ -2552,6 +2567,9 @@ class MainWindow(QMainWindow):
         )
         self.stage_mode_window.set_projector_layout(layout, chosen)
         self._refresh_projector_caption()
+        presenter = getattr(self, "presenter", None)  # v2x-claude: "Students see" + badge in words
+        if presenter is not None:
+            presenter.sync_header()
 
     # -- projector caption: which code file the room is looking at ------------
 

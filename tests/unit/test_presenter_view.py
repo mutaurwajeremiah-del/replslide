@@ -5,10 +5,10 @@ from application.presenter_view import (
     PacingLevel,
     ScreenInfo,
     choose_presenter_screen,
-    current_peek,
     next_peek,
     pacing,
     private_notes,
+    slide_picture_peek,
     slide_section,
 )
 from contracts.view_states import PresentationViewState, SlideSummary, TimerState
@@ -39,7 +39,7 @@ def _state(**kw) -> PresentationViewState:
 def test_next_peek_prefers_next_build_then_next_visible_slide() -> None:
     st = _state(step_index=0, step_count=2)
     assert next_peek(st).caption == "Next: build 1 of 2"
-    assert current_peek(st).caption == "Slide 2 of 4 · build 0 of 2"
+    assert slide_picture_peek(st).caption == "Slide 2 of 4 · build 0 of 2"
     st2 = _state(step_index=2, step_count=2)
     nxt = next_peek(st2)
     assert (nxt.slide, nxt.title, nxt.caption) == (4, "Wrap-up", "Next: slide 4")  # skips hidden 3

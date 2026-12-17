@@ -143,6 +143,26 @@ PREDICT_NO_MATCH = "The output matches none of the options."
 PREDICT_CLOSE = "Close"
 VOTE_1 = "Vote 1"
 VOTE_2 = "Vote 2"
+PREDICT_CARD_TITLE = "Predict the output"
+PREDICT_CARD_HINT = "Answer on your phone, or raise your hand when asked."
+PREDICT_SHOW_CARD = "Question on projector"
+PREDICT_PHONES_OFF = "Classroom Share is off: count hands"
+PREDICT_WHY = "Why"
+PREDICT_START = "Start"
+PREDICT_QUESTION = "Question"
+PREDICT_OPTIONS = "Options (one per line)"
+PREDICT_EXPLANATION = "Why the answer is right (only you see this)"
+PREDICT_TYPE_NEW = "Type a new question"
+PREDICT_SAVED = "Pause & Predict totals saved (no names or devices)."
+PREDICT_HANDS_TIP = "Type how many hands went up for each option; they add to the phone votes."
+
+
+def slide_position(index: int, count: int) -> str:
+    return f"Slide {index} of {count}"
+
+
+def slide_position_short(index: int, count: int) -> str:
+    return f"{index} / {count}"
 
 
 def output_matches(letter: str) -> str:

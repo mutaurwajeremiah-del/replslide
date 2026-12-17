@@ -265,7 +265,7 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("view.stage_mode", "Projector (ReplSlide Stage)", "F11", "Window", "project open"),
     CommandSpec("projector.next_source", "Projector: Next View", "Ctrl+Alt+P", "Window", "project open"),
     CommandSpec("projector.show_follow", "Projector Shows: Follow Me", None, "Window", "project open"),
-    CommandSpec("projector.show_slides", "Projector Shows: Slides", None, "Window", "project open"),
+    CommandSpec("projector.show_slides", "Back to slides (students see slides)", "Ctrl+Alt+S", "Window", "project open"),  # v2.1 A3
     CommandSpec("projector.show_code", "Projector Shows: Code", None, "Window", "project open"),
     CommandSpec("projector.show_code_output", "Projector Shows: Code + Output", None, "Window", "project open"),
     CommandSpec("projector.show_output", "Projector Shows: Output", None, "Window", "project open"),
@@ -339,6 +339,7 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("share.stop", "Stop Classroom Share", None, "App", "always"),  # P3-24
     CommandSpec("share.join_slide", "Show / Hide Class Join Slide", "Ctrl+Alt+J", "App", "always"),  # QR on the projector
     CommandSpec("share.poll", "Start Poll…", None, "Project", "project open"),  # P3-25
+    CommandSpec("share.predict", "Pause & Predict…", "Ctrl+Shift+Q", "App", "always"),  # v2.1 A11 (3.1.13)
     CommandSpec("share.remote", "Connect Presenter Phone…", None, "Project", "project open"),  # presenter remote
     CommandSpec("share.remote_revoke", "Disconnect Presenter Phone", None, "App", "always"),  # presenter remote
     CommandSpec("tools.language_services", "Language Services…", None, "App", "always"),  # P3-28

@@ -57,6 +57,7 @@ _HIDDEN_KEYS = frozenset(
         "editor.line_ending",
         "annotation.palette",
         "annotation.pen_pressure",
+        "presenter.splitter_state",  # v2x-claude: remembered layout, not a preference
     }
 )
 
