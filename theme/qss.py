@@ -313,12 +313,13 @@ QLabel#crumbTitle {{ color: {c('text')}; font-size: {body}px; font-weight: 600; 
 QLabel#ribbonGroupCaption {{ color: {c('text-muted')}; font-size: {caption}px; font-weight: 500; }}
 QLabel#ribbonGroupCaptionContextual {{ color: {c('accent')}; font-size: {caption}px; font-weight: 600; }}
 QLabel#eyebrowPill {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('border')}; border-radius: {r_sm}px; padding: 2px 10px; font-size: {caption}px; font-weight: 600; letter-spacing: 0.6px; }}
-QLabel#chip {{ color: {c('text-muted')}; background: {c('surface-elevated')}; border: 1px solid {c('border')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
+QLabel#chip, QToolButton#chip {{ color: {c('text-muted')}; background: {c('surface-elevated')}; border: 1px solid {c('border')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
 QLabel#chipAccent {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
-QLabel#chipSuccess {{ color: {c('success')}; background: {c('success-bg')}; border: 1px solid {c('success')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
-QLabel#chipWarning {{ color: {c('warning')}; background: {c('warning-bg')}; border: 1px solid {c('warning')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
+QLabel#chipSuccess, QToolButton#chipSuccess {{ color: {c('success')}; background: {c('success-bg')}; border: 1px solid {c('success')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
+QLabel#chipWarning, QToolButton#chipWarning {{ color: {c('warning')}; background: {c('warning-bg')}; border: 1px solid {c('warning')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
 QLabel#chipError {{ color: {c('error')}; background: {c('error-bg')}; border: 1px solid {c('error')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
 QLabel#chipLive {{ color: {c('live')}; background: {c('live-bg')}; border: 1px solid {c('live')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
+QToolButton#chip:hover, QToolButton#chipSuccess:hover, QToolButton#chipWarning:hover {{ background: {hover_bg}; min-height: 24px; }}
 QLabel#mutedLabel, QLabel#captionLabel {{ color: {c('text-muted')}; }}
 QLabel#captionLabel {{ font-size: {caption}px; }}
 QLabel#fieldLabel {{ color: {c('text')}; font-size: {sub}px; font-weight: 600; }}
@@ -589,7 +590,15 @@ QFrame#segmented QToolButton:focus,
 QToolButton#sectionToggle:focus,
 QToolButton#ribbonButton:focus,
 QToolButton#ribbonButtonLarge:focus,
-QToolButton#ribbonDisplayChevron:focus {{
+QToolButton#ribbonDisplayChevron:focus,
+QToolButton#outlineButton:focus,
+QToolButton#outlineButton:focus:hover,
+QToolButton#chip:focus,
+QToolButton#chip:focus:hover,
+QToolButton#chipSuccess:focus,
+QToolButton#chipSuccess:focus:hover,
+QToolButton#chipWarning:focus,
+QToolButton#chipWarning:focus:hover {{
     border: 2px solid {c('accent')};
 }}
 QTabBar:focus,

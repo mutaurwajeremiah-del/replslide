@@ -160,7 +160,7 @@ def test_run_split_and_dropdown(teacher_win, monkeypatch) -> None:
     assert [r.item.command_id for r in pop.row_widgets] == [e.command_id for e in rm.RUN_MENU if e.command_id != "-"]
     pop.close_popover()
     assert real  # main part is wired to run.run
-    assert _chrome(w).command_row.btn_run.text() == "Run"
+    assert _chrome(w).command_row.btn_run.text().startswith("Run program")
 
 
 def test_display_options_persist_and_ctrl_f1_toggles(teacher_win) -> None:
@@ -222,7 +222,7 @@ def test_f10_focuses_the_command_row(teacher_win) -> None:
 def test_present_button_lives_on_the_command_row(teacher_win) -> None:
     w = teacher_win
     assert w.btn_present.parentWidget() is _chrome(w).command_row
-    assert w.btn_present.text() in ("Present", "End Show")
+    assert w.btn_present.text().startswith("Present lesson") or w.btn_present.text() == "End Show"
 
 
 def test_ribbon_buttons_are_ribbon_buttons(teacher_win) -> None:

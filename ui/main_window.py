@@ -616,7 +616,21 @@ class MainWindow(QMainWindow):
         self.workspace_picker = WorkspaceProfilePicker(rc.utility_row)  # v2x-neon:
         rc.mount_utility_left(self.workspace_picker)  # v2x-neon:
         self.workspace_profile_coordinator = WorkspaceProfileCoordinator(self, self.workspace_picker)  # v2x-neon:
+        self._refresh_shell_chips()  # v2x-neon:
         page_layout.insertWidget(0, rc)
+
+    def _refresh_shell_chips(self) -> None:  # v2x-neon:
+        from ui.widgets.ribbon import format_projector_chip, format_toolchain_chip  # v2x-neon:
+        if not hasattr(self, "ribbon_chrome"):  # v2x-neon:
+            return  # v2x-neon:
+        active_path = getattr(self, "_caption_active", "") or ""  # v2x-neon:
+        if hasattr(self.controller, "environment_view"):  # v2x-neon:
+            env = self.controller.environment_view()  # v2x-neon:
+            tc_text, tc_ok = format_toolchain_chip(env, active_path)  # v2x-neon:
+            self.ribbon_chrome.set_toolchain_chip(tc_text, tc_ok, self._toolchain_status_full_text())  # v2x-neon:
+        if hasattr(self, "display_manager"):  # v2x-neon:
+            proj_text, proj_conn = format_projector_chip(self.display_manager.descriptors())  # v2x-neon:
+            self.ribbon_chrome.set_projector_chip(proj_text, proj_conn)  # v2x-neon:
 
     def _host_contextual_tools(self) -> None:
         from ui.widgets.ribbon import regrid_strip
@@ -1668,6 +1682,7 @@ class MainWindow(QMainWindow):
             if hasattr(self.workbench, "explorer_sidebar"):
                 self.workbench.explorer_sidebar.set_files(self._project_rel_files(), state.active_path or "")
             self._refresh_projector_caption()
+            self._refresh_shell_chips()  # v2x-neon:
         en_key = (
             state.active_path,
             state.selection is not None,
@@ -1709,7 +1724,7 @@ class MainWindow(QMainWindow):
             self._refresh_projector_layout_if_open()
             QTimer.singleShot(0, self._open_projector_for_show)
         self.btn_present.setEnabled(self.stage.btn_start_end.isEnabled())
-        self.btn_present.setText("End Show" if running else "Present")
+        self.ribbon_chrome.command_row.set_present_label(running, self._command_shortcuts().get("present.start", "F5"))  # v2x-neon:
         chrome.set_icon_name(self.btn_present, "square-filled" if running else "presentation")
         self.btn_present.setToolTip(
             "End the slide show (Esc)" if running else "Start slide show from the current slide (F5)"
@@ -1915,6 +1930,7 @@ class MainWindow(QMainWindow):
         if env.python.found:
             tip_lines.append(f"Python: {env.python.version}")
         self.btn_toolchain.setToolTip("\n".join(tip_lines + ["Click to choose a toolchain."]))
+        self._refresh_shell_chips()  # v2x-neon:
         self._refresh_enablement()
 
     def _on_slide_index_changed(self, _slide: int) -> None:
@@ -3798,6 +3814,7 @@ class MainWindow(QMainWindow):
 
     def _on_screens_changed(self) -> None:
         self._fit_minimum_size_to_screen()
+        self._refresh_shell_chips()  # v2x-neon:
         descs = [
             (d.name, d.logical_geometry, d.available_geometry, d.dpr, d.is_primary)
             for d in self.display_manager.descriptors()

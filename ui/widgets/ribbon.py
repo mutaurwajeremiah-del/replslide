@@ -8,6 +8,8 @@ command-state map that drives the keyboard router, so there is one code path per
 
 from __future__ import annotations
 
+from pathlib import Path
+import re
 from typing import Callable, Mapping, Optional, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, QVariantAnimation, Signal
@@ -31,9 +33,55 @@ from PySide6.QtWidgets import (
 from application import ribbon_map as rm
 from contracts.commands import COMMAND_BY_ID
 from ui import chrome
+from ui.labels import shell as shell_labels
 from ui.widgets.shared_chrome import PopoverItem, RibbonCardShell, StudioPopover, motion_duration, token_qcolor
 
 Invoke = Callable[[str], object]
+
+
+def format_toolchain_chip(env: object, active_file: str = "") -> tuple[str, bool]:
+    """Return ``(chip_text, ok)`` for the active C/C++ compiler or Python interpreter."""
+    cc = getattr(env, "c_compiler", None)
+    py = getattr(env, "python", None)
+    c_ok = bool(cc and getattr(cc, "found", False))
+    py_ok = bool(py and getattr(py, "found", False))
+
+    c_label = ""
+    if c_ok:
+        raw_name = str(getattr(cc, "name", "") or "C compiler").strip()
+        disp_name = {"gcc": "GCC", "clang": "Clang", "msvc": "MSVC"}.get(raw_name.lower(), raw_name)
+        m = re.search(r"(\d+\.\d+)", str(getattr(cc, "version", "") or ""))
+        ver = m.group(1) if m else ""
+        c_label = " ".join(part for part in (disp_name, ver) if part)
+
+    py_label = ""
+    if py_ok:
+        m = re.search(r"(\d+\.\d+)", str(getattr(py, "version", "") or ""))
+        ver = m.group(1) if m else ""
+        py_label = " ".join(part for part in ("Python", ver) if part)
+
+    suffix = Path(active_file).suffix.lower() if active_file else ""
+    if suffix == ".py":
+        return (py_label, True) if py_ok else (shell_labels.NO_COMPILER_LABEL, False)
+    if suffix in (".cpp", ".cc", ".cxx", ".hpp"):
+        return (f"{c_label} · C++", True) if c_ok else (shell_labels.NO_COMPILER_LABEL, False)
+    if suffix in (".c", ".h"):
+        return (f"{c_label} · C", True) if c_ok else (shell_labels.NO_COMPILER_LABEL, False)
+
+    if c_ok:
+        return (f"{c_label} · C", True)
+    if py_ok:
+        return (py_label, True)
+    return (shell_labels.NO_COMPILER_LABEL, False)
+
+
+def format_projector_chip(descriptors: Sequence[object]) -> tuple[str, bool]:
+    """Return ``(chip_text, connected)`` describing whether an external display is connected."""
+    for desc in descriptors:
+        if not getattr(desc, "is_primary", False):
+            name = str(getattr(desc, "name", "") or "External display").strip()
+            return (f"Projector: {name}, connected", True)
+    return (shell_labels.NO_PROJECTOR_LABEL, False)
 
 
 def command_tooltip(cmd_id: str, label: str, shortcut: str, *, enabled: bool = True, reason: str = "") -> str:
@@ -724,11 +772,14 @@ class CommandRow(QFrame):
         rl = QHBoxLayout(run_box)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
+        self._run_shortcut = "Ctrl+F5"
+        self._present_shortcut = "F5"
+        self._presenting = False
         self.btn_run = QToolButton(run_box)
         self.btn_run.setObjectName("runSplitMain")
-        self.btn_run.setText("Run")
+        self.btn_run.setText(f"{shell_labels.RUN_PROGRAM_LABEL} ({self._run_shortcut})")
         self.btn_run.setFixedHeight(btn_h - 2)
-        self.btn_run.setAccessibleName("Run active file")
+        self.btn_run.setAccessibleName(shell_labels.RUN_PROGRAM_LABEL)
         self.btn_run.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         chrome.bind_icon(self.btn_run, "play", role="success", size=14)
         self.btn_run.clicked.connect(lambda: self._invoke("run.run"))
@@ -781,11 +832,11 @@ class CommandRow(QFrame):
         lay.addWidget(self.btn_command_palette, 1, Qt.AlignmentFlag.AlignVCenter)
         lay.addStretch(0)
 
-        self.btn_present = QPushButton("Present", self)
+        self.btn_present = QPushButton(f"{shell_labels.PRESENT_LESSON_LABEL} ({self._present_shortcut})", self)
         self.btn_present.setObjectName("primaryButton")
         self.btn_present.setFixedHeight(btn_h)
         self.btn_present.setToolTip("Start slide show from the current slide (F5) · End with Esc")
-        self.btn_present.setAccessibleName("Start or end slide show")
+        self.btn_present.setAccessibleName(shell_labels.PRESENT_LESSON_LABEL)
         self.btn_present.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         chrome.decorate(self.btn_present, "presentation", role="on-accent")
         lay.addWidget(self.btn_present, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -798,6 +849,28 @@ class CommandRow(QFrame):
         self.btn_help.setToolTip("Help")
         chrome.bind_icon(self.btn_help, "help-circle", size=16)
         lay.addWidget(self.btn_help, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def set_run_label(self, shortcut: str) -> None:
+        self._run_shortcut = shortcut.strip()
+        text = f"{shell_labels.RUN_PROGRAM_LABEL} ({self._run_shortcut})" if self._run_shortcut else shell_labels.RUN_PROGRAM_LABEL
+        self.btn_run.setText(text)
+        self.btn_run.setAccessibleName(shell_labels.RUN_PROGRAM_LABEL)
+
+    def set_present_label(self, running: bool, shortcut: Optional[str] = None) -> None:
+        self._presenting = bool(running)
+        if shortcut is not None:
+            self._present_shortcut = shortcut.strip()
+        if self._presenting:
+            self.btn_present.setText("End Show")
+            self.btn_present.setAccessibleName("End slide show")
+        else:
+            text = (
+                f"{shell_labels.PRESENT_LESSON_LABEL} ({self._present_shortcut})"
+                if self._present_shortcut
+                else shell_labels.PRESENT_LESSON_LABEL
+            )
+            self.btn_present.setText(text)
+            self.btn_present.setAccessibleName(shell_labels.PRESENT_LESSON_LABEL)
 
     def focusable_order(self) -> list[QWidget]:
         return [
@@ -910,6 +983,26 @@ class WorkspaceChrome(QWidget):
         self.utility_row.hide()
         lay.addWidget(self.utility_row)
 
+        self.btn_toolchain_chip = QToolButton(self.utility_row)
+        self.btn_toolchain_chip.setObjectName("chip")
+        self.btn_toolchain_chip.setAutoRaise(True)
+        self.btn_toolchain_chip.setFixedHeight(24)
+        self.btn_toolchain_chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.btn_toolchain_chip.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.btn_toolchain_chip.setText(shell_labels.NO_COMPILER_LABEL)
+        self.btn_toolchain_chip.setAccessibleName("Active compiler or interpreter")
+        self.btn_toolchain_chip.setToolTip("Select C/C++ compiler or Python interpreter")
+        chrome.bind_icon(self.btn_toolchain_chip, "cpu", size=12)
+        self.btn_toolchain_chip.clicked.connect(lambda: self._invoke("run.select_toolchain"))
+        self.mount_utility_right(self.btn_toolchain_chip)
+
+        self.lbl_projector_chip = QLabel(shell_labels.NO_PROJECTOR_LABEL, self.utility_row)
+        self.lbl_projector_chip.setObjectName("chip")
+        self.lbl_projector_chip.setFixedHeight(24)
+        self.lbl_projector_chip.setAccessibleName("Projector connection status")
+        self.lbl_projector_chip.setToolTip("External display / projector status")
+        self.mount_utility_right(self.lbl_projector_chip)
+
         self.card_holder = QWidget(self)
         self.card_holder.setObjectName("ribbonCardHolder")
         hl = QVBoxLayout(self.card_holder)
@@ -985,15 +1078,66 @@ class WorkspaceChrome(QWidget):
         self._shortcuts = dict(shortcuts)
         for b in self.all_buttons():
             b.set_shortcut_text(self._shortcuts.get(b.command_id, ""))
-        self.command_row.btn_run.setToolTip(command_tooltip("run.run", "Run", self._shortcuts.get("run.run", "")))
+        run_sc = self._shortcuts.get("run.run", "Ctrl+F5")
+        present_sc = self._shortcuts.get("present.start", "F5")
+        if not getattr(self, "_key_tips_on", False):
+            self.command_row.set_run_label(run_sc)
+            self.command_row.set_present_label(self.command_row._presenting, present_sc)
+        self.command_row.btn_run.setToolTip(
+            command_tooltip("run.run", shell_labels.RUN_PROGRAM_LABEL, run_sc)
+        )
+
+    def set_toolchain_chip(self, text: str, ok: bool, tooltip: str = "") -> None:
+        """Update the live compiler/interpreter status chip on the utility row."""
+        obj = "chipSuccess" if ok else "chipWarning"
+        if self.btn_toolchain_chip.text() != text:
+            self.btn_toolchain_chip.setText(text)
+        self.btn_toolchain_chip.setToolTip(tooltip or f"{text} — click to change compiler or interpreter")
+        chrome.bind_icon(
+            self.btn_toolchain_chip,
+            "check" if ok else "alert-triangle",
+            role="success" if ok else "warning",
+            size=12,
+        )
+        if self.btn_toolchain_chip.objectName() != obj:
+            self.btn_toolchain_chip.setObjectName(obj)
+            self.btn_toolchain_chip.style().unpolish(self.btn_toolchain_chip)
+            self.btn_toolchain_chip.style().polish(self.btn_toolchain_chip)
+            self.btn_toolchain_chip.update()
+
+    def set_projector_chip(self, text: str, connected: bool, tooltip: str = "") -> None:
+        """Update the live projector connection chip on the utility row."""
+        obj = "chipLive" if connected else "chip"
+        if self.lbl_projector_chip.text() != text:
+            self.lbl_projector_chip.setText(text)
+        self.lbl_projector_chip.setToolTip(tooltip or text)
+        if self.lbl_projector_chip.objectName() != obj:
+            self.lbl_projector_chip.setObjectName(obj)
+            self.lbl_projector_chip.style().unpolish(self.lbl_projector_chip)
+            self.lbl_projector_chip.style().polish(self.lbl_projector_chip)
+            self.lbl_projector_chip.update()
 
     def set_key_tips(self, on: bool) -> None:
         """Toggle Office-style Alt key-tip labels on command row buttons."""
         self._key_tips_on = bool(on)
+        run_plain = (
+            f"{shell_labels.RUN_PROGRAM_LABEL} ({self.command_row._run_shortcut})"
+            if self.command_row._run_shortcut
+            else shell_labels.RUN_PROGRAM_LABEL
+        )
+        present_plain = (
+            "End Show"
+            if self.command_row._presenting
+            else (
+                f"{shell_labels.PRESENT_LESSON_LABEL} ({self.command_row._present_shortcut})"
+                if self.command_row._present_shortcut
+                else shell_labels.PRESENT_LESSON_LABEL
+            )
+        )
         tips = (
             (self.command_row.btn_file, "File", "[F] File"),
-            (self.command_row.btn_run, "Run", "[R] Run"),
-            (self.command_row.btn_present, "Present", "[P] Present"),
+            (self.command_row.btn_run, run_plain, "[R] Run"),
+            (self.command_row.btn_present, present_plain, "[P] Present"),
             (self.command_row.btn_help, "", "H" if on else ""),
         )
         for btn, plain, active in tips:
@@ -1067,7 +1211,13 @@ class WorkspaceChrome(QWidget):
         en, reason = enablement.get("run.run", (True, ""))
         self.command_row.btn_run.setEnabled(en)
         self.command_row.btn_run.setToolTip(
-            command_tooltip("run.run", "Run", self._shortcuts.get("run.run", ""), enabled=en, reason=reason)
+            command_tooltip(
+                "run.run",
+                shell_labels.RUN_PROGRAM_LABEL,
+                self._shortcuts.get("run.run", ""),
+                enabled=en,
+                reason=reason,
+            )
         )
         before = dict(getattr(self, "_contextual", {}))
         if dict(contextual) == before:
@@ -1301,6 +1451,7 @@ class WorkspaceChrome(QWidget):
                     on_trigger=lambda cid=e.command_id: self._invoke(cid),
                     icon=e.icon or None,
                     shortcut=self._shortcuts.get(e.command_id, ""),
+                    description=e.description,
                     enabled=en,
                     disabled_reason=reason,
                     command_id=e.command_id,
@@ -1316,7 +1467,7 @@ class WorkspaceChrome(QWidget):
         return pop
 
     def show_run_menu(self) -> StudioPopover:
-        pop = self._popover(self.command_row.btn_run_menu, min_width=260, max_width=340)
+        pop = self._popover(self.command_row.btn_run_menu, min_width=320, max_width=420)
         status = self._toolchain_provider() or "No toolchain detected"
         full_status = self._toolchain_tooltip_provider() or status
         lbl = QLabel(status, pop.header_bar)
