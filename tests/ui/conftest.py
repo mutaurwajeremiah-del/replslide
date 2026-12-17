@@ -44,6 +44,32 @@ def _destroy_closed_windows():
     gc.collect()
 
 
+@pytest.fixture(autouse=True)
+def _restore_exception_hooks():
+    """Every test starts with the hooks it had before, and errors raised inside Qt callbacks
+    are reported as warnings. A test that boots the app without uninstall_crash_hook() would
+    otherwise leave the crash hook armed, and a later callback error opens its modal crash
+    box, which nobody can close offscreen: the whole run hangs (seen in the v2.4 merge)."""
+    import sys
+    import threading
+    import traceback
+    import warnings
+
+    prev_sys, prev_thread = sys.excepthook, threading.excepthook
+    seen: list[str] = []
+
+    def _record(exc_type, exc, tb) -> None:
+        seen.append("".join(traceback.format_exception(exc_type, exc, tb)))
+
+    sys.excepthook = _record
+    try:
+        yield
+    finally:
+        sys.excepthook, threading.excepthook = prev_sys, prev_thread
+    for text in seen:
+        warnings.warn(f"Error raised inside a Qt callback:\n{text}", RuntimeWarning, stacklevel=1)
+
+
 class _ErrorLog:
     """Collects every ERROR log record (Qt slots log failures instead of raising)."""
 
