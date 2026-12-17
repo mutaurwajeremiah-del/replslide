@@ -242,6 +242,17 @@ def test_title_bar_takes_the_accent_colour_when_windows_shows_accent_title_bars(
     _pump()
     assert calls == [(20, 1), (35, 0x4C6899), (20, 1), (35, 0x4C6899)]
 
+    # A window that started minimised loses it again when restored (2.0.3 live check).
+    calls.clear()
+    w.show()
+    w.showMinimized()
+    _pump()
+    calls.clear()
+    w.showNormal()
+    _pump()
+    assert (35, 0x4C6899) in calls, "restored: the caption colour is set again"
+    w.hide()
+
     calls.clear()
     monkeypatch.setattr(art, "titlebar_accent_colorref", lambda: None)
     art.apply_windows_titlebar_theme(w, True)
@@ -286,3 +297,82 @@ def test_presenter_view_themes_its_own_title_bar(app, monkeypatch) -> None:
     _pump()
     assert pv in themed
     pv.close()
+
+
+# -- projector plugged in after ReplSlide started ---------------------------------------------
+
+def test_projector_is_put_on_the_screen_it_was_sent_to_if_it_lands_elsewhere(teacher_win, monkeypatch) -> None:
+    """Live 2.0.3 check: with the projector connected after start, Present put the slides
+    full screen on the laptop. The window is now told the screen, and checked after."""
+    from PySide6.QtCore import QRect
+
+    smw = teacher_win.stage_mode_window
+    real = smw.screen()
+
+    class _Projector:
+        def name(self) -> str:
+            return "\\\\.\\DISPLAY20"
+
+        def geometry(self) -> QRect:
+            return QRect(0, 0, 800, 600)
+
+    projector = _Projector()
+    placed: list[object] = []
+    monkeypatch.setattr(smw, "_place_on", lambda target, rect: placed.append(target) or smw.show())
+    smw.enter_on_geometry(QRect(0, 0, 800, 600), projector)
+    assert placed == [projector]
+    _pump(3)
+    smw._check_landed_screen()  # the window is still on the laptop screen: move it once
+    assert placed == [projector, projector]
+    assert smw.screen() is real
+    smw._check_landed_screen()
+    assert placed == [projector, projector], "one correction only, never a loop"
+    smw.hide()
+
+
+def test_screen_for_falls_back_to_the_screen_that_overlaps_most(app, monkeypatch) -> None:
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QGuiApplication
+
+    import ui.stage_mode as sm
+
+    only = QGuiApplication.primaryScreen()
+    monkeypatch.setattr(sm.QGuiApplication, "screenAt", staticmethod(lambda _p: None))
+    assert sm._screen_for(only.geometry()) is only
+    assert sm._screen_for(QRect(-50000, -50000, 10, 10)) is None
+
+
+def test_a_short_file_is_shown_whole_on_the_projector_not_cropped(app) -> None:
+    """Live 2.0.3 check: a 16-line file filled the width but lost main() off the bottom."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
+
+    from ui.projector_mirror import ProjectorMirror
+
+    pane = QPixmap(300, 900)  # the code pane: text down to y=400, then empty
+    pane.fill(QColor("black"))
+    p = QPainter(pane)
+    p.fillRect(0, 0, 300, 400, QColor("red"))
+    p.end()
+    mirror = ProjectorMirror()
+    img = QImage(1600, 450, QImage.Format.Format_RGB32)
+    img.fill(QColor("blue"))
+    p = QPainter(img)
+    mirror._draw_filled(p, pane, QRect(0, 0, 1600, 450), (0, 20, 400), 0)
+    p.end()
+    # Scaled to fit 412 px of source in 450: ~1.09x, so the last line (y=399 -> ~436) shows.
+    assert img.pixelColor(800, 430) == QColor("red"), "the end of the file is on the projector"
+    assert img.pixelColor(800, 5) == QColor("red")
+
+
+def test_code_plus_output_text_is_large_and_right_under_the_code(teacher_win) -> None:
+    w = teacher_win
+    pw = w.stage_mode_window
+    w.execute_command("projector.show_code_output")
+    _pump()
+    assert pw.output_view.text.top_anchored and pw.output_view.text.lines_on_screen == 6
+    w.execute_command("projector.show_output")
+    _pump()
+    assert not pw.output_view.text.top_anchored and pw.output_view.text.lines_on_screen == 16
+    w.execute_command("view.stage_mode")
+    _pump()

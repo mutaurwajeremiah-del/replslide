@@ -12,8 +12,9 @@ from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-# The part of a surface (top, bottom in its own pixels) that must stay on the projector.
-FocusRange = Callable[[], Optional[tuple[int, int]]]
+# The part of a surface (top, bottom in its own pixels) that must stay on the projector,
+# optionally with where the content ends (a short file is then shown whole).
+FocusRange = Callable[[], Optional[tuple[int, ...]]]
 
 # surface name -> widgets to stack top to bottom with their share of the height, and
 # optionally the range to keep in view (text surfaces: then the copy fills the width).
@@ -22,6 +23,8 @@ SurfaceProvider = Callable[[str], Sequence[tuple]]
 _FRAME_MS = 33
 # A narrow pane filling a wide projector is scaled up at most this much.
 _MAX_UPSCALE = 2.5
+# Room kept under the last line of a short file shown whole, in source pixels.
+_END_MARGIN = 12
 
 
 class ProjectorMirror(QWidget):
@@ -34,7 +37,7 @@ class ProjectorMirror(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self._provider: Optional[SurfaceProvider] = None
         self._surface: Optional[str] = None
-        self._frames: list[tuple[QPixmap, float, Optional[tuple[int, int]]]] = []
+        self._frames: list[tuple[QPixmap, float, Optional[tuple[int, ...]]]] = []
         self._tops: dict[int, float] = {}  # per frame: the source line shown at the top
         self._bg = QColor(Qt.GlobalColor.black)
         self._gap = QColor(Qt.GlobalColor.darkGray)
@@ -68,7 +71,7 @@ class ProjectorMirror(QWidget):
     def refresh(self) -> None:
         if self._provider is None or not self._surface or not self.isVisible():
             return
-        frames: list[tuple[QPixmap, float, Optional[tuple[int, int]]]] = []
+        frames: list[tuple[QPixmap, float, Optional[tuple[int, ...]]]] = []
         for entry in self._provider(self._surface):
             widget, share = entry[0], entry[1]
             focus_fn = entry[2] if len(entry) > 2 else None
@@ -123,7 +126,7 @@ class ProjectorMirror(QWidget):
         y = cell.y() + (cell.height() - h) / 2.0
         p.drawPixmap(QRectF(x, y, w, h), pm, QRectF(pm.rect()))
 
-    def _draw_filled(self, p: QPainter, pm: QPixmap, cell: QRect, focus: tuple[int, int], idx: int) -> None:
+    def _draw_filled(self, p: QPainter, pm: QPixmap, cell: QRect, focus: tuple[int, ...], idx: int) -> None:
         """Text surfaces: fill the width so the code is as big as the room can read, and show
         the band of lines around ``focus``. A tall narrow pane letterboxed into a wide
         projector left the code as a thin strip in the middle (2.0.3)."""
@@ -135,9 +138,15 @@ class ProjectorMirror(QWidget):
             self._draw_fitted(p, pm, cell)  # already wider than the cell: show it whole
             return
         scale = min(cell.width() / sw, _MAX_UPSCALE)
+        lo, hi = focus[0], focus[1]
+        end = focus[2] if len(focus) > 2 else 0
+        if 0 < end < sh and end * scale > cell.height():
+            # A short file: show all of it, as big as fits (never smaller than letterboxed),
+            # rather than crop its last lines off (2.0.3 live check hid main()).
+            fit_all = cell.height() / (end + _END_MARGIN)
+            scale = max(fit_all, min(cell.width() / sw, cell.height() / sh))
         view_h = min(sh, cell.height() / scale)
         top = self._tops.get(idx, 0.0)
-        lo, hi = focus
         margin = min(view_h / 4.0, 48.0)
         if lo - margin < top:
             top = lo - margin

@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QEventLoop, QFile, QPoint, Qt, QTimer
+from PySide6.QtCore import QByteArray, QCoreApplication, QEvent, QEventLoop, QFile, QPoint, QRect, Qt, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QGuiApplication, QImage, QKeyEvent, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
@@ -2459,13 +2459,15 @@ class MainWindow(QMainWindow):
             return
         pref_mon = str(self.controller.settings.get("presentation.stage_display") or "primary")
         ext_stage = bool(self.controller.settings.get("display.stage_on_external"))
-        geom = self.display_manager.select_stage_geometry(
+        target = self.display_manager.select_stage_screen(
             preferred_name=pref_mon,
             stage_on_external=ext_stage,
         )
+        geom = target.geometry() if target is not None else QRect(0, 0, 1280, 720)
         self.stage_mode_window.apply_state(self.controller.presentation.view_state())
         self._refresh_projector_layout()
-        self.stage_mode_window.enter_on_geometry(geom)
+        # Hand over the screen itself, not just its rectangle (2.0.3: plugged in late).
+        self.stage_mode_window.enter_on_geometry(geom, target)
         self.focus_tip.maybe_show(host=self.stage_mode_window)  # P4-33: on the window in front
         own = self.screen()
         if own is not None and not own.geometry().intersects(geom):
@@ -2489,12 +2491,17 @@ class MainWindow(QMainWindow):
             return [(wb.img_host, 1.0)]
         return []
 
-    def _editor_caret_band(self) -> Optional[tuple[int, int]]:
-        """The caret line in the code pane's pixels: the projector keeps it in view."""
+    def _editor_caret_band(self) -> Optional[tuple[int, int, int]]:
+        """The caret line in the code pane's pixels (the projector keeps it in view), and
+        where the text ends (a short file is shown whole)."""
         ed = self.workbench.editor
+        host = self.workbench.editor_host
         r = ed.cursorRect()
-        top = ed.viewport().mapTo(self.workbench.editor_host, r.topLeft()).y()
-        return (top, top + r.height())
+        top = ed.viewport().mapTo(host, r.topLeft()).y()
+        last = ed.document().lastBlock()
+        bottom = ed.blockBoundingGeometry(last).translated(ed.contentOffset()).bottom()
+        end = ed.viewport().mapTo(host, QPoint(0, int(bottom))).y()
+        return (top, top + r.height(), end)
 
     def _set_projector_source(self, key: str) -> None:
         source = normalize_source(key)

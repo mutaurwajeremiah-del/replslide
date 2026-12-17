@@ -37,9 +37,12 @@ class _OutputTail(QWidget):
         self._fg = QColor("white")
         self._muted = QColor("gray")
         self.ref_height = 0  # size the font from this height (the whole view) when set
+        self.lines_on_screen = _LINES_ON_SCREEN
+        self.top_anchored = False  # under the code: lines start at the top, not the bottom
+        self._rule = QColor("gray")
 
     def set_colors(self, colors: Mapping[str, str]) -> None:
-        for attr, key in (("_bg", "ed-bg"), ("_fg", "text"), ("_muted", "text-muted")):
+        for attr, key in (("_bg", "ed-bg"), ("_fg", "text"), ("_muted", "text-muted"), ("_rule", "border")):
             c = QColor(colors.get(key, ""))
             if c.isValid():
                 setattr(self, attr, c)
@@ -48,18 +51,21 @@ class _OutputTail(QWidget):
     def set_lines(self, lines: list[tuple[str, Optional[QColor]]]) -> None:
         if lines != self.lines:
             self.lines = lines
-            self.setAccessibleDescription("\n".join(t for t, _c in lines[-_LINES_ON_SCREEN:]))
+            self.setAccessibleDescription("\n".join(t for t, _c in lines[-self.lines_on_screen:]))
             self.update()
 
     def paintEvent(self, _event) -> None:  # noqa: N802
         p = QPainter(self)
         p.fillRect(self.rect(), self._bg)
         font = chrome.monospace_font()
-        px = max(14, int((self.ref_height or self.height()) / (_LINES_ON_SCREEN * 1.35)))
+        px = max(14, int((self.ref_height or self.height()) / (self.lines_on_screen * 1.35)))
         font.setPixelSize(px)
         p.setFont(font)
         fm = QFontMetricsF(font)
         pad = px * 0.8
+        if self.top_anchored:  # a rule between the code above and the output
+            p.setPen(self._rule)
+            p.drawLine(0, 0, self.width(), 0)
         if not self.lines:
             p.setPen(self._muted)
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Run the program to show its output here")
@@ -67,6 +73,9 @@ class _OutputTail(QWidget):
             return
         line_h = fm.lineSpacing()
         y = self.height() - pad
+        fits = int((self.height() - 2 * pad) // max(1.0, line_h))
+        if self.top_anchored and len(self.lines) < fits:
+            y = pad + len(self.lines) * line_h  # few lines: right under the code, not at the bottom
         for text, color in reversed(self.lines):
             if y - line_h < 0:
                 break
@@ -214,6 +223,13 @@ class ProjectorOutputView(QWidget):
             self.viz.set_frame(None)
             self.viz.hide()
             self._place()
+
+    def set_under_code(self, under: bool) -> None:
+        """Code + Output: a few large lines right under the code (2.0.3 live check: sized
+        for 16 lines in a third of the screen they were 14 px, pinned to the bottom)."""
+        self.text.lines_on_screen = 6 if under else _LINES_ON_SCREEN
+        self.text.top_anchored = under
+        self.text.update()
 
     def _place(self) -> None:
         w, h = self.width(), self.height()

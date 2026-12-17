@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Mapping, Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -103,17 +103,40 @@ def apply_windows_titlebar_theme(widget: QWidget, is_dark: bool) -> None:
     glyphs black on black (2.0.3 hardware check): the caption then takes the accent colour,
     as Windows' own windows do, and all three buttons show.
 
-    Windows drops a caption colour set before (or during) a window's first show, which is
-    when the app themes itself, so it is set again once the event loop has shown it."""
+    Windows drops a caption colour set before a window's first show, and again when a
+    window that started minimised is restored (2.0.3 live check), so a small filter sets it
+    again whenever the window is shown, restored or activated."""
     if sys.platform != "win32":
         return
+    keeper = getattr(widget, "_titlebar_keeper", None)
+    if keeper is None:
+        keeper = _TitlebarKeeper(widget, is_dark)
+        widget.installEventFilter(keeper)
+        widget._titlebar_keeper = keeper
+    keeper.is_dark = is_dark
     _apply_titlebar_now(widget, is_dark)
     try:
         from PySide6.QtCore import QTimer
 
-        QTimer.singleShot(0, widget, lambda: _apply_titlebar_now(widget, is_dark))
+        QTimer.singleShot(0, widget, lambda: _apply_titlebar_now(widget, keeper.is_dark))
     except Exception as exc:  # cosmetic only
         logging.getLogger(__name__).debug("Title bar re-theme not scheduled: %s", exc)
+
+
+class _TitlebarKeeper(QObject):
+    _EVENTS = (QEvent.Type.Show, QEvent.Type.WindowStateChange, QEvent.Type.WindowActivate)
+
+    def __init__(self, widget: QWidget, is_dark: bool) -> None:
+        super().__init__(widget)
+        self.is_dark = is_dark
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
+        if event.type() in self._EVENTS and isinstance(obj, QWidget) and obj.isWindow():
+            from PySide6.QtCore import QTimer
+
+            # After Qt has handled the event, so the native window is in its new state.
+            QTimer.singleShot(0, obj, lambda: _apply_titlebar_now(obj, self.is_dark))
+        return False
 
 
 def _apply_titlebar_now(widget: QWidget, is_dark: bool) -> None:

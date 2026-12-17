@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QRegion
+from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QRegion, QScreen
 from PySide6.QtWidgets import (
     QFrame,
     QGraphicsOpacityEffect,
@@ -35,6 +36,23 @@ from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost
 from ui.panes.stage_pane import _StageCanvas
 from ui.projector_mirror import ProjectorMirror
 from ui.projector_output import ProjectorOutputView
+
+
+_log = logging.getLogger(__name__)
+
+
+def _screen_for(rect: QRect) -> Optional[QScreen]:
+    """The screen showing ``rect``: by its centre, else by the largest overlap. Right after
+    a display is connected screenAt() can miss it while the screen list already has it."""
+    found = QGuiApplication.screenAt(rect.center())
+    if found is not None:
+        return found
+    best, area = None, 0
+    for scr in QGuiApplication.screens():
+        inter = scr.geometry().intersected(rect)
+        if inter.width() * inter.height() > area:
+            best, area = scr, inter.width() * inter.height()
+    return best
 
 
 class StageModeWindow(QWidget):
@@ -269,6 +287,7 @@ class StageModeWindow(QWidget):
         with_output = layout.mirror in (MIRROR_OUTPUT, MIRROR_CODE_OUTPUT)
         copied = {MIRROR_CODE_OUTPUT: MIRROR_CODE, MIRROR_OUTPUT: None}.get(layout.mirror, layout.mirror)
         self.output_view.setVisible(with_output)
+        self.output_view.set_under_code(with_output and copied is not None)
         self.mirror.setVisible(copied is not None)
         self.mirror.set_surface(copied)
         grid = self._body_grid
@@ -293,12 +312,22 @@ class StageModeWindow(QWidget):
         if show != (not self.caption.isHidden()):
             self.caption.setVisible(show)
 
-    def enter_on_geometry(self, screen_rect: QRect) -> None:
+    def enter_on_geometry(self, screen_rect: QRect, screen: Optional[QScreen] = None) -> None:
         # The native window can exist before the first show (the live-show host takes its
         # winId early), and Qt then keeps it on the screen it was created on: setGeometry
         # alone would full-screen it on the laptop. Move the QWindow to the target screen first.
+        target = screen if screen is not None else _screen_for(screen_rect)
+        self._wanted_screen = target
+        self._place_on(target, screen_rect)
+        self._reposition_pill()
+        self._wake_controls()
+        self._emit_alignment()
+        # Re-place the pill, ink window and embedded show once the move has settled.
+        QTimer.singleShot(0, self, self._resync_native_children)
+        QTimer.singleShot(250, self, self._check_landed_screen)
+
+    def _place_on(self, target: Optional[QScreen], screen_rect: QRect) -> None:
         handle = self.windowHandle()
-        target = QGuiApplication.screenAt(screen_rect.center())
         if handle is not None:
             if self.isFullScreen():
                 self.showNormal()
@@ -307,10 +336,23 @@ class StageModeWindow(QWidget):
             handle.setGeometry(screen_rect)
         self.setGeometry(screen_rect)
         self.showFullScreen()
-        self._reposition_pill()
-        self._wake_controls()
-        self._emit_alignment()
-        # Re-place the pill, ink window and embedded show once the move has settled.
+
+    def _check_landed_screen(self) -> None:
+        """A projector plugged in after ReplSlide started got the slides full screen on the
+        laptop (2.0.3 live check): put the window where it was sent if it went elsewhere."""
+        target = getattr(self, "_wanted_screen", None)
+        if target is None or not self.isVisible():
+            return
+        landed = self.screen()
+        if landed is target:
+            _log.info("Projector on %s.", target.name())
+            return
+        _log.warning(
+            "Projector opened on %s instead of %s; moving it.",
+            landed.name() if landed is not None else "?", target.name(),
+        )
+        self._wanted_screen = None  # one correction, no loop
+        self._place_on(target, target.geometry())
         QTimer.singleShot(0, self, self._resync_native_children)
 
     def _resync_native_children(self) -> None:
