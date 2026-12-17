@@ -2535,8 +2535,8 @@ class MainWindow(QMainWindow):
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
         # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
-        # Students see never switches the laptop's active Workbench). Still ensure an unshown
-        # target page has a non-zero size so live mirror grabs are not stretched.
+        # Students see never switches the laptop's active Workbench). Still ensure an unshown  # v2x-neon:
+        # target page has a non-zero size so live mirror grabs are not stretched.  # v2x-neon:
         wb = self.workbench  # v2x-neon:
         target_page = {  # v2x-neon:
             "whiteboard": wb.board_page,  # v2x-neon:
