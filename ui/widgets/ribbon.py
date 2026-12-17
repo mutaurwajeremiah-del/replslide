@@ -1023,6 +1023,24 @@ class WorkspaceChrome(QWidget):
             page = RibbonTabPage(tab, invoke, self._shortcuts, self.stack)
             self.pages[tab.id] = page
             self.stack.addWidget(page)
+
+        self.classroom_pause_predict_slot = QWidget(self.pages["classroom"].groups["interactive"].body)
+        self.classroom_pause_predict_slot.setObjectName("classroomPausePredictSlot")
+        pp_lay = QHBoxLayout(self.classroom_pause_predict_slot)
+        pp_lay.setContentsMargins(0, 0, 0, 0)
+        pp_lay.setSpacing(2)
+        self._pause_predict_placeholder = QToolButton(self.classroom_pause_predict_slot)
+        self._pause_predict_placeholder.setObjectName("ribbonButtonLarge")
+        self._pause_predict_placeholder.setAutoRaise(True)
+        self._pause_predict_placeholder.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        self._pause_predict_placeholder.setText(shell_labels.PAUSE_AND_PREDICT_LABEL.replace("&", "&&"))
+        self._pause_predict_placeholder.setAccessibleName(shell_labels.PAUSE_AND_PREDICT_LABEL)
+        self._pause_predict_placeholder.setToolTip("Pause & Predict — added by Lane A")
+        self._pause_predict_placeholder.setEnabled(False)
+        chrome.bind_icon(self._pause_predict_placeholder, "timer", role="muted", size=20)
+        pp_lay.addWidget(self._pause_predict_placeholder)
+        self.host_in_group("classroom", "interactive", self.classroom_pause_predict_slot)
+
         hl.addWidget(self.card)
         lay.addWidget(self.card_holder)
 
@@ -1172,6 +1190,25 @@ class WorkspaceChrome(QWidget):
     def host_in_group(self, tab_id: str, group_id: str, widget: QWidget, *, replace_buttons: bool = False) -> None:
         self.pages[tab_id].groups[group_id].host(widget, replace_buttons=replace_buttons)
         self.pages[tab_id].invalidate_fit_cache()
+
+    def mount_pause_predict(self, widget: QWidget) -> None:
+        """Mount Lane A's live Pause & Predict control inside Classroom -> Interactive."""
+        lay = self.classroom_pause_predict_slot.layout()
+        if lay is not None:
+            while lay.count():
+                item = lay.takeAt(0)
+                old = item.widget()
+                if old is not None and old is not widget:
+                    old.hide()
+                    old.setParent(None)
+                    old.deleteLater()
+            widget.setParent(self.classroom_pause_predict_slot)
+            lay.addWidget(widget)
+            widget.show()
+        self.classroom_pause_predict_slot.show()
+        self.pages["classroom"].groups["interactive"]._relayout()
+        self.pages["classroom"].invalidate_fit_cache()
+        self.refit()
 
     def invalidate_fit_cache(self) -> None:
         for page in self.pages.values():
