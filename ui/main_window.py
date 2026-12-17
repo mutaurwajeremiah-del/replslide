@@ -98,6 +98,12 @@ from domain.layout_presets import preset as layout_preset, split_sizes
 from ui.layout_presets import build_layout_preset_button
 from ui.code_focus import CodeFocus
 from ui.complexity_hint import ComplexityHints
+from ui.labels.workflow import (
+    STATUS_NO_PROBLEMS,
+    problem_summary_counts,
+    problem_summary_text,
+    problem_summary_tooltip,
+)
 from ui.file_colors import FileColors
 from domain.workspace_types import workspace_type
 from ui.dialogs import (
@@ -946,10 +952,12 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.lbl_save_pill)
 
         self.btn_problems = QToolButton(sb)
-        self.btn_problems.setText("0 problems")
+        # v2x-luna: use the shared plain-language status label.
+        self.btn_problems.setText(STATUS_NO_PROBLEMS)
         chrome.decorate(self.btn_problems, "alert-triangle", size=13)
         self.btn_problems.setAccessibleName("Problems summary")
-        self.btn_problems.setToolTip("Open Problems panel")
+        # v2x-luna: expose the full count breakdown.
+        self.btn_problems.setToolTip(problem_summary_tooltip(0, 0, 0, 0))
         self.btn_problems.clicked.connect(self._open_problems_panel)
         sb.addWidget(self.btn_problems)
 
@@ -1805,22 +1813,14 @@ class MainWindow(QMainWindow):
         self.bottom_panel.apply_problems_state(state)
         self.workbench.update_gutter_diagnostics(state.items)
         if hasattr(self, "btn_problems"):
-            from ui.panes.bottom_panel import problems_total
-
-            total = problems_total(state)
-            active = [it for it in state.items if not it.dismissed and not it.intentional]
-            errs = sum(1 for it in active if it.category.value == "compiler_error")
-            warns = sum(1 for it in active if it.category.value in ("warning", "incomplete"))
-            other = max(0, total - errs - warns)
-            if total == 0:
-                self.btn_problems.setText("0 problems")
-            elif errs or warns:
-                txt = f"{errs}E · {warns}W"
-                if other:
-                    txt += f" · {other}R"
-                self.btn_problems.setText(txt)
-            else:
-                self.btn_problems.setText("1 problem" if total == 1 else f"{total} problems")
+            # v2x-luna: use the same category breakdown for plain text and its tooltip.
+            errors, warnings, reference_differences, other = problem_summary_counts(state)
+            self.btn_problems.setText(
+                problem_summary_text(errors, warnings, reference_differences, other)
+            )
+            self.btn_problems.setToolTip(
+                problem_summary_tooltip(errors, warnings, reference_differences, other)
+            )
 
     def _on_benchmark_state(self, state: BenchmarkViewState) -> None:
         self.bottom_panel.apply_benchmark_state(state)

@@ -1,0 +1,118 @@
+"""Shared user-facing labels for everyday workflow controls."""
+from __future__ import annotations
+
+from collections import Counter
+
+from contracts.enums import DiagnosticCategory
+from contracts.view_states import ProblemsViewState
+
+
+STATUS_NO_PROBLEMS = "No problems"
+STATUS_ERROR = "error"
+STATUS_ERRORS = "errors"
+STATUS_WARNING = "warning"
+STATUS_WARNINGS = "warnings"
+STATUS_REFERENCE_DIFFERENCE = "reference difference"
+STATUS_REFERENCE_DIFFERENCES = "reference differences"
+STATUS_OTHER_PROBLEM = "other problem"
+STATUS_OTHER_PROBLEMS = "other problems"
+STATUS_COUNT_FORMAT = "{count} {label}"
+STATUS_PART_SEPARATOR = " · "
+STATUS_GROUP_SEPARATOR = " | "
+STATUS_TOOLTIP_TEMPLATE = (
+    "Open Problems panel\n\n"
+    "Compiler errors: {errors}\n"
+    "Warnings: {warnings}\n"
+    "Reference differences: {reference_differences}\n"
+    "Other problems: {other}"
+)
+
+
+def problem_summary_counts(state: ProblemsViewState) -> tuple[int, int, int, int]:
+    """Return active compiler errors, warnings, reference differences, and other items."""
+    counts = dict(state.counts_by_category)
+    if not any(counts.values()):
+        counts = Counter(
+            item.category
+            for item in state.items
+            if not item.dismissed and not item.intentional
+        )
+
+    def count(category: DiagnosticCategory) -> int:
+        return max(0, int(counts.get(category, 0)))
+
+    errors = count(DiagnosticCategory.COMPILER_ERROR)
+    warnings = count(DiagnosticCategory.WARNING) + count(DiagnosticCategory.INCOMPLETE)
+    reference_differences = count(DiagnosticCategory.DIFFERS_FROM_REFERENCE) + count(
+        DiagnosticCategory.POSSIBLY_OMITTED
+    )
+    known = {
+        DiagnosticCategory.COMPILER_ERROR,
+        DiagnosticCategory.WARNING,
+        DiagnosticCategory.INCOMPLETE,
+        DiagnosticCategory.DIFFERS_FROM_REFERENCE,
+        DiagnosticCategory.POSSIBLY_OMITTED,
+    }
+    other = sum(max(0, int(value)) for category, value in counts.items() if category not in known)
+    return errors, warnings, reference_differences, other
+
+
+def _count_label(count: int, singular: str, plural: str) -> str:
+    label = singular if count == 1 else plural
+    return STATUS_COUNT_FORMAT.format(count=count, label=label)
+
+
+def problem_summary_text(
+    errors: int,
+    warnings: int,
+    reference_differences: int,
+    other: int = 0,
+) -> str:
+    """Format the status-bar count with reference differences kept apart."""
+    groups: list[str] = []
+    if reference_differences and (errors or warnings):
+        groups.extend(
+            (
+                _count_label(errors, STATUS_ERROR, STATUS_ERRORS),
+                _count_label(warnings, STATUS_WARNING, STATUS_WARNINGS),
+            )
+        )
+    elif errors and warnings:
+        groups.extend(
+            (
+                _count_label(errors, STATUS_ERROR, STATUS_ERRORS),
+                _count_label(warnings, STATUS_WARNING, STATUS_WARNINGS),
+            )
+        )
+    elif errors:
+        groups.append(_count_label(errors, STATUS_ERROR, STATUS_ERRORS))
+    elif warnings:
+        groups.append(_count_label(warnings, STATUS_WARNING, STATUS_WARNINGS))
+
+    if other:
+        groups.append(_count_label(other, STATUS_OTHER_PROBLEM, STATUS_OTHER_PROBLEMS))
+    primary = STATUS_PART_SEPARATOR.join(groups)
+
+    if reference_differences:
+        reference = _count_label(
+            reference_differences,
+            STATUS_REFERENCE_DIFFERENCE,
+            STATUS_REFERENCE_DIFFERENCES,
+        )
+        return primary + STATUS_GROUP_SEPARATOR + reference if primary else reference
+    return primary or STATUS_NO_PROBLEMS
+
+
+def problem_summary_tooltip(
+    errors: int,
+    warnings: int,
+    reference_differences: int,
+    other: int = 0,
+) -> str:
+    """Describe every diagnostic category count represented by the status summary."""
+    return STATUS_TOOLTIP_TEMPLATE.format(
+        errors=errors,
+        warnings=warnings,
+        reference_differences=reference_differences,
+        other=other,
+    )
