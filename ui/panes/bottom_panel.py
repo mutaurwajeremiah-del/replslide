@@ -43,7 +43,12 @@ from theme.tokens import ThemeTokens
 from domain.viz import is_viz_line
 from ui import chrome
 from ui.models.benchmark_model import SORT_ROLE, BenchmarkTableModel
-from ui.models.problems_model import ProblemsFilterProxy, ProblemsModel
+from ui.labels.workflow import (
+    PROBLEM_SECTION_COUNT_FORMAT,
+    PROBLEM_SECTION_LABELS,
+    PROBLEM_SECTION_TOGGLE_NAME_FORMAT,
+)
+from ui.models.problems_model import ProblemsFilterProxy, ProblemsSectionModel
 from ui.widgets.viz_view import VisualizerView
 from ui.widgets.benchmark_chart import BenchmarkChart
 from ui.widgets.console_view import ConsoleView
@@ -310,22 +315,16 @@ class BottomPanel(QWidget):
         fl.setContentsMargins(8, 3, 8, 3)
         fl.setSpacing(4)
 
-        self._cat_buttons: dict[DiagnosticCategory, QToolButton] = {}
-        for cat, label in (
-            (DiagnosticCategory.COMPILER_ERROR, "Errors"),
-            (DiagnosticCategory.WARNING, "Warnings"),
-            (DiagnosticCategory.INCOMPLETE, "Incomplete"),
-            (DiagnosticCategory.DIFFERS_FROM_REFERENCE, "Differs"),
-            (DiagnosticCategory.POSSIBLY_OMITTED, "Omitted"),
-        ):
+        self._section_buttons: dict[str, QToolButton] = {}
+        for label in PROBLEM_SECTION_LABELS:
             cb = QToolButton(fbar)
             cb.setObjectName("filterChip")
-            cb.setText(f"{label} (0)")
+            cb.setText(PROBLEM_SECTION_COUNT_FORMAT.format(label=label, count=0))
             cb.setCheckable(True)
             cb.setChecked(True)
-            cb.setAccessibleName(f"Filter {label}")
+            cb.setAccessibleName(PROBLEM_SECTION_TOGGLE_NAME_FORMAT.format(label=label))
             cb.toggled.connect(self._sync_problem_filters)
-            self._cat_buttons[cat] = cb
+            self._section_buttons[label] = cb
             fl.addWidget(cb)
 
         fl.addStretch(1)
@@ -334,7 +333,7 @@ class BottomPanel(QWidget):
         fl.addWidget(self.chk_show_dismissed)
         pl.addWidget(fbar)
 
-        self.problems_model = ProblemsModel(self)
+        self.problems_model = ProblemsSectionModel(self)
         self.problems_proxy = ProblemsFilterProxy(self)
         self.problems_proxy.setSourceModel(self.problems_model)
 
@@ -645,13 +644,18 @@ class BottomPanel(QWidget):
 
     def apply_problems_state(self, state: ProblemsViewState) -> None:
         self.problems_model.update_state(state)
+        self.problems_proxy.invalidateFilter()
         self.problems_tree.expandAll()
         total = problems_total(state)
         self.lbl_problems_badge.setText(f"Problems: {total}")
         self._set_tab_label(2, f"Problems  {total}" if total else "Problems")
-        for cat, btn in self._cat_buttons.items():
-            base = btn.text().split(" (")[0]
-            btn.setText(f"{base} ({state.counts_by_category.get(cat, 0)})")
+        for label, btn in self._section_buttons.items():
+            btn.setText(
+                PROBLEM_SECTION_COUNT_FORMAT.format(
+                    label=label,
+                    count=self.problems_model.section_counts().get(label, 0),
+                )
+            )
 
     def set_benchmark_implementations(self, count: int) -> None:
         """Fewer than two: the page explains and offers Add implementation… instead of results."""
@@ -701,8 +705,8 @@ class BottomPanel(QWidget):
             self.location_activated.emit(m.group(1), int(m.group(2)))
 
     def _sync_problem_filters(self) -> None:
-        selected = {cat for cat, btn in self._cat_buttons.items() if btn.isChecked()}
-        self.problems_proxy.set_categories(selected if len(selected) < len(self._cat_buttons) else set())
+        selected = {label for label, btn in self._section_buttons.items() if btn.isChecked()}
+        self.problems_proxy.set_sections(selected)
 
     def _selected_problem(self) -> Optional[ProblemItem]:
         idx = self.problems_tree.currentIndex()

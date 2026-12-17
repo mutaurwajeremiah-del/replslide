@@ -27,6 +27,18 @@ STATUS_TOOLTIP_TEMPLATE = (
     "Other problems: {other}"
 )
 
+PROBLEM_SECTION_ERRORS_WARNINGS = "Errors & warnings"
+PROBLEM_SECTION_REFERENCE_DIFFERENCES = "Reference differences"
+PROBLEM_SECTION_RUN_RESULTS = "Run results"
+PROBLEM_SECTION_LABELS = (
+    PROBLEM_SECTION_ERRORS_WARNINGS,
+    PROBLEM_SECTION_REFERENCE_DIFFERENCES,
+    PROBLEM_SECTION_RUN_RESULTS,
+)
+PROBLEM_SECTION_COUNT_FORMAT = "{label} ({count})"
+PROBLEM_SECTION_TOGGLE_NAME_FORMAT = "Show or hide {label}"
+PROBLEM_FILE_COUNT_FORMAT = "{name} ({count})"
+
 
 def problem_summary_counts(state: ProblemsViewState) -> tuple[int, int, int, int]:
     """Return active compiler errors, warnings, reference differences, and other items."""
