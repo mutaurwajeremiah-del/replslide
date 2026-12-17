@@ -104,12 +104,19 @@ class RibbonButton(QToolButton):
         self.setToolButtonStyle(styles.get(mode, styles["small"]))
         self.setProperty("display", mode)
         if mode == "large":
-            self.setMinimumHeight(0)
+            self.setMaximumWidth(16777215)
             self.setMaximumHeight(16777215)
+            self.setMinimumSize(44, 44)
+        elif mode == "icon":
+            self.setFixedSize(24, 24)
         else:
-            self.setFixedHeight(22)
+            self.setMaximumWidth(16777215)
+            self.setMinimumSize(24, 24)
+            self.setFixedHeight(24)
         if self.item.icon:
             chrome.bind_icon(self, self.item.icon, role="muted", size=22 if mode == "large" else 16)
+        self.setAccessibleName(self._label)
+        self._refresh_tooltip()
         self.style().unpolish(self)
         self.style().polish(self)
 
@@ -150,8 +157,8 @@ class RibbonGroupWidget(QFrame):
         self.body = QWidget(self)
         self.grid = QGridLayout(self.body)
         self.grid.setContentsMargins(0, 0, 0, 0)
-        self.grid.setHorizontalSpacing(2)
-        self.grid.setVerticalSpacing(0)
+        self.grid.setHorizontalSpacing(3)
+        self.grid.setVerticalSpacing(3)
         lay.addWidget(self.body, 1)
         self.caption = QLabel(group.caption, self)
         self.caption.setObjectName("ribbonGroupCaption")
@@ -169,6 +176,7 @@ class RibbonGroupWidget(QFrame):
         self.collapse_btn = QToolButton(self)
         self.collapse_btn.setObjectName("ribbonButtonLarge")
         self.collapse_btn.setAutoRaise(True)
+        self.collapse_btn.setMinimumSize(44, 44)
         self.collapse_btn.setText(group.caption)
         self.collapse_btn.setToolTip(f"Show the {group.caption} group")
         self.collapse_btn.setAccessibleName(f"{group.caption} group")
@@ -183,6 +191,7 @@ class RibbonGroupWidget(QFrame):
         self._compact = 0
         self._hosted: list[QWidget] = []
         self._buttons_replaced = False
+        self._active_in_page = not bool(group.contextual)
         self._relayout()
 
     def host(self, widget: QWidget, *, replace_buttons: bool = False) -> None:
@@ -207,6 +216,47 @@ class RibbonGroupWidget(QFrame):
         self.caption.setText(text)
         self.collapse_btn.setText(text)
         self.collapse_btn.setToolTip(f"Show the {text} group")
+        self.collapse_btn.setAccessibleName(f"{text} group")
+
+    def populate_more_menu(self, menu: QMenu) -> None:
+        """Add all commands and hosted actions in this group into a submenu under ``menu``."""
+        sub = menu.addMenu(self.caption.text())
+        sub.setObjectName("ribbonMenu")
+        if not self._buttons_replaced:
+            for b in self.buttons:
+                if b._menu is not None:
+                    child_sub = sub.addMenu(b._label)
+                    child_sub.setObjectName("ribbonMenu")
+                    for act in b._menu.actions():
+                        cloned = child_sub.addAction(act.text())
+                        cloned.setEnabled(act.isEnabled())
+                        cloned.setCheckable(act.isCheckable())
+                        cloned.setChecked(act.isChecked())
+                        cloned.setToolTip(act.toolTip())
+                        cloned.triggered.connect(act.trigger)
+                else:
+                    act = sub.addAction(b._label)
+                    if not b.icon().isNull():
+                        act.setIcon(b.icon())
+                    act.setEnabled(b.isEnabled())
+                    act.setCheckable(b.isCheckable())
+                    act.setChecked(b.isChecked())
+                    act.setToolTip(b.toolTip())
+                    act.setData(b.command_id)
+                    act.triggered.connect(b.click)
+        for hw in self._hosted:
+            for btn in hw.findChildren(QToolButton) + hw.findChildren(QPushButton):
+                if btn.isHidden():
+                    continue
+                lbl = (btn.text() or btn.accessibleName() or btn.toolTip() or "Action").replace("&&", "&")
+                act = sub.addAction(lbl)
+                if not btn.icon().isNull():
+                    act.setIcon(btn.icon())
+                act.setEnabled(btn.isEnabled())
+                act.setCheckable(btn.isCheckable())
+                act.setChecked(btn.isChecked())
+                act.setToolTip(btn.toolTip())
+                act.triggered.connect(btn.click)
 
     # -- collapsed (folded) group -------------------------------------------------------------
 
@@ -321,15 +371,18 @@ class RibbonTabPage(QWidget):
         self.tab = tab
         self.setObjectName("ribbonTabPage")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 4, 24, 2)
+        lay.setContentsMargins(0, 4, 28, 2)
         lay.setSpacing(4)
         self.groups: dict[str, RibbonGroupWidget] = {}
         self._dividers: dict[str, QFrame] = {}
+        self._norm_dividers: list[tuple[str, QFrame]] = []
         normal = [g for g in tab.groups if not g.contextual]
         contextual = [g for g in tab.groups if g.contextual]
         for i, g in enumerate(normal):
             if i:
-                lay.addWidget(self._divider())
+                d = self._divider()
+                self._norm_dividers.append((g.id, d))
+                lay.addWidget(d)
             self.groups[g.id] = RibbonGroupWidget(g, invoke, shortcuts, self)
             lay.addWidget(self.groups[g.id])
         lay.addStretch(1)
@@ -342,11 +395,87 @@ class RibbonTabPage(QWidget):
             lay.addWidget(w)
             w.hide()
             d.hide()
+        self.btn_more = QToolButton(self)
+        self.btn_more.setObjectName("ribbonMoreButton")
+        self.btn_more.setText("More")
+        self.btn_more.setAutoRaise(True)
+        self.btn_more.setMinimumSize(44, 44)
+        self.btn_more.setAccessibleName("More commands")
+        self.btn_more.setToolTip("More ribbon commands")
+        self.btn_more.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+        chrome.bind_icon(self.btn_more, "chevron-down", role="muted", size=20)
+        self._more_menu = QMenu(self.btn_more)
+        self._more_menu.setObjectName("ribbonMenu")
+        self.btn_more.setMenu(self._more_menu)
+        self.btn_more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_more.hide()
+        lay.addWidget(self.btn_more, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._overflowed_groups: list[RibbonGroupWidget] = []
         self._single = False
         self._last_fit_key: Optional[tuple] = None
+        self._roving_widget: Optional[QWidget] = None
+        self._sync_toolbar_nav()
 
     def invalidate_fit_cache(self) -> None:
         self._last_fit_key = None
+        self._sync_toolbar_nav()
+
+    def focusable_controls(self) -> list[QWidget]:
+        """Visible enabled interactive controls inside this ribbon toolbar page."""
+        out: list[QWidget] = []
+        for g in self.groups.values():
+            if not g._active_in_page or g.isHidden():
+                continue
+            if g.collapsed:
+                if g.collapse_btn.isVisible() and g.collapse_btn.isEnabled():
+                    out.append(g.collapse_btn)
+                continue
+            if not g._buttons_replaced:
+                for b in g.buttons:
+                    if b.isVisible() and b.isEnabled():
+                        out.append(b)
+            for hw in g._hosted:
+                if hw.isHidden():
+                    continue
+                for child in hw.findChildren(QWidget):
+                    if isinstance(child, (QToolButton, QPushButton)) and child.isVisible() and child.isEnabled():
+                        out.append(child)
+        if not self.btn_more.isHidden() and self.btn_more.isEnabled():
+            out.append(self.btn_more)
+        return out
+
+    def _sync_toolbar_nav(self) -> None:
+        """Maintain W3C APG roving tabindex: exactly one visible control accepts Tab."""
+        controls = self.focusable_controls()
+        if not controls:
+            return
+        if self._roving_widget not in controls:
+            self._roving_widget = controls[0]
+        for w in controls:
+            policy = Qt.FocusPolicy.TabFocus if w is self._roving_widget else Qt.FocusPolicy.ClickFocus
+            if w.focusPolicy() != policy:
+                w.setFocusPolicy(policy)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
+        """W3C APG toolbar arrow navigation: Left/Right/Home/End move inside; Tab leaves."""
+        key = event.key()
+        if key in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down, Qt.Key.Key_Home, Qt.Key.Key_End):
+            controls = self.focusable_controls()
+            fw = QApplication.focusWidget()
+            if fw in controls:
+                if key == Qt.Key.Key_Home:
+                    target = controls[0]
+                elif key == Qt.Key.Key_End:
+                    target = controls[-1]
+                else:
+                    step = 1 if key in (Qt.Key.Key_Right, Qt.Key.Key_Down) else -1
+                    target = controls[(controls.index(fw) + step) % len(controls)]
+                self._roving_widget = target
+                self._sync_toolbar_nav()
+                target.setFocus(Qt.FocusReason.TabFocusReason)
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def changeEvent(self, event: QEvent) -> None:  # noqa: N802
         super().changeEvent(event)
@@ -375,6 +504,7 @@ class RibbonTabPage(QWidget):
             if not mode:
                 continue
             on = mode in active
+            w._active_in_page = on
             w.setVisible(on)
             self._dividers[gid].setVisible(on)
             if on:
@@ -382,18 +512,58 @@ class RibbonTabPage(QWidget):
                     w.set_caption(w.group.caption)
                 else:
                     w.set_caption(active[mode] or w.group.caption)
-        self.fit()
+        self.fit(force=True)
 
     def set_single_line(self, single: bool) -> None:
         self._single = single
+        self.btn_more.setToolButtonStyle(
+            Qt.ToolButtonStyle.ToolButtonTextBesideIcon if single else Qt.ToolButtonStyle.ToolButtonTextUnderIcon
+        )
+        if single:
+            self.btn_more.setMinimumSize(24, 24)
+            self.btn_more.setFixedHeight(24)
+        else:
+            self.btn_more.setMaximumHeight(16777215)
+            self.btn_more.setMinimumSize(44, 44)
         for g in self.groups.values():
             g.set_single_line(single)
         self.fit()
 
+    def _sync_dividers(self) -> None:
+        first_seen = False
+        for g in self.groups.values():
+            if not g.group.contextual and not g.isHidden():
+                first_seen = True
+                break
+        shown_first = False
+        for gid, d in self._norm_dividers:
+            g = self.groups[gid]
+            vis = not g.isHidden() and first_seen
+            if not shown_first:
+                # Find whether an earlier normal group is visible before this divider
+                prev_vis = False
+                for og in self.groups.values():
+                    if og.group.id == gid:
+                        break
+                    if not og.group.contextual and not og.isHidden():
+                        prev_vis = True
+                        break
+                d.setVisible(vis and prev_vis)
+                if d.isVisible():
+                    shown_first = True
+            else:
+                d.setVisible(vis)
+        for gid, d in self._dividers.items():
+            d.setVisible(not self.groups[gid].isHidden())
+
     def fit(self, *, force: bool = False) -> None:
-        """Drop labels (Office-style) when the groups don't fit the card's width."""
+        """Shrink lowest-priority groups first: large -> small/icon -> collapsed -> More menu."""
         host = self.parentWidget()
         avail = host.width() if host is not None else self.width()  # stacked pages may lag behind
+        if avail <= 200:
+            win = self.window()
+            if win is not None and win.width() > 200:
+                avail = max(avail, win.width() - 32)
         if avail <= 0:
             return
         fit_key = (
@@ -402,7 +572,7 @@ class RibbonTabPage(QWidget):
             tuple(
                 (
                     gid,
-                    not g.isHidden(),
+                    g._active_in_page,
                     g.caption.text(),
                     tuple((id(w), not w.isHidden()) for w in g.hosted),
                 )
@@ -412,38 +582,58 @@ class RibbonTabPage(QWidget):
         if not force and fit_key == self._last_fit_key:
             return
         self._last_fit_key = fit_key
-        # Office-style: drop labels group by group from the right until the row fits.
-        groups = [g for g in self.groups.values() if not g.isHidden()]
+
+        groups = [g for g in self.groups.values() if g._active_in_page]
+        self._overflowed_groups = []
+        self._more_menu.clear()
+        self.btn_more.hide()
         for g in groups:
+            g.setVisible(True)
             g.set_compact(0)
             g.set_collapsed(False)
+        self._sync_dividers()
         if self.needed_width() <= avail:
+            self._sync_toolbar_nav()
             return
-        # The mode's own (contextual) tools are what the presenter is using, so the other groups
-        # drop their labels first; the contextual groups only go icon-only as a last resort.
-        normal = [g for g in groups if not g.group.contextual]
-        contextual = [g for g in groups if g.group.contextual]
+
+        # Lowest priority collapses first; ties break right-to-left.
+        shrink_order = [
+            g for _idx, g in sorted(
+                enumerate(groups),
+                key=lambda pair: (pair[1].group.priority, -pair[0]),
+            )
+        ]
+
+        # Stage 1 & 2: small buttons -> icon-only, then large buttons -> small icon-only.
         for level in (1, 2):
-            for g in reversed(normal):
+            for g in shrink_order:
                 g.set_compact(level)
                 if self.needed_width() <= avail:
+                    self._sync_toolbar_nav()
                     return
-        for g in reversed(contextual):
-            g.set_compact(1)
-            if self.needed_width() <= avail:
-                return
-        # Still too wide (narrow window, two ink groups): fold whole groups into one button each,
-        # the other groups first, then the contextual ones from the right.
-        for g in list(reversed(normal)) + list(reversed(contextual)):
+
+        # Stage 3: fold lowest-priority groups into single collapse buttons.
+        for g in shrink_order:
             g.set_collapsed(True)
             if self.needed_width() <= avail:
+                self._sync_toolbar_nav()
+                return
+
+        # Stage 4: move lowest-priority collapsed groups into the "More" overflow menu.
+        self.btn_more.show()
+        for g in shrink_order:
+            if self.needed_width() <= avail:
                 break
-        # Unfold again, left to right, any group that fits in the room that's left.
-        for g in normal + contextual:
-            if g.collapsed:
-                g.set_collapsed(False)
-                if self.needed_width() > avail:
-                    g.set_collapsed(True)
+            g.setVisible(False)
+            self._overflowed_groups.append(g)
+            self._sync_dividers()
+        if self._overflowed_groups:
+            by_order = [g for g in groups if g in self._overflowed_groups]
+            for g in by_order:
+                g.populate_more_menu(self._more_menu)
+        else:
+            self.btn_more.hide()
+        self._sync_toolbar_nav()
 
     def needed_width(self) -> int:
         """Sum the visible groups' fresh size hints (the row layout caches stale ones)."""
@@ -452,7 +642,9 @@ class RibbonTabPage(QWidget):
         shown = [g for g in self.groups.values() if not g.isHidden()]
         dividers = sum(1 for d in self.findChildren(QFrame, "ribbonDivider") if not d.isHidden())
         widths = sum(g.sizeHint().width() for g in shown)
-        return widths + dividers + lay.spacing() * (len(shown) + dividers) + m.left() + m.right()
+        more_w = self.btn_more.sizeHint().width() if not self.btn_more.isHidden() else 0
+        count = len(shown) + dividers + (1 if more_w else 0)
+        return widths + more_w + dividers + lay.spacing() * count + m.left() + m.right()
 
     def resizeEvent(self, event) -> None:  # noqa: N802
         super().resizeEvent(event)
@@ -508,15 +700,15 @@ class CommandRow(QFrame):
     tab_clicked = Signal(str)
     tab_double_clicked = Signal(str)
 
-    def __init__(self, invoke: Invoke, parent: QWidget, *, height: int = 42) -> None:
+    def __init__(self, invoke: Invoke, parent: QWidget, *, height: int = 50) -> None:
         super().__init__(parent)
         self.setObjectName("commandRow")
         self.setFixedHeight(height)
         self._invoke = invoke
-        btn_h = max(26, height - 12)
+        btn_h = max(36, height - 10)
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 5, 10, 5)
-        lay.setSpacing(4)
+        lay.setContentsMargins(8, 5, 8, 5)
+        lay.setSpacing(3)
 
         self.btn_file = QToolButton(self)
         self.btn_file.setObjectName("commandRowFile")
@@ -575,16 +767,19 @@ class CommandRow(QFrame):
 
         self.btn_command_palette = QToolButton(self)
         self.btn_command_palette.setObjectName("outlineButton")
-        self.btn_command_palette.setText("Search… (Alt+Q)")
+        self._palette_full_text = "Search files, commands, slides and tools… (Alt+Q)"
+        self.btn_command_palette.setText(self._palette_full_text)
         self.btn_command_palette.setFixedHeight(btn_h)
-        self.btn_command_palette.setMinimumWidth(160)
+        self.btn_command_palette.setMinimumWidth(84)
+        self.btn_command_palette.setMaximumWidth(340)
+        self.btn_command_palette.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.btn_command_palette.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         chrome.bind_icon(self.btn_command_palette, "search", size=13)
         self.btn_command_palette.setAccessibleName("Open Command Palette")
-        self.btn_command_palette.setToolTip("Search commands, files, and slides (Alt+Q / Ctrl+Shift+P)")
+        self.btn_command_palette.setToolTip("Search files, commands, slides and tools… (Alt+Q)")
         self.btn_command_palette.clicked.connect(lambda: self._invoke("view.command_palette"))
-        lay.addWidget(self.btn_command_palette, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addStretch(1)
+        lay.addWidget(self.btn_command_palette, 1, Qt.AlignmentFlag.AlignVCenter)
+        lay.addStretch(0)
 
         self.btn_present = QPushButton("Present", self)
         self.btn_present.setObjectName("primaryButton")
@@ -613,6 +808,17 @@ class CommandRow(QFrame):
             self.btn_present,
             self.btn_help,
         ]
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_palette_text()
+
+    def _fit_palette_text(self) -> None:
+        avail = max(48, self.btn_command_palette.width() - 32)
+        fm = self.btn_command_palette.fontMetrics()
+        elided = fm.elidedText(self._palette_full_text, Qt.TextElideMode.ElideRight, avail)
+        if self.btn_command_palette.text() != elided:
+            self.btn_command_palette.setText(elided)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         """Left/Right move between the command row's controls once F10 has put focus here."""
@@ -715,7 +921,7 @@ class WorkspaceChrome(QWidget):
         self.btn_display.setToolTip("Ribbon display options")
         self.btn_display.setAutoRaise(True)
         chrome.bind_icon(self.btn_display, "chevron-down", size=12)
-        self.btn_display.setFixedSize(20, 20)
+        self.btn_display.setFixedSize(24, 24)
         self.btn_display.clicked.connect(self.show_display_options)
         self.card.installEventFilter(self)
 
