@@ -91,3 +91,50 @@ def test_when_windows_refuses_the_file_goes_to_the_project_trash(app) -> None:
     assert ".pw/trash" in msg
     kw["undo_callback"]()
     assert (root / rel).is_file()
+
+
+class _QtBin:
+    """Stands in for QFile, as PySide6 6.9.2 really behaves: the static moveToTrash(name)
+    returns a plain bool, though its docstring promises (bool, str) (HP2-005)."""
+
+    def __init__(self, bin_dir: Path, result) -> None:
+        self.bin_dir, self.result = bin_dir, result
+
+    def moveToTrash(self, name: str):  # noqa: N802
+        if self.result is True or (isinstance(self.result, tuple) and self.result[0]):
+            shutil.move(name, str(self.bin_dir / Path(name).name))
+        return self.result
+
+
+def test_os_trash_accepts_both_shapes_qt_returns(tmp_path: Path, monkeypatch) -> None:
+    import ui.main_window as mw
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for result, expected in ((True, ""), (False, None), ((True, "C:/$Recycle.Bin/x"), "C:/$Recycle.Bin/x"),
+                             ((False, ""), None)):
+        f = tmp_path / "f.txt"
+        f.write_text("x", encoding="utf-8")
+        monkeypatch.setattr(mw, "QFile", _QtBin(bin_dir, result))
+        assert mw.MainWindow._os_trash(f) == expected
+        f.unlink(missing_ok=True)
+        for p in bin_dir.iterdir():
+            p.unlink()
+
+
+def test_real_delete_path_with_qt_returning_a_bool_offers_undo(app, monkeypatch) -> None:
+    import ui.main_window as mw
+
+    boot, win, toasts, bin_dir = app
+    win._recycle_bin = None  # the shipped wiring: RecycleBin(MainWindow._os_trash)
+    monkeypatch.setattr(mw, "QFile", _QtBin(bin_dir, True))
+    root = Path(boot.controller.projects.root)
+    rel = _a_source_file(boot)
+    before = (root / rel).read_bytes()
+
+    win._delete_project_file(rel)
+    _pump()
+    assert not (root / rel).exists() and (bin_dir / Path(rel).name).read_bytes() == before
+    assert not (root / ".pw" / "trash").exists()
+    msg, kw = toasts[-1]
+    assert "Recycle Bin" in msg and callable(kw.get("undo_callback"))

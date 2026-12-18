@@ -182,7 +182,7 @@ class ClassroomServer:
                     return None
                 try:
                     data = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
-                except (ValueError, UnicodeDecodeError):
+                except (ValueError, UnicodeDecodeError, RecursionError):
                     self._json(400, {"error": "Bad request."})
                     return None
                 return data if isinstance(data, dict) else {}

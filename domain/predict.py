@@ -160,7 +160,7 @@ def load_questions(path: Path) -> tuple[PredictQuestion, ...]:
     """Multiple-choice predict questions from an AI Studio ``polls/conceptest_poll.json``."""
     try:
         rows = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         if Path(path).exists():
             _log.warning("Pause & Predict questions not read from %s: %s", path, exc)
         return ()

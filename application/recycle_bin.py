@@ -56,11 +56,16 @@ class RecycleBin:
         try:
             went = self._os_trash(target)
         except Exception:
-            logger.warning("Recycle Bin refused %s", target, exc_info=True)
-            went = None
+            logger.warning("Recycle Bin call failed for %s", target, exc_info=True)
+            went = "" if not target.exists() else None  # it may have moved the file anyway
         if went is not None and not target.exists():
             return Trashed(root, rel_posix, target, Path(went) if went else None, True, data)
-        dest = root / PROJECT_TRASH / self._now() / rel_posix
+        stamp = self._now()
+        dest = root / PROJECT_TRASH / stamp / rel_posix
+        n = 1
+        while dest.exists() or dest.is_symlink():  # two deletes in one second keep both copies
+            n += 1
+            dest = root / PROJECT_TRASH / f"{stamp}-{n}" / rel_posix
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.move(str(target), str(dest))
         logger.info("Moved %s to the project trash (%s): the Recycle Bin did not take it.", rel_posix, dest)

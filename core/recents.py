@@ -47,7 +47,7 @@ class RecentProjects:
             return
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             return
         if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
             return

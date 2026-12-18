@@ -3252,7 +3252,9 @@ class MainWindow(QMainWindow):
     # -- v2x-claude A15 (Build File 3.2.7): every delete goes to the Recycle Bin with Undo
     @staticmethod
     def _os_trash(path: Path) -> Optional[str]:
-        ok, where = QFile.moveToTrash(str(path))
+        # PySide6 6.9 returns a plain bool here, though its docstring promises (bool, str)
+        result = QFile.moveToTrash(str(path))
+        ok, where = result if isinstance(result, tuple) else (bool(result), "")
         return (where or "") if ok else None
 
     def _trash_with_undo(self, rel: str) -> bool:

@@ -139,7 +139,7 @@ class ProjectLock:
                 project_id=project_id,
                 hostname=hostname,
             )
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             return None
 
     def acquire(self) -> LockResult:

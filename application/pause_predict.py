@@ -17,7 +17,8 @@ from typing import Callable, Optional, Sequence
 
 from application.polls import PollService, PollViewState
 from domain.predict import PredictRound, letters
-from core.atomicio import atomic_write_text
+from contracts.errors import AppError
+from core.atomicio import atomic_write_bytes
 
 _log = logging.getLogger(__name__)
 
@@ -54,6 +55,8 @@ class PredictService:
         self._now = now_iso
         self.round: Optional[PredictRound] = None
         self._poll_id = ""
+        self._unsaved: list[str] = []  # rounds a held file refused; written with the next save
+        self.last_save_error = ""  # plain words when the last end() could not save its totals
 
     # -- lecturer
     def start(self, question: str, options: Sequence[str], explanation: str = "") -> PredictViewState:
@@ -112,7 +115,14 @@ class PredictService:
         if self._poll_id and self._polls.poll is not None and self._polls.poll.id == self._poll_id:
             self._polls.end()
         self._poll_id = ""
-        path = self._save(rnd) if save else None
+        self.last_save_error = ""
+        path = None
+        if save:
+            try:
+                path = self._save(rnd)
+            except (OSError, AppError) as exc:  # OneDrive, an antivirus scan or a read-only file
+                _log.warning("Pause & Predict totals not saved yet: %s", exc)
+                self.last_save_error = str(exc)
         self._publish(PredictViewState(saved_to=str(path or "")))
         return path
 
@@ -122,11 +132,14 @@ class PredictService:
         path = self._path()
         if path is None:
             return None
-        old = path.read_text(encoding="utf-8") if path.is_file() else ""
-        if old and not old.endswith("\n"):
-            old += "\n"
+        self._unsaved.append(json.dumps(rnd.record(self._now()), ensure_ascii=False) + "\n")
+        # bytes, not text: an earlier file that is not UTF-8 is kept exactly as it was
+        old = path.read_bytes() if path.is_file() else b""
+        if old and not old.endswith(b"\n"):
+            old += b"\n"
         path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(path, old + json.dumps(rnd.record(self._now()), ensure_ascii=False) + "\n")
+        atomic_write_bytes(path, old + "".join(self._unsaved).encode("utf-8"))
+        self._unsaved.clear()
         return path
 
     # -- phones (the poll publishes on the GUI thread)

@@ -1602,7 +1602,7 @@ class WorkspaceController:
             data = json.loads(path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, RecursionError) as exc:
             logger.warning("Ignoring unreadable diagnostic marks: %s", exc)
             return
         marks = data.get("marks") if isinstance(data, dict) else None

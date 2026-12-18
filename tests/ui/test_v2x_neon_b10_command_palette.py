@@ -101,3 +101,14 @@ def test_unified_palette_prefixes_recents_shortcuts_and_latency(app) -> None:
         assert pal.list_results.item(0).data(Qt.ItemDataRole.UserRole).payload == "view.word_wrap"
     finally:
         pal.close()
+
+
+def test_hostile_numbers_in_the_palette_never_raise(app) -> None:
+    """HP2-003: int() refuses digit runs over 4,300 long and digits like '²', so a garbled
+    paste into the palette must give ordinary results, never an exception in a Qt slot."""
+    pal = CommandPaletteDialog(files_provider=lambda: ["src/main.c"],
+                               slides_provider=lambda: [SlideSummary(1, "Intro"), SlideSummary(2, "Loops")])
+    for query in ("slide " + "1" * 5000, "go to slide " + "9" * 5000, "#" + "4" * 5000,
+                  "src/main.c:" + "7" * 5000, "src/main.c:²", "main:¹²³"):
+        pal._build_entries(query)  # raised ValueError before v2.4.1
+    assert pal._build_entries("go to slide 2")[0].label.startswith("Go to Slide #2")

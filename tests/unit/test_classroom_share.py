@@ -218,3 +218,10 @@ def test_service_start_refresh_stop(tmp_path: Path):
     assert not srv.tokens.valid(tok)
     with pytest.raises(OSError):
         _Conn(srv).req("GET", "/")
+
+
+def test_a_deeply_nested_body_is_a_bad_request(server):
+    """HP2-004: a phone posting '[[[[…' raised RecursionError (not ValueError) in the handler."""
+    srv, _t = server
+    status, _body, _h = _Conn(srv).req("POST", "/auth", raw=b"[" * 4000)
+    assert status == 400

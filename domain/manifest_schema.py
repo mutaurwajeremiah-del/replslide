@@ -347,7 +347,7 @@ def parse_manifest(text: str) -> tuple[Manifest, SchemaCompat]:
 
     try:
         raw = json.loads(text)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise FileCorruptionError(
             "MANIFEST_CORRUPT",
             "The project file project.pw.json is not valid JSON.",
