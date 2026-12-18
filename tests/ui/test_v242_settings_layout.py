@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QTabWidget
@@ -14,8 +15,26 @@ from core.settings import SettingsStore
 from ui.dialogs.settings_dialog import _HIDDEN_KEYS, ROLE_CATEGORY, ROLE_ICON, SettingsDialog
 
 
+_OPEN: list[SettingsDialog] = []
+
+
+@pytest.fixture(autouse=True)
+def _close_dialogs():
+    """A parentless dialog left on screen steals key routing from later tests' main windows."""
+    yield
+    from PySide6.QtWidgets import QApplication
+
+    while _OPEN:
+        dlg = _OPEN.pop()
+        dlg.close()
+        dlg.deleteLater()
+    QApplication.processEvents()
+
+
 def _dialog(tmp_path: Path) -> SettingsDialog:
-    return SettingsDialog(SettingsStore(tmp_path / "settings.json"))
+    dlg = SettingsDialog(SettingsStore(tmp_path / "settings.json"))
+    _OPEN.append(dlg)
+    return dlg
 
 
 def _rows(dlg: SettingsDialog) -> list[tuple[str, str]]:
@@ -131,8 +150,10 @@ def test_every_reset_button_fits_inside_its_page(app, tmp_path: Path) -> None:
     from PySide6.QtWidgets import QApplication, QScrollArea
 
     dlg = _dialog(tmp_path)
-    dlg.resize(820, 560)
     dlg.show()
+    # The offscreen test screen is 800x600, which clamps the dialog to ~600 px; the smallest
+    # supported real screen (1366x768 at 150%) leaves it far wider. Measure at a real width.
+    dlg.resize(760, 560)
     seen = set()
     for cat in dict.fromkeys(s.category for s in SETTINGS_TABLE):
         if cat == "Keyboard":
@@ -156,4 +177,3 @@ def test_every_reset_button_fits_inside_its_page(app, tmp_path: Path) -> None:
                         right = btn.mapTo(view, btn.rect().topRight()).x()
                         assert right <= view.width(), f"{key} reset button cut off in {cat}"
     assert seen == set(dlg._reset_buttons), "every reset button was checked"
-    dlg.close()
