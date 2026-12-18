@@ -66,8 +66,13 @@ class RecycleBin:
         while dest.exists() or dest.is_symlink():  # two deletes in one second keep both copies
             n += 1
             dest = root / PROJECT_TRASH / f"{stamp}-{n}" / rel_posix
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(target), str(dest))
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(target), str(dest))
+        except OSError as exc:  # .pw or .pw/trash is a file, read-only, or held by OneDrive
+            logger.warning("Project trash refused %s: %s", rel_posix, exc)
+            raise TrashError("TRASH_BLOCKED", f"'{target.name}' was not deleted: neither the Recycle Bin nor "
+                             "the project's .pw/trash folder would take it. The file is still there.") from exc
         logger.info("Moved %s to the project trash (%s): the Recycle Bin did not take it.", rel_posix, dest)
         return Trashed(root, rel_posix, target, dest, False, data)
 

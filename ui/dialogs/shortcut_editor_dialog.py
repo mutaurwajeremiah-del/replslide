@@ -39,7 +39,8 @@ from application.keyboard_router import (
     parse_chord,
 )
 from contracts.commands import COMMAND_BY_ID, COMMAND_TABLE
-from contracts.errors import ValidationError
+from contracts.errors import AppError, ValidationError
+from core.atomicio import atomic_write_text
 from core.settings import SettingsStore
 from ui.dialogs.settings_dialog import KeyCaptureDialog
 
@@ -306,10 +307,17 @@ class ShortcutEditorDialog(QDialog):
 
     def export_to_path(self, path: Path | str) -> None:
         payload = export_bindings_json(self._overrides, self._scopes)
-        Path(path).write_text(payload, encoding="utf-8")
+        atomic_write_text(Path(path), payload, encoding="utf-8")  # raises PersistenceError in plain words
 
     def import_from_path(self, path: Path | str) -> None:
-        raw = Path(path).read_text(encoding="utf-8")
+        name = Path(path).name
+        try:
+            raw = Path(path).read_bytes().decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValidationError("SHORTCUTS_NOT_TEXT", f"'{name}' is not a shortcuts file "
+                                  "(it is not UTF-8 text). Nothing was changed.") from exc
+        except OSError as exc:
+            raise ValidationError("SHORTCUTS_UNREADABLE", f"'{name}' could not be read. Nothing was changed.") from exc
         overrides, scopes = import_bindings_json(raw)
         self._overrides = dict(overrides)
         self._scopes = dict(scopes)
@@ -376,7 +384,10 @@ class ShortcutEditorDialog(QDialog):
             "JSON Files (*.json)",
         )
         if dest:
-            self.export_to_path(dest)
+            try:
+                self.export_to_path(dest)
+            except AppError as exc:  # read-only, or held by OneDrive or an antivirus scan
+                QMessageBox.warning(self, "Export Shortcuts", exc.info.safe_message)
 
     def _on_import_clicked(self) -> None:
         src, _ = QFileDialog.getOpenFileName(
@@ -389,7 +400,7 @@ class ShortcutEditorDialog(QDialog):
             return
         try:
             self.import_from_path(src)
-        except ValidationError as exc:
+        except AppError as exc:
             QMessageBox.warning(self, "Import Shortcuts", exc.info.safe_message)
 
     def _on_save_clicked(self) -> None:

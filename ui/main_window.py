@@ -3099,7 +3099,12 @@ class MainWindow(QMainWindow):
     def _open_sample_project(self) -> None:
         if not self._leave_current_project():
             return
-        res = self.controller.create_or_open_sample_project()
+        try:
+            res = self.controller.create_or_open_sample_project()
+        except AppError as exc:  # its project.pw.json was damaged (an edit, a OneDrive conflict)
+            self.controller.record_error_code(exc.info.code)
+            QMessageBox.warning(self, "Cannot Open Project", exc.info.safe_message)
+            return
         self._post_open_ui_sync(res.recovery)
         self.toast.show_toast("Loaded Sample Project: Sorting Algorithms Lesson.")
 

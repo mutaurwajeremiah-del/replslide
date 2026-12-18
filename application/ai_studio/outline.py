@@ -91,7 +91,7 @@ def repair_copied_json(text: str) -> str:
     try:
         json.loads(text)
         return text  # already valid JSON: never touch its strings (HPB-010)
-    except ValueError:
+    except (ValueError, RecursionError):
         pass
     t = html.unescape(text).replace("\u00a0", " ")
     t = re.sub(r"\\[ \t]*(\r?\n)", r"\1", t)
@@ -110,7 +110,7 @@ def _json_object(t: str) -> Dict[str, Any]:
         t = t[start : end + 1]
     try:
         data = json.loads(t)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 

@@ -150,7 +150,7 @@ def parse_trace_lines(lines: Iterable[str], language: str = "python") -> Trace:
             continue
         try:
             obj = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if not isinstance(obj, dict):  # valid JSON but not a record ([], 123, "x", null)
             continue

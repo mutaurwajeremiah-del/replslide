@@ -195,7 +195,7 @@ def parse_lines(lines: Iterable[str]) -> Tuple[list[Session], int]:
         try:
             obj = json.loads(raw)
             ev = decode(obj) if isinstance(obj, dict) else None
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             ev = None
         if ev is None:
             bad += 1
@@ -232,7 +232,7 @@ def without_session(lines: Iterable[str], session_id: str) -> list[str]:
             continue
         try:
             obj = json.loads(s)
-        except ValueError:
+        except (ValueError, RecursionError):
             if not skipping:
                 out.append(s)
             continue

@@ -134,7 +134,7 @@ def records_from_json(text: str) -> list[BenchmarkRecord]:
             data["correctness"] = Correctness(data["correctness"])
             parsed.append(BenchmarkRecord(**data))
         return parsed
-    except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+    except (KeyError, TypeError, ValueError, json.JSONDecodeError, RecursionError) as exc:
         raise ValidationError(
             "BAD_BENCHMARK_DATA",
             "The benchmark data could not be read.",
