@@ -293,6 +293,19 @@ QListWidget#recentsList::item {{ padding: 8px 10px; margin: 2px 0; border-radius
 QListWidget#recentsList::item:hover {{ background: {hover_bg}; }}
 QListWidget#recentsList::item:selected {{ background: {c('accent-subtle')}; border-color: {c('accent')}; color: {c('text')}; }}
 
+/* ---------- Settings: grouped sidebar and folding blocks (v2.4.2) ---------- */
+QListWidget#settingsNav {{ background: transparent; border: none; outline: none; }}
+QListWidget#settingsNav::item {{ padding: 4px 8px; margin: 0; border-radius: {r_sm}px; border: 1px solid transparent; }}
+QListWidget#settingsNav::item:hover {{ background: {hover_bg}; }}
+QListWidget#settingsNav::item:selected {{ background: {c('accent-subtle')}; border-color: {c('accent')}; color: {c('text')}; }}
+QListWidget#settingsNav::item:disabled {{ color: {c('text-muted')}; padding-top: 10px; background: transparent; }}
+QFrame#settingsFold {{ background: transparent; border: 1px solid {c('border')}; border-radius: {r_sm}px; }}
+QToolButton#foldHeader {{ text-align: left; padding: 4px 10px; border: none; border-radius: {r_sm}px;
+    background: transparent; color: {c('text')}; font-weight: 600; }}
+QToolButton#foldHeader:hover {{ background: {hover_bg}; }}
+QToolButton#foldHeader:focus {{ border: 1px solid {c('accent')}; }}
+QWidget#foldBody {{ background: transparent; }}
+
 /* ---------- Segmented controls ---------- */
 QFrame#segmented {{ background: {c('surface-sunken')}; border: 1px solid {c('border')}; border-radius: {r}px; }}
 QFrame#segmented QToolButton {{ border: 1px solid transparent; border-radius: {r_sm}px; color: {c('text-muted')}; background: transparent; padding: 0 {pad_x - 2}px; min-height: {h - 8}px; font-size: {sub}px; font-weight: 600; }}
