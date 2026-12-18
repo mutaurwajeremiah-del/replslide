@@ -28,7 +28,8 @@ from contracts.view_states import SlideSummary
 from ui.labels import shell as shell_labels
 from ui.widgets.shared_chrome import clamp_dialog_to_screen
 
-_GOTO_SLIDE_RE = re.compile(r"^(?:go\s+to\s+)?slide\s+(\d+)$", re.IGNORECASE)
+_GOTO_SLIDE_RE = re.compile(r"^(?:go\s+to\s+)?slide\s+(\d{1,6})$", re.IGNORECASE)  # int() refuses 4,300+ digits
+_LINE_NUMBER_RE = re.compile(r"^\s*([0-9]{1,7})\s*$")  # ASCII only: '²'.isdigit() is True, int('²') raises
 _PY_SYM_RE = re.compile(r"^[ \t]*(?:async[ \t]+def|def|class)[ \t]+([A-Za-z_][A-Za-z0-9_]*)\b")
 _C_TYPE_RE = re.compile(r"^[ \t]*(?:typedef[ \t]+)?(?:struct|class|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 _C_FUNC_RE = re.compile(
@@ -399,8 +400,9 @@ class CommandPaletteDialog(QDialog):
         # File:line quick-open jump when query explicitly contains ':' + digits
         if ":" in q:
             file_part, _, line_part = q.partition(":")
-            if line_part.strip().isdigit():
-                entries = self._file_entries(file_part.strip(), int(line_part))
+            m_line = _LINE_NUMBER_RE.match(line_part)
+            if m_line:
+                entries = self._file_entries(file_part.strip(), int(m_line.group(1)))
                 entries.sort(key=lambda pair: -pair[0])
                 return [e for _, e in entries[:40]]
 

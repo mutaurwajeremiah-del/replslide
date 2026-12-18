@@ -486,6 +486,8 @@ class MainWindowPredict:
         path = self.c.predict.end()
         if path:
             self.w.toast.show_toast(L.PREDICT_SAVED)
+        elif self.c.predict.last_save_error:
+            self.w.toast.show_toast(L.PREDICT_NOT_SAVED)
 
     def toggle(self) -> bool:
         if self.active:

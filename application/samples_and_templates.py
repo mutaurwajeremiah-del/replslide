@@ -198,7 +198,7 @@ def is_sample_project_path(path: str | Path) -> bool:
             raw = json.loads(manifest_path.read_text(encoding="utf-8"))
             if isinstance(raw, dict) and bool(raw.get("is_sample")):
                 return True
-        except (OSError, UnicodeError, json.JSONDecodeError):
+        except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
             pass
     return False
 
@@ -209,7 +209,7 @@ def _mark_manifest_extra(root: Path, updates: dict[str, Any], cues: Optional[Seq
         return
     try:
         raw = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
         return
     if not isinstance(raw, dict):
         return
@@ -306,7 +306,7 @@ def _create_standalone_folder(
                 files["active"] = primary_file
                 files["open"] = [primary_file]
                 updates["files"] = files
-        except (OSError, UnicodeError, json.JSONDecodeError):
+        except (OSError, UnicodeError, json.JSONDecodeError, RecursionError):
             pass
     if updates:
         _mark_manifest_extra(root, updates)

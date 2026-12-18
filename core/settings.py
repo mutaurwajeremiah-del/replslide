@@ -106,7 +106,7 @@ class SettingsStore:
         try:
             raw_text = self._path.read_text(encoding="utf-8")
             parsed = json.loads(raw_text)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
             backup = self._quarantine_corrupt_file()
             warnings.append(
                 f"Settings file '{self._path.name}' was unreadable and was moved to '{backup.name}'."

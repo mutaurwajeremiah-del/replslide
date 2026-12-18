@@ -154,6 +154,8 @@ PREDICT_OPTIONS = "Options (one per line)"
 PREDICT_EXPLANATION = "Why the answer is right (only you see this)"
 PREDICT_TYPE_NEW = "Type a new question"
 PREDICT_SAVED = "Pause & Predict totals saved (no names or devices)."
+PREDICT_NOT_SAVED = ("Pause & Predict totals not saved yet: another program has the results file open. "
+                     "They will be saved with the next round.")
 PREDICT_HANDS_TIP = "Type how many hands went up for each option; they add to the phone votes."
 
 

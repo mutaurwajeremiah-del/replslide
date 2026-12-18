@@ -186,3 +186,29 @@ def test_bad_question_is_refused_in_the_dialog() -> None:
     assert dlg.result() != dlg.DialogCode.Accepted and "two different" in dlg.lbl_error.text()
     assert find_questions(None) == ()
     dlg.deleteLater()
+
+
+def test_close_with_a_read_only_results_file_says_the_totals_were_not_saved(show) -> None:
+    """HP2-002: OneDrive or an antivirus holding predict_results.jsonl raised out of the close
+    button; now the round ends, the teacher is told, and the earlier rounds stay as they were."""
+    import stat
+
+    boot, win, coord = show
+    ui, c = win.predict_ui, boot.controller
+    saved = Path(c.projects.root) / ".pw" / "predict_results.jsonl"
+    saved.parent.mkdir(parents=True, exist_ok=True)
+    saved.write_text('{"earlier": "round"}\n', encoding="utf-8")
+    os.chmod(saved, stat.S_IREAD)
+    try:
+        assert ui.start()
+        ui.panel.btn_hands.click()
+        ui.panel._rows[0][3].setValue(4)
+        toasts = []
+        win.toast.show_toast = lambda msg, *a, **k: toasts.append(msg)
+        ui.end()  # what the Close button calls
+        _pump()
+        assert not ui.active and not ui.card.isVisible()
+        assert toasts == [L.PREDICT_NOT_SAVED]
+        assert saved.read_text(encoding="utf-8") == '{"earlier": "round"}\n'
+    finally:
+        os.chmod(saved, stat.S_IWRITE | stat.S_IREAD)

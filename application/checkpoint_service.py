@@ -59,7 +59,7 @@ class CheckpointService:
             return []
         try:
             raw = json.loads(idx_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             return []
         if not isinstance(raw, list):
             return []

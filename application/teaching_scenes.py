@@ -47,7 +47,7 @@ def load_scenes(path: Optional[Path] = None) -> tuple[Scene, ...]:
     try:
         data = json.loads(src.read_text(encoding="utf-8"))
         rows = data["scenes"]
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
         _log.warning("Teaching scenes not loaded from %s (%s); using the built-ins.", src, exc)
         return BUILT_IN_SCENES
     out = []
