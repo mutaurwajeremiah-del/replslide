@@ -132,50 +132,46 @@ class SkillManifest:
     settings: List[SkillSetting] = field(default_factory=list)
     #: external material studied: [{"url", "commit", "license", "license_verified", "use"}]
     provenance: List[Dict[str, Any]] = field(default_factory=list)
+    #: plain-language explanation shown when external_transmission is True
+    transmission_note: str = ""
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     def setting_defaults(self) -> Dict[str, Any]:
         return {s.key: s.default for s in self.settings}
 
     def to_dict(self) -> Dict[str, Any]:
-        out = dict(self.extra)
-        out.update(
-            {
-                "schema_version": int(self.schema_version),
-                "id": self.id,
-                "name": self.name,
-                "version": self.version,
-                "description": self.description,
-                "activation_triggers": list(self.activation_triggers),
-                "inputs": list(self.inputs),
-                "outputs": list(self.outputs),
-                "dependencies": list(self.dependencies),
-                "required_tools": list(self.required_tools),
-                "optional_tools": list(self.optional_tools),
-                "permissions": list(self.permissions),
-                "external_transmission": bool(self.external_transmission),
-                "license": self.license,
-                "source": self.source,
-                "attribution": self.attribution,
-                "validation": dict(self.validation),
-                "enabled": bool(self.enabled),
-                "stage": self.stage,
-                "activation_keywords": list(self.activation_keywords),
-                "validators": list(self.validators),
-                "settings": [x.to_dict() for x in self.settings],
-                "provenance": [dict(x) for x in self.provenance],
-            }
-        )
+        out: Dict[str, Any] = {
+            "schema_version": int(self.schema_version),
+            "id": self.id,
+            "name": self.name,
+            "version": self.version,
+            "description": self.description,
+            "activation_triggers": list(self.activation_triggers),
+            "inputs": list(self.inputs),
+            "outputs": list(self.outputs),
+            "dependencies": list(self.dependencies),
+            "required_tools": list(self.required_tools),
+            "optional_tools": list(self.optional_tools),
+            "permissions": list(self.permissions),
+            "external_transmission": bool(self.external_transmission),
+            "license": self.license,
+            "source": self.source,
+            "attribution": self.attribution,
+            "validation": dict(self.validation),
+            "enabled": bool(self.enabled),
+            "stage": self.stage,
+            "activation_keywords": list(self.activation_keywords),
+            "validators": list(self.validators),
+            "settings": [x.to_dict() for x in self.settings],
+            "provenance": [dict(x) for x in self.provenance],
+        }
+        if self.transmission_note:
+            out["transmission_note"] = self.transmission_note
         return out
 
 
-def parse_skill_manifest(raw: Mapping[str, Any] | str) -> SkillManifest:
-    """Parse a skill manifest from a dict or JSON string."""
-    try:
-        data = json.loads(raw) if isinstance(raw, str) else dict(raw)
-    except RecursionError as exc:  # absurdly nested JSON is bad input, like any other
-        raise ValueError("The skill manifest is nested too deeply to read.") from exc
-    known = {
+ALLOWED_MANIFEST_KEYS: frozenset[str] = frozenset(
+    {
         "schema_version",
         "id",
         "name",
@@ -199,43 +195,145 @@ def parse_skill_manifest(raw: Mapping[str, Any] | str) -> SkillManifest:
         "validators",
         "settings",
         "provenance",
+        "transmission_note",
     }
+)
+ALLOWED_SETTING_KEYS: frozenset[str] = frozenset(
+    {"key", "label", "type", "default", "choices", "min", "max", "help"}
+)
+ALLOWED_PROVENANCE_KEYS: frozenset[str] = frozenset(
+    {"url", "commit", "license", "license_verified", "use", "copied", "verified_how"}
+)
 
-    def slist(key: str) -> List[str]:
-        val = data.get(key, [])
-        if isinstance(val, Sequence) and not isinstance(val, (str, bytes)):
-            return [str(x) for x in val]
+
+def _require_str(data: Mapping[str, Any], key: str, default: str = "") -> str:
+    if key not in data:
+        return default
+    val = data[key]
+    if not isinstance(val, str):
+        raise ValueError(f"Field '{key}' must be a string.")
+    return val
+
+
+def _require_bool(data: Mapping[str, Any], key: str, default: bool = False) -> bool:
+    if key not in data:
+        return default
+    val = data[key]
+    if not isinstance(val, bool):
+        raise ValueError(f"Field '{key}' must be a boolean.")
+    return val
+
+
+def _require_int(data: Mapping[str, Any], key: str, default: int) -> int:
+    if key not in data:
+        return default
+    val = data[key]
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"Field '{key}' must be an integer.")
+    return val
+
+
+def _require_str_list(data: Mapping[str, Any], key: str) -> List[str]:
+    if key not in data:
         return []
+    val = data[key]
+    if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+        raise ValueError(f"Field '{key}' must be a list of strings.")
+    return list(val)
+
+
+def parse_skill_manifest(raw: Mapping[str, Any] | str) -> SkillManifest:
+    """Strictly parse a skill manifest from a dict or JSON string.
+
+    Unknown keys and wrong field types raise ``ValueError`` (R2-8b).
+    """
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except RecursionError as exc:  # absurdly nested JSON is bad input, like any other
+        raise ValueError("The skill manifest is nested too deeply to read.") from exc
+    if not isinstance(parsed, Mapping):
+        raise ValueError("Skill manifest root must be a JSON object.")
+    data = dict(parsed)
+    unknown = sorted(set(data.keys()) - ALLOWED_MANIFEST_KEYS)
+    if unknown:
+        raise ValueError(f"Unknown skill manifest key(s): {', '.join(unknown)}")
 
     val_map = data.get("validation")
+    if val_map is None:
+        validation: Dict[str, Any] = {}
+    elif isinstance(val_map, Mapping):
+        validation = dict(val_map)
+    else:
+        raise ValueError("Field 'validation' must be an object.")
+
     raw_settings = data.get("settings")
+    settings: List[SkillSetting] = []
+    if raw_settings is not None:
+        if not isinstance(raw_settings, list):
+            raise ValueError("Field 'settings' must be a list.")
+        for i, item in enumerate(raw_settings, start=1):
+            if not isinstance(item, Mapping):
+                raise ValueError(f"Setting entry {i} must be an object.")
+            bad_s = sorted(set(item.keys()) - ALLOWED_SETTING_KEYS)
+            if bad_s:
+                raise ValueError(f"Unknown skill setting key(s) in entry {i}: {', '.join(bad_s)}")
+            _require_str(item, "key")
+            _require_str(item, "label")
+            _require_str(item, "type", "int")
+            if "help" in item:
+                _require_str(item, "help")
+            if "choices" in item:
+                _require_str_list(item, "choices")
+            for num_k in ("min", "max"):
+                if num_k in item and (isinstance(item[num_k], bool) or not isinstance(item[num_k], (int, float))):
+                    raise ValueError(f"Setting entry {i} field '{num_k}' must be a number.")
+            settings.append(SkillSetting.from_dict(item))
+
     raw_prov = data.get("provenance")
-    seq = lambda v: isinstance(v, Sequence) and not isinstance(v, (str, bytes))  # noqa: E731
+    provenance: List[Dict[str, Any]] = []
+    if raw_prov is not None:
+        if not isinstance(raw_prov, list):
+            raise ValueError("Field 'provenance' must be a list.")
+        for i, item in enumerate(raw_prov, start=1):
+            if not isinstance(item, Mapping):
+                raise ValueError(f"Provenance entry {i} must be an object.")
+            bad_p = sorted(set(item.keys()) - ALLOWED_PROVENANCE_KEYS)
+            if bad_p:
+                raise ValueError(f"Unknown provenance key(s) in entry {i}: {', '.join(bad_p)}")
+            for sk in ("url", "commit", "license", "use", "verified_how"):
+                if sk in item and not isinstance(item[sk], str):
+                    raise ValueError(f"Provenance entry {i} field '{sk}' must be a string.")
+            for bk in ("license_verified", "copied"):
+                if bk in item and not isinstance(item[bk], bool):
+                    raise ValueError(f"Provenance entry {i} field '{bk}' must be a boolean.")
+            provenance.append(dict(item))
+
     return SkillManifest(
-        schema_version=int(data.get("schema_version", SKILL_MANIFEST_SCHEMA_VERSION)),
-        id=str(data.get("id", "")),
-        name=str(data.get("name", "")),
-        version=str(data.get("version", "")),
-        description=str(data.get("description", "")),
-        activation_triggers=slist("activation_triggers"),
-        inputs=slist("inputs"),
-        outputs=slist("outputs"),
-        dependencies=slist("dependencies"),
-        required_tools=slist("required_tools"),
-        optional_tools=slist("optional_tools"),
-        permissions=slist("permissions"),
-        external_transmission=bool(data.get("external_transmission", False)),
-        license=str(data.get("license", "")),
-        source=str(data.get("source", "")),
-        attribution=str(data.get("attribution", "")),
-        validation=dict(val_map) if isinstance(val_map, Mapping) else {},
-        enabled=bool(data.get("enabled", True)),
-        stage=str(data.get("stage", "planning")),
-        activation_keywords=slist("activation_keywords"),
-        validators=slist("validators"),
-        settings=[SkillSetting.from_dict(x) for x in raw_settings if isinstance(x, Mapping)] if seq(raw_settings) else [],
-        provenance=[dict(x) for x in raw_prov if isinstance(x, Mapping)] if seq(raw_prov) else [],
-        extra={k: v for k, v in data.items() if k not in known},
+        schema_version=_require_int(data, "schema_version", SKILL_MANIFEST_SCHEMA_VERSION),
+        id=_require_str(data, "id"),
+        name=_require_str(data, "name"),
+        version=_require_str(data, "version"),
+        description=_require_str(data, "description"),
+        activation_triggers=_require_str_list(data, "activation_triggers"),
+        inputs=_require_str_list(data, "inputs"),
+        outputs=_require_str_list(data, "outputs"),
+        dependencies=_require_str_list(data, "dependencies"),
+        required_tools=_require_str_list(data, "required_tools"),
+        optional_tools=_require_str_list(data, "optional_tools"),
+        permissions=_require_str_list(data, "permissions"),
+        external_transmission=_require_bool(data, "external_transmission", False),
+        license=_require_str(data, "license"),
+        source=_require_str(data, "source"),
+        attribution=_require_str(data, "attribution"),
+        validation=validation,
+        enabled=_require_bool(data, "enabled", True),
+        stage=_require_str(data, "stage", "planning"),
+        activation_keywords=_require_str_list(data, "activation_keywords"),
+        validators=_require_str_list(data, "validators"),
+        settings=settings,
+        provenance=provenance,
+        transmission_note=_require_str(data, "transmission_note"),
+        extra={},
     )
 
 

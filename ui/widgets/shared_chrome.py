@@ -1397,6 +1397,118 @@ class ToolTabSpec:
     widget: QWidget
 
 
+class AnimatedFold(QFrame):
+    """Reusable collapsible section using Stage 2 clip-without-squash motion (R2-4).
+
+    Animates ``body.maximumHeight`` while holding inner ``_content`` at its natural
+    height so controls clip cleanly instead of squashing vertically.
+    """
+
+    toggled = Signal(bool)
+
+    def __init__(self, title: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("settingsFold")
+        self.title = title
+        self._open = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+
+        self.header = QToolButton(self)
+        self.header.setObjectName("foldHeader")
+        self.header.setText(title)
+        self.header.setCheckable(True)
+        self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.header.setMinimumHeight(30)
+        chrome.bind_icon(self.header, "chevron-right", role="muted", size=13)
+        lay.addWidget(self.header)
+
+        self.body = QWidget(self)
+        self.body.setObjectName("foldBody")
+        body_lay = QVBoxLayout(self.body)
+        body_lay.setContentsMargins(0, 0, 0, 0)
+        body_lay.setSpacing(0)
+
+        self._content = QWidget(self.body)
+        self._content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.content_layout = QVBoxLayout(self._content)
+        self.content_layout.setContentsMargins(8, 6, 8, 6)
+        self.content_layout.setSpacing(6)
+        body_lay.addWidget(self._content, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addWidget(self.body)
+
+        self._height_anim = QPropertyAnimation(self.body, b"maximumHeight", self)
+        self._height_anim.setEasingCurve(_motion.ease_in_out())
+        self._height_anim.finished.connect(self._on_anim_finished)
+        self.body.setMaximumHeight(0)
+        self.body.hide()
+        self.header.toggled.connect(lambda on: self._show(on, animate=True))
+        self._show(False, animate=False)
+
+    def is_open(self) -> bool:
+        return self._open
+
+    def set_open(self, on: bool, *, animate: bool = True) -> None:
+        want = bool(on)
+        if self.header.isChecked() != want:
+            self.header.blockSignals(True)
+            self.header.setChecked(want)
+            self.header.blockSignals(False)
+            self._show(want, animate=animate)
+        elif self._open != want:
+            self._show(want, animate=animate)
+
+    def _on_anim_finished(self) -> None:
+        self._content.setMinimumHeight(0)
+        if self._open:
+            self.body.setMaximumHeight(16777215)
+        else:
+            self.body.setMaximumHeight(0)
+            self.body.hide()
+
+    def _show(self, on: bool, *, animate: bool) -> None:
+        was_open = self._open
+        self._open = bool(on)
+        if animate and was_open != self._open:
+            _motion.animate_icon_swap(self.header, "chevron-down" if self._open else "chevron-right", role="muted", size=13)
+        else:
+            chrome.set_icon_name(self.header, "chevron-down" if self._open else "chevron-right", role="muted")
+        self._height_anim.stop()
+        if not animate or _motion.is_reduced_motion() or _motion.is_motion_suppressed():
+            self._content.setMinimumHeight(0)
+            if self._open:
+                self.body.show()
+                self.body.setMaximumHeight(16777215)
+            else:
+                self.body.setMaximumHeight(0)
+                self.body.hide()
+            if was_open != self._open:
+                self.toggled.emit(self._open)
+            return
+
+        if self._content.layout() is not None:
+            self._content.layout().activate()
+        full_h = max(1, self._content.sizeHint().height())
+        if self._open:
+            self.body.show()
+            cur_h = self.body.height() if self.body.maximumHeight() < 16777215 else 0
+            self._content.setMinimumHeight(full_h)
+            self._height_anim.setDuration(_motion.duration_for("dur-base"))
+            self._height_anim.setStartValue(cur_h)
+            self._height_anim.setEndValue(full_h)
+        else:
+            cur_h = self.body.height() if self.body.isVisible() else full_h
+            self._content.setMinimumHeight(full_h)
+            self._height_anim.setDuration(_motion.duration_for("dur-base", is_exit=True))
+            self._height_anim.setStartValue(max(0, cur_h))
+            self._height_anim.setEndValue(0)
+        self._height_anim.start()
+        if was_open != self._open:
+            self.toggled.emit(self._open)
+
+
 class ToolTabRegistry:
     """Track non-file tool tabs (Benchmark, Complexity Studio, Visualizer, Settings, etc.)
     alongside file buffers in the Lab tab strip, preserving widget state across tab switches.

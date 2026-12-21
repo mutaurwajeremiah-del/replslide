@@ -75,7 +75,9 @@ def library_sources() -> List[ResearchSource]:
             year_or_date=year,
             source_type="library_reference",
             license_note="Bibliographic metadata only; no text reproduced.",
+            provenance="library",
             verified=False,
+            fact_checked=False,
             summary=f"{summary} (Teaching-method reference: not checked against this lesson's topic.)",
         )
         for sid, title, who, url, year, summary in _LIBRARY

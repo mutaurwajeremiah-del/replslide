@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-AI_STUDIO_SCHEMA_VERSION = 1
+AI_STUDIO_SCHEMA_VERSION = 2
 
 
 class IntentKind(str, Enum):
@@ -112,7 +112,16 @@ class ValidationReport:
     summary: str = ""
     issues: List[ValidationIssue] = field(default_factory=list)
     checked_utc: str = ""
+    structure_ok: Optional[bool] = None
+    skills_checked: List[str] = field(default_factory=list)
+    checks_run: int = 0
+    content_approved: bool = False
+    content_approved_utc: str = ""
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.structure_ok is None:
+            self.structure_ok = bool(self.ok)
 
     @property
     def error_count(self) -> int:
@@ -127,26 +136,48 @@ class ValidationReport:
         out.update(
             {
                 "ok": self.ok,
+                "structure_ok": bool(self.structure_ok),
                 "summary": self.summary,
                 "issues": [i.to_dict() for i in self.issues],
                 "checked_utc": self.checked_utc,
+                "skills_checked": list(self.skills_checked),
+                "checks_run": int(self.checks_run),
+                "content_approved": bool(self.content_approved),
+                "content_approved_utc": self.content_approved_utc,
             }
         )
         return out
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "ValidationReport":
-        known = {"ok", "summary", "issues", "checked_utc"}
+        known = {
+            "ok",
+            "structure_ok",
+            "summary",
+            "issues",
+            "checked_utc",
+            "skills_checked",
+            "checks_run",
+            "content_approved",
+            "content_approved_utc",
+        }
         issues = [
             ValidationIssue.from_dict(x)
             for x in raw.get("issues", [])
             if isinstance(x, Mapping)
         ]
+        ok = bool(raw.get("ok", True))
+        raw_skills = raw.get("skills_checked")
         return cls(
-            ok=bool(raw.get("ok", True)),
+            ok=ok,
             summary=str(raw.get("summary", "")),
             issues=issues,
             checked_utc=str(raw.get("checked_utc", "")),
+            structure_ok=bool(raw.get("structure_ok", ok)),
+            skills_checked=[str(x) for x in raw_skills] if _is_list(raw_skills) else [],
+            checks_run=int(raw.get("checks_run", 0) or 0),
+            content_approved=bool(raw.get("content_approved", False)),
+            content_approved_utc=str(raw.get("content_approved_utc", "")),
             extra=_split_extra(raw, known),
         )
 
@@ -362,7 +393,16 @@ class ResearchSource:
     license_note: str = ""
     verified: bool = False
     summary: str = ""
+    provenance: str = ""
+    fact_checked: Optional[bool] = None
     extra: Dict[str, Any] = field(default_factory=dict, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.fact_checked is None:
+            self.fact_checked = bool(self.verified)
+        else:
+            self.verified = bool(self.fact_checked)
+            self.fact_checked = bool(self.fact_checked)
 
     def to_dict(self) -> Dict[str, Any]:
         out = dict(self.extra)
@@ -375,6 +415,8 @@ class ResearchSource:
                 "year_or_date": self.year_or_date,
                 "source_type": self.source_type,
                 "license_note": self.license_note,
+                "provenance": self.provenance,
+                "fact_checked": bool(self.fact_checked),
                 "verified": bool(self.verified),
                 "summary": self.summary,
             }
@@ -391,9 +433,13 @@ class ResearchSource:
             "year_or_date",
             "source_type",
             "license_note",
+            "provenance",
+            "fact_checked",
             "verified",
             "summary",
         }
+        has_fc = "fact_checked" in raw and raw.get("fact_checked") is not None
+        fc_val: Optional[bool] = bool(raw["fact_checked"]) if has_fc else None
         return cls(
             id=str(raw.get("id", "")),
             title=str(raw.get("title", "")),
@@ -404,6 +450,8 @@ class ResearchSource:
             license_note=str(raw.get("license_note", "")),
             verified=bool(raw.get("verified", False)),
             summary=str(raw.get("summary", "")),
+            provenance=str(raw.get("provenance", "")),
+            fact_checked=fc_val,
             extra=_split_extra(raw, known),
         )
 
@@ -1315,7 +1363,50 @@ def migrate_studio_state(raw: Dict[str, Any]) -> Dict[str, Any]:
     """Migrate older StudioProjectState payloads forward safely."""
     out = dict(raw)
     ver = out.get("schema_version", 1)
-    if not isinstance(ver, int) or ver < 1:
+    if not isinstance(ver, int) or isinstance(ver, bool) or ver < 1:
         ver = 1
+    sources = out.get("sources")
+    if isinstance(sources, list):
+        migrated_sources: List[Any] = []
+        for item in sources:
+            if not isinstance(item, Mapping):
+                migrated_sources.append(item)
+                continue
+            s = dict(item)
+            sid = str(s.get("id", ""))
+            stype = str(s.get("source_type", ""))
+            needs_mig = ver < 2 or not str(s.get("provenance", "")).strip()
+            if needs_mig:
+                if stype == "teacher_material" or sid.startswith("teacher_file_"):
+                    s["provenance"] = s.get("provenance") or "teacher"
+                    s["fact_checked"] = False
+                    s["verified"] = False
+                elif sid.startswith("commons_"):
+                    s["provenance"] = s.get("provenance") or "wikimedia_commons"
+                    s["fact_checked"] = False
+                    s["verified"] = False
+                elif sid.startswith("web_"):
+                    found_by = str(s.get("found_by", "")).strip()
+                    s["provenance"] = s.get("provenance") or (f"web_search:{found_by}" if found_by else "web_search")
+                    fc = bool(s.get("fact_checked", s.get("verified", False)))
+                    s["fact_checked"] = fc
+                    s["verified"] = fc
+                elif stype == "library_reference":
+                    s["provenance"] = s.get("provenance") or "library"
+                    fc = bool(s.get("fact_checked", s.get("verified", False)))
+                    s["fact_checked"] = fc
+                    s["verified"] = fc
+                elif stype == "model_suggested":
+                    s["provenance"] = s.get("provenance") or "model_suggested"
+                    fc = bool(s.get("fact_checked", s.get("verified", False)))
+                    s["fact_checked"] = fc
+                    s["verified"] = fc
+                else:
+                    s["provenance"] = s.get("provenance") or (stype or "unknown")
+                    fc = bool(s.get("fact_checked", s.get("verified", False)))
+                    s["fact_checked"] = fc
+                    s["verified"] = fc
+            migrated_sources.append(s)
+        out["sources"] = migrated_sources
     out["schema_version"] = max(ver, AI_STUDIO_SCHEMA_VERSION)
     return out

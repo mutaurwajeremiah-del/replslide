@@ -31,8 +31,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QSplitter,
+    QStackedWidget,
     QTabWidget,
     QTextBrowser,
     QVBoxLayout,
@@ -42,6 +44,7 @@ from PySide6.QtWidgets import (
 from application.ai_studio.router import _modules_for_intent, classify_intent
 from application.ai_studio.skill_orchestrator import select_skills
 from application.ai_studio.skills import SkillLibrary, SkillPackage
+from ui.labels import ai_studio as ai_labels
 
 _ORIGIN = {"bundled": "built in", "customized": "your copy", "user": "your skill"}
 
@@ -65,15 +68,46 @@ class SkillStudioDialog(QDialog):
         self._filling = False
 
         root = QVBoxLayout(self)
+        top_row = QHBoxLayout()
         intro = QLabel(
-            "Skills tell AI Studio how to design slides, teach, assess and check its work. Untick a skill to turn it off. "
-            "Built-in skills are read-only: saving an edit makes your own copy, which you can reset at any time.",
+            "Skills tell AI Studio how to design slides, teach, assess and check its work. "
+            "Switch skills on or off in Simple view, or open Advanced view to edit instructions and rules.",
             self,
         )
         intro.setWordWrap(True)
-        root.addWidget(intro)
+        top_row.addWidget(intro, 1)
 
-        split = QSplitter(Qt.Orientation.Horizontal, self)
+        self.btn_view_simple = QPushButton(ai_labels.SKILL_VIEW_SIMPLE, self)
+        self.btn_view_simple.setCheckable(True)
+        self.btn_view_simple.setChecked(True)
+        self.btn_view_simple.clicked.connect(lambda: self.set_view_mode("simple"))
+        self.btn_view_advanced = QPushButton(ai_labels.SKILL_VIEW_ADVANCED, self)
+        self.btn_view_advanced.setCheckable(True)
+        self.btn_view_advanced.clicked.connect(lambda: self.set_view_mode("advanced"))
+        top_row.addWidget(self.btn_view_simple)
+        top_row.addWidget(self.btn_view_advanced)
+        root.addLayout(top_row)
+
+        self.view_mode = "simple"
+        self.simple_checkboxes: Dict[str, QCheckBox] = {}
+        self.view_stack = QStackedWidget(self)
+        root.addWidget(self.view_stack, 1)
+
+        # Simple view: plain-language cards with on/off toggles (no stage tags or manifest tabs)
+        simple_scroll = QScrollArea(self)
+        simple_scroll.setWidgetResizable(True)
+        simple_body = QWidget(simple_scroll)
+        self._simple_layout = QVBoxLayout(simple_body)
+        self._simple_layout.setContentsMargins(6, 6, 6, 6)
+        self._simple_layout.setSpacing(8)
+        simple_scroll.setWidget(simple_body)
+        self.view_stack.addWidget(simple_scroll)
+
+        # Advanced view: existing splitter, tabs, and request tester
+        adv_page = QWidget(self)
+        adv_lay = QVBoxLayout(adv_page)
+        adv_lay.setContentsMargins(0, 0, 0, 0)
+        split = QSplitter(Qt.Orientation.Horizontal, adv_page)
         left = QWidget(split)
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
@@ -161,22 +195,23 @@ class SkillStudioDialog(QDialog):
         rl.addLayout(act)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 3)
-        root.addWidget(split, 1)
+        adv_lay.addWidget(split, 1)
 
         tr = QHBoxLayout()
-        tr.addWidget(QLabel("Try a request:", self))
-        self.ed_try = QLineEdit(self)
+        tr.addWidget(QLabel("Try a request:", adv_page))
+        self.ed_try = QLineEdit(adv_page)
         self.ed_try.setPlaceholderText("e.g. A 50-minute lecture on recursion with a poll and an editable PPTX")
         self.ed_try.returnPressed.connect(self._try_request)
         tr.addWidget(self.ed_try, 1)
-        self.btn_try = QPushButton("Show Skills", self)
+        self.btn_try = QPushButton("Show Skills", adv_page)
         self.btn_try.clicked.connect(self._try_request)
         tr.addWidget(self.btn_try)
-        root.addLayout(tr)
-        self.txt_try = QPlainTextEdit(self)
+        adv_lay.addLayout(tr)
+        self.txt_try = QPlainTextEdit(adv_page)
         self.txt_try.setReadOnly(True)
         self.txt_try.setMaximumHeight(110)
-        root.addWidget(self.txt_try)
+        adv_lay.addWidget(self.txt_try)
+        self.view_stack.addWidget(adv_page)
 
         self.lbl_status = QLabel("", self)
         self.lbl_status.setWordWrap(True)
@@ -185,6 +220,59 @@ class SkillStudioDialog(QDialog):
         btns.rejected.connect(self.accept)
         root.addWidget(btns)
         self._fill_list()
+        self.set_view_mode("simple")
+
+    def set_view_mode(self, mode: str) -> None:
+        self.view_mode = "advanced" if mode == "advanced" else "simple"
+        is_adv = self.view_mode == "advanced"
+        self.btn_view_simple.setChecked(not is_adv)
+        self.btn_view_advanced.setChecked(is_adv)
+        self.view_stack.setCurrentIndex(1 if is_adv else 0)
+
+    def _fill_simple_view(self) -> None:
+        while self._simple_layout.count():
+            it = self._simple_layout.takeAt(0)
+            if it.widget() is not None:
+                it.widget().deleteLater()
+        self.simple_checkboxes.clear()
+        for pkg in self._lib.packages():
+            card = QWidget(self)
+            card.setObjectName("ribbonCard")
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(10, 8, 10, 8)
+            cl.setSpacing(2)
+            cb = QCheckBox(pkg.name, card)
+            cb.setChecked(self._lib.is_enabled(pkg.id))
+            cb.toggled.connect(lambda on, sid=pkg.id: self._on_simple_toggle(sid, on))
+            cl.addWidget(cb)
+            self.simple_checkboxes[pkg.id] = cb
+            desc = QLabel(pkg.manifest.description, card)
+            desc.setWordWrap(True)
+            cl.addWidget(desc)
+            triggers = ", ".join(
+                t.replace("module:", "").replace("_", " ") for t in pkg.manifest.activation_triggers[:4]
+            )
+            when_lbl = QLabel(f"Used when: {triggers or 'matching your request'}", card)
+            when_lbl.setObjectName("captionLabel")
+            when_lbl.setWordWrap(True)
+            cl.addWidget(when_lbl)
+            self._simple_layout.addWidget(card)
+        self._simple_layout.addStretch(1)
+
+    def _on_simple_toggle(self, sid: str, on: bool) -> None:
+        if self._filling:
+            return
+        self._lib.set_enabled(sid, bool(on))
+        item = self.item_for(sid)
+        if item is not None:
+            self._filling = True
+            try:
+                item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            finally:
+                self._filling = False
+        pkg = self._lib.get(sid)
+        if pkg is not None:
+            self.lbl_status.setText(f"{pkg.name} turned {'on' if on else 'off'}.")
 
     # -- helpers ---------------------------------------------------------------------------
 
@@ -215,6 +303,7 @@ class SkillStudioDialog(QDialog):
             )
         finally:
             self._filling = False
+        self._fill_simple_view()
         if self.list_skills.count():
             self.list_skills.setCurrentRow(row_to_select)
             self._on_select(self.list_skills.currentItem(), None)
@@ -239,6 +328,11 @@ class SkillStudioDialog(QDialog):
         sid = item.data(Qt.ItemDataRole.UserRole)
         on = item.checkState() == Qt.CheckState.Checked
         self._lib.set_enabled(sid, on)
+        cb = self.simple_checkboxes.get(sid)
+        if cb is not None:
+            cb.blockSignals(True)
+            cb.setChecked(on)
+            cb.blockSignals(False)
         self.lbl_status.setText(f"{self._lib.get(sid).name} turned {'on' if on else 'off'}.")
 
     def _on_select(self, item: Optional[QListWidgetItem], _prev) -> None:
@@ -280,7 +374,7 @@ class SkillStudioDialog(QDialog):
             ("Produces", lst(m.outputs)),
             ("Checks it runs", lst(m.validators)),
             ("Tools", lst(m.required_tools) + (" (optional: " + lst(m.optional_tools) + ")" if m.optional_tools else "")),
-            ("Sends data out", "yes, with your consent: " + e(str(m.extra.get("transmission_note", ""))) if m.external_transmission else "no"),
+            ("Sends data out", "yes, with your consent: " + e(m.transmission_note) if m.external_transmission else "no"),
             ("Licence", e(m.license) + " — " + e(m.attribution)),
             ("Folder", e(str(pkg.folder))),
         ]

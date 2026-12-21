@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from application.ai_studio.builders import build_complexity_study_spec, build_lesson_package_options
 from application.ai_studio.consent import ConsentToken
+from application.ai_studio.provider_status import PROVIDER_DISPLAY_NAMES, ProviderStatusSummary
 from application.ai_studio.service import API_KEY_NAMES, AIStudioService
 from domain.ai_studio.models import (
     TEXT_FALLBACKS,
@@ -44,19 +45,62 @@ from domain.ai_studio.models import (
     looks_like_api_key,
 )
 from ui.dialogs.ai_studio_extras import AIStudioExtrasMixin
+from ui.labels import ai_studio as ai_labels
 
-PROVIDER_LABELS = {
-    "none": "Nothing (stop and show the error)",
-    "local_offline": "Offline draft (no AI)",
-    "gemini": "Gemini",
-    "openai_compatible": "OpenAI-compatible",
-    "anthropic": "Anthropic (Claude)",
-    "ollama_local": "Ollama on this computer",
-}
+PROVIDER_LABELS = dict(PROVIDER_DISPLAY_NAMES)
+
+
+class ProviderStatusBlock(QFrame):
+    """Fixed 3-line provider status block shared across AI Studio views (R2-1)."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("providerStatusBlock")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 5, 8, 5)
+        lay.setSpacing(1)
+        self.lbl_selected = QLabel("", self)
+        self.lbl_will_run = QLabel("", self)
+        self.lbl_network = QLabel("", self)
+        for lbl in (self.lbl_selected, self.lbl_will_run, self.lbl_network):
+            lbl.setObjectName("captionLabel")
+            lbl.setWordWrap(True)
+            lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            lay.addWidget(lbl)
+        self._text = ""
+
+    def set_status(self, summary: ProviderStatusSummary) -> None:
+        line0, line1, line2 = summary.lines
+        self.lbl_selected.setText(line0)
+        self.lbl_will_run.setText(line1)
+        self.lbl_network.setText(line2)
+        self._text = summary.text
+
+    def text(self) -> str:
+        return self._text
+
+
+def format_validation_badges(report: Any) -> tuple[str, str, bool]:
+    """Return (structure_badge_text, content_badge_text, is_content_approved)."""
+    if report is None:
+        return (
+            f"{ai_labels.BADGE_STRUCTURE_CHECKED} (0 skills)",
+            ai_labels.BADGE_CONTENT_NEEDS_REVIEW,
+            False,
+        )
+    ok = bool(getattr(report, "structure_ok", getattr(report, "ok", True)))
+    n_skills = len(getattr(report, "skills_checked", ()) or ())
+    plural = "skill" if n_skills == 1 else "skills"
+    struct_label = ai_labels.BADGE_STRUCTURE_CHECKED if ok else ai_labels.BADGE_STRUCTURE_ISSUES
+    struct_txt = f"{struct_label} ({n_skills} {plural})"
+    approved = bool(getattr(report, "content_approved", False))
+    content_txt = ai_labels.BADGE_CONTENT_APPROVED if approved else ai_labels.BADGE_CONTENT_NEEDS_REVIEW
+    return (struct_txt, content_txt, approved)
 
 
 class _BuildWorker(QObject):
     finished = Signal(object, str)  # (state_or_none, error_message)
+    stage_changed = Signal(str, str, str)  # (stage_key, status, message)
 
     def __init__(
         self,
@@ -64,32 +108,71 @@ class _BuildWorker(QObject):
         request: StudioRequest,
         output_dir: Optional[Path],
         consent_token: Optional[ConsentToken],
+        *,
+        stage: Optional[str] = None,
     ) -> None:
         super().__init__()
         self._service = service
         self._request = request
         self._output_dir = output_dir
         self._consent = consent_token
+        self._stage = stage
         self._cancelled = False
 
     def cancel(self) -> None:
         self._cancelled = True
 
+    def _emit_stage(self, key: str) -> None:
+        runs = self._service.state.extra.get("stage_runs") or {}
+        info = runs.get(key) or {}
+        status = str(info.get("status", "done"))
+        msg = str(info.get("error") or info.get("summary") or "")
+        self.stage_changed.emit(key, status, msg)
+
     def run(self) -> None:
         try:
+            if self._stage:
+                key = self._stage.strip().lower()
+                self.stage_changed.emit(key, "running", f"Retrying {key}…")
+                state = self._service.run_stage(
+                    key,
+                    request=self._request,
+                    output_dir=self._output_dir,
+                    consent_token=self._consent,
+                    cancelled=lambda: self._cancelled,
+                )
+                self._emit_stage(key)
+                if key == "build":
+                    self._emit_stage("validate")
+                self.finished.emit(state, "")
+                return
+
+            self.stage_changed.emit("plan", "running", "Planning lesson…")
             self._service.create_plan(self._request)
+            self._emit_stage("plan")
+
+            self.stage_changed.emit("research", "running", "Gathering sources…")
             self._service.gather_research(
                 self._request,
                 consent_token=self._consent,
                 cancelled=lambda: self._cancelled,
             )
+            self._emit_stage("research")
+
+            self.stage_changed.emit("build", "running", "Building lesson artifacts…")
             state = self._service.build_artifacts(
                 output_dir=self._output_dir,
                 consent_token=self._consent,
                 cancelled=lambda: self._cancelled,
             )
+            self._emit_stage("build")
+            self._emit_stage("validate")
             self.finished.emit(state, "")
         except Exception as exc:
+            for k in ("plan", "research", "build", "validate"):
+                runs = self._service.state.extra.get("stage_runs") or {}
+                if k in runs:
+                    self._emit_stage(k)
             self.finished.emit(None, str(exc))
 
 
@@ -200,6 +283,10 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.btn_skills.clicked.connect(self.open_skill_studio)
         bl.addWidget(self.btn_skills)
         root.addWidget(self.banner)
+
+        # Single-source 3-line provider status block (R2-1)
+        self.provider_status_block = ProviderStatusBlock(self)
+        root.addWidget(self.provider_status_block)
 
         self.tabs = QTabWidget(self)
         root.addWidget(self.tabs, 1)
@@ -418,6 +505,18 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
     def _build_tab_validate(self) -> None:
         w = QWidget(self)
         lay = QVBoxLayout(w)
+        badge_row = QHBoxLayout()
+        self.lbl_badge_structure = QLabel("", w)
+        self.lbl_badge_structure.setObjectName("statusBadge")
+        self.lbl_badge_content = QLabel("", w)
+        self.lbl_badge_content.setObjectName("statusBadge")
+        self.btn_approve_content = QPushButton(ai_labels.APPROVE_CONTENT_LABEL, w)
+        self.btn_approve_content.clicked.connect(self._toggle_content_approval)
+        badge_row.addWidget(self.lbl_badge_structure)
+        badge_row.addWidget(self.lbl_badge_content)
+        badge_row.addStretch(1)
+        badge_row.addWidget(self.btn_approve_content)
+        lay.addLayout(badge_row)
         self.txt_validate = QPlainTextEdit(w)
         self.txt_validate.setReadOnly(True)
         lay.addWidget(self.txt_validate, 1)
@@ -554,13 +653,27 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         ("ai_studio.interactivity_level", "cmb_interactivity"),
     )
 
+    def _refresh_provider_status(self) -> None:
+        if hasattr(self, "provider_status_block") and hasattr(self, "cmb_provider"):
+            self.provider_status_block.set_status(self._service.provider_status(self._collect_request()))
+
+    def _toggle_content_approval(self) -> None:
+        rep = self._service.state.validation
+        new_val = not bool(rep and rep.content_approved)
+        self._service.approve_content(new_val)
+        self._refresh_views()
+
     def _link_settings(self) -> None:
         for key, name in self._LINKED_COMBOS:
             box = getattr(self, name, None)
             if box is not None:
-                box.currentIndexChanged.connect(lambda _i, k=key, b=box: self._save_setting(k, b.currentData()))
+                box.currentIndexChanged.connect(
+                    lambda _i, k=key, b=box: (self._save_setting(k, b.currentData()), self._refresh_provider_status())
+                )
         self.spn_duration.valueChanged.connect(lambda v: self._save_setting("ai_studio.duration_min", int(v)))
-        self.chk_external.toggled.connect(lambda on: self._save_setting("ai_studio.allow_external_transmission", bool(on)))
+        self.chk_external.toggled.connect(
+            lambda on: (self._save_setting("ai_studio.allow_external_transmission", bool(on)), self._refresh_provider_status())
+        )
         self.ed_audience.editingFinished.connect(lambda: self._save_setting("ai_studio.audience", self.ed_audience.text().strip()))
         self.ed_model.editingFinished.connect(self._save_model_setting)
 
@@ -619,6 +732,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
             self._service._secrets.set_secret(store_key, secret)
         self.ed_api_key.clear()
         self.lbl_status.setText(f"API key saved to OS credential store under '{store_key}'.")
+        self._refresh_provider_status()
 
     def _generate_plan(self) -> None:
         req = self._collect_request()
@@ -887,6 +1001,11 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         else:
             self.txt_preview.setPlainText("Build artifacts to preview slides, code, diagrams, and polls.")
         self.txt_validate.setPlainText(json.dumps(st.validation.to_dict(), indent=2) if st.validation else "Not validated yet.")
+        s_txt, c_txt, approved = format_validation_badges(st.validation)
+        self.lbl_badge_structure.setText(s_txt)
+        self.lbl_badge_content.setText(c_txt)
+        self.btn_approve_content.setText(ai_labels.REVOKE_APPROVAL_LABEL if approved else ai_labels.APPROVE_CONTENT_LABEL)
+        self._refresh_provider_status()
         self.txt_package.setPlainText(
             json.dumps(
                 {"built_files": st.built_files, "provenance": [p.to_dict() for p in st.provenance]},
