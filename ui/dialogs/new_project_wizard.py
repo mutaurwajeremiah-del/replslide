@@ -57,9 +57,6 @@ class _LanguageCard(QPushButton):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMinimumHeight(68)
         self.setAccessibleName(f"{title} starter language")
-        from ui.widgets.shared_chrome import install_press_feedback
-
-        install_press_feedback(self)
 
         row = QHBoxLayout(self)
         row.setContentsMargins(9, 8, 9, 8)

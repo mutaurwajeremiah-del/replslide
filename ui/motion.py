@@ -312,14 +312,24 @@ def retarget_variant(
     was_running = anim.state() == QVariantAnimation.State.Running
     actual_start = anim.currentValue() if was_running else start
     anim.stop()
-    _replace_finished_handler(anim, cache, key, on_finished)
+
+    def _finish_and_detach() -> None:
+        val_cb = cache.pop(f"{key}__val_cb", None)
+        if val_cb is not None:
+            try:
+                anim.valueChanged.disconnect(val_cb)
+            except (RuntimeError, TypeError):
+                pass
+        if on_finished is not None:
+            on_finished()
+
+    _replace_finished_handler(anim, cache, key, _finish_and_detach)
 
     dur = duration_for(token, exiting=exiting)
     if dur <= 0:
         on_value(end)
-        if on_finished is not None:
-            _replace_finished_handler(anim, cache, key, None)
-            on_finished()
+        _replace_finished_handler(anim, cache, key, None)
+        _finish_and_detach()
         return anim
 
     anim.setDuration(dur)
@@ -346,6 +356,18 @@ class _DialogMotionFilter(QObject):
                 animate_dialog_open(watched)
         elif event.type() == QEvent.Type.Hide and isinstance(watched, QDialog):
             watched.setProperty("_motion_opened_once", False)
+            for attr in ("_dialog_open_op_anim", "_dialog_open_pos_anim"):
+                anim = getattr(watched, attr, None)
+                if anim is not None:
+                    try:
+                        anim.stop()
+                        anim.deleteLater()
+                    except RuntimeError:
+                        pass
+                    try:
+                        delattr(watched, attr)
+                    except AttributeError:
+                        pass
         return False
 
 
@@ -913,8 +935,12 @@ def crossfade_widget(
     def _done() -> None:
         if getattr(widget, "_crossfade_overlay", None) is ov:
             widget._crossfade_overlay = None  # type: ignore[attr-defined]
-        ov.hide()
-        ov.deleteLater()
+        try:
+            ov._pix = QPixmap()
+            ov.hide()
+            ov.deleteLater()
+        except RuntimeError:
+            return
 
     def _tick(v: object) -> None:
         try:

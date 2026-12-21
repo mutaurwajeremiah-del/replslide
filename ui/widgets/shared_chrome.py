@@ -6,6 +6,8 @@ fallbacks so zero hex colour literals appear in UI source code.
 """
 from __future__ import annotations
 
+import weakref
+
 from dataclasses import dataclass
 from typing import Callable, Mapping, Optional, Sequence
 
@@ -189,44 +191,56 @@ class _PressFeedbackFilter(QObject):
 
     def __init__(self, button: QAbstractButton, base_icon_size: QSize, duration_ms: Optional[int] = None) -> None:
         super().__init__(button)
-        self._btn = button
+        self._btn_ref = weakref.ref(button)
         self._base = QSize(base_icon_size)
         self._duration_ms = duration_ms
         self._scale = 1.0
-        self._anim = QVariantAnimation(self)
-        self._anim.setEasingCurve(_motion.ease_out())
-        self._anim.valueChanged.connect(self._apply_scale)
+        self._anim: Optional[QVariantAnimation] = None
+
+    def _get_btn(self) -> Optional[QAbstractButton]:
+        return self._btn_ref()
+
+    def _ensure_anim(self) -> QVariantAnimation:
+        if self._anim is None:
+            anim = QVariantAnimation(self)
+            anim.setEasingCurve(_motion.ease_out())
+            anim.valueChanged.connect(self._apply_scale)
+            self._anim = anim
+        return self._anim
 
     def _apply_scale(self, value: object) -> None:
+        btn = self._get_btn()
+        if btn is None:
+            return
         try:
             scale = float(value)
             self._scale = scale
-            if not self._btn.icon().isNull() and self._base.width() > 0:
+            if not btn.icon().isNull() and self._base.width() > 0:
                 w = max(8, int(round(self._base.width() * scale)))
                 h = max(8, int(round(self._base.height() * scale)))
-                self._btn.setIconSize(QSize(w, h))
+                btn.setIconSize(QSize(w, h))
         except RuntimeError:
             return
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        if watched is self._btn and self._btn.isEnabled():
+        btn = self._get_btn()
+        if btn is not None and watched is btn and btn.isEnabled():
             et = event.type()
             target_press = _motion.press_scale()
             if et == QEvent.Type.MouseButtonPress:
-                self._anim.stop()
+                if self._anim is not None:
+                    self._anim.stop()
                 if is_reduced_motion() or _motion.is_motion_suppressed():
                     self._apply_scale(1.0)
                 else:
                     self._apply_scale(target_press)
             elif et in (QEvent.Type.MouseButtonRelease, QEvent.Type.Leave):
-                if self._scale == 1.0 and self._anim.state() != QVariantAnimation.State.Running:
+                running = self._anim is not None and self._anim.state() == QVariantAnimation.State.Running
+                if self._scale == 1.0 and not running:
                     return False
-                cur = (
-                    float(self._anim.currentValue())
-                    if self._anim.state() == QVariantAnimation.State.Running
-                    else self._scale
-                )
-                self._anim.stop()
+                anim = self._ensure_anim()
+                cur = float(anim.currentValue()) if running else self._scale
+                anim.stop()
                 dur = (
                     _motion.duration_for("t-fast")
                     if self._duration_ms is None
@@ -235,11 +249,11 @@ class _PressFeedbackFilter(QObject):
                 if dur <= 0:
                     self._apply_scale(1.0)
                 else:
-                    self._anim.setEasingCurve(_motion.ease_out())
-                    self._anim.setDuration(dur)
-                    self._anim.setStartValue(cur)
-                    self._anim.setEndValue(1.0)
-                    self._anim.start()
+                    anim.setEasingCurve(_motion.ease_out())
+                    anim.setDuration(dur)
+                    anim.setStartValue(cur)
+                    anim.setEndValue(1.0)
+                    anim.start()
         return False
 
 
