@@ -643,6 +643,9 @@ class NewProjectDialog(QDialog):
         self.showcase.set_theme(colors)
         apply_windows_titlebar_theme(self, is_dark_colors(colors))
         self._validate_inputs()
+        from ui import motion
+
+        motion.animate_dialog_open(self)
 
     def select_workspace_type(self, type_id: str) -> None:
         """P2-19: show only the fields that this kind of workspace uses."""

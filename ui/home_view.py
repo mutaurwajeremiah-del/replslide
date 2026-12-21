@@ -365,12 +365,14 @@ class ActivityRail(QFrame):
         self._expanded = on
         self._anim.stop()
         target = 1.0 if on else 0.0
-        dur = motion_duration(220 if on else 150) if animate else 0
+        from ui import motion
+
+        dur = motion.duration_for("dur-base", exiting=not on) if animate else 0
         if dur <= 0:
             self._apply_progress(target)
         else:
             self._anim.setDuration(dur)
-            self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._anim.setEasingCurve(motion.ease_in_out())
             self._anim.setStartValue(self._progress)
             self._anim.setEndValue(target)
             self._anim.start()
@@ -544,8 +546,10 @@ class ReadinessPanel(QWidget):
         self.lbl_checked = QLabel("", self)
         self.lbl_checked.setObjectName("captionLabel")
         lay.addWidget(self.lbl_checked)
+        from ui import motion
+
         self._spin = QVariantAnimation(self)
-        self._spin.setDuration(700)
+        self._spin.setDuration(max(1, motion.token_ms("spin")))
         self._spin.setStartValue(0)
         self._spin.setEndValue(360)
         self._spin.setLoopCount(-1)
@@ -681,6 +685,8 @@ class ReadinessDetailsPage(QWidget):
 class _ProjectRowWidget(QWidget):
     def __init__(self, entry: RecentEntry, *, pinned: bool, sample: bool, parent: QWidget) -> None:
         super().__init__(parent)
+        self._enter_progress = 1.0
+        self._enter_delay_ms = 0
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 6, 12, 6)
@@ -718,6 +724,44 @@ class _ProjectRowWidget(QWidget):
         when.setMinimumWidth(140)
         when.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         lay.addWidget(when)
+
+    def start_enter_stagger(self, delay_ms: int) -> None:
+        from ui import motion
+
+        self._enter_delay_ms = max(0, int(delay_ms))
+        dur = motion.duration_for("dur-base")
+        if dur <= 0:
+            self._enter_progress = 1.0
+            self.update()
+            return
+        self._enter_progress = 0.0
+
+        def _begin() -> None:
+            try:
+                motion.retarget_variant(
+                    self,
+                    "row_enter",
+                    0.0,
+                    1.0,
+                    token="dur-base",
+                    curve="out",
+                    on_value=self._set_enter_progress,
+                )
+            except RuntimeError:
+                return
+
+        if self._enter_delay_ms > 0:
+            QTimer.singleShot(self._enter_delay_ms, self, _begin)
+        else:
+            _begin()
+
+    def _set_enter_progress(self, val: object) -> None:
+        self._enter_progress = max(0.0, min(1.0, float(val)))
+        dy = int(round((1.0 - self._enter_progress) * 6.0))
+        lay = self.layout()
+        if lay is not None:
+            lay.setContentsMargins(10, 6 + dy, 12, max(0, 6 - dy))
+        self.update()
 
 
 # --------------------------------------------------------------------------- home view
@@ -1086,19 +1130,25 @@ class HomeView(QWidget):
 
     # ------------------------------------------------------------------ navigation
     def show_home_page(self) -> None:
-        self.pages.setCurrentIndex(self.PAGE_HOME)
+        from ui import motion
+
+        motion.animate_stack_slide(self.pages, self.PAGE_HOME, direction=-1)
         self.rail.set_selected("home")
         self.card_blank.setFocus()
 
     def show_templates_page(self) -> None:
-        self.pages.setCurrentIndex(self.PAGE_TEMPLATES)
+        from ui import motion
+
+        motion.animate_stack_slide(self.pages, self.PAGE_TEMPLATES, direction=1)
         self.rail.set_selected("new")
         if self.template_cards:
             self.template_cards[0].setFocus()
 
     def show_details_page(self) -> None:
+        from ui import motion
+
         self.details_page.apply(self._rows, self._checked_at())
-        self.pages.setCurrentIndex(self.PAGE_DETAILS)
+        motion.animate_stack_slide(self.pages, self.PAGE_DETAILS, direction=1)
         self.rail.set_selected("")
         self.details_page.btn_back.setFocus()
 
@@ -1216,18 +1266,29 @@ class HomeView(QWidget):
             if w is not None:
                 w.setParent(None)
                 w.deleteLater()
+        from ui import motion
+
         self.recents_list.clear()
-        for entry in entries:
+        stagger_now = bool(entries) and not getattr(self, "_welcome_stagger_done", False)
+        step = motion.token_ms("stagger-step")
+        cap = motion.token_ms("stagger-cap")
+        delays: list[int] = []
+        for idx, entry in enumerate(entries):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, entry.path)
             item.setToolTip(entry.path)
             item.setSizeHint(QSize(100, 52))
             item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{entry.name}, {relative_date(entry.last_opened_utc)}")
             self.recents_list.addItem(item)
-            self.recents_list.setItemWidget(
-                item,
-                _ProjectRowWidget(entry, pinned=entry.path in self._pinned, sample=entry.path in self._samples, parent=self.recents_list),
-            )
+            row_w = _ProjectRowWidget(entry, pinned=entry.path in self._pinned, sample=entry.path in self._samples, parent=self.recents_list)
+            self.recents_list.setItemWidget(item, row_w)
+            if stagger_now:
+                d = min(cap, idx * step)
+                delays.append(d)
+                row_w.start_enter_stagger(d)
+        self._last_stagger_delays = delays
+        if stagger_now:
+            self._welcome_stagger_done = True
         has_items = self.recents_list.count() > 0
         self.recents_list.setVisible(has_items)
         self.empty_state.setVisible(not has_items)
@@ -1245,6 +1306,9 @@ class HomeView(QWidget):
 
     def _refresh_greeting(self) -> None:
         self.lbl_greeting.setText(greeting_for(self._clock().hour))
+
+    def last_stagger_delays_ms(self) -> list[int]:
+        return list(getattr(self, "_last_stagger_delays", ()))
 
     def showEvent(self, e) -> None:  # noqa: N802
         self._refresh_greeting()

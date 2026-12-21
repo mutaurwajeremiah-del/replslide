@@ -177,7 +177,9 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.banner = QFrame(self)
         self.banner.setObjectName("bannerInfo")
         bl = QHBoxLayout(self.banner)
-        self.lbl_status = QLabel("Offline-first AI Studio ready. External providers require explicit confirmation.", self.banner)
+        from ui.motion import ShimmerLabel
+
+        self.lbl_status = ShimmerLabel("Offline-first AI Studio ready. External providers require explicit confirmation.", self.banner)
         self.lbl_status.setWordWrap(True)
         bl.addWidget(self.lbl_status, 1)
         self.progress = QProgressBar(self.banner)
@@ -531,6 +533,9 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
     def showEvent(self, event) -> None:  # noqa: N802 (Qt naming)
         super().showEvent(event)
         self.fit_to_screen()
+        from ui import motion
+
+        motion.animate_dialog_open(self)
 
     # -- one set of AI Studio settings: this window and Settings > AI Studio stay in step ------
 
@@ -671,6 +676,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.btn_cancel_op.setVisible(True)
         self.btn_build_all.setEnabled(False)
         self.lbl_status.setText("Generating plan, research records, and artifacts...")
+        self.lbl_status.set_shimmering(True)
 
         thread = QThread(self)
         worker = _BuildWorker(self._service, req, self._output_dir, token)
@@ -691,6 +697,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
 
     def _on_build_finished(self, _state, err: str) -> None:
         self.progress.setVisible(False)
+        self.lbl_status.set_shimmering(False)
         self.btn_cancel_op.setVisible(False)
         self.btn_build_all.setEnabled(True)
         self._worker_thread = None
@@ -752,6 +759,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.btn_render_qa.setEnabled(False)
         self.progress.setVisible(True)
         self.lbl_status.setText("Rendering every slide through PowerPoint (hidden, read-only)…")
+        self.lbl_status.set_shimmering(True)
         thread = QThread(self)
         worker = _CallWorker(self._service.render_and_inspect)
         worker.moveToThread(thread)
@@ -767,6 +775,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self._render_thread = self._render_worker = None
         self.btn_render_qa.setEnabled(True)
         self.progress.setVisible(False)
+        self.lbl_status.set_shimmering(False)
         if err:
             self.lbl_status.setText(f"Slide rendering failed: {err}")
         elif isinstance(rep, dict) and rep.get("status") == "rendered":

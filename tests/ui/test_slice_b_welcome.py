@@ -156,6 +156,15 @@ def test_readiness_popover_anchored_and_double_click_outside_closes(app) -> None
     assert not pop.handle_outside_mouse_event(QEvent.Type.MouseButtonPress, far)  # single click: stays
     assert pop.isVisible()
     assert pop.handle_outside_mouse_event(QEvent.Type.MouseButtonDblClick, far)
+    assert pop._closing or not pop.isVisible()
+    if pop._closing:
+        import time
+        from PySide6.QtTest import QTest
+
+        end = time.monotonic() + 1.0
+        while pop._closing and time.monotonic() < end:
+            QTest.qWait(20)
+            QApplication.processEvents()
     assert not pop.isVisible()
     # Re-check that passes clears the dot.
     home.set_environment(_env())

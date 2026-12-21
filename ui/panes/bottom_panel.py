@@ -146,11 +146,40 @@ class BottomPanel(QWidget):
         self.tab_strip.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         hl.addWidget(self.tab_strip)
 
+        from ui.motion import SuccessCheckBadge
+
         self.lbl_status_chip = chrome.chip(self.header, "Idle", "chip")
         self.lbl_status_chip.setAccessibleName("Run status")
         hl.addWidget(self.lbl_status_chip)
 
-        self.lbl_problems_badge = QLabel("Problems: 0", self.header)
+        self.lbl_success_check = SuccessCheckBadge(self.header, size=16)
+        hl.addWidget(self.lbl_success_check)
+
+        self._last_finished_run_id = ""
+
+        class _ShakeableLabel(QLabel):
+            def __init__(self, text: str, parent: QWidget) -> None:
+                super().__init__(text, parent)
+                self._shake_dx = 0.0
+
+            def set_shake_offset(self, dx: float) -> None:
+                self._shake_dx = float(dx)
+                self.update()
+
+            def paintEvent(self, event) -> None:  # noqa: N802
+                if abs(self._shake_dx) < 0.01:
+                    super().paintEvent(event)
+                    return
+                from PySide6.QtGui import QPainter
+
+                p = QPainter(self)
+                p.setFont(self.font())
+                p.setPen(self.palette().color(self.foregroundRole()))
+                rect = self.contentsRect().translated(int(round(self._shake_dx)), 0)
+                p.drawText(rect, int(self.alignment()), self.text())
+                p.end()
+
+        self.lbl_problems_badge = _ShakeableLabel("Problems: 0", self.header)
         self.lbl_problems_badge.hide()  # count is shown on the Problems tab itself
         hl.addStretch(1)
 
@@ -608,6 +637,21 @@ class BottomPanel(QWidget):
             kind = "chipWarning"
             self.console.focus_input()
         chrome.set_chip_kind(self.lbl_status_chip, kind)
+        from ui import motion
+
+        if state.state is RunState.FINISHED and state.summary is not None:
+            ok = state.summary.kind.value == "exit_code" and (state.summary.exit_code or 0) == 0
+            rid = state.run_id or f"{state.summary.message}:{ok}"
+            if rid != self._last_finished_run_id:
+                self._last_finished_run_id = rid
+                if ok:
+                    self.lbl_success_check.play()
+                    motion.pulse_widget_once(self.lbl_status_chip)
+                else:
+                    self.lbl_success_check.reset()
+                    motion.shake_widget_once(self.lbl_problems_badge)
+        elif active or state.state is RunState.IDLE:
+            self.lbl_success_check.reset()
 
     def _route_viz_lines(self, state: RunViewState) -> RunViewState:
         """P2-11: stdout ``@viz`` lines feed the Visualizer and (when it is on) are hidden

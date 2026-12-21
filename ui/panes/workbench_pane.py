@@ -1046,9 +1046,21 @@ class WorkbenchPane(QWidget):
             ov.set_spotlight_tokens(spot_tokens)
 
     def set_run_active(self, running: bool) -> None:
-        self.btn_run.setVisible(not running)
-        self.btn_stop.setVisible(running)
-        self.btn_build.setEnabled(not running)
+        from ui import motion
+
+        prev = getattr(self, "_run_active_state", False)
+        now = bool(running)
+        self.btn_run.setVisible(not now)
+        self.btn_stop.setVisible(now)
+        self.btn_build.setEnabled(not now)
+        if prev != now:
+            self._run_active_state = now
+            motion.animate_icon_swap(
+                self.btn_stop if now else self.btn_run,
+                "square" if now else "play",
+                role="error" if now else "success",
+                size=14,
+            )
 
     def apply_editor_state(
         self,

@@ -51,29 +51,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ui import chrome
+from ui import chrome, motion as _motion
 from ui.studio_art import is_dark_colors, paint_studio_backdrop
-
-_REDUCED_MOTION_PROVIDER: Callable[[], bool] = lambda: False
 
 
 def set_reduced_motion_provider(provider: Callable[[], bool]) -> None:
     """Register the live reduced-motion callback (typically DisplayManager.reduced_motion)."""
-    global _REDUCED_MOTION_PROVIDER
-    _REDUCED_MOTION_PROVIDER = provider
+    _motion.set_reduced_motion_provider(provider)
 
 
 def is_reduced_motion() -> bool:
     """Return True when OS / DisplayManager reduced-motion mode is active."""
-    try:
-        return bool(_REDUCED_MOTION_PROVIDER())
-    except Exception:
-        return False
+    return _motion.is_reduced_motion()
 
 
 def motion_duration(ms: int) -> int:
-    """Return 0 when reduced motion is enabled, else ``ms``."""
-    return 0 if is_reduced_motion() else max(0, int(ms))
+    """Return 0 when reduced motion or suppression is enabled, else ``ms``."""
+    return _motion.motion_duration(ms)
 
 
 def token_qcolor(key: str, colors: Optional[Mapping[str, str]] = None, alpha: int = 255) -> QColor:
@@ -191,20 +185,22 @@ def squircle_path(
 
 
 class _PressFeedbackFilter(QObject):
-    """Non-blocking icon/widget press-scale animation (0.92 -> 1.0 over t-fast)."""
+    """Non-blocking icon/widget press-scale animation (0.97 -> 1.0 over t-fast)."""
 
-    def __init__(self, button: QAbstractButton, base_icon_size: QSize, duration_ms: int = 120) -> None:
+    def __init__(self, button: QAbstractButton, base_icon_size: QSize, duration_ms: Optional[int] = None) -> None:
         super().__init__(button)
         self._btn = button
         self._base = QSize(base_icon_size)
         self._duration_ms = duration_ms
+        self._scale = 1.0
         self._anim = QVariantAnimation(self)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setEasingCurve(_motion.ease_out())
         self._anim.valueChanged.connect(self._apply_scale)
 
     def _apply_scale(self, value: object) -> None:
         try:
             scale = float(value)
+            self._scale = scale
             if not self._btn.icon().isNull() and self._base.width() > 0:
                 w = max(8, int(round(self._base.width() * scale)))
                 h = max(8, int(round(self._base.height() * scale)))
@@ -215,27 +211,40 @@ class _PressFeedbackFilter(QObject):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
         if watched is self._btn and self._btn.isEnabled():
             et = event.type()
+            target_press = _motion.press_scale()
             if et == QEvent.Type.MouseButtonPress:
                 self._anim.stop()
-                if is_reduced_motion():
+                if is_reduced_motion() or _motion.is_motion_suppressed():
                     self._apply_scale(1.0)
                 else:
-                    self._apply_scale(0.92)
+                    self._apply_scale(target_press)
             elif et in (QEvent.Type.MouseButtonRelease, QEvent.Type.Leave):
+                if self._scale == 1.0 and self._anim.state() != QVariantAnimation.State.Running:
+                    return False
+                cur = (
+                    float(self._anim.currentValue())
+                    if self._anim.state() == QVariantAnimation.State.Running
+                    else self._scale
+                )
                 self._anim.stop()
-                dur = motion_duration(self._duration_ms)
+                dur = (
+                    _motion.duration_for("t-fast")
+                    if self._duration_ms is None
+                    else motion_duration(self._duration_ms)
+                )
                 if dur <= 0:
                     self._apply_scale(1.0)
                 else:
+                    self._anim.setEasingCurve(_motion.ease_out())
                     self._anim.setDuration(dur)
-                    self._anim.setStartValue(0.92)
+                    self._anim.setStartValue(cur)
                     self._anim.setEndValue(1.0)
                     self._anim.start()
         return False
 
 
-def install_press_feedback(button: QAbstractButton, *, duration_ms: int = 120) -> QAbstractButton:
-    """Attach reduced-motion-safe 0.92 -> 1.0 icon press feedback to a button."""
+def install_press_feedback(button: QAbstractButton, *, duration_ms: Optional[int] = None) -> QAbstractButton:
+    """Attach reduced-motion-safe press-scale (0.97 -> 1.0) icon feedback to a button."""
     base = button.iconSize()
     if base.width() <= 0:
         base = QSize(16, 16)
@@ -584,6 +593,12 @@ class StudioPopover(SquircleFrame):
         self.body_layout.setSpacing(2)
         self.scroll.setWidget(self.body_widget)
         self.root_layout.addWidget(self.scroll, 1)
+        self._geo_anim = QPropertyAnimation(self, b"geometry", self)
+        self._op_anim = QPropertyAnimation(self, b"windowOpacity", self)
+        self._closing = False
+        self._close_slot_connected = False
+        self._anchor_corner = "top_left"
+        self._final_rect = QRect()
 
         if not (parent is not None and parent.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)):
             shadow = QGraphicsDropShadowEffect(self)
@@ -762,44 +777,119 @@ class StudioPopover(SquircleFrame):
             y = max(avail.top() + 6, avail.bottom() - self.height() - 6)
         x = max(avail.left() + 6, x)
         y = max(avail.top() + 6, y)
-        self.move(x, y)
+        final_rect = QRect(x, y, self.width(), self.height())
+        self._final_rect = final_rect
+        corner_y = "bottom" if side == "above" else "top"
+        corner_x = "left"
+        if self._anchor is not None:
+            try:
+                ax = self._anchor.mapToGlobal(QPoint(0, 0)).x()
+                ar = self._anchor.mapToGlobal(QPoint(self._anchor.width(), 0)).x()
+                if global_pos.x() < ax and x + self.width() >= ar - 12:
+                    corner_x = "right"
+            except RuntimeError:
+                pass
+        self._anchor_corner = f"{corner_y}_{corner_x}"
+        start_rect = _motion.corner_scale_rect(final_rect, scale=0.95, corner=self._anchor_corner)
 
         app = QApplication.instance()
         if app is not None and not self._app_filter_installed and self._parent_popover is None:
             app.installEventFilter(self)
             self._app_filter_installed = True
 
-        dur = motion_duration(180)
-        if dur > 0 and not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen):
-            self.setWindowOpacity(0.0)
+        was_anim = (
+            self._geo_anim.state() == QPropertyAnimation.State.Running
+            or self._op_anim.state() == QPropertyAnimation.State.Running
+        )
+        cur_geo = self.geometry() if (was_anim or self._closing) else start_rect
+        cur_op = float(self.windowOpacity()) if (was_anim or self._closing) else 0.0
+        self._closing = False
+        self._geo_anim.stop()
+        self._op_anim.stop()
+        if self._close_slot_connected:
+            self._close_slot_connected = False
+            try:
+                self._op_anim.finished.disconnect(self._finish_close_popover)
+            except (RuntimeError, TypeError):
+                pass
+
+        no_screen = self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        geo_dur = 0 if no_screen else _motion.duration_for("dur-fast")
+        op_dur = 0 if no_screen else _motion.duration_for("dur-fast", allow_reduced_opacity=True)
+        if op_dur > 0:
+            self.setWindowOpacity(cur_op)
+            self.setGeometry(cur_geo if geo_dur > 0 else final_rect)
             self.show()
-            anim = QPropertyAnimation(self, b"windowOpacity", self)
-            anim.setDuration(dur)
-            anim.setStartValue(0.0)
-            anim.setEndValue(1.0)
-            anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-            self._open_anim = anim
-            anim.start()
+            self._op_anim.setDuration(op_dur)
+            self._op_anim.setEasingCurve(_motion.ease_out())
+            self._op_anim.setStartValue(cur_op)
+            self._op_anim.setEndValue(1.0)
+            self._op_anim.start()
+            if geo_dur > 0:
+                self._geo_anim.setDuration(geo_dur)
+                self._geo_anim.setEasingCurve(_motion.ease_out())
+                self._geo_anim.setStartValue(cur_geo)
+                self._geo_anim.setEndValue(final_rect)
+                self._geo_anim.start()
         else:
+            self.setGeometry(final_rect)
             self.setWindowOpacity(1.0)
             self.show()
 
         self.raise_()
-        if not self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen):
+        if not no_screen:
             self.activateWindow()
         if self.search_edit is not None:
             self.search_edit.setFocus()
         else:
             self.setFocus()
 
-    def close_popover(self, *, restore_focus: bool = True) -> None:
+    def close_popover(self, *, restore_focus: bool = True, animate: bool = True) -> None:
         self._close_child_popover()
         app = QApplication.instance()
         if app is not None and self._app_filter_installed:
             app.removeEventFilter(self)
             self._app_filter_installed = False
         was_visible = self.isVisible()
+        self._restore_focus_on_close = restore_focus
+        self._geo_anim.stop()
+        self._op_anim.stop()
+        if self._close_slot_connected:
+            self._close_slot_connected = False
+            try:
+                self._op_anim.finished.disconnect(self._finish_close_popover)
+            except (RuntimeError, TypeError):
+                pass
+
+        no_screen = self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+        geo_dur = 0 if (not animate or not was_visible or no_screen) else _motion.duration_for("dur-fast", exiting=True)
+        op_dur = (
+            0
+            if (not animate or not was_visible or no_screen)
+            else _motion.duration_for("dur-fast", exiting=True, allow_reduced_opacity=True)
+        )
+        if op_dur > 0:
+            self._closing = True
+            self._op_anim.setDuration(op_dur)
+            self._op_anim.setEasingCurve(_motion.ease_out())
+            self._op_anim.setStartValue(float(self.windowOpacity()))
+            self._op_anim.setEndValue(0.0)
+            self._op_anim.finished.connect(self._finish_close_popover)
+            self._close_slot_connected = True
+            if geo_dur > 0 and self._final_rect.isValid():
+                target_rect = _motion.corner_scale_rect(self._final_rect, scale=0.95, corner=self._anchor_corner)
+                self._geo_anim.setDuration(geo_dur)
+                self._geo_anim.setEasingCurve(_motion.ease_out())
+                self._geo_anim.setStartValue(self.geometry())
+                self._geo_anim.setEndValue(target_rect)
+                self._geo_anim.start()
+            self._op_anim.start()
+            return
+        self._closing = False
         self.hide()
+        if self._final_rect.isValid():
+            self.setGeometry(self._final_rect)
+        self.setWindowOpacity(1.0)
         if restore_focus and self._anchor is not None:
             try:
                 if self._anchor.isVisible():
@@ -808,6 +898,28 @@ class StudioPopover(SquircleFrame):
                 pass
         if was_visible:
             self.closed.emit()
+
+    def _finish_close_popover(self) -> None:
+        if self._close_slot_connected:
+            self._close_slot_connected = False
+            try:
+                self._op_anim.finished.disconnect(self._finish_close_popover)
+            except (RuntimeError, TypeError):
+                pass
+        if not self._closing:
+            return
+        self._closing = False
+        self.hide()
+        if self._final_rect.isValid():
+            self.setGeometry(self._final_rect)
+        self.setWindowOpacity(1.0)
+        if getattr(self, "_restore_focus_on_close", False) and self._anchor is not None:
+            try:
+                if self._anchor.isVisible():
+                    self._anchor.setFocus()
+            except RuntimeError:
+                pass
+        self.closed.emit()
 
     def _contains_global_point(self, global_pt: QPoint) -> bool:
         if self.isVisible() and self.frameGeometry().contains(global_pt):
@@ -922,7 +1034,7 @@ class ThumbnailCard(QAbstractButton):
         self.setFixedSize(card_width, art_h + 62)
 
         self._anim = QVariantAnimation(self)
-        self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim.setEasingCurve(_motion.ease_out())
         self._anim.valueChanged.connect(self._on_scale)
 
     def _on_scale(self, val: object) -> None:
@@ -931,8 +1043,9 @@ class ThumbnailCard(QAbstractButton):
 
     def enterEvent(self, event) -> None:  # noqa: N802
         super().enterEvent(event)
-        self._hovered = True
-        self.update()
+        if not _motion.is_touch_mode():
+            self._hovered = True
+            self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         super().leaveEvent(event)
@@ -943,11 +1056,11 @@ class ThumbnailCard(QAbstractButton):
 
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         if event.button() == Qt.MouseButton.LeftButton:
-            if is_reduced_motion():
+            if is_reduced_motion() or _motion.is_motion_suppressed():
                 self._scale = 1.0
             else:
                 self._anim.stop()
-                self._scale = 0.96
+                self._scale = _motion.press_scale()
                 self.update()
         super().mousePressEvent(event)
 
@@ -958,11 +1071,12 @@ class ThumbnailCard(QAbstractButton):
 
     def _animate_to(self, target: float) -> None:
         self._anim.stop()
-        dur = motion_duration(120)
+        dur = _motion.duration_for("t-fast")
         if dur <= 0:
             self._scale = target
             self.update()
             return
+        self._anim.setEasingCurve(_motion.ease_out())
         self._anim.setDuration(dur)
         self._anim.setStartValue(self._scale)
         self._anim.setEndValue(target)

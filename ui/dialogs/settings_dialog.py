@@ -159,8 +159,12 @@ class _Fold(QFrame):
 
     def __init__(self, title: str, parent: QWidget) -> None:
         super().__init__(parent)
+        from PySide6.QtCore import QPropertyAnimation
+        from ui import motion
+
         self.setObjectName("settingsFold")
         self.title = title
+        self._open = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -175,25 +179,84 @@ class _Fold(QFrame):
         lay.addWidget(self.header)
         self.body = QWidget(self)
         self.body.setObjectName("foldBody")
-        self.form = QFormLayout(self.body)
+        body_lay = QVBoxLayout(self.body)
+        body_lay.setContentsMargins(0, 0, 0, 0)
+        body_lay.setSpacing(0)
+        self._content = QWidget(self.body)
+        self._content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.form = QFormLayout(self._content)
         self.form.setContentsMargins(10, 8, 6, 8)
         self.form.setSpacing(10)
+        body_lay.addWidget(self._content, 0, Qt.AlignmentFlag.AlignTop)
         lay.addWidget(self.body)
+        self._height_anim = QPropertyAnimation(self.body, b"maximumHeight", self)
+        self._height_anim.setEasingCurve(motion.ease_in_out())
+        self._height_anim.finished.connect(self._on_anim_finished)
+        self.body.setMaximumHeight(0)
         self.body.hide()
-        self.header.toggled.connect(self._show)
-        self._show(False)
+        self.header.toggled.connect(lambda on: self._show(on, animate=True))
+        self._show(False, animate=False)
 
     def is_open(self) -> bool:
-        return not self.body.isHidden()
+        return self._open
 
-    def set_open(self, on: bool) -> None:
-        if self.header.isChecked() != on:
-            self.header.setChecked(on)  # -> _show
+    def set_open(self, on: bool, *, animate: bool = True) -> None:
+        want = bool(on)
+        if self.header.isChecked() != want:
+            self.header.blockSignals(True)
+            self.header.setChecked(want)
+            self.header.blockSignals(False)
+            self._show(want, animate=animate)
+        elif self._open != want:
+            self._show(want, animate=animate)
 
-    def _show(self, on: bool) -> None:
-        self.body.setVisible(on)
-        chrome.set_icon_name(self.header, "chevron-down" if on else "chevron-right")
-        self.header.setAccessibleName(f"{self.title}, {'expanded' if on else 'collapsed'}")
+    def _on_anim_finished(self) -> None:
+        self._content.setMinimumHeight(0)
+        if self._open:
+            self.body.setMaximumHeight(16777215)
+        else:
+            self.body.setMaximumHeight(0)
+            self.body.hide()
+
+    def _show(self, on: bool, *, animate: bool = True) -> None:
+        from ui import motion
+
+        self._open = bool(on)
+        self.header.setAccessibleName(f"{self.title}, {'expanded' if self._open else 'collapsed'}")
+        motion.animate_icon_swap(
+            self.header,
+            "chevron-down" if self._open else "chevron-right",
+            role="muted",
+            size=14,
+            animate=animate,
+        )
+        was_running = self._height_anim.state() == self._height_anim.State.Running
+        cur_h = (
+            int(self.body.maximumHeight())
+            if was_running
+            else (self.body.height() if not self.body.isHidden() else 0)
+        )
+        self._height_anim.stop()
+        dur = motion.duration_for("dur-base", exiting=not self._open) if animate else 0
+        if dur <= 0 or not self.isVisible():
+            self._content.setMinimumHeight(0)
+            self.body.setMaximumHeight(16777215 if self._open else 0)
+            self.body.setVisible(self._open)
+            return
+        full_h = max(0, self._content.sizeHint().height())
+        self._content.setMinimumHeight(full_h)
+        if self._open:
+            self.body.show()
+            target_h = full_h
+            self.body.setMaximumHeight(cur_h)
+        else:
+            target_h = 0
+            self.body.setMaximumHeight(max(0, cur_h))
+        self._height_anim.setDuration(dur)
+        self._height_anim.setEasingCurve(motion.ease_in_out())
+        self._height_anim.setStartValue(cur_h)
+        self._height_anim.setEndValue(target_h)
+        self._height_anim.start()
 
 
 class SettingsDialog(QDialog):
@@ -290,6 +353,9 @@ class SettingsDialog(QDialog):
             clamp_dialog_to_screen(self, owner.window() if owner is not None else None, preferred_height=540)
         apply_windows_titlebar_theme(self, is_dark_colors(chrome.current_colors()))
         self._paint_sidebar()  # the theme may have changed since this dialog was cached
+        from ui import motion
+
+        motion.animate_dialog_open(self)
 
     def show_category(self, category: str) -> bool:
         """Open on one category (the ribbon's annotation Settings opens on "Annotation")."""
@@ -814,12 +880,12 @@ class SettingsDialog(QDialog):
                 if not q:
                     f.setVisible(True)
                     if id(f) in self._search_opened:
-                        f.set_open(False)
+                        f.set_open(False, animate=False)
                 elif id(f) in fold_hit:
                     f.setVisible(True)
                     if not f.is_open():
                         self._search_opened.add(id(f))
-                        f.set_open(True)
+                        f.set_open(True, animate=False)
                 else:
                     f.setVisible(False)
         if not q:

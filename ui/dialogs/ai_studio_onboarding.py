@@ -162,8 +162,11 @@ class AIStudioOnboarding(QDialog):
     # -- navigation ---------------------------------------------------------------------------
 
     def go(self, index: int) -> None:
+        from ui import motion
+
         index = max(0, min(self.pages.count() - 1, index))
-        self.pages.setCurrentIndex(index)
+        direction = 1 if index >= self.pages.currentIndex() else -1
+        motion.animate_stack_slide(self.pages, index, direction=direction)
         self.lbl_step.setText(f"Step {index + 1} of {self.pages.count()}")
         self.btn_back.setEnabled(index > 0)
         last = index == self.pages.count() - 1
