@@ -7,12 +7,15 @@ backwards because it walks the recording.
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Callable, Optional
 
+from core.atomicio import atomic_write_text
 from domain.trace_model import Trace, TraceCursor, TraceStep, viz_frame
 from domain.viz import VizFrame
 
@@ -38,6 +41,7 @@ class LensViewState:
     message: str = ""
     truncated: str = ""
     output: str = ""
+    hit_count: int = 0
 
 
 class ExecutionLensService:
@@ -60,6 +64,8 @@ class ExecutionLensService:
         self._stop: Optional[threading.Event] = None
         self._thread: Optional[threading.Thread] = None
         self._gen = 0  # bumped by every trace/clear: a late result from an older run is dropped
+        self._breakpoints: dict[str, set[int]] = {}
+        self._last_hit_count = 0
 
     # ------------------------------------------------------------------ view
     def view_state(self) -> LensViewState:
@@ -67,8 +73,80 @@ class ExecutionLensService:
         trace = c.trace if c else Trace()
         step = c.step if c else None
         prev = trace.steps[c.pos - 1] if c and c.pos > 0 else None
-        return LensViewState(self._state, self._file, self._adapter_name, c.pos if c else -1, len(trace.steps), step,
-                             viz_frame(step, prev), self._message, trace.truncated, trace.output)
+        return LensViewState(
+            self._state,
+            self._file,
+            self._adapter_name,
+            c.pos if c else -1,
+            len(trace.steps),
+            step,
+            viz_frame(step, prev),
+            self._message,
+            trace.truncated,
+            trace.output,
+            self._last_hit_count,
+        )
+
+    # ------------------------------------------------------------------ breakpoints (R3-6)
+    def toggle_breakpoint(self, file_key: str, line: int) -> bool:
+        """Toggle a 1-based breakpoint on ``file_key``; returns True if now set."""
+        key = str(file_key)
+        ln = int(line)
+        if ln < 1:
+            return False
+        bps = self._breakpoints.setdefault(key, set())
+        if ln in bps:
+            bps.remove(ln)
+            if not bps:
+                self._breakpoints.pop(key, None)
+            return False
+        bps.add(ln)
+        return True
+
+    def set_breakpoints(self, file_key: str, lines: set[int]) -> None:
+        clean = {int(x) for x in lines if int(x) >= 1}
+        if clean:
+            self._breakpoints[str(file_key)] = clean
+        else:
+            self._breakpoints.pop(str(file_key), None)
+
+    def breakpoints_for(self, file_key: str) -> set[int]:
+        return set(self._breakpoints.get(str(file_key), set()))
+
+    def save_breakpoints(self, project_root: Path) -> Path:
+        dest = Path(project_root) / ".pw" / "breakpoints.json"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        payload = {k: sorted(v) for k, v in self._breakpoints.items() if v}
+        atomic_write_text(dest, json.dumps(payload, indent=2, ensure_ascii=False))
+        return dest
+
+    def load_breakpoints(self, project_root: Path) -> None:
+        src = Path(project_root) / ".pw" / "breakpoints.json"
+        if not src.is_file():
+            return
+        try:
+            data = json.loads(src.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return
+        if isinstance(data, dict):
+            self._breakpoints = {
+                str(k): {int(x) for x in v if isinstance(x, int) and not isinstance(x, bool) and x >= 1}
+                for k, v in data.items()
+                if isinstance(v, list)
+            }
+
+    def continue_to_breakpoint(self) -> bool:
+        if self._cursor is None or self._state is not LensState.READY:
+            return False
+        bps = self._breakpoints.get(self._file, set())
+        hit, count = self._cursor.continue_to_breakpoint(bps)
+        self._last_hit_count = count if hit else 0
+        if hit and self._cursor.step is not None:
+            self._message = f"Breakpoint at line {self._cursor.step.line} (hit {count})"
+        else:
+            self._message = "No more breakpoints reached after this step."
+        self._announce()
+        return hit
 
     def _announce(self) -> None:
         self._publish(self.view_state())
@@ -83,7 +161,10 @@ class ExecutionLensService:
             return False
         adapter = self._adapter_for(key)
         if adapter is None:
-            self._state, self._message = LensState.FAILED, "Execution Lens traces Python, C and C++ files."
+            self._state, self._message = (
+                LensState.FAILED,
+                "Execution Lens traces Python, C, and C++ files (Java/JavaScript stepping is planned later).",
+            )
             self._announce()
             return False
         ok, why = adapter.available()

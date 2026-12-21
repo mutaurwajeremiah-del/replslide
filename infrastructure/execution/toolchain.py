@@ -20,6 +20,8 @@ from contracts.view_states import (
 from infrastructure.execution.run_plan import (
     CompilerInfo,
     InterpreterInfo,
+    JdkInfo,
+    NodeInfo,
     build_cpp_compile_plan,
     derive_cpp_compiler,
 )
@@ -629,3 +631,87 @@ class ToolchainDetector:
             libreoffice=libreoffice,
             qtpdf_available=qtpdf_available,
         )
+
+    def detect_jdk(self) -> JdkInfo:
+        """Detect a Java Development Kit (javac + java) from JAVA_HOME, PATH, or common folders."""
+        exe = ".exe" if self._is_windows else ""
+        candidates: list[str] = []
+        java_home = self._env.get("JAVA_HOME", "").strip()
+        if java_home:
+            candidates.append(os.path.join(java_home, "bin", f"javac{exe}"))
+        on_path = self._which("javac")
+        if on_path:
+            candidates.append(on_path)
+        if self._is_windows:
+            pf = self._env.get("ProgramFiles", r"C:\Program Files")
+            for vendor in ("Microsoft", "Eclipse Adoptium", "Java", "Zulu", "BellSoft"):
+                base = os.path.join(pf, vendor)
+                if os.path.isdir(base):
+                    try:
+                        for entry in sorted(os.listdir(base), reverse=True):
+                            if "jdk" in entry.lower():
+                                candidates.append(os.path.join(base, entry, "bin", f"javac{exe}"))
+                    except OSError:
+                        continue
+
+        seen: set[str] = set()
+        for javac in candidates:
+            if not javac or not self._exists(javac):
+                continue
+            norm = self._normalise(javac)
+            if norm in seen:
+                continue
+            seen.add(norm)
+            java = os.path.join(os.path.dirname(javac), f"java{exe}")
+            if not self._exists(java):
+                continue
+            res = self._probe([javac, "-version"], 5.0, None, None)
+            if not res.ok:
+                continue
+            text = f"{res.stdout}\n{res.stderr}".strip()
+            m = re.search(r"javac\s+(\d+(?:\.\d+)*)", text)
+            version = m.group(1) if m else text.splitlines()[0] if text else ""
+            major_m = re.match(r"(\d+)", version)
+            major = int(major_m.group(1)) if major_m else 0
+            if major >= 22:
+                note = "JDK 22+ supports multi-file quick-run (JEP 458)."
+            elif major >= 21:
+                note = "JDK 21 LTS recommended. Multi-file quick-run requires JDK 22+."
+            elif major >= 11:
+                note = f"JDK {major} detected. JDK 21 LTS or newer is recommended (multi-file quick-run requires 22+)."
+            else:
+                note = "Older JDK detected; JDK 21 LTS or newer is recommended."
+            return JdkInfo(javac_path=javac, java_path=java, version=version, major=major, available=True, note=note)
+
+        return JdkInfo(
+            javac_path="",
+            java_path="",
+            version="",
+            major=0,
+            available=False,
+            note="No JDK found. Install JDK 21 LTS or newer and set JAVA_HOME.",
+        )
+
+    def detect_node(self) -> NodeInfo:
+        """Detect Node.js from PATH or standard install folders."""
+        exe = ".exe" if self._is_windows else ""
+        candidates: list[str] = []
+        on_path = self._which("node")
+        if on_path:
+            candidates.append(on_path)
+        if self._is_windows:
+            pf = self._env.get("ProgramFiles", r"C:\Program Files")
+            candidates.append(os.path.join(pf, "nodejs", f"node{exe}"))
+        for node in candidates:
+            if not node or not self._exists(node):
+                continue
+            res = self._probe([node, "-v"], 5.0, None, None)
+            if not res.ok:
+                continue
+            text = f"{res.stdout}\n{res.stderr}".strip()
+            m = re.search(r"v?(\d+(?:\.\d+)*)", text)
+            version = m.group(1) if m else text
+            major_m = re.match(r"(\d+)", version)
+            major = int(major_m.group(1)) if major_m else 0
+            return NodeInfo(path=node, version=version, major=major, available=True, note=f"Node.js {version}")
+        return NodeInfo(path="", version="", major=0, available=False, note="No Node.js found. Install Node.js LTS.")

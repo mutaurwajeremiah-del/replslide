@@ -205,6 +205,108 @@ def parse_python_traceback(text: str) -> list[ParsedDiagnostic]:
         )
     ]
 
+_JAVAC_PATTERN = re.compile(
+    r"^(?P<file>.+?\.java):(?P<line>\d+):(?:\s*(?P<sev>error|warning|note):)\s*(?P<msg>.+)$"
+)
+_JAVA_STACK_RE = re.compile(r"\bat\s+[\w.$<>]+\((?P<file>[^():]+\.java):(?P<line>\d+)\)")
+_NODE_SYNTAX_RE = re.compile(r"^(?P<file>.+?\.(?:m|c)?js):(?P<line>\d+)(?::(?P<col>\d+))?\s*$")
+_NODE_STACK_RE = re.compile(r"\bat\s+(?:.+?\s+\()?(?P<file>(?:[A-Za-z]:)?[^():\s]+\.(?:m|c)?js):(?P<line>\d+):(?P<col>\d+)\)?")
+
+
+def parse_javac(text: str) -> list[ParsedDiagnostic]:
+    """Parse ``javac`` compile errors/warnings and Java runtime stack frames."""
+    diags: list[ParsedDiagnostic] = []
+    for line in text.splitlines():
+        m = _JAVAC_PATTERN.match(line.strip())
+        if m:
+            sev = {
+                "error": Severity.ERROR,
+                "warning": Severity.WARNING,
+                "note": Severity.INFO,
+            }[m.group("sev")]
+            diags.append(
+                ParsedDiagnostic(
+                    tool="javac",
+                    file=m.group("file").strip(),
+                    line=int(m.group("line")),
+                    col=0,
+                    severity=sev,
+                    message=m.group("msg").strip(),
+                    raw=line,
+                )
+            )
+    if diags:
+        return diags
+    return parse_java_stacktrace(text)
+
+
+def parse_java_stacktrace(text: str) -> list[ParsedDiagnostic]:
+    """Parse Java runtime exception headline and top source stack frame."""
+    lines = text.splitlines()
+    headline = next(
+        (ln.strip() for ln in lines if "Exception" in ln or "Error:" in ln),
+        "",
+    )
+    for ln in lines:
+        m = _JAVA_STACK_RE.search(ln)
+        if m:
+            return [
+                ParsedDiagnostic(
+                    tool="java",
+                    file=m.group("file").strip(),
+                    line=int(m.group("line")),
+                    col=0,
+                    severity=Severity.ERROR,
+                    message=headline or ln.strip(),
+                    raw=ln,
+                )
+            ]
+    return []
+
+
+def parse_node_traceback(text: str) -> list[ParsedDiagnostic]:
+    """Parse Node.js syntax errors and runtime stack traces into file:line diagnostics."""
+    lines = text.splitlines()
+    err_line = next(
+        (ln.strip() for ln in lines if re.match(r"^[A-Za-z]*Error:", ln.strip())),
+        "",
+    )
+    # 1. Check Node syntax-error header: `path/to/app.js:4`
+    for ln in lines:
+        m = _NODE_SYNTAX_RE.match(ln.strip())
+        if m:
+            return [
+                ParsedDiagnostic(
+                    tool="node",
+                    file=m.group("file").strip(),
+                    line=int(m.group("line")),
+                    col=int(m.group("col") or 0),
+                    severity=Severity.ERROR,
+                    message=err_line or "JavaScript syntax error",
+                    raw=ln,
+                )
+            ]
+    # 2. Check runtime stack frames: `at boom (C:\proj\app.js:7:9)`
+    for ln in lines:
+        m = _NODE_STACK_RE.search(ln)
+        if m:
+            f = m.group("file").strip()
+            if f.startswith("node:"):
+                continue
+            return [
+                ParsedDiagnostic(
+                    tool="node",
+                    file=f,
+                    line=int(m.group("line")),
+                    col=int(m.group("col") or 0),
+                    severity=Severity.ERROR,
+                    message=err_line or ln.strip(),
+                    raw=ln,
+                )
+            ]
+    return []
+
+
 def parse_output(
     text: str,
     tool: str,
@@ -215,6 +317,11 @@ def parse_output(
         "clang": parse_gcc_clang,
         "msvc": parse_msvc,
         "python": parse_python_traceback,
+        "javac": parse_javac,
+        "java": parse_java_stacktrace,
+        "node": parse_node_traceback,
+        "javascript": parse_node_traceback,
+        "js": parse_node_traceback,
     }
 
     parser = parsers.get(tool.lower())
