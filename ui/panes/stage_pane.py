@@ -49,8 +49,10 @@ from ui.overlays.touch_ink import TouchInkWatcher
 from ui.live_show_host import EmbedTarget, LiveShowHost
 
 
-BUILD_MS = 380
-TRANSITION_MS = 320
+from ui import motion as _motion
+
+BUILD_MS = _motion.token_ms("slide_build")
+TRANSITION_MS = _motion.token_ms("slide_transition")
 
 
 class _StageCanvas(QWidget):
@@ -83,7 +85,7 @@ class _StageCanvas(QWidget):
         self._build_anim.setDuration(BUILD_MS)
         self._build_anim.setStartValue(0.0)
         self._build_anim.setEndValue(1.0)
-        self._build_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._build_anim.setEasingCurve(_motion.ease_out())
         self._build_anim.valueChanged.connect(self._on_build_tick)
         self._prev_frame: Optional[QPixmap] = None
         self._prev_rect = QRect()
@@ -93,7 +95,7 @@ class _StageCanvas(QWidget):
         self._trans_anim.setDuration(TRANSITION_MS)
         self._trans_anim.setStartValue(0.0)
         self._trans_anim.setEndValue(1.0)
-        self._trans_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._trans_anim.setEasingCurve(_motion.ease_out())
         self._trans_anim.valueChanged.connect(self._on_trans_tick)
         self._trans_anim.finished.connect(self._drop_prev_frame)
 

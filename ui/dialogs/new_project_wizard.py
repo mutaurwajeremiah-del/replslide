@@ -643,6 +643,9 @@ class NewProjectDialog(QDialog):
         self.showcase.set_theme(colors)
         apply_windows_titlebar_theme(self, is_dark_colors(colors))
         self._validate_inputs()
+        from ui import motion
+
+        motion.animate_dialog_open(self)
 
     def select_workspace_type(self, type_id: str) -> None:
         """P2-19: show only the fields that this kind of workspace uses."""
@@ -658,7 +661,12 @@ class NewProjectDialog(QDialog):
         if hasattr(self, "btn_ok"):
             self._validate_inputs()
         if hasattr(self, "showcase"):
+            from ui import motion
+
+            prev_pix = self.showcase.grab() if (self.showcase.isVisible() and motion.duration_for("t-fast") > 0) else None
             self._refresh_preview()
+            if prev_pix is not None:
+                motion.crossfade_widget(self.showcase, prev_pix, token="t-fast")
 
     @property
     def workspace_type_id(self) -> str:

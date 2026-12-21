@@ -269,7 +269,9 @@ class AIStudioPage(QWidget):
         title.setObjectName("crumbSection")
         tl.addWidget(title)
 
-        self.lbl_status = QLabel("Ready — offline draft mode (zero network sent without confirmation).", top)
+        from ui.motion import ShimmerLabel
+
+        self.lbl_status = ShimmerLabel("Ready — offline draft mode (zero network sent without confirmation).", top)
         self.lbl_status.setObjectName("mutedLabel")
         tl.addWidget(self.lbl_status, 1)
 
@@ -1179,6 +1181,7 @@ class AIStudioPage(QWidget):
 
     def _set_busy(self, busy: bool, message: str) -> None:
         self.progress.setVisible(busy)
+        self.lbl_status.set_shimmering(bool(busy))
         self.btn_stop.setVisible(busy and self._worker is not None)
         self.btn_send.setEnabled(not busy)
         self.lbl_status.setText(message)

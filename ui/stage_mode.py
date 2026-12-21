@@ -114,6 +114,7 @@ class StageModeWindow(QWidget):
         root.addWidget(self.body, 1)
 
         self.canvas = _StageCanvas(self.body)
+        self.canvas.set_reduced_motion(True)
         self.canvas.setMouseTracking(True)
         self.canvas.geometry_changed.connect(self._emit_alignment)
         body.addWidget(self.canvas, 0, 0, 2, 1)
@@ -231,8 +232,10 @@ class StageModeWindow(QWidget):
         self._pill_opacity = QGraphicsOpacityEffect(self.pill)
         self._pill_opacity.setOpacity(1.0)
         self.pill.setGraphicsEffect(self._pill_opacity)
+        from ui import motion
+
         self._pill_anim = QPropertyAnimation(self._pill_opacity, b"opacity", self)
-        self._pill_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._pill_anim.setEasingCurve(motion.ease_out())
         self._pill_anim.finished.connect(self._on_fade_finished)
         self._fading_out = False
 
@@ -495,12 +498,23 @@ class StageModeWindow(QWidget):
     # -- pill visibility + fade (S-05) ---------------------------------------
 
     def _fade(self, target: float) -> None:
+        from ui import motion
+
         self._pill_anim.stop()
-        if self.fade_ms <= 0:
+        dur = 0 if self.fade_ms <= 0 else min(
+            int(self.fade_ms),
+            motion.duration_for(
+                "panel",
+                exiting=target < 0.5,
+                allow_reduced_opacity=True,
+            ),
+        )
+        if dur <= 0:
             self._pill_opacity.setOpacity(target)
             self._on_fade_finished()
             return
-        self._pill_anim.setDuration(int(self.fade_ms))
+        self._pill_anim.setEasingCurve(motion.ease_out())
+        self._pill_anim.setDuration(dur)
         self._pill_anim.setStartValue(self._pill_opacity.opacity())
         self._pill_anim.setEndValue(target)
         self._pill_anim.start()

@@ -267,9 +267,11 @@ class MainWindow(QMainWindow):
         self.theme_manager = theme_manager
         self.tokens = tokens
         self.display_manager = display_manager
-        from ui.widgets.shared_chrome import set_reduced_motion_provider
+        from ui import motion as _motion
 
-        set_reduced_motion_provider(lambda: self.display_manager.reduced_motion)
+        _motion.set_reduced_motion_provider(lambda: self.display_manager.reduced_motion)
+        _motion.set_touch_mode_provider(lambda: bool(self.controller.settings.get("appearance.touch_friendly")))
+        _motion.install_app_motion(QApplication.instance())
         self.icons = icons
         self._clock = clock
         self._scheduler = scheduler
@@ -1031,7 +1033,9 @@ class MainWindow(QMainWindow):
         self.lbl_save_pill.setAccessibleName("Save state")
         sb.addWidget(self.lbl_save_pill)
 
-        self.btn_problems = QToolButton(sb)
+        from ui.motion import ShakeableToolButton
+
+        self.btn_problems = ShakeableToolButton(sb)
         # v2x-luna: use the shared plain-language status label.
         self.btn_problems.setText(STATUS_NO_PROBLEMS)
         chrome.decorate(self.btn_problems, "alert-triangle", size=13)
@@ -1883,6 +1887,17 @@ class MainWindow(QMainWindow):
     def _on_run_state(self, state: RunViewState) -> None:
         running = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
         self.workbench.set_run_active(running)
+        if hasattr(self, "ribbon_chrome"):
+            self.ribbon_chrome.command_row.set_run_active(running)
+        if state.state is RunState.FINISHED and state.summary is not None:
+            ok = state.summary.kind.value == "exit_code" and (state.summary.exit_code or 0) == 0
+            rid = state.run_id or f"{state.summary.message}:{ok}"
+            if not ok and rid != getattr(self, "_last_shaken_run_id", ""):
+                self._last_shaken_run_id = rid
+                if hasattr(self, "btn_problems") and self.btn_problems.isVisible():
+                    from ui import motion as _motion
+
+                    _motion.shake_widget_once(self.btn_problems)
         if state.output_stream and self.bottom_panel.is_collapsed:
             # Spec 2.7: output arriving while the panel is folded opens it at Compact height.
             self._bottom_panel_auto_opening = True
@@ -2231,97 +2246,100 @@ class MainWindow(QMainWindow):
             self._sync_ink_groups()
 
     def _apply_all_settings_and_theme(self) -> None:
-        s = self.controller.settings
-        pref = str(s.get("appearance.theme") or "system")
-        touch_ui = bool(s.get("appearance.touch_friendly"))
-        proj_cfg = self.tokens.projector() if self._projector_active else {}
-        if self._projector_active:
-            pref = getattr(self, "_projector_theme", "light")
-        self.theme_manager.apply(pref, touch=touch_ui, projector=self._projector_active)
-        if hasattr(self, "ribbon_chrome"):
-            r_layout = str(s.get("appearance.ribbon_layout") or "classic")
-            r_show = str(s.get("appearance.ribbon_show") or "auto")
-            if getattr(self, "_last_ribbon_display", None) != (r_layout, r_show):
-                self._last_ribbon_display = (r_layout, r_show)
-                self.ribbon_chrome.set_display(r_layout, r_show)
+        from ui import motion as _motion
 
-        chosen_fam = str(s.get("editor.code_font_family") or "").strip()
-        stack = tuple(self.tokens.stack("code_stack"))
-        code_fam = pick_font(((chosen_fam,) if chosen_fam else ()) + stack)
-        self.workbench.editor.set_font_family(code_fam)
-        self.workbench.editor.set_editor_options(
-            tab_width=int(s.get("editor.tab_width") or 4),
-            use_spaces=bool(s.get("editor.tab_use_spaces")),
-            auto_close=bool(s.get("editor.auto_close_brackets")),
-            line_numbers=bool(s.get("editor.show_line_numbers")),
-            current_line=bool(s.get("editor.show_current_line")),
-            indent_guides=bool(s.get("editor.show_indent_guides")),
-        )
-        self.workbench.editor.apply_display_options(
-            word_wrap=bool(s.get("editor.word_wrap")),
-            render_whitespace=str(s.get("editor.render_whitespace") or "none"),
-            font_ligatures=bool(s.get("editor.font_ligatures")),
-            line_height=int(s.get("editor.line_height") or 125),
-            cursor_style=str(s.get("editor.cursor_style") or "line"),
-        )
-        # Full colouring costs about 1.4 s per MB on the UI thread; 0.25 MB keeps any open under about half a second.
-        self.workbench.set_large_file_threshold(int(float(s.get("editor.max_highlight_file_mb") or 0.25) * 1024 * 1024))
-        code_px = int(proj_cfg.get("code", 20)) if self._projector_active else int(s.get("editor.code_font_size") or 16)
-        console_px = int(proj_cfg.get("console", 18)) if self._projector_active else int(s.get("editor.console_font_size") or 14)
-        self.workbench.editor.zoom_to(code_px)
-        self.bottom_panel.console.set_font_size(console_px)
+        with _motion.suppress_motion():
+            s = self.controller.settings
+            pref = str(s.get("appearance.theme") or "system")
+            touch_ui = bool(s.get("appearance.touch_friendly"))
+            proj_cfg = self.tokens.projector() if self._projector_active else {}
+            if self._projector_active:
+                pref = getattr(self, "_projector_theme", "light")
+            self.theme_manager.apply(pref, touch=touch_ui, projector=self._projector_active)
+            if hasattr(self, "ribbon_chrome"):
+                r_layout = str(s.get("appearance.ribbon_layout") or "classic")
+                r_show = str(s.get("appearance.ribbon_show") or "auto")
+                if getattr(self, "_last_ribbon_display", None) != (r_layout, r_show):
+                    self._last_ribbon_display = (r_layout, r_show)
+                    self.ribbon_chrome.set_display(r_layout, r_show)
 
-        def _num(key: str, fallback):
-            # Only a missing value falls back: a saved 0 (hard edge, idle-off disabled)
-            # is a real choice and must survive a reload.
-            val = s.get(key)
-            return fallback if val is None or val == "" else val
-
-        # Apply Spotlight settings across all overlays
-        spot_cfg = SpotlightConfig(
-            radius_pct=int(_num("annotation.spotlight_radius_pct", 14)),
-            dim_pct=int(_num("annotation.spotlight_dim_pct", 65)),
-            feather_px=int(_num("annotation.spotlight_feather_px", 28)),
-            ring=bool(s.get("annotation.spotlight_ring")),
-            input_mode=SpotlightInputMode(
-                str(s.get("annotation.spotlight_input_mode") or "mouse_follow")
-            ),
-            click_mode=SpotlightClickMode(
-                str(s.get("annotation.spotlight_click_mode") or "pass_through")
-            ),
-            linger_s=float(_num("annotation.spotlight_linger_s", 1.5)),
-            release_pin_on_slide_change=bool(
-                s.get("annotation.spotlight_release_pin_on_slide_change")
-            ),
-            idle_off_s=int(_num("annotation.spotlight_idle_off_s", 0)),
-            fade_s=0.0 if self.display_manager.reduced_motion else 0.15,
-        )
-        dur_num = float(s.get("annotation.duration_s") or 0.0)
-        dur_val: Optional[float] = None if dur_num <= 0.0 else dur_num
-
-        for pal in self._annotation_palettes():
-            pal.set_width_ui(int(_num("annotation.mark_width_px", 4)))
-        self.stage.canvas.set_reduced_motion(bool(self.display_manager.reduced_motion))
-        self.workbench.notes_view.set_math_renderer(  # P1-5
-            self.controller.math_renderer if bool(s.get("editor.notes_math_typesetting")) else None
-        )
-        self.stage_mode_window.fade_ms = 0 if self.display_manager.reduced_motion else self.tokens.motion_ms("panel")
-        self.bottom_panel.viz_enabled = bool(s.get("run.visualizer"))  # P2-11
-        for ov in self._all_overlays():
-            ov.configure_spotlight(spot_cfg)
-            ov.set_duration(dur_val)
-            ov.set_mark_style(
-                width_px=float(_num("annotation.mark_width_px", 4)),
-                palm_rejection=bool(s.get("annotation.palm_rejection")),
+            chosen_fam = str(s.get("editor.code_font_family") or "").strip()
+            stack = tuple(self.tokens.stack("code_stack"))
+            code_fam = pick_font(((chosen_fam,) if chosen_fam else ()) + stack)
+            self.workbench.editor.set_font_family(code_fam)
+            self.workbench.editor.set_editor_options(
+                tab_width=int(s.get("editor.tab_width") or 4),
+                use_spaces=bool(s.get("editor.tab_use_spaces")),
+                auto_close=bool(s.get("editor.auto_close_brackets")),
+                line_numbers=bool(s.get("editor.show_line_numbers")),
+                current_line=bool(s.get("editor.show_current_line")),
+                indent_guides=bool(s.get("editor.show_indent_guides")),
             )
+            self.workbench.editor.apply_display_options(
+                word_wrap=bool(s.get("editor.word_wrap")),
+                render_whitespace=str(s.get("editor.render_whitespace") or "none"),
+                font_ligatures=bool(s.get("editor.font_ligatures")),
+                line_height=int(s.get("editor.line_height") or 125),
+                cursor_style=str(s.get("editor.cursor_style") or "line"),
+            )
+            # Full colouring costs about 1.4 s per MB on the UI thread; 0.25 MB keeps any open under about half a second.
+            self.workbench.set_large_file_threshold(int(float(s.get("editor.max_highlight_file_mb") or 0.25) * 1024 * 1024))
+            code_px = int(proj_cfg.get("code", 20)) if self._projector_active else int(s.get("editor.code_font_size") or 16)
+            console_px = int(proj_cfg.get("console", 18)) if self._projector_active else int(s.get("editor.console_font_size") or 14)
+            self.workbench.editor.zoom_to(code_px)
+            self.bottom_panel.console.set_font_size(console_px)
 
-        # Rebuild shortcut labels in the menu bar only when key bindings changed: a full
-        # rebuild on every settings tweak (font size, spotlight radius...) was wasted work.
-        bindings_now = repr(sorted((s.get("keyboard.overrides") or {}).items()))
-        if bindings_now != getattr(self, "_menu_bindings_snapshot", None):
-            self._menu_bindings_snapshot = bindings_now
-            self._build_menus()
-        self._refresh_enablement()
+            def _num(key: str, fallback):
+                # Only a missing value falls back: a saved 0 (hard edge, idle-off disabled)
+                # is a real choice and must survive a reload.
+                val = s.get(key)
+                return fallback if val is None or val == "" else val
+
+            # Apply Spotlight settings across all overlays
+            spot_cfg = SpotlightConfig(
+                radius_pct=int(_num("annotation.spotlight_radius_pct", 14)),
+                dim_pct=int(_num("annotation.spotlight_dim_pct", 65)),
+                feather_px=int(_num("annotation.spotlight_feather_px", 28)),
+                ring=bool(s.get("annotation.spotlight_ring")),
+                input_mode=SpotlightInputMode(
+                    str(s.get("annotation.spotlight_input_mode") or "mouse_follow")
+                ),
+                click_mode=SpotlightClickMode(
+                    str(s.get("annotation.spotlight_click_mode") or "pass_through")
+                ),
+                linger_s=float(_num("annotation.spotlight_linger_s", 1.5)),
+                release_pin_on_slide_change=bool(
+                    s.get("annotation.spotlight_release_pin_on_slide_change")
+                ),
+                idle_off_s=int(_num("annotation.spotlight_idle_off_s", 0)),
+                fade_s=0.0 if self.display_manager.reduced_motion else 0.15,
+            )
+            dur_num = float(s.get("annotation.duration_s") or 0.0)
+            dur_val: Optional[float] = None if dur_num <= 0.0 else dur_num
+
+            for pal in self._annotation_palettes():
+                pal.set_width_ui(int(_num("annotation.mark_width_px", 4)))
+            self.stage.canvas.set_reduced_motion(bool(self.display_manager.reduced_motion))
+            self.workbench.notes_view.set_math_renderer(  # P1-5
+                self.controller.math_renderer if bool(s.get("editor.notes_math_typesetting")) else None
+            )
+            self.stage_mode_window.fade_ms = 0 if self.display_manager.reduced_motion else self.tokens.motion_ms("panel")
+            self.bottom_panel.viz_enabled = bool(s.get("run.visualizer"))  # P2-11
+            for ov in self._all_overlays():
+                ov.configure_spotlight(spot_cfg)
+                ov.set_duration(dur_val)
+                ov.set_mark_style(
+                    width_px=float(_num("annotation.mark_width_px", 4)),
+                    palm_rejection=bool(s.get("annotation.palm_rejection")),
+                )
+
+            # Rebuild shortcut labels in the menu bar only when key bindings changed: a full
+            # rebuild on every settings tweak (font size, spotlight radius...) was wasted work.
+            bindings_now = repr(sorted((s.get("keyboard.overrides") or {}).items()))
+            if bindings_now != getattr(self, "_menu_bindings_snapshot", None):
+                self._menu_bindings_snapshot = bindings_now
+                self._build_menus()
+            self._refresh_enablement()
 
     def _on_theme_applied(self, mode: str) -> None:
         colors = self.theme_manager.colors()
@@ -3437,7 +3455,19 @@ class MainWindow(QMainWindow):
         ret = getattr(self, "_ai_studio_return_page", 1)
         if ret == 1 and self.controller.projects.root is None:
             ret = 0
-        self.pages.setCurrentIndex(ret)
+        self._crossfade_main_page(ret)
+
+    def _crossfade_main_page(self, target_index: int) -> None:
+        from ui import motion as _motion
+
+        if self.pages.currentIndex() == target_index:
+            return
+        prev = None
+        if self.pages.isVisible() and _motion.duration_for("t-fast") > 0:
+            prev = self.pages.grab()
+        self.pages.setCurrentIndex(target_index)
+        if prev is not None:
+            _motion.crossfade_widget(self.pages, prev, token="t-fast")
 
     def _open_ai_studio_page(self):
         """Open full-window ReplSlide AI Studio workspace (Slice G, spec 2.10)."""
@@ -3447,7 +3477,7 @@ class MainWindow(QMainWindow):
         self.ai_studio_page.set_output_dir(self.controller.projects.root)
         if not bool(self.controller.settings.get("ai_studio.onboarded")):
             self.controller.settings.set("ai_studio.onboarded", True)
-        self.pages.setCurrentWidget(self.ai_studio_page)
+        self._crossfade_main_page(self.pages.indexOf(self.ai_studio_page))
         self.ai_studio_page.prompt_edit.setFocus()
         return self.ai_studio_page
 

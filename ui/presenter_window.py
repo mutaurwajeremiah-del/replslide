@@ -197,16 +197,21 @@ class PresenterWindow(QWidget):
         tl = QHBoxLayout(top_bar)
         tl.setContentsMargins(8, 4, 8, 4)
         tl.setSpacing(8)
+        from ui import motion
+
         self.lbl_elapsed = QLabel(f"{L.ELAPSED} 00:00", top_bar)
         self.lbl_elapsed.setObjectName("positionLabel")
         self.lbl_elapsed.setAccessibleName("Elapsed time")
+        motion.apply_tabular_digits(self.lbl_elapsed)
         tl.addWidget(self.lbl_elapsed)
         self.lbl_remaining = QLabel("", top_bar)
         self.lbl_remaining.setObjectName("positionLabel")
         self.lbl_remaining.setAccessibleName("Remaining time")
+        motion.apply_tabular_digits(self.lbl_remaining)
         self.lbl_target = QLabel("", top_bar)
         self.lbl_target.setObjectName("mutedLabel")
         self.lbl_target.setAccessibleName("Target length")
+        motion.apply_tabular_digits(self.lbl_target)
         self.pacing_bar = QProgressBar(top_bar)
         self.pacing_bar.setRange(0, 1000)
         self.pacing_bar.setTextVisible(False)
@@ -233,6 +238,7 @@ class PresenterWindow(QWidget):
         self.lbl_wall_clock = QLabel(datetime.now().strftime("%H:%M"), top_bar)
         self.lbl_wall_clock.setObjectName("mutedLabel")
         self.lbl_wall_clock.setAccessibleName("Wall clock")
+        motion.apply_tabular_digits(self.lbl_wall_clock)
         tl.addWidget(self.lbl_wall_clock)
         tl.addStretch(1)
         self.chip_projector = QLabel("", top_bar)
@@ -317,6 +323,9 @@ class PresenterWindow(QWidget):
             # Pressed state follows the real screens, not the click.
             b.clicked.connect(lambda _c=False, s=scene.id, btn=b: (btn.setChecked(not btn.isChecked()),
                                                                      self.scene_requested.emit(s)))
+            from ui.widgets.shared_chrome import install_press_feedback
+
+            install_press_feedback(b)
             sg.addWidget(b)
             self.scene_buttons[scene.id] = b
         ml.addWidget(self.scenes_group)
@@ -603,12 +612,16 @@ class PresenterWindow(QWidget):
         return self.bottom.currentWidget() is self.end_bar
 
     def ask_end(self) -> None:
-        self.bottom.setCurrentWidget(self.end_bar)
+        from ui import motion
+
+        motion.animate_stack_slide(self.bottom, self.bottom.indexOf(self.end_bar), direction=1)
         self.btn_keep.setDefault(True)
         self.btn_keep.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def keep_presenting(self) -> None:
-        self.bottom.setCurrentWidget(self.tools_bar)
+        from ui import motion
+
+        motion.animate_stack_slide(self.bottom, self.bottom.indexOf(self.tools_bar), direction=-1)
 
     def _confirm_end(self) -> None:
         self.keep_presenting()

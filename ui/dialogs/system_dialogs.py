@@ -4,7 +4,7 @@ import difflib
 from pathlib import Path
 from typing import Callable, Optional, Sequence, Tuple
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -1062,10 +1062,12 @@ class ToastBanner(QFrame):
         from ui import chrome  # local import: dialogs module must stay importable on its own
 
         self.btn_close = chrome.tool_button(self, icon="x", tip="Dismiss", size=14)
-        self.btn_close.clicked.connect(self.hide)
+        self.btn_close.clicked.connect(lambda: self.dismiss(animate=True))
         row.addWidget(self.btn_close)
 
+        from PySide6.QtCore import QPropertyAnimation
         from PySide6.QtWidgets import QGraphicsDropShadowEffect
+        from ui import motion
 
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(22)
@@ -1073,10 +1075,25 @@ class ToastBanner(QFrame):
         shadow.setColor(QColor(0, 0, 0, 95))
         self.setGraphicsEffect(shadow)
 
+        self._remaining_ms = 0
+        self._dismissing = False
+        self._slide_anim = QPropertyAnimation(self, b"pos", self)
+        self._slide_anim.setEasingCurve(motion.ease_drawer())
+        self._slide_anim.finished.connect(self._on_slide_finished)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
-        self._timer.timeout.connect(self.hide)
+        self._timer.timeout.connect(lambda: self.dismiss(animate=True))
         self.hide()
+
+    def _target_pos(self) -> QPoint:
+        p = self.parentWidget()
+        if p is None:
+            return self.pos()
+        x = max(12, p.width() - self.width() - 20)
+        sb = p.statusBar() if hasattr(p, "statusBar") else None
+        bottom_gap = (sb.height() if sb is not None and sb.isVisible() else 0) + 14
+        y = max(12, p.height() - self.height() - bottom_gap)
+        return QPoint(x, y)
 
     def show_toast(
         self,
@@ -1085,29 +1102,87 @@ class ToastBanner(QFrame):
         duration_ms: int = 5000,
         undo_callback: Optional[Callable[[], None]] = None,
     ) -> None:
+        from ui import motion
+
         self._undo_cb = undo_callback
+        self._remaining_ms = 0
+        self._dismissing = False
         self.lbl_msg.setText(message)
         self.btn_undo.setVisible(undo_callback is not None)
         self.adjustSize()
-        self.reposition()
-        self.show()
-        self.raise_()
+        end_pos = self._target_pos()
+        p = self.parentWidget()
+        dur = 0 if self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen) else motion.duration_for("dur-slow")
+        self._slide_anim.stop()
+        if dur > 0 and p is not None:
+            start_pos = QPoint(p.width() + 12, end_pos.y())
+            self.move(start_pos)
+            self.show()
+            self.raise_()
+            self._slide_anim.setDuration(dur)
+            self._slide_anim.setEasingCurve(motion.ease_drawer())
+            self._slide_anim.setStartValue(start_pos)
+            self._slide_anim.setEndValue(end_pos)
+            self._slide_anim.start()
+        else:
+            self.move(end_pos)
+            self.show()
+            self.raise_()
         self._timer.start(max(1000, int(duration_ms)))
 
-    def reposition(self) -> None:
+    def dismiss(self, *, animate: bool = True) -> None:
+        from ui import motion
+
+        self._timer.stop()
+        self._remaining_ms = 0
         p = self.parentWidget()
-        if p is None:
+        dur = (
+            0
+            if (not animate or not self.isVisible() or self.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen))
+            else motion.duration_for("dur-slow", exiting=True)
+        )
+        self._slide_anim.stop()
+        if dur > 0 and p is not None:
+            self._dismissing = True
+            cur_pos = self.pos()
+            end_pos = QPoint(p.width() + 12, cur_pos.y())
+            self._slide_anim.setDuration(dur)
+            self._slide_anim.setEasingCurve(motion.ease_drawer())
+            self._slide_anim.setStartValue(cur_pos)
+            self._slide_anim.setEndValue(end_pos)
+            self._slide_anim.start()
+            return
+        self._dismissing = False
+        self.hide()
+
+    def _on_slide_finished(self) -> None:
+        if self._dismissing:
+            self._dismissing = False
+            self.hide()
+
+    def enterEvent(self, event) -> None:  # noqa: N802
+        if self._undo_cb is not None and self._timer.isActive():
+            self._remaining_ms = max(1000, self._timer.remainingTime())
+            self._timer.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        if self._undo_cb is not None and self._remaining_ms > 0 and self.isVisible() and not self._dismissing:
+            rem, self._remaining_ms = self._remaining_ms, 0
+            self._timer.start(max(1000, rem))
+        super().leaveEvent(event)
+
+    def reposition(self) -> None:
+        if self.parentWidget() is None:
             return
         self.adjustSize()
-        x = max(12, p.width() - self.width() - 20)
-        sb = p.statusBar() if hasattr(p, "statusBar") else None
-        bottom_gap = (sb.height() if sb is not None and sb.isVisible() else 0) + 14
-        y = max(12, p.height() - self.height() - bottom_gap)
-        self.move(x, y)
+        self.move(self._target_pos())
 
     def _on_undo(self) -> None:
         cb, self._undo_cb = self._undo_cb, None
         self._timer.stop()
+        self._remaining_ms = 0
+        self._dismissing = False
         self.hide()
         if cb is not None:
             cb()

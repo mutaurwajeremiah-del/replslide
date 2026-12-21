@@ -100,6 +100,7 @@ class CommandPaletteDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Command Palette")
         self.setObjectName("commandPalette")
+        self.setProperty("instantOpen", True)
         self.setAccessibleName("Command Palette")
         self._files_provider = files_provider
         self._slides_provider = slides_provider
