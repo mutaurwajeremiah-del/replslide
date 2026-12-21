@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 from contracts.commands import ProjectSpec
 from contracts.errors import AppError
 from core.pathsafe import validate_name
+from domain.lesson_templates import BUILTIN_TEMPLATES
 from domain.workspace_types import (
     CODE_AND_PRESENTATION,
     WORKSPACE_TYPES,
@@ -393,6 +394,26 @@ class NewProjectDialog(QDialog):
             type_row.addWidget(card, 1)
         root.addLayout(type_row)
 
+        # Section 1c (R3-1): Lesson template library (optional)
+        tpl_row = QHBoxLayout()
+        tpl_row.setSpacing(8)
+        lbl_tpl = QLabel("Lesson template:", form_pane)
+        lbl_tpl.setObjectName("fieldLabel")
+        self.cmb_template = QComboBox(form_pane)
+        self.cmb_template.setAccessibleName("Lesson template")
+        self.cmb_template.addItem("None — blank workspace", "")
+        for tpl in BUILTIN_TEMPLATES:
+            self.cmb_template.addItem(f"{tpl.name} ({tpl.subject})", tpl.id)
+        self.ed_template_topic = QLineEdit("", form_pane)
+        self.ed_template_topic.setPlaceholderText("Topic for {{TOPIC}} tokens…")
+        self.ed_template_topic.setAccessibleName("Lesson template topic")
+        self.ed_template_topic.setEnabled(False)
+        self.cmb_template.currentIndexChanged.connect(self._on_template_changed)
+        tpl_row.addWidget(lbl_tpl)
+        tpl_row.addWidget(self.cmb_template, 1)
+        tpl_row.addWidget(self.ed_template_topic, 1)
+        root.addLayout(tpl_row)
+
         # Section 2: Starter Language Cards (+ hidden QComboBox synced for compatibility)
         lang_hdr = QLabel("Starter language", form_pane)
         lang_hdr.setObjectName("fieldLabel")
@@ -671,6 +692,24 @@ class NewProjectDialog(QDialog):
     @property
     def workspace_type_id(self) -> str:
         return self._workspace_type
+
+    def _on_template_changed(self) -> None:
+        tid = self.selected_template_id()
+        self.ed_template_topic.setEnabled(bool(tid))
+        if tid:
+            for tpl in BUILTIN_TEMPLATES:
+                if tpl.id == tid:
+                    if tpl.language:
+                        self._select_language(tpl.language)
+                    if not self.ed_template_topic.text().strip():
+                        self.ed_template_topic.setPlaceholderText(f"Topic (default: {tpl.default_topic})")
+                    break
+
+    def selected_template_id(self) -> str:
+        return str(self.cmb_template.currentData() or "")
+
+    def selected_topic(self) -> str:
+        return self.ed_template_topic.text().strip()
 
     def _select_language(self, lang_id: str) -> None:
         idx = self.lang_combo.findData(lang_id)
