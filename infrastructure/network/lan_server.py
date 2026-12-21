@@ -34,6 +34,7 @@ class ClassroomServer:
         extra_post_routes: frozenset = frozenset(),
         frames: Optional[Callable[[str], Optional[Tuple[int, bytes]]]] = None,
         remote: Optional[object] = None,
+        route_max_body: Optional[dict[str, int]] = None,
     ) -> None:
         self.pin = pin
         self._snapshot = snapshot
@@ -50,6 +51,7 @@ class ClassroomServer:
         self.remote = remote
         self.remote_routes = frozenset(remote.routes()) if remote is not None else frozenset()
         self.extra_routes = self.extra_routes | self.remote_routes
+        self._route_max_body = dict(route_max_body or {})
         handler = self._make_handler()
         self._httpd = ThreadingHTTPServer((host, port), handler)
         self._httpd.daemon_threads = True
@@ -172,12 +174,13 @@ class ClassroomServer:
                         return
                     self._send(200, got[1], "image/jpeg")
 
-            def _body(self) -> Optional[dict]:
+            def _body(self, route: str = "") -> Optional[dict]:
                 try:
                     n = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
                     n = -1
-                if n < 0 or n > MAX_BODY:
+                cap = server._route_max_body.get(route, MAX_BODY)
+                if n < 0 or n > cap:
                     self._json(413, {"error": "Request too large."})
                     return None
                 try:
@@ -191,7 +194,7 @@ class ClassroomServer:
                 route = self._gate("POST")
                 if route is None:
                     return
-                body = self._body()
+                body = self._body(route)
                 if body is None:
                     return
                 if ("POST", route) in server.remote_routes:
