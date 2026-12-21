@@ -144,7 +144,17 @@ class ProjectLock:
 
     def acquire(self) -> LockResult:
         """Attempt exclusive lock creation; never modifies or deletes an existing lock file."""
-        self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            self._lock_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:  # .pw is a file, or the folder is read-only
+            raise PersistenceError(
+                "LOCK_IO_ERROR",
+                "Could not create the project's .pw folder. If a file named .pw is in the project "
+                "folder, rename or move it, then open the project again.",
+                recovery_action="retry",
+                detail=str(exc),
+                cause=exc,
+            ) from exc
         try:
             with open(self._lock_path, "x", encoding="utf-8") as fh:
                 fh.write(self._serialize_own_lock())

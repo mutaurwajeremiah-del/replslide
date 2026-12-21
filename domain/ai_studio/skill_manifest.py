@@ -171,7 +171,10 @@ class SkillManifest:
 
 def parse_skill_manifest(raw: Mapping[str, Any] | str) -> SkillManifest:
     """Parse a skill manifest from a dict or JSON string."""
-    data = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    try:
+        data = json.loads(raw) if isinstance(raw, str) else dict(raw)
+    except RecursionError as exc:  # absurdly nested JSON is bad input, like any other
+        raise ValueError("The skill manifest is nested too deeply to read.") from exc
     known = {
         "schema_version",
         "id",

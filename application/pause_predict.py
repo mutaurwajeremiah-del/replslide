@@ -55,7 +55,8 @@ class PredictService:
         self._now = now_iso
         self.round: Optional[PredictRound] = None
         self._poll_id = ""
-        self._unsaved: list[str] = []  # rounds a held file refused; written with the next save
+        # rounds a held file refused, by results file: written with that project's next save, never another's
+        self._unsaved: dict[Path, list[bytes]] = {}
         self.last_save_error = ""  # plain words when the last end() could not save its totals
 
     # -- lecturer
@@ -132,14 +133,17 @@ class PredictService:
         path = self._path()
         if path is None:
             return None
-        self._unsaved.append(json.dumps(rnd.record(self._now()), ensure_ascii=False) + "\n")
+        line = json.dumps(rnd.record(self._now()), ensure_ascii=False) + "\n"
+        # "replace": a lone surrogate pasted into a question becomes "?" instead of breaking every save
+        pending = self._unsaved.setdefault(path, [])
+        pending.append(line.encode("utf-8", errors="replace"))
         # bytes, not text: an earlier file that is not UTF-8 is kept exactly as it was
         old = path.read_bytes() if path.is_file() else b""
         if old and not old.endswith(b"\n"):
             old += b"\n"
         path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_bytes(path, old + "".join(self._unsaved).encode("utf-8"))
-        self._unsaved.clear()
+        atomic_write_bytes(path, old + b"".join(pending))
+        del self._unsaved[path]
         return path
 
     # -- phones (the poll publishes on the GUI thread)

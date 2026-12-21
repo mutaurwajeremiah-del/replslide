@@ -58,7 +58,7 @@ class EquationRecord:
                 conf,
                 cands,
                 tuple((str(a), str(b)) for a, b in d.get("edits", [])), asset)
-        except (ValueError, TypeError, KeyError):
+        except (ValueError, TypeError, KeyError, RecursionError):
             return None
 
 
