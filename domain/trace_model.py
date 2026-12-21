@@ -103,6 +103,26 @@ class TraceCursor:
                 return True
         return False
 
+    def hit_count(self, line: int) -> int:
+        """Number of times ``line`` has been executed up to and including the current step."""
+        if self.pos < 0 or not self.trace.steps:
+            return 0
+        return sum(1 for s in self.trace.steps[: self.pos + 1] if s.line == line)
+
+    def continue_to_breakpoint(self, breakpoints: set[int]) -> Tuple[bool, int]:
+        """Advance to the next step hitting any line in ``breakpoints``.
+
+        Returns ``(hit, hit_count_for_line)``.
+        """
+        if not breakpoints or not self.trace.steps:
+            return False, 0
+        for i in range(self.pos + 1, len(self.trace.steps)):
+            ln = self.trace.steps[i].line
+            if ln in breakpoints:
+                self.pos = i
+                return True, self.hit_count(ln)
+        return False, 0
+
     def reset(self) -> None:
         self.pos = 0 if self.trace.steps else -1
 
