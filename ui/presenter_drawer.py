@@ -48,18 +48,41 @@ class SlideDrawer(QFrame):
         lay.addWidget(self.list, 1)
         self._slides: tuple[SlideSummary, ...] = ()
         self._count = 0
+        from PySide6.QtCore import QVariantAnimation
+        from ui import motion
+
+        self._width_anim = QVariantAnimation(self)
+        self._width_anim.setEasingCurve(motion.ease_drawer())
+        self._width_anim.valueChanged.connect(lambda v: self.setFixedWidth(int(v)))
         self._current = 0
         self.expanded = False
-        self.set_expanded(False)
+        self.set_expanded(False, animate=False)
 
-    def set_expanded(self, on: bool) -> None:
-        self.expanded = bool(on)
-        if self.btn_toggle.isChecked() != self.expanded:
-            self.btn_toggle.setChecked(self.expanded)
-        self.setFixedWidth(EXPANDED_W if self.expanded else COLLAPSED_W)
-        self.btn_toggle.setText(L.SLIDES_DRAWER if self.expanded else "≡")
-        self.list.setIconSize(_THUMB if self.expanded else QSize(0, 0))
+    def set_expanded(self, on: bool, *, animate: bool = True) -> None:
+        from ui import motion
+
+        want = bool(on)
+        self.expanded = want
+        if self.btn_toggle.isChecked() != want:
+            self.btn_toggle.blockSignals(True)
+            self.btn_toggle.setChecked(want)
+            self.btn_toggle.blockSignals(False)
+        target_w = EXPANDED_W if want else COLLAPSED_W
+        self.btn_toggle.setText(L.SLIDES_DRAWER if want else "≡")
+        self.list.setIconSize(_THUMB if want else QSize(0, 0))
         self._rebuild()
+        was_running = self._width_anim.state() == self._width_anim.State.Running
+        cur_w = int(self._width_anim.currentValue()) if was_running else (self.width() if self.isVisible() else target_w)
+        self._width_anim.stop()
+        dur = motion.duration_for("dur-base", exiting=not want) if (animate and self.isVisible()) else 0
+        if dur <= 0:
+            self.setFixedWidth(target_w)
+            return
+        self._width_anim.setDuration(dur)
+        self._width_anim.setEasingCurve(motion.ease_drawer())
+        self._width_anim.setStartValue(cur_w)
+        self._width_anim.setEndValue(target_w)
+        self._width_anim.start()
 
     def set_slides(self, slides: Sequence[SlideSummary], slide_count: int, current: int) -> None:
         tup, count = tuple(slides), int(slide_count)

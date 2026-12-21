@@ -57,6 +57,9 @@ class _LanguageCard(QPushButton):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMinimumHeight(68)
         self.setAccessibleName(f"{title} starter language")
+        from ui.widgets.shared_chrome import install_press_feedback
+
+        install_press_feedback(self)
 
         row = QHBoxLayout(self)
         row.setContentsMargins(9, 8, 9, 8)
@@ -661,7 +664,12 @@ class NewProjectDialog(QDialog):
         if hasattr(self, "btn_ok"):
             self._validate_inputs()
         if hasattr(self, "showcase"):
+            from ui import motion
+
+            prev_pix = self.showcase.grab() if (self.showcase.isVisible() and motion.duration_for("t-fast") > 0) else None
             self._refresh_preview()
+            if prev_pix is not None:
+                motion.crossfade_widget(self.showcase, prev_pix, token="t-fast")
 
     @property
     def workspace_type_id(self) -> str:

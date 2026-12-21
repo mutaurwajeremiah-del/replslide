@@ -128,6 +128,9 @@ class RibbonButton(QToolButton):
             self.clicked.connect(self._on_clicked)
         self.set_display("large" if item.size == "large" else item.size)
         self._refresh_tooltip()
+        from ui.widgets.shared_chrome import install_press_feedback
+
+        install_press_feedback(self)
 
     def _on_clicked(self) -> None:
         if self.isCheckable():
@@ -822,7 +825,8 @@ class CommandRow(QFrame):
         self.btn_run.setAccessibleName(shell_labels.RUN_PROGRAM_LABEL)
         self.btn_run.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         chrome.bind_icon(self.btn_run, "play", role="success", size=14)
-        self.btn_run.clicked.connect(lambda: self._invoke("run.run"))
+        self._run_active = False
+        self.btn_run.clicked.connect(lambda: self._invoke("run.stop" if self._run_active else "run.run"))
         self.btn_run_menu = QToolButton(run_box)
         self.btn_run_menu.setObjectName("runSplitChevron")
         self.btn_run_menu.setFixedHeight(btn_h - 2)
@@ -890,6 +894,10 @@ class CommandRow(QFrame):
         self.btn_help.setToolTip("Help")
         chrome.bind_icon(self.btn_help, "help-circle", size=16)
         lay.addWidget(self.btn_help, 0, Qt.AlignmentFlag.AlignVCenter)
+        from ui.widgets.shared_chrome import install_press_feedback
+
+        for _b in (self.btn_file, self.btn_run, self.btn_run_menu, self.btn_present, self.btn_help):
+            install_press_feedback(_b)
 
     def set_run_label(self, shortcut: str) -> None:
         self._run_shortcut = shortcut.strip()
@@ -1354,7 +1362,19 @@ class WorkspaceChrome(QWidget):
         self._current_tab = tab_id
         if self._overlay_open and (self._anim is None or self._anim.state() != QVariantAnimation.State.Running):
             self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
-        self.stack.setCurrentWidget(self.pages[tab_id])
+        from ui import motion
+
+        prev_pix = None
+        target_page = self.pages[tab_id]
+        if (
+            self.stack.currentWidget() is not target_page
+            and self.stack.isVisible()
+            and motion.duration_for("t-fast") > 0
+        ):
+            prev_pix = self.stack.grab()
+        self.stack.setCurrentWidget(target_page)
+        if prev_pix is not None:
+            motion.crossfade_widget(self.stack, prev_pix, token="t-fast")
         self.command_row.tab_buttons[tab_id].setChecked(True)
         self.pages[tab_id].fit()
         self.shown_tab_changed.emit(tab_id)
@@ -1487,21 +1507,45 @@ class WorkspaceChrome(QWidget):
             self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         return
 
-    def close_overlay(self, *, animate: bool = True) -> None:  # noqa: ARG002 - closing is instant (t-fast)
-        if not self._overlay_open:
+    def _finish_overlay_close(self) -> None:
+        if self._overlay_open:
             return
-        self._overlay_open = False
-        if self._anim is not None:
-            self._anim.stop()
-        if self._app_filter:
-            QApplication.instance().removeEventFilter(self)
-            self._app_filter = False
         self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
         self.card.hide()
         self.card.set_layout_mode(self._layout_mode)
         self._dock_card()
         if not self._pinned:
             self.card.hide()
+
+    def close_overlay(self, *, animate: bool = True) -> None:
+        from ui import motion
+
+        if not self._overlay_open:
+            return
+        self._overlay_open = False
+        if self._app_filter:
+            QApplication.instance().removeEventFilter(self)
+            self._app_filter = False
+        dur = motion.duration_for("dur-fast", exiting=True) if (animate and self.card.isVisible()) else 0
+        if dur > 0:
+            self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
+            cur_h = max(1, self.card.height())
+            end_h = max(1, int(round(self.card.maximumHeight() * 0.92)))
+            self._anim = motion.retarget_variant(
+                self,
+                "ribbon_overlay",
+                cur_h,
+                end_h,
+                token="dur-fast",
+                curve="out",
+                exiting=True,
+                on_value=lambda v: self.card.setFixedHeight(int(v)) if not self._overlay_open else None,
+                on_finished=self._finish_overlay_close,
+            )
+            return
+        if self._anim is not None:
+            self._anim.stop()
+        self._finish_overlay_close()
 
     # -- dropdowns ----------------------------------------------------------------------------
 

@@ -178,6 +178,9 @@ class WorkbenchPane(QWidget):
         self.btn_run.setToolTip("Run (Ctrl+F5)")
         self.btn_run.clicked.connect(self.run_requested.emit)
         chrome.decorate(self.btn_run, "play", role="success")
+        from ui.widgets.shared_chrome import install_press_feedback
+
+        install_press_feedback(self.btn_run)
         al.addWidget(self.btn_run)
 
         self.btn_stop = QPushButton("Stop", self.action_cluster)
@@ -1022,7 +1025,14 @@ class WorkbenchPane(QWidget):
             WorkbenchMode.BOARD: 2,
             WorkbenchMode.IMAGE: 3,
         }[self._mode]
+        from ui import motion
+
+        prev_pix = None
+        if self.stack.currentIndex() != idx and self.stack.isVisible() and motion.duration_for("t-fast") > 0:
+            prev_pix = self.stack.grab()
         self.stack.setCurrentIndex(idx)
+        if prev_pix is not None:
+            motion.crossfade_widget(self.stack, prev_pix, token="t-fast")
         btn = {
             WorkbenchMode.CODE: self.btn_mode_code,
             WorkbenchMode.NOTES: self.btn_mode_notes,

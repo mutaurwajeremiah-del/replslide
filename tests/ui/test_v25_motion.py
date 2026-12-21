@@ -502,3 +502,190 @@ def test_pulse_and_stack_slide_safe_when_triggered_twice(app) -> None:
     QApplication.processEvents()
     anim2.stop()
 
+
+def test_app_dialog_motion_filter_animates_dialogs_but_skips_command_palette(app) -> None:
+    from ui import motion
+    from ui.widgets.command_palette import CommandPaletteDialog
+
+    motion.install_app_motion(app)
+
+    dlg = QDialog()
+    _track(dlg)
+    dlg.resize(320, 200)
+    dlg.show()
+    op_anim = getattr(dlg, "_dialog_open_op_anim", None)
+    assert isinstance(op_anim, QPropertyAnimation)
+    assert op_anim.duration() == motion.token_ms("dur-base")
+    dlg.close()
+
+    pal = CommandPaletteDialog()
+    _track(pal)
+    assert pal.property("instantOpen") is True
+    pal.open_mode("")
+    assert getattr(pal, "_dialog_open_op_anim", None) is None
+    assert getattr(pal, "_dialog_open_pos_anim", None) is None
+    pal.close()
+
+
+def test_crossfade_widget_and_workspace_workbench_transitions(teacher_win) -> None:
+    from ui import motion
+    from contracts.enums import WorkbenchMode
+
+    w = QWidget()
+    _track(w)
+    w.resize(240, 140)
+    w.show()
+    QApplication.processEvents()
+
+    motion.crossfade_widget(w, token="t-fast")
+    anim = w._motion_anims["crossfade"]
+    assert anim.duration() == motion.token_ms("t-fast")
+    # Re-trigger rapidly (must safely replace previous overlay)
+    motion.crossfade_widget(w, token="t-fast")
+    assert w._motion_anims["crossfade"] is anim
+    anim.setCurrentTime(anim.duration())
+    QTest.qWait(anim.duration() + 40)
+    QApplication.processEvents()
+
+    # Reduced motion skips crossfade
+    motion.set_reduced_motion_provider(lambda: True)
+    prev_ov = getattr(w, "_crossfade_overlay", None)
+    motion.crossfade_widget(w, token="t-fast")
+    assert getattr(w, "_crossfade_overlay", None) is prev_ov
+    motion.set_reduced_motion_provider(lambda: False)
+
+    # Switching workbench modes runs cleanly
+    wb = teacher_win.workbench
+    wb.set_mode(WorkbenchMode.NOTES)
+    wb.set_mode(WorkbenchMode.BOARD)
+    wb.set_mode(WorkbenchMode.IMAGE)
+    wb.set_mode(WorkbenchMode.CODE)
+    QApplication.processEvents()
+
+
+def test_presenter_drawer_and_end_bar_animate_smoothly(app) -> None:
+    from ui import motion
+    from ui.presenter_drawer import COLLAPSED_W, EXPANDED_W, SlideDrawer
+    from ui.presenter_window import PresenterWindow
+
+    drawer = SlideDrawer()
+    _track(drawer)
+    drawer.resize(COLLAPSED_W, 400)
+    drawer.show()
+    QApplication.processEvents()
+
+    drawer.set_expanded(True)
+    assert drawer.expanded is True
+    anim = drawer._width_anim
+    assert anim.duration() == motion.token_ms("dur-base")
+    assert anim.endValue() == EXPANDED_W
+    anim_id = id(anim)
+
+    # Interrupt mid-flight and collapse shorter
+    anim.setCurrentTime(anim.duration() // 2)
+    drawer.set_expanded(False)
+    assert id(drawer._width_anim) == anim_id
+    assert drawer._width_anim.duration() == motion.exit_ms(motion.token_ms("dur-base"))
+    assert drawer._width_anim.endValue() == COLLAPSED_W
+
+    # Reduced motion is instant
+    motion.set_reduced_motion_provider(lambda: True)
+    drawer.set_expanded(True)
+    assert drawer.width() == EXPANDED_W
+    motion.set_reduced_motion_provider(lambda: False)
+
+    # PresenterWindow end bar switches cleanly
+    pw = PresenterWindow()
+    _track(pw)
+    pw.resize(1000, 620)
+    pw.show()
+    QApplication.processEvents()
+    pw.ask_end()
+    assert pw.asking_end is True
+    pw.keep_presenting()
+    assert pw.asking_end is False
+
+
+def test_visible_problems_button_shakes_and_ribbon_buttons_have_press_feedback(teacher_win) -> None:
+    from ui import motion
+    from ui.widgets.ribbon import RibbonButton
+
+    btn_p = teacher_win.btn_problems
+    assert hasattr(btn_p, "set_shake_offset")
+    orig_pos = btn_p.pos()
+    motion.shake_widget_once(btn_p)
+    assert btn_p._shake_anim.duration() == motion.token_ms("shake")
+    assert btn_p._shake_anim.loopCount() == 1
+    assert btn_p.pos() == orig_pos
+
+    # RibbonButton and CommandRow primary buttons have press feedback installed
+    row = teacher_win.ribbon_chrome.command_row
+    for b in (row.btn_file, row.btn_run, row.btn_present, row.btn_help):
+        assert hasattr(b, "_press_feedback_filter"), b.objectName()
+    rib_btns = teacher_win.ribbon_chrome.findChildren(RibbonButton)
+    assert rib_btns and all(hasattr(b, "_press_feedback_filter") for b in rib_btns[:10])
+
+    # Ribbon overlay animated exit is shorter than open
+    rc = teacher_win.ribbon_chrome
+    rc.set_display("classic", "tabs_only")
+    teacher_win.show()
+    QApplication.processEvents()
+    rc.open_overlay()
+    open_dur = rc._anim.duration()
+    assert open_dur == motion.token_ms("dur-fast")
+    rc.close_overlay(animate=True)
+    assert rc._anim.duration() == motion.exit_ms(open_dur)
+    rc.close_overlay(animate=False)
+
+
+def test_ai_studio_page_shimmer_and_bottom_panel_toggle_motion(app, tmp_path: Path) -> None:
+    from theme.tokens import ThemeTokens
+    from ui import motion
+    from ui.panes.bottom_panel import BottomPanel
+    from ui.widgets.shared_chrome import ThumbnailCard
+
+    # AIStudioPage uses ShimmerLabel
+    from ui.ai_studio_page import AIStudioPage
+
+    from unittest.mock import MagicMock
+
+    svc = MagicMock()
+    svc.state.chats = []
+    svc.state.extra = {}
+    svc.state.built_files = {}
+    svc.state.plan = None
+    svc.state.validation = None
+    page = AIStudioPage(svc)
+    _track(page)
+    assert isinstance(page.lbl_status, motion.ShimmerLabel)
+    page.lbl_status.set_shimmering(True)
+    assert page.lbl_status.is_shimmer_running()
+    motion.set_reduced_motion_provider(lambda: True)
+    page.lbl_status.set_shimmering(True)
+    assert not page.lbl_status.is_shimmer_running()
+    motion.set_reduced_motion_provider(lambda: False)
+
+    # BottomPanel chevron icon swaps on collapse
+    bp = BottomPanel(ThemeTokens.load(REPO_ROOT / "design" / "design_tokens.json"))
+    _track(bp)
+    bp.show()
+    QApplication.processEvents()
+    bp.set_collapsed(True)
+    assert hasattr(bp.btn_toggle, "_icon_swap_anim")
+    bp.set_collapsed(False)
+
+    # ThumbnailCard hover lift animates -2 px on enter and stays 0 on touch/reduced
+    card = ThumbnailCard("Blank", "Empty lesson")
+    _track(card)
+    card.show()
+    QApplication.processEvents()
+    ev = QEnterEvent(QPointF(10.0, 10.0), QPointF(10.0, 10.0), QPointF(10.0, 10.0))
+    card.enterEvent(ev)
+    assert card._hover_anim.endValue() == pytest.approx(-2.0)
+    card.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert card._hover_anim.endValue() == pytest.approx(0.0)
+    motion.set_touch_mode_provider(lambda: True)
+    card.enterEvent(ev)
+    assert card._hover_lift == pytest.approx(0.0)
+    motion.set_touch_mode_provider(lambda: False)
+

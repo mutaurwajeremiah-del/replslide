@@ -1310,9 +1310,44 @@ class HomeView(QWidget):
     def last_stagger_delays_ms(self) -> list[int]:
         return list(getattr(self, "_last_stagger_delays", ()))
 
+    def _stagger_new_cards_once(self) -> None:
+        if getattr(self, "_new_cards_staggered", False):
+            return
+        self._new_cards_staggered = True
+        from ui import motion
+
+        if motion.duration_for("dur-base") <= 0:
+            return
+        step = motion.token_ms("stagger-step")
+        cap = motion.token_ms("stagger-cap")
+        for idx, card in enumerate(getattr(self, "new_cards", ())):
+            delay = min(cap, idx * step)
+            card._hover_lift = 6.0
+            card.update()
+
+            def _go(c=card) -> None:
+                try:
+                    motion.retarget_variant(
+                        c,
+                        "card_enter",
+                        6.0,
+                        0.0,
+                        token="dur-base",
+                        curve="out",
+                        on_value=c._on_hover_lift,
+                    )
+                except RuntimeError:
+                    return
+
+            if delay > 0:
+                QTimer.singleShot(delay, card, _go)
+            else:
+                _go()
+
     def showEvent(self, e) -> None:  # noqa: N802
         self._refresh_greeting()
         super().showEvent(e)
+        self._stagger_new_cards_once()
 
     # ------------------------------------------------------------------ readiness
     def set_environment(self, env: EnvironmentViewState) -> None:

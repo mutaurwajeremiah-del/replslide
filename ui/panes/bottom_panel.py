@@ -229,7 +229,12 @@ class BottomPanel(QWidget):
 
     def _on_strip_changed(self, idx: int) -> None:
         if 0 <= idx < self.tabs.count() and self.tabs.currentIndex() != idx:
+            from ui import motion
+
+            prev_pix = self.tabs.grab() if (self.tabs.isVisible() and motion.duration_for("t-fast") > 0) else None
             self.tabs.setCurrentIndex(idx)
+            if prev_pix is not None:
+                motion.crossfade_widget(self.tabs, prev_pix, token="t-fast")
 
     def _on_strip_clicked(self, idx: int) -> None:
         if self._collapsed and idx >= 0:
@@ -539,7 +544,14 @@ class BottomPanel(QWidget):
             self._expanded_height = max(self._tokens.size("bottom_panel_min"), self.height())
         self._collapsed = bool(collapsed)
         self.tabs.setVisible(not self._collapsed)
-        chrome.set_icon_name(self.btn_toggle, "chevron-up" if self._collapsed else "chevron-down")
+        from ui import motion
+
+        motion.animate_icon_swap(
+            self.btn_toggle,
+            "chevron-up" if self._collapsed else "chevron-down",
+            role="muted",
+            size=14,
+        )
         self.btn_toggle.setToolTip("Show panel (Ctrl+J)" if self._collapsed else "Hide panel (Ctrl+J)")
         if self._collapsed:
             self.setFixedHeight(self._tokens.size("bottom_panel_collapsed"))

@@ -271,6 +271,7 @@ class MainWindow(QMainWindow):
 
         _motion.set_reduced_motion_provider(lambda: self.display_manager.reduced_motion)
         _motion.set_touch_mode_provider(lambda: bool(self.controller.settings.get("appearance.touch_friendly")))
+        _motion.install_app_motion(QApplication.instance())
         self.icons = icons
         self._clock = clock
         self._scheduler = scheduler
@@ -1032,7 +1033,9 @@ class MainWindow(QMainWindow):
         self.lbl_save_pill.setAccessibleName("Save state")
         sb.addWidget(self.lbl_save_pill)
 
-        self.btn_problems = QToolButton(sb)
+        from ui.motion import ShakeableToolButton
+
+        self.btn_problems = ShakeableToolButton(sb)
         # v2x-luna: use the shared plain-language status label.
         self.btn_problems.setText(STATUS_NO_PROBLEMS)
         chrome.decorate(self.btn_problems, "alert-triangle", size=13)
@@ -1886,6 +1889,15 @@ class MainWindow(QMainWindow):
         self.workbench.set_run_active(running)
         if hasattr(self, "ribbon_chrome"):
             self.ribbon_chrome.command_row.set_run_active(running)
+        if state.state is RunState.FINISHED and state.summary is not None:
+            ok = state.summary.kind.value == "exit_code" and (state.summary.exit_code or 0) == 0
+            rid = state.run_id or f"{state.summary.message}:{ok}"
+            if not ok and rid != getattr(self, "_last_shaken_run_id", ""):
+                self._last_shaken_run_id = rid
+                if hasattr(self, "btn_problems") and self.btn_problems.isVisible():
+                    from ui import motion as _motion
+
+                    _motion.shake_widget_once(self.btn_problems)
         if state.output_stream and self.bottom_panel.is_collapsed:
             # Spec 2.7: output arriving while the panel is folded opens it at Compact height.
             self._bottom_panel_auto_opening = True
@@ -3443,7 +3455,19 @@ class MainWindow(QMainWindow):
         ret = getattr(self, "_ai_studio_return_page", 1)
         if ret == 1 and self.controller.projects.root is None:
             ret = 0
-        self.pages.setCurrentIndex(ret)
+        self._crossfade_main_page(ret)
+
+    def _crossfade_main_page(self, target_index: int) -> None:
+        from ui import motion as _motion
+
+        if self.pages.currentIndex() == target_index:
+            return
+        prev = None
+        if self.pages.isVisible() and _motion.duration_for("t-fast") > 0:
+            prev = self.pages.grab()
+        self.pages.setCurrentIndex(target_index)
+        if prev is not None:
+            _motion.crossfade_widget(self.pages, prev, token="t-fast")
 
     def _open_ai_studio_page(self):
         """Open full-window ReplSlide AI Studio workspace (Slice G, spec 2.10)."""
@@ -3453,7 +3477,7 @@ class MainWindow(QMainWindow):
         self.ai_studio_page.set_output_dir(self.controller.projects.root)
         if not bool(self.controller.settings.get("ai_studio.onboarded")):
             self.controller.settings.set("ai_studio.onboarded", True)
-        self.pages.setCurrentWidget(self.ai_studio_page)
+        self._crossfade_main_page(self.pages.indexOf(self.ai_studio_page))
         self.ai_studio_page.prompt_edit.setFocus()
         return self.ai_studio_page
 

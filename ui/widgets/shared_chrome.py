@@ -1026,6 +1026,7 @@ class ThumbnailCard(QAbstractButton):
         self._badge = badge
         self._hovered = False
         self._scale = 1.0
+        self._hover_lift = 0.0
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(f"{title}. {subtitle}" if subtitle else title)
@@ -1036,20 +1037,42 @@ class ThumbnailCard(QAbstractButton):
         self._anim = QVariantAnimation(self)
         self._anim.setEasingCurve(_motion.ease_out())
         self._anim.valueChanged.connect(self._on_scale)
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setEasingCurve(_motion.ease_out())
+        self._hover_anim.valueChanged.connect(self._on_hover_lift)
 
     def _on_scale(self, val: object) -> None:
         self._scale = float(val)
         self.update()
 
+    def _on_hover_lift(self, val: object) -> None:
+        self._hover_lift = float(val)
+        self.update()
+
+    def _animate_hover(self, target: float) -> None:
+        self._hover_anim.stop()
+        dur = _motion.duration_for("t-fast")
+        if dur <= 0:
+            self._hover_lift = 0.0 if _motion.is_touch_mode() or _motion.is_reduced_motion() else target
+            self.update()
+            return
+        self._hover_anim.setDuration(dur)
+        self._hover_anim.setEasingCurve(_motion.ease_out())
+        self._hover_anim.setStartValue(self._hover_lift)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
+
     def enterEvent(self, event) -> None:  # noqa: N802
         super().enterEvent(event)
         if not _motion.is_touch_mode():
             self._hovered = True
+            self._animate_hover(-2.0)
             self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: N802
         super().leaveEvent(event)
         self._hovered = False
+        self._animate_hover(0.0)
         if self._scale != 1.0:
             self._animate_to(1.0)
         self.update()
@@ -1091,7 +1114,7 @@ class ThumbnailCard(QAbstractButton):
         dark = is_dark_colors(colors) if colors else True
 
         cx, cy = self.width() * 0.5, self.height() * 0.5
-        painter.translate(cx, cy)
+        painter.translate(cx, cy + self._hover_lift)
         painter.scale(self._scale, self._scale)
         painter.translate(-cx, -cy)
 

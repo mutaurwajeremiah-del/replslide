@@ -130,7 +130,12 @@ def apply_workspace_profile(window, profile: WorkspaceProfile) -> float:
 
     Returns the elapsed time in milliseconds.
     """
+    from ui import motion
+
     t0 = time.perf_counter()
+    prev_pix = None
+    if window.h_splitter.isVisible() and motion.duration_for("t-fast") > 0:
+        prev_pix = window.h_splitter.grab()
     was_updates = window.updatesEnabled()
     window.setUpdatesEnabled(False)
     try:
@@ -176,7 +181,10 @@ def apply_workspace_profile(window, profile: WorkspaceProfile) -> float:
     finally:
         window.setUpdatesEnabled(was_updates)
 
-    return (time.perf_counter() - t0) * 1000.0
+    elapsed = (time.perf_counter() - t0) * 1000.0
+    if prev_pix is not None and elapsed < 110.0:
+        motion.crossfade_widget(window.h_splitter, prev_pix, token="t-fast")
+    return elapsed
 
 
 def capture_current_profile(window, profile_id: str, label: str) -> WorkspaceProfile:

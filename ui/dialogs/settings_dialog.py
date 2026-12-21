@@ -425,7 +425,16 @@ class SettingsDialog(QDialog):
         item = self.cat_list.item(row)
         cat = item.data(ROLE_CATEGORY) if item is not None else ""
         if cat in self._page_index:
-            self.pages.setCurrentIndex(self._page_index[cat])
+            from ui import motion
+
+            idx = self._page_index[cat]
+            if idx != self.pages.currentIndex():
+                prev_pix = None
+                if self.pages.isVisible() and motion.duration_for("t-fast") > 0:
+                    prev_pix = self.pages.grab()
+                self.pages.setCurrentIndex(idx)
+                if prev_pix is not None:
+                    motion.crossfade_widget(self.pages, prev_pix, token="t-fast")
 
     # -- pages ------------------------------------------------------------------------------
 

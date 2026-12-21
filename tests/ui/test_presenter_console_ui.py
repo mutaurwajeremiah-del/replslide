@@ -286,6 +286,14 @@ def test_slide_strip_and_typed_number_jump(show) -> None:
     _pump()
     assert pres.view_state().slide_index == 4, "99 is no slide: nothing moves"
     view.drawer.btn_toggle.click()
+    if view.drawer._width_anim.state() == view.drawer._width_anim.State.Running:
+        import time
+        from PySide6.QtTest import QTest
+
+        end = time.monotonic() + 1.0
+        while view.drawer._width_anim.state() == view.drawer._width_anim.State.Running and time.monotonic() < end:
+            QTest.qWait(20)
+            _pump()
     assert view.drawer.expanded and view.drawer.width() > 56
 
 

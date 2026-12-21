@@ -323,6 +323,9 @@ class PresenterWindow(QWidget):
             # Pressed state follows the real screens, not the click.
             b.clicked.connect(lambda _c=False, s=scene.id, btn=b: (btn.setChecked(not btn.isChecked()),
                                                                      self.scene_requested.emit(s)))
+            from ui.widgets.shared_chrome import install_press_feedback
+
+            install_press_feedback(b)
             sg.addWidget(b)
             self.scene_buttons[scene.id] = b
         ml.addWidget(self.scenes_group)
@@ -609,12 +612,16 @@ class PresenterWindow(QWidget):
         return self.bottom.currentWidget() is self.end_bar
 
     def ask_end(self) -> None:
-        self.bottom.setCurrentWidget(self.end_bar)
+        from ui import motion
+
+        motion.animate_stack_slide(self.bottom, self.bottom.indexOf(self.end_bar), direction=1)
         self.btn_keep.setDefault(True)
         self.btn_keep.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def keep_presenting(self) -> None:
-        self.bottom.setCurrentWidget(self.tools_bar)
+        from ui import motion
+
+        motion.animate_stack_slide(self.bottom, self.bottom.indexOf(self.tools_bar), direction=-1)
 
     def _confirm_end(self) -> None:
         self.keep_presenting()

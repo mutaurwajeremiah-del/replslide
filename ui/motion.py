@@ -13,6 +13,7 @@ from typing import Any, Callable, Iterator, Optional
 from PySide6.QtCore import (
     Property,
     QEasingCurve,
+    QEvent,
     QObject,
     QPoint,
     QPointF,
@@ -21,14 +22,22 @@ from PySide6.QtCore import (
     QRectF,
     QSize,
     Qt,
+    QTimer,
     QVariantAnimation,
 )
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
+    QColorDialog,
     QDialog,
+    QFileDialog,
+    QFontDialog,
+    QInputDialog,
     QLabel,
+    QMessageBox,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -321,8 +330,43 @@ def retarget_variant(
     return anim
 
 
+_SKIP_DIALOG_TYPES = (QMessageBox, QFileDialog, QInputDialog, QColorDialog, QFontDialog)
+
+
+class _DialogMotionFilter(QObject):
+    """Global event filter giving every non-instant QDialog a smooth fade + 8 px rise."""
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Show and isinstance(watched, QDialog):
+            if (
+                not isinstance(watched, _SKIP_DIALOG_TYPES)
+                and not bool(watched.property("instantOpen"))
+                and not bool(watched.property("noOpenMotion"))
+            ):
+                animate_dialog_open(watched)
+        elif event.type() == QEvent.Type.Hide and isinstance(watched, QDialog):
+            watched.setProperty("_motion_opened_once", False)
+        return False
+
+
+def install_app_motion(app: Optional[QApplication]) -> None:
+    """Install the singleton global dialog-open motion filter on ``app``."""
+    if app is None:
+        return
+    if getattr(app, "_replslide_motion_filter", None) is not None:
+        return
+    filt = _DialogMotionFilter(app)
+    app._replslide_motion_filter = filt  # type: ignore[attr-defined]
+    app.installEventFilter(filt)
+
+
 def animate_dialog_open(dialog: QDialog) -> None:
     """Opacity 0 -> 1 + 8 px rise (dur-base, ease-out). Reduced motion: opacity only."""
+    if bool(dialog.property("instantOpen")) or bool(dialog.property("noOpenMotion")):
+        return
+    if bool(dialog.property("_motion_opened_once")):
+        return
+    dialog.setProperty("_motion_opened_once", True)
     if dialog.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen) or is_motion_suppressed():
         dialog.setWindowOpacity(1.0)
         return
@@ -463,12 +507,21 @@ def animate_stack_slide(stack: QStackedWidget, target_index: int, *, direction: 
     overlay = _SlideOverlay(stack, prev_pix, next_pix, direction)
     stack._slide_overlay = overlay  # type: ignore[attr-defined]
 
+    def _tick(v: object) -> None:
+        try:
+            overlay.set_progress(float(v))
+        except RuntimeError:
+            return
+
     def _done() -> None:
         ov = getattr(stack, "_slide_overlay", None)
         if ov is overlay:
             stack._slide_overlay = None  # type: ignore[attr-defined]
-        overlay.hide()
-        overlay.deleteLater()
+        try:
+            overlay.hide()
+            overlay.deleteLater()
+        except RuntimeError:
+            return
 
     retarget_variant(
         stack,
@@ -477,7 +530,7 @@ def animate_stack_slide(stack: QStackedWidget, target_index: int, *, direction: 
         1.0,
         token="dur-base",
         curve="in_out",
-        on_value=lambda v: overlay.set_progress(float(v)) if overlay is not None else None,
+        on_value=_tick,
         on_finished=_done,
     )
 
@@ -529,6 +582,12 @@ def pulse_widget_once(widget: QWidget) -> None:
         ov.hide()
         ov.deleteLater()
 
+    def _tick(v: object) -> None:
+        try:
+            ov.set_progress(float(v))
+        except RuntimeError:
+            return
+
     retarget_variant(
         widget,
         "pulse_once",
@@ -536,7 +595,7 @@ def pulse_widget_once(widget: QWidget) -> None:
         1.0,
         token="dur-base",
         curve="out",
-        on_value=lambda v: ov.set_progress(float(v)),
+        on_value=_tick,
         on_finished=_done,
     )
 
@@ -797,6 +856,107 @@ class SkeletonRevealWidget(QWidget):
             self._lay.addWidget(content)
         if self._content is not None:
             self._content.show()
+
+
+class _CrossfadeOverlay(QWidget):
+    """Non-blocking overlay fading out a previous frame without touching layout."""
+
+    def __init__(self, parent: QWidget, prev_pix: QPixmap) -> None:
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setGeometry(parent.rect())
+        self._pix = prev_pix
+        self._opacity = 1.0
+        self.show()
+        self.raise_()
+
+    def set_progress(self, t: float) -> None:
+        self._opacity = max(0.0, min(1.0, 1.0 - float(t)))
+        self.update()
+
+    def paintEvent(self, _event) -> None:  # noqa: N802
+        if self._opacity <= 0.01 or self._pix.isNull():
+            return
+        p = QPainter(self)
+        p.setOpacity(self._opacity)
+        p.drawPixmap(0, 0, self._pix)
+        p.end()
+
+
+def crossfade_widget(
+    widget: QWidget,
+    prev_pix: Optional[QPixmap] = None,
+    *,
+    token: str = "t-fast",
+) -> None:
+    """Fade out ``prev_pix`` (or a quick grab) on top of ``widget`` without blocking input."""
+    dur = duration_for(token)
+    if (
+        dur <= 0
+        or not widget.isVisible()
+        or widget.width() <= 16
+        or widget.height() <= 16
+        or widget.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+    ):
+        return
+    pix = prev_pix if (prev_pix is not None and not prev_pix.isNull()) else widget.grab()
+    if pix.isNull():
+        return
+    old = getattr(widget, "_crossfade_overlay", None)
+    if old is not None:
+        old.hide()
+        old.deleteLater()
+        widget._crossfade_overlay = None  # type: ignore[attr-defined]
+    ov = _CrossfadeOverlay(widget, pix)
+    widget._crossfade_overlay = ov  # type: ignore[attr-defined]
+
+    def _done() -> None:
+        if getattr(widget, "_crossfade_overlay", None) is ov:
+            widget._crossfade_overlay = None  # type: ignore[attr-defined]
+        ov.hide()
+        ov.deleteLater()
+
+    def _tick(v: object) -> None:
+        try:
+            ov.set_progress(float(v))
+        except RuntimeError:
+            return
+
+    retarget_variant(
+        widget,
+        "crossfade",
+        0.0,
+        1.0,
+        token=token,
+        curve="out",
+        on_value=_tick,
+        on_finished=_done,
+    )
+
+
+class ShakeableToolButton(QToolButton):
+    """QToolButton that paints a horizontal shake offset without moving its layout slot."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._shake_dx = 0.0
+
+    def set_shake_offset(self, dx: float) -> None:
+        self._shake_dx = float(dx)
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        if abs(self._shake_dx) < 0.01:
+            super().paintEvent(event)
+            return
+        from PySide6.QtWidgets import QStyleOptionToolButton, QStylePainter
+
+        p = QStylePainter(self)
+        p.translate(self._shake_dx, 0.0)
+        opt = QStyleOptionToolButton()
+        self.initStyleOption(opt)
+        p.drawComplexControl(p.style().ComplexControl.CC_ToolButton, opt)
+        p.end()
 
 
 def corner_scale_rect(final_rect: QRect, *, scale: float = 0.95, corner: str = "top_left") -> QRect:
