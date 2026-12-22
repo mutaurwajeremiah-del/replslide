@@ -30,18 +30,18 @@ def test_the_first_present_fills_the_projector_with_the_slide(teacher_win) -> No
     sm.hide()
 
 
-def test_scene_icons_use_the_theme_colours_and_follow_a_theme_change(teacher_win) -> None:
+def test_scene_buttons_have_different_icons_that_follow_the_theme(teacher_win) -> None:
+    """They were small filled boxes: grey ones at first, and three of the four looked the same."""
     w = teacher_win
-    view = w.presenter.view
-    btn = next(iter(view.scene_buttons.values()))
-
-    def middle_left() -> str:
-        return btn.icon().pixmap(28, 16).toImage().pixelColor(5, 8).name()
-
+    buttons = list(w.presenter.view.scene_buttons.values())
+    seen = {}
     for theme in ("light", "dark"):
         w.controller.settings.set("appearance.theme", theme)
         w._apply_all_settings_and_theme()
-        assert middle_left() == w.theme_manager.colors()["accent"].lower(), theme
+        seen[theme] = [b.icon().pixmap(b.iconSize()).toImage() for b in buttons]
+        for i, a in enumerate(seen[theme]):
+            assert all(a != other for other in seen[theme][i + 1:]), theme
+    assert all(a != b for a, b in zip(seen["light"], seen["dark"]))
 
 
 def test_pause_and_predict_shows_its_ampersand(teacher_win) -> None:

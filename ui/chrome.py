@@ -10,14 +10,16 @@ import weakref
 from typing import Iterable, Optional, Sequence
 
 from PySide6.QtCore import QSize, Qt
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QAbstractItemView,
     QFrame,
     QHBoxLayout,
     QLabel,
     QSizePolicy,
     QToolButton,
+    QTreeView,
     QWidget,
 )
 
@@ -37,30 +39,70 @@ _ROLES: dict[str, tuple[str, str, str]] = {
 
 _BOUND: "weakref.WeakKeyDictionary[QAbstractButton, tuple[str, str, int]]" = weakref.WeakKeyDictionary()
 _LAST: dict[str, object] = {}
-_ICON_CACHE: dict[tuple[int, str, str, int, str, str, str, str], QIcon] = {}
+_ICON_CACHE: dict[tuple[int, str, str, int, int, str, str, str, str], QIcon] = {}
+_TEXT_GAP = 4  # Qt leaves 4 px between icon and text, which reads as touching; this doubles it
 
 
-def _make_icon(provider: IconProvider, name: str, role: str, colors: dict[str, str], size: int) -> QIcon:
+def _make_icon(provider: IconProvider, name: str, role: str, colors: dict[str, str], size: int, gap: int = 0) -> QIcon:
     normal_key, on_key, hover_key = _ROLES.get(role, _ROLES["muted"])
     get = lambda k: colors.get(k) or colors.get("text", "")  # noqa: E731
     c_norm = get(normal_key)
     c_on = get(on_key)
     c_hover = get(hover_key)
     c_dis = get("text-disabled")
-    cache_key = (id(provider), name, role, size, c_norm, c_on, c_hover, c_dis)
+    cache_key = (id(provider), name, role, size, gap, c_norm, c_on, c_hover, c_dis)
     cached = _ICON_CACHE.get(cache_key)
     if cached is not None:
         return cached
     icon = QIcon()
+
+    def draw(color: str, dpr: float) -> QPixmap:
+        return _pad_right(provider.pixmap(name, color, size, dpr), gap, dpr)
+
     for dpr in (1.0, 2.0):
-        icon.addPixmap(provider.pixmap(name, c_norm, size, dpr), QIcon.Mode.Normal, QIcon.State.Off)
-        icon.addPixmap(provider.pixmap(name, c_on, size, dpr), QIcon.Mode.Normal, QIcon.State.On)
-        icon.addPixmap(provider.pixmap(name, c_hover, size, dpr), QIcon.Mode.Active, QIcon.State.Off)
-        icon.addPixmap(provider.pixmap(name, c_on, size, dpr), QIcon.Mode.Active, QIcon.State.On)
-        icon.addPixmap(provider.pixmap(name, c_dis, size, dpr), QIcon.Mode.Disabled, QIcon.State.Off)
-        icon.addPixmap(provider.pixmap(name, c_dis, size, dpr), QIcon.Mode.Disabled, QIcon.State.On)
+        icon.addPixmap(draw(c_norm, dpr), QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(draw(c_on, dpr), QIcon.Mode.Normal, QIcon.State.On)
+        icon.addPixmap(draw(c_hover, dpr), QIcon.Mode.Active, QIcon.State.Off)
+        icon.addPixmap(draw(c_on, dpr), QIcon.Mode.Active, QIcon.State.On)
+        icon.addPixmap(draw(c_dis, dpr), QIcon.Mode.Disabled, QIcon.State.Off)
+        icon.addPixmap(draw(c_dis, dpr), QIcon.Mode.Disabled, QIcon.State.On)
     _ICON_CACHE[cache_key] = icon
     return icon
+
+
+def _pad_right(pixmap: QPixmap, gap: int, dpr: float) -> QPixmap:
+    """The same picture with ``gap`` px of nothing on its right."""
+    if gap <= 0:
+        return pixmap
+    wide = QPixmap(pixmap.width() + round(gap * dpr), pixmap.height())
+    wide.setDevicePixelRatio(pixmap.devicePixelRatio())
+    wide.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(wide)
+    painter.drawPixmap(0, 0, pixmap)
+    painter.end()
+    return wide
+
+
+def _text_gap(button: QAbstractButton) -> int:
+    """Room to add before the text: only where the text sits beside the icon."""
+    if not button.text():
+        return 0
+    if isinstance(button, QToolButton) and button.toolButtonStyle() != Qt.ToolButtonStyle.ToolButtonTextBesideIcon:
+        return 0
+    return _TEXT_GAP
+
+
+def refresh_icon(button: QAbstractButton) -> None:
+    """Redraw a bound icon after the button's text or text position changed."""
+    entry = _BOUND.get(button)
+    if entry is not None:
+        bind_icon(button, entry[0], role=entry[1], size=entry[2])
+
+
+def narrow_columns(view: QAbstractItemView, smallest: int = 40) -> None:
+    """Let columns be narrow. Qt's smallest column is the font's widest letter: 180 px in ours."""
+    header = view.header() if isinstance(view, QTreeView) else view.horizontalHeader()  # type: ignore[attr-defined]
+    header.setMinimumSectionSize(smallest)
 
 
 def icon(name: str, *, role: str = "muted", size: int = 16) -> QIcon:
@@ -74,11 +116,12 @@ def icon(name: str, *, role: str = "muted", size: int = 16) -> QIcon:
 def bind_icon(button: QAbstractButton, name: str, *, role: str = "muted", size: int = 16) -> QAbstractButton:
     """Remember which icon a button shows; it is painted now (if a theme is known) and on every retint."""
     _BOUND[button] = (name, role, size)
-    button.setIconSize(QSize(size, size))
+    gap = _text_gap(button)
+    button.setIconSize(QSize(size + gap, size))
     provider = _LAST.get("provider")
     colors = _LAST.get("colors")
     if isinstance(provider, IconProvider) and isinstance(colors, dict):
-        button.setIcon(_make_icon(provider, name, role, colors, size))
+        button.setIcon(_make_icon(provider, name, role, colors, size, gap))
     return button
 
 
@@ -105,7 +148,9 @@ def retint_icons(provider: Optional[IconProvider], colors: dict[str, str]) -> No
     _LAST["colors"] = dict(colors)
     for button, (name, role, size) in list(_BOUND.items()):
         try:
-            button.setIcon(_make_icon(provider, name, role, colors, size))
+            gap = _text_gap(button)
+            button.setIconSize(QSize(size + gap, size))
+            button.setIcon(_make_icon(provider, name, role, colors, size, gap))
         except RuntimeError:  # C++ object already deleted
             continue
 
@@ -186,6 +231,7 @@ def decorate(button: QAbstractButton, icon: str, *, role: str = "muted", size: i
         button.setToolButtonStyle(
             Qt.ToolButtonStyle.ToolButtonTextBesideIcon if button.text() else Qt.ToolButtonStyle.ToolButtonIconOnly
         )
+        refresh_icon(button)
         if not button.text():
             button.setObjectName("iconButton")
     button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
@@ -256,7 +302,8 @@ class PaneHeader(QFrame):
         self.lbl_title.setMinimumWidth(40)
         self.row.addWidget(self.lbl_section)
         self.row.addWidget(self.lbl_sep)
-        self.row.addWidget(self.lbl_title, 1)
+        self.row.addWidget(self.lbl_title, 1000)
+        self.row.addStretch(1)  # room the title does not need, so what follows it stays beside it
         self._full_title = title
 
     def set_title(self, title: str) -> None:
@@ -272,6 +319,8 @@ class PaneHeader(QFrame):
         self.row.insertWidget(idx + 1, widget)
 
     def _elide(self) -> None:
+        self.lbl_title.setMaximumWidth(max(40, self.lbl_title.fontMetrics().horizontalAdvance(self._full_title) + 4))
+        self.row.activate()
         width = max(40, self.lbl_title.width())
         text = self.lbl_title.fontMetrics().elidedText(self._full_title, Qt.TextElideMode.ElideMiddle, width)
         self.lbl_title.setText(text)

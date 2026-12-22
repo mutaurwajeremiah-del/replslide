@@ -42,6 +42,7 @@ from contracts.commands import COMMAND_BY_ID, COMMAND_TABLE
 from contracts.errors import AppError, ValidationError
 from core.atomicio import atomic_write_text
 from core.settings import SettingsStore
+from ui import chrome
 from ui.dialogs.settings_dialog import KeyCaptureDialog
 
 
@@ -130,6 +131,7 @@ class ShortcutEditorDialog(QDialog):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
+        chrome.narrow_columns(self.table)
         hdr_view = self.table.horizontalHeader()
         hdr_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         hdr_view.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)

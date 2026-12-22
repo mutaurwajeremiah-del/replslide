@@ -576,8 +576,9 @@ class MainWindow(QMainWindow):
         self.v_splitter.addWidget(self.bottom_panel)
         self.bottom_panel.size_preset_requested.connect(self._apply_bottom_preset)
         self.bottom_panel.collapsed_changed.connect(self._on_bottom_panel_collapsed_changed)
-        self.v_splitter.setStretchFactor(0, 3)
-        self.v_splitter.setStretchFactor(1, 1)
+        # New room goes to the lesson; the terminal keeps the height its size button gave it.
+        self.v_splitter.setStretchFactor(0, 1)
+        self.v_splitter.setStretchFactor(1, 0)
         self._apply_startup_bottom_panel_state()
 
         wpl.addWidget(self.v_splitter, 1)
@@ -1098,6 +1099,7 @@ class MainWindow(QMainWindow):
         self.btn_notifications = QToolButton(sb)
         self.btn_notifications.setText("")
         chrome.decorate(self.btn_notifications, "bell", size=14)
+        self.btn_notifications.setObjectName("statusIcon")  # "iconButton" is a taller toolbar size
         self.btn_notifications.setAccessibleName("Notifications")
         self.btn_notifications.setToolTip("Notification Centre")
         self.btn_notifications.clicked.connect(lambda: self.execute_command("view.notifications"))
@@ -2397,7 +2399,6 @@ class MainWindow(QMainWindow):
         self.external_stage_overlay.overlay.set_colors(annot_colors)
         self.external_stage_overlay.overlay.set_spotlight_tokens(spot_tokens)
         self.stage_mode_window.apply_theme(colors, annot_colors, spot_tokens)
-        self.presenter.view.refresh_scene_icons(colors)
         self.btn_theme_toggle.setText("Dark" if mode == "dark" else "Light")
         chrome.set_icon_name(self.btn_theme_toggle, "moon" if mode == "dark" else "sun")
         self.btn_theme_toggle.setToolTip(f"Theme: {mode.capitalize()} — click to switch")
@@ -3467,7 +3468,7 @@ class MainWindow(QMainWindow):
                 self._complexity_widget = w
             else:
                 w.set_implementations(impls)
-            self.workbench.open_tool_tab("complexity", w, "Complexity Studio", "activity")
+            self.workbench.open_tool_tab("complexity", w, "Complexity Studio", "trending-up")
             return w
         dlg = ComplexityStudioDialog(
             impls,

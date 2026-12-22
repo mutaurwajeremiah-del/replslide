@@ -1118,7 +1118,7 @@ class StagePane(QWidget):
             self.lbl_cap.setText("The presentation file changed on disk. Reload when ready.")
         elif st.backend_mode is BackendMode.COM_LIVE and st.window_mode is WindowMode.ALIGNED:
             self.cap_banner.setObjectName("bannerSuccess")
-            self.lbl_cap.setText("Live PowerPoint · Aligned in Stage — animations and builds play.")
+            self.lbl_cap.setText("Live PowerPoint — animations and builds play here.")
         elif st.backend_mode is BackendMode.COM_LIVE:
             self.cap_banner.setObjectName("bannerInfo")
             self.lbl_cap.setText("Live PowerPoint · Separate Slide Show Window")

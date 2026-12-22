@@ -445,7 +445,7 @@ def animate_icon_swap(
     else:
         chrome.bind_icon(button, icon_name, role=role, size=size)
 
-    base_size = QSize(size, size)
+    base_size = QSize(button.iconSize())  # binding the icon set it, with room before any text
     dur = duration_for("dur-fast") if animate else 0
     if dur <= 0:
         button.setIconSize(base_size)

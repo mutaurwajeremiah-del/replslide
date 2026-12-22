@@ -92,6 +92,7 @@ class NotesRibbonControls(QWidget):
                 Qt.ToolButtonStyle.ToolButtonTextBesideIcon if (text and icon) else
                 (Qt.ToolButtonStyle.ToolButtonTextOnly if text else Qt.ToolButtonStyle.ToolButtonIconOnly)
             )
+            chrome.refresh_icon(b)
             b.clicked.connect(fn)
             grid.addWidget(b, row, col)
             self.buttons[key] = b

@@ -160,9 +160,9 @@ QPushButton {{
 }}
 QPushButton:hover {{ background: {hover_bg}; border-color: {c('border-strong')}; }}
 QPushButton:pressed {{ background: {active_bg}; border-color: {c('accent')}; }}
-QPushButton:checked {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; font-weight: 600; }}
+QPushButton:checked {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; }}
 QPushButton:disabled {{ color: {c('text-disabled')}; background: {c('surface')}; border-color: {c('border')}; }}
-QDialog QPushButton:default {{ color: {c('on-accent')}; background: {c('accent')}; border: 1px solid {c('accent')}; font-weight: 600; }}
+QDialog QPushButton:default {{ color: {c('on-accent')}; background: {c('accent')}; border: 1px solid {c('accent')}; }}
 QDialog QPushButton:default:hover {{ background: {c('accent-hover')}; border-color: {c('accent-hover')}; }}
 QDialog QPushButton:default:disabled {{ color: {c('text-disabled')}; background: {c('surface-sunken')}; border-color: {c('border')}; }}
 QPushButton::menu-indicator {{ image: {u('chevron-down-muted')}; subcontrol-position: right center; width: 10px; right: 8px; }}
@@ -184,7 +184,7 @@ QPushButton#sidebarNavButton {{
     text-align: left; padding: 0 12px; min-height: {h + 2}px; border-radius: {r_sm}px; font-size: {sub}px; font-weight: 500;
 }}
 QPushButton#sidebarNavButton:hover {{ background: {hover_bg}; color: {c('text')}; }}
-QPushButton#sidebarNavButton:checked {{ background: {c('accent-subtle')}; color: {c('text')}; border-color: {c('accent')}; font-weight: 600; }}
+QPushButton#sidebarNavButton:checked {{ background: {c('accent-subtle')}; color: {c('text')}; border-color: {c('accent')}; }}
 QPushButton#linkButton {{ background: transparent; border: none; color: {c('accent')}; padding: 0 4px; min-height: 0; }}
 QPushButton#linkButton:hover {{ text-decoration: underline; }}
 
@@ -195,7 +195,7 @@ QToolButton {{
 }}
 QToolButton:hover {{ background: {hover_bg}; border-color: transparent; }}
 QToolButton:pressed {{ background: {active_bg}; }}
-QToolButton:checked {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; font-weight: 600; }}
+QToolButton:checked {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; }}
 QToolButton:disabled {{ color: {c('text-disabled')}; }}
 QToolButton[popupMode="2"] {{ padding-right: 18px; }}
 QToolButton::menu-indicator {{ image: {u('chevron-down-muted')}; subcontrol-origin: padding; subcontrol-position: right center; width: 10px; height: 10px; right: 5px; }}
@@ -213,7 +213,7 @@ QToolButton#commandRowTab {{
     color: {c('text-muted')}; background: transparent; font-size: {body}px; font-weight: 500;
 }}
 QToolButton#commandRowTab:hover {{ color: {c('text')}; background: {hover_bg}; }}
-QToolButton#commandRowTab:checked {{ color: {c('text')}; font-weight: 600; border-bottom: 2px solid {c('accent')}; }}
+QToolButton#commandRowTab:checked {{ color: {c('text')}; border-bottom: 2px solid {c('accent')}; }}
 QToolButton#commandRowTab[contextual="true"] {{ color: {c('accent')}; font-weight: 600; }}
 
 QToolButton#ribbonLargeButton {{
@@ -223,7 +223,7 @@ QToolButton#ribbonLargeButton {{
 }}
 QToolButton#ribbonLargeButton:hover {{ background: {hover_bg}; }}
 QToolButton#ribbonLargeButton:pressed {{ background: {active_bg}; }}
-QToolButton#ribbonLargeButton:checked {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; font-weight: 600; }}
+QToolButton#ribbonLargeButton:checked {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; }}
 QToolButton#ribbonLargeButton:disabled {{ color: {c('text-disabled')}; }}
 
 QToolButton#ribbonSmallButton {{
@@ -233,7 +233,7 @@ QToolButton#ribbonSmallButton {{
 }}
 QToolButton#ribbonSmallButton:hover {{ background: {hover_bg}; }}
 QToolButton#ribbonSmallButton:pressed {{ background: {active_bg}; }}
-QToolButton#ribbonSmallButton:checked {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; font-weight: 600; }}
+QToolButton#ribbonSmallButton:checked {{ color: {c('accent')}; background: {c('accent-subtle')}; border: 1px solid {c('accent')}; }}
 QToolButton#ribbonSmallButton:disabled {{ color: {c('text-disabled')}; }}
 
 QToolButton#popoverRow {{
@@ -250,7 +250,7 @@ QToolButton#filterChip, QPushButton#filterChip {{
     font-size: {sub}px; font-weight: 500;
 }}
 QToolButton#filterChip:hover, QPushButton#filterChip:hover {{ background: {hover_bg}; border-color: {c('border-strong')}; color: {c('text')}; }}
-QToolButton#filterChip:checked, QPushButton#filterChip:checked {{ color: {c('text')}; background: {c('surface-elevated')}; border: 1px solid {c('accent')}; font-weight: 600; }}
+QToolButton#filterChip:checked, QPushButton#filterChip:checked {{ color: {c('text')}; background: {c('surface-elevated')}; border: 1px solid {c('accent')}; }}
 
 QPlainTextEdit#notesEditor {{ padding: 12px 16px; }}
 QTextBrowser#notesPreview {{ padding: 12px 20px; background: {c('surface')}; border-left: 1px solid {c('border')}; }}
@@ -332,7 +332,8 @@ QLabel#chipSuccess, QToolButton#chipSuccess {{ color: {c('success')}; background
 QLabel#chipWarning, QToolButton#chipWarning {{ color: {c('warning')}; background: {c('warning-bg')}; border: 1px solid {c('warning')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
 QLabel#chipError {{ color: {c('error')}; background: {c('error-bg')}; border: 1px solid {c('error')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
 QLabel#chipLive {{ color: {c('live')}; background: {c('live-bg')}; border: 1px solid {c('live')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
-QToolButton#chip:hover, QToolButton#chipSuccess:hover, QToolButton#chipWarning:hover {{ background: {hover_bg}; min-height: 24px; }}
+QToolButton#chip:hover, QToolButton#chipSuccess:hover, QToolButton#chipWarning:hover {{ background: {hover_bg}; }}
+QToolButton#chip, QToolButton#chipSuccess, QToolButton#chipWarning, QFrame#workspacePicker QToolButton {{ min-height: 20px; max-height: 20px; }}
 QLabel#mutedLabel, QLabel#captionLabel {{ color: {c('text-muted')}; }}
 QLabel#captionLabel {{ font-size: {caption}px; }}
 QLabel#fieldLabel {{ color: {c('text')}; font-size: {sub}px; font-weight: 600; }}
@@ -386,7 +387,7 @@ QTabBar::tab {{
 QTabBar::tab:hover {{ color: {c('text')}; background: {hover_bg}; border-radius: {r_sm}px; }}
 QTabBar::tab:selected {{
     color: {c('text')}; background: {c('ed-bg')};
-    border-bottom: 2px solid {c('accent')}; border-radius: {r_sm}px; font-weight: 600;
+    border-bottom: 2px solid {c('accent')}; border-radius: {r_sm}px;
 }}
 QTabBar::tab:disabled {{ color: {c('text-disabled')}; }}
 QTabBar::close-button {{ image: {u('close-muted')}; subcontrol-position: right; width: 14px; height: 14px; margin: 2px; border-radius: {r_sm}px; }}
@@ -407,6 +408,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox {{
 QLineEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover, QComboBox:hover {{ border-color: {c('border-strong')}; background: {c('surface-elevated')}; }}
 QLineEdit:focus, QLineEdit:focus:hover, QSpinBox:focus, QSpinBox:focus:hover, QDoubleSpinBox:focus, QDoubleSpinBox:focus:hover, QComboBox:focus, QComboBox:focus:hover {{ border: 2px solid {c('accent')}; padding: 0 10px; background: {c('surface-elevated')}; }}
 QLineEdit:disabled, QSpinBox:disabled, QComboBox:disabled {{ color: {c('text-disabled')}; background: {c('surface-sunken')}; }}
+QLineEdit:disabled {{ placeholder-text-color: {c('text-muted')}; }}
 QLineEdit[readOnly="true"] {{ background: {c('surface-sunken')}; }}
 QLineEdit#commandSearchBox {{
     min-height: 28px; max-height: 28px; border-radius: {r}px;
@@ -467,6 +469,8 @@ QDialog QTreeView, QDialog QTableView, QDialog QListView, QDialog QListWidget, Q
 QTreeView::item, QListView::item, QListWidget::item {{ padding: 6px 8px; border-radius: {r_sm}px; }}
 QTreeView::item:hover, QListView::item:hover, QListWidget::item:hover, QTableView::item:hover {{ background: {hover_bg}; }}
 QTreeView::item:selected, QListView::item:selected, QListWidget::item:selected, QTableView::item:selected {{ background: {c('accent-subtle')}; color: {c('text')}; }}
+QTreeView {{ show-decoration-selected: 1; }}
+QTreeView::item {{ border-radius: 0; }}
 QHeaderView {{ background: {c('surface-sunken')}; border: none; }}
 QHeaderView::section {{ color: {c('text-muted')}; background: {c('surface-sunken')}; border: none; border-bottom: 1px solid {c('border')}; border-right: 1px solid {c('border')}; padding: 5px 10px; font-size: {caption}px; font-weight: 600; }}
 QTableCornerButton::section {{ background: {c('surface-sunken')}; border: none; }}
@@ -533,7 +537,7 @@ QFrame#commandRow QToolButton#commandRowHelp {{ padding: 0; }}
 QFrame#commandRow QToolButton#outlineButton {{ border: 1px solid {c('border')}; background: {c('surface')}; color: {c('text-muted')}; padding: 0 10px; }}
 QFrame#commandRow QToolButton#outlineButton:hover {{ border-color: {c('border-strong')}; background: {hover_bg}; color: {c('text')}; }}
 QFrame#commandRow QToolButton#ribbonTab {{ min-height: 37px; max-height: 37px; border: 1px solid transparent; border-bottom: 2px solid transparent; border-radius: {r_sm}px; padding: 0 8px; }}
-QFrame#commandRow QToolButton#ribbonTab:checked {{ color: {c('accent')}; border-bottom: 2px solid {c('accent')}; font-weight: 600; }}
+QFrame#commandRow QToolButton#ribbonTab:checked {{ color: {c('accent')}; border-bottom: 2px solid {c('accent')}; }}
 QFrame#commandRow QToolButton#ribbonTab:hover {{ background: {hover_bg}; border-radius: {r_sm}px; }}
 QFrame#commandRow QPushButton#primaryButton {{ min-height: 38px; max-height: 38px; padding: 0 10px; }}
 QFrame#runSplit {{ background: transparent; border: 1px solid {c('border')}; border-radius: {r_sm}px; }}
@@ -582,7 +586,7 @@ QFrame#aiModePill QPushButton {{
 }}
 QFrame#aiModePill QPushButton:hover {{ color: {c('text')}; background: {hover_bg}; }}
 QFrame#aiModePill QPushButton:checked {{
-    background: {c('surface-elevated')}; color: {c('text')}; font-weight: 600;
+    background: {c('surface-elevated')}; color: {c('text')};
 }}
 QPushButton#aiPromptRow {{
     background: transparent; border: none; border-radius: {r_sm}px; padding: 8px 12px;

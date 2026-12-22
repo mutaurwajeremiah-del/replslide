@@ -29,6 +29,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QFontMetrics,
     QGuiApplication,
     QKeyEvent,
     QLinearGradient,
@@ -230,6 +231,8 @@ class _PressFeedbackFilter(QObject):
             if et == QEvent.Type.MouseButtonPress:
                 if self._anim is not None:
                     self._anim.stop()
+                if self._scale == 1.0 and btn.iconSize().width() > 0:
+                    self._base = btn.iconSize()  # the icon may have changed size since this was installed
                 if is_reduced_motion() or _motion.is_motion_suppressed():
                     self._apply_scale(1.0)
                 else:
@@ -1020,6 +1023,21 @@ class StudioPopover(SquircleFrame):
         super().keyPressEvent(event)
 
 
+def wrap_lines(fm: QFontMetrics, text: str, width: int, most: int) -> list[str]:
+    """``text`` broken between words into at most ``most`` lines; only the last may end in "…"."""
+    lines: list[str] = []
+    words = text.split()
+    while words and len(lines) < most - 1:
+        n = 1
+        while n < len(words) and fm.horizontalAdvance(" ".join(words[: n + 1])) < width:
+            n += 1
+        lines.append(fm.elidedText(" ".join(words[:n]), Qt.TextElideMode.ElideRight, width))
+        words = words[n:]
+    if words:
+        lines.append(fm.elidedText(" ".join(words), Qt.TextElideMode.ElideRight, width))
+    return lines
+
+
 class ThumbnailCard(QAbstractButton):
     """Designed 16:10 ReplSlide thumbnail card for Welcome New / Template Gallery rows."""
 
@@ -1046,7 +1064,7 @@ class ThumbnailCard(QAbstractButton):
         self.setAccessibleName(f"{title}. {subtitle}" if subtitle else title)
         self.setToolTip(f"{title}\n{subtitle}" if subtitle else title)
         art_h = int(round((card_width - 16) * 10.0 / 16.0))
-        self.setFixedSize(card_width, art_h + 62)
+        self.setFixedSize(card_width, art_h + 76)
 
         self._anim = QVariantAnimation(self)
         self._anim.setEasingCurve(_motion.ease_out())
@@ -1172,7 +1190,7 @@ class ThumbnailCard(QAbstractButton):
             painter.setPen(token_qcolor("accent", colors))
             painter.drawText(brect, Qt.AlignmentFlag.AlignCenter, self._badge)
 
-        # Title + 1-line muted subtitle
+        # Title + muted description on up to two lines
         f_title = QFont(self.font())
         f_title.setPixelSize(13)
         f_title.setWeight(QFont.Weight.DemiBold)
@@ -1187,9 +1205,11 @@ class ThumbnailCard(QAbstractButton):
             f_sub.setPixelSize(11)
             painter.setFont(f_sub)
             painter.setPen(token_qcolor("text-muted", colors))
-            sub_rect = QRectF(outer.left() + 10.0, title_rect.bottom() + 2.0, outer.width() - 20.0, 16.0)
-            elided_s = painter.fontMetrics().elidedText(self._subtitle, Qt.TextElideMode.ElideRight, int(sub_rect.width()))
-            painter.drawText(sub_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, elided_s)
+            y = title_rect.bottom() + 2.0
+            for line in wrap_lines(painter.fontMetrics(), self._subtitle, int(outer.width() - 20.0), 2):
+                sub_rect = QRectF(outer.left() + 10.0, y, outer.width() - 20.0, 15.0)
+                painter.drawText(sub_rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, line)
+                y += 14.0
 
         painter.end()
 

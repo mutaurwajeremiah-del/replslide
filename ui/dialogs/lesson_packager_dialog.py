@@ -38,6 +38,7 @@ from application.lesson_packager import (
     write_package,
 )
 from contracts.errors import AppError
+from ui import chrome
 
 
 def _fmt_size(n: int) -> str:
@@ -158,6 +159,7 @@ class LessonPackagerDialog(QDialog):
         right.setSpacing(6)
         self.preview = QTreeWidget(grp_prev)
         self.preview.setHeaderLabels(["File", "Size"])
+        chrome.narrow_columns(self.preview)
         ph = self.preview.header()
         ph.setStretchLastSection(False)
         ph.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)

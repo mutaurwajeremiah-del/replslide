@@ -10,7 +10,7 @@ from __future__ import annotations
 import html
 import json
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Sequence
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
@@ -47,6 +47,17 @@ from application.ai_studio.skills import SkillLibrary, SkillPackage
 from ui.labels import ai_studio as ai_labels
 
 _ORIGIN = {"bundled": "built in", "customized": "your copy", "user": "your skill"}
+
+
+def checkbox_text(name: str) -> str:
+    """Qt reads a single "&" as a shortcut mark and hides it."""
+    return name.replace("&", "&&")
+
+
+def used_when(triggers: Sequence[str]) -> str:
+    """The first few triggers in words, each once ("module:poll" and "poll" read the same)."""
+    words = dict.fromkeys(t.replace("module:", "").replace("_", " ") for t in triggers)
+    return ", ".join(list(words)[:4])
 
 
 class SkillStudioDialog(QDialog):
@@ -241,7 +252,8 @@ class SkillStudioDialog(QDialog):
             cl = QVBoxLayout(card)
             cl.setContentsMargins(10, 8, 10, 8)
             cl.setSpacing(2)
-            cb = QCheckBox(pkg.name, card)
+            cb = QCheckBox(checkbox_text(pkg.name), card)
+            cb.setAccessibleName(pkg.name)
             cb.setChecked(self._lib.is_enabled(pkg.id))
             cb.toggled.connect(lambda on, sid=pkg.id: self._on_simple_toggle(sid, on))
             cl.addWidget(cb)
@@ -249,9 +261,7 @@ class SkillStudioDialog(QDialog):
             desc = QLabel(pkg.manifest.description, card)
             desc.setWordWrap(True)
             cl.addWidget(desc)
-            triggers = ", ".join(
-                t.replace("module:", "").replace("_", " ") for t in pkg.manifest.activation_triggers[:4]
-            )
+            triggers = used_when(pkg.manifest.activation_triggers)
             when_lbl = QLabel(f"Used when: {triggers or 'matching your request'}", card)
             when_lbl.setObjectName("captionLabel")
             when_lbl.setWordWrap(True)

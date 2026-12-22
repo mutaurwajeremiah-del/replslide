@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from application import ribbon_map as rm
+from application.projector_names import plain_name
 from contracts.commands import COMMAND_BY_ID
 from ui import chrome
 from ui.labels import shell as shell_labels
@@ -93,7 +94,7 @@ def format_projector_chip(descriptors: Sequence[object]) -> tuple[str, bool]:
     """Return ``(chip_text, connected)`` describing whether an external display is connected."""
     for desc in descriptors:
         if not getattr(desc, "is_primary", False):
-            name = str(getattr(desc, "name", "") or "External display").strip()
+            name = plain_name(str(getattr(desc, "name", "") or "External display").strip())
             return (f"Projector: {name}, connected", True)
     return (shell_labels.NO_PROJECTOR_LABEL, False)
 
@@ -880,7 +881,7 @@ class CommandRow(QFrame):
         self._palette_full_text = "Search files, commands, slides and tools… (Alt+Q)"
         self.btn_command_palette.setText(self._palette_full_text)
         self.btn_command_palette.setFixedHeight(btn_h)
-        self.btn_command_palette.setMinimumWidth(84)
+        self.btn_command_palette.setMinimumWidth(98)
         self.btn_command_palette.setMaximumWidth(340)
         self.btn_command_palette.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.btn_command_palette.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -965,11 +966,15 @@ class CommandRow(QFrame):
         self._fit_palette_text()
 
     def _fit_palette_text(self) -> None:
-        avail = max(48, self.btn_command_palette.width() - 32)
-        fm = self.btn_command_palette.fontMetrics()
-        elided = fm.elidedText(self._palette_full_text, Qt.TextElideMode.ElideRight, avail)
-        if self.btn_command_palette.text() != elided:
-            self.btn_command_palette.setText(elided)
+        """The longest wording that fits; Qt would cut a long one in the middle ("co…ands")."""
+        btn = self.btn_command_palette
+        fm = btn.fontMetrics()
+        around = btn.sizeHint().width() - fm.horizontalAdvance(btn.text())  # icon, gap and padding
+        avail = btn.width() - around
+        texts = (self._palette_full_text, "Search files and commands (Alt+Q)", "Search (Alt+Q)", "Search")
+        fitting = next((t for t in texts if fm.horizontalAdvance(t) <= avail), texts[-1])
+        if btn.text() != fitting:
+            btn.setText(fitting)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         """Left/Right move between the command row's controls once F10 has put focus here."""
@@ -1374,8 +1379,6 @@ class WorkspaceChrome(QWidget):
         if tab_id not in self.pages:
             return
         self._current_tab = tab_id
-        if self._overlay_open and (self._anim is None or self._anim.state() != QVariantAnimation.State.Running):
-            self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
         from ui import motion
 
         prev_pix = None
@@ -1516,10 +1519,8 @@ class WorkspaceChrome(QWidget):
             self._app_filter = True
 
     def _finish_overlay_open(self, full_h: int) -> None:
+        # Never marked as fully painted: its rounded corners are not, and showed black.
         self.card.setFixedHeight(full_h)
-        if self._overlay_open:
-            self.card.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, True)
-        return
 
     def _finish_overlay_close(self) -> None:
         if self._overlay_open:

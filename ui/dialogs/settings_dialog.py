@@ -534,6 +534,7 @@ class SettingsDialog(QDialog):
         foot = QHBoxLayout()
         cat_btn = QPushButton(f"Reset {category} Settings…", page)
         cat_btn.setObjectName("ghostButton")
+        cat_btn.setAutoDefault(False)  # Enter in a setting must never offer to reset the page
         cat_btn.clicked.connect(lambda _c=False, c=category: self.reset_category(c))
         foot.addWidget(cat_btn)
         foot.addStretch(1)
@@ -752,6 +753,8 @@ class SettingsDialog(QDialog):
         self.kb_table = QTableWidget(len(COMMAND_TABLE), 4, page)
         self.kb_table.setHorizontalHeaderLabels(["Command", "Scope", "Shortcut", "Default"])
         self.kb_table.setAccessibleName("Keyboard shortcuts table")
+        self.kb_table.verticalHeader().setVisible(False)
+        chrome.narrow_columns(self.kb_table)
         from PySide6.QtWidgets import QHeaderView
 
         hh = self.kb_table.horizontalHeader()

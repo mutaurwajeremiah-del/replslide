@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -36,6 +37,7 @@ from application.benchmark_service import ImplementationSpec
 from application.find_in_project import SearchHit
 from contracts.commands import COMMAND_TABLE, BenchmarkSpec
 from contracts.view_states import EnvironmentViewState, RuntimeEnv
+from ui import chrome
 
 
 
@@ -598,6 +600,8 @@ class FindInProjectDialog(QDialog):
         self.table = QTableWidget(0, 3, self)
         self.table.setHorizontalHeaderLabels(["File", "Line", "Preview"])
         self.table.setAccessibleName("Project search results")
+        self.table.verticalHeader().setVisible(False)
+        chrome.narrow_columns(self.table)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemDoubleClicked.connect(self._on_item_activated)
         root.addWidget(self.table, 1)
@@ -834,22 +838,23 @@ class HelpShortcutsDialog(QDialog):
         self.filter_edit.textChanged.connect(self._apply_filter)
         root.addWidget(self.filter_edit)
 
-        self.table = QTableWidget(len(COMMAND_TABLE), 4, self)
-        self.table.setHorizontalHeaderLabels(["Command", "Shortcut", "Scope", "Enabled When"])
+        self.table = QTableWidget(len(COMMAND_TABLE), 3, self)
+        self.table.setHorizontalHeaderLabels(["Command", "Shortcut", "Works in"])
         self.table.setAccessibleName("Keyboard shortcuts reference")
+        self.table.verticalHeader().setVisible(False)
+        chrome.narrow_columns(self.table)
         from PySide6.QtWidgets import QHeaderView
 
         hh = self.table.horizontalHeader()
-        hh.setStretchLastSection(True)
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for row, spec in enumerate(COMMAND_TABLE):
             sc = self._overrides.get(spec.id, spec.shortcut or "—")
-            for col, txt in enumerate((spec.label, sc or "—", spec.scope, spec.enabled_when)):
+            for col, txt in enumerate((spec.label, sc or "—", spec.scope)):
                 it = QTableWidgetItem(txt)
                 it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 self.table.setItem(row, col, it)
-        self.table.setColumnWidth(1, 130)
-        self.table.setColumnWidth(2, 95)
+        self.table.setColumnWidth(1, 190)
+        self.table.setColumnWidth(2, 170)
         root.addWidget(self.table, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
@@ -862,7 +867,7 @@ class HelpShortcutsDialog(QDialog):
         for row in range(self.table.rowCount()):
             match = not q or any(
                 q in (self.table.item(row, col).text().lower() if self.table.item(row, col) else "")
-                for col in range(4)
+                for col in range(self.table.columnCount())
             )
             self.table.setRowHidden(row, not match)
 
@@ -897,7 +902,7 @@ class AboutLicensesDialog(QDialog):
         sub.setWordWrap(True)
         root.addWidget(sub)
 
-        self.lic_box = QPlainTextEdit(self)
+        self.lic_box = QTextEdit(self)
         self.lic_box.setReadOnly(True)
         self.lic_box.setAccessibleName("Third-party licence notices")
         default_notice = (
@@ -912,7 +917,10 @@ class AboutLicensesDialog(QDialog):
             "storytold/deckcraft (MIT OR Apache-2.0), geovens/gInk (MIT).\n"
             "See THIRD_PARTY_NOTICES.md in the application directory for full license texts."
         )
-        self.lic_box.setPlainText(third_party_text or default_notice)
+        if third_party_text:
+            self.lic_box.setMarkdown(third_party_text.replace("`", ""))  # code marks only add a second font
+        else:
+            self.lic_box.setPlainText(default_notice)
         root.addWidget(self.lic_box, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)

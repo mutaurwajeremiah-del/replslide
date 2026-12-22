@@ -21,8 +21,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QGuiApplication, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtCore import QByteArray, QEvent, QObject, QRect, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QGuiApplication, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -54,10 +54,10 @@ from application.presenter_view import (
     slide_picture_peek,
     timer_readout,
 )
-from application.projector_layout import FOLLOW, normalize_source, resolve_layout
+from application.projector_layout import FOLLOW, normalize_source
 from application.projector_names import output_name
 from application.teaching_scenes import Scene, active_scene, load_scenes
-from contracts.enums import BlankKind, SessionState, WorkbenchMode
+from contracts.enums import BlankKind, SessionState
 from contracts.view_states import PresentationViewState
 from ui import chrome
 from ui.labels import presenter as L
@@ -132,26 +132,11 @@ CODE = "code"  # full-screen code on the laptop (Code Focus): no terminal or pre
 CONTROL_LABELS = dict(L.MY_SCREEN_CHOICES)
 
 
-def scene_icon(projector: str, colors: dict[str, str], size: QSize = QSize(28, 16)) -> QIcon:
-    """A tiny drawing of the projector layout the scene sets: slides and/or the copied surface."""
-    lay = resolve_layout(projector, zone=None, workbench_mode=WorkbenchMode.CODE, has_slides=True)
-    pix = QPixmap(size)
-    pix.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.setPen(QColor(colors.get("border", "gray")))
-    p.setBrush(QColor(colors.get("surface-2", "gray")))
-    full = QRectF(0.5, 0.5, size.width() - 1, size.height() - 1)
-    p.drawRoundedRect(full, 2, 2)
-    parts = [("accent", lay.slides), ("text-muted", lay.mirror is not None)]
-    shown = [key for key, on in parts if on]
-    w = (size.width() - 4) / max(1, len(shown))
-    for i, key in enumerate(shown):
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(colors.get(key, "gray")))
-        p.drawRect(QRectF(2 + i * w + (1 if i else 0), 2, w - (1 if len(shown) > 1 else 0), size.height() - 4))
-    p.end()
-    return QIcon(pix)
+# The app's own icon for what a scene puts on the projector.
+_SCENE_ICONS = {
+    "slides": "presentation", "slides_code": "columns", "slides_whiteboard": "columns", "code": "code",
+    "code_output": "play", "output": "terminal", "whiteboard": "pen-tool", "image": "image",
+}
 
 
 class PresenterWindow(QWidget):
@@ -307,15 +292,12 @@ class PresenterWindow(QWidget):
         cap.setObjectName("ribbonGroupCaption")
         sg.addWidget(cap)
         self.scene_buttons: dict[str, QPushButton] = {}
-        colors = chrome.current_colors()
         for scene in scenes:
             b = QPushButton(L.SCENES.get(scene.id, scene.id), self.scenes_group)
             b.setCheckable(True)
             b.setMinimumHeight(32)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            b.setIcon(scene_icon(scene.projector, colors))
-            b.setProperty("sceneProjector", scene.projector)
-            b.setIconSize(QSize(28, 16))
+            chrome.bind_icon(b, _SCENE_ICONS.get(scene.projector, "presentation"))
             b.setAccessibleName(f"Scene: {b.text()}")
             b.setToolTip(
                 f"{L.students_see(L.STUDENTS_SEE_CHOICES[scene.projector])}\n"
@@ -748,11 +730,6 @@ class PresenterWindow(QWidget):
     def set_tool_states(self, *, spotlight: bool, annotate: bool) -> None:
         self._set_checked(self.btn_spot, spotlight)
         self._set_checked(self.btn_annot, annotate)
-
-    def refresh_scene_icons(self, colors: dict[str, str]) -> None:
-        """Redraw the scene pictures in the theme's colours (they are built before the theme is known)."""
-        for b in self.scene_buttons.values():
-            b.setIcon(scene_icon(str(b.property("sceneProjector")), colors))
 
     def set_scene(self, scene_id: Optional[str]) -> None:
         for sid, b in self.scene_buttons.items():

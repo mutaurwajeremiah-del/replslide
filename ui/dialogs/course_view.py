@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from application.course_service import COURSE_FILE_NAME, CourseService, LessonRefStatus, is_network_path
 from contracts.errors import AppError
+from ui import chrome
 
 
 COURSE_ERRORS = (AppError, OSError, ValueError)
@@ -82,6 +83,8 @@ class CourseViewDialog(QDialog):
 
         self.table = QTableWidget(0, 4, self)
         self.table.setHorizontalHeaderLabels(["Week", "Lesson", "Status", "Last taught"])
+        self.table.verticalHeader().setVisible(False)
+        chrome.narrow_columns(self.table)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)

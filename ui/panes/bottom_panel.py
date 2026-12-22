@@ -373,6 +373,7 @@ class BottomPanel(QWidget):
 
         self.problems_tree = QTreeView(page)
         self.problems_tree.setModel(self.problems_proxy)
+        chrome.narrow_columns(self.problems_tree)
         self.problems_tree.setAccessibleName("Problems tree")
         self.problems_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.problems_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -492,6 +493,7 @@ class BottomPanel(QWidget):
 
         self.bench_table = QTableView(split)
         self.bench_table.setModel(self.bench_sort)
+        chrome.narrow_columns(self.bench_table)
         self.bench_table.setSortingEnabled(True)
         self.bench_table.setAccessibleName("Benchmark results table")
         self.bench_table.horizontalHeader().setStretchLastSection(True)
@@ -563,8 +565,8 @@ class BottomPanel(QWidget):
 
     READY_TEXT = "Ready. Press Ctrl+F5 to run the current file."
     TOOL_PAGES = {
-        "benchmark": ("Benchmark", "activity"),
-        "visualizer": ("Visualizer", "bar-chart"),
+        "benchmark": ("Benchmark", "bar-chart"),
+        "visualizer": ("Visualizer", "activity"),
         "lens": ("Execution Lens", "scan"),
     }
 

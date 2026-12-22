@@ -207,7 +207,7 @@ def test_stage_pane_all_six_capability_banner_variants(isolated_paths: Workspace
                     slide_count=4,
                     capabilities=MappingProxyType({"live_show": Capability(CapabilityStatus.SUPPORTED)}),
                 ),
-                "Aligned in Stage",
+                "animations and builds play",
             ),
             (
                 PresentationViewState(
