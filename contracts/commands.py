@@ -362,6 +362,7 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("tools.extensions", "Extensions…", None, "App", "always"),
     CommandSpec("tools.diagnostic_report", "Copy Diagnostic Report", None, "App", "always"),
     CommandSpec("help.help", "Help and Shortcuts", "F1", "App", "always"),
+    CommandSpec("help.check_updates", "Check for Updates…", None, "App", "always"),  # R3-8
     CommandSpec("help.about", "About and Licences", None, "App", "always"),
     # v2.0 UI pass (spec Part 3): welcome screen, samples and Machine Readiness entry points.
     CommandSpec("file.new_from_template", "New from Template…", None, "App", "always"),

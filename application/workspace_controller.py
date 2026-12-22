@@ -59,6 +59,7 @@ from application.lesson_template_service import LessonTemplateService
 from application.student_work_page import STUDENT_WORK_JS
 from application.submissions import QUIZ_VOTE_ROUTE, SUBMIT_MAX_BODY, SUBMIT_ROUTE, QuizService, SubmissionService
 from application.replay_video import ReplayVideoService
+from application.update_service import UpdateService
 from application.session_recorder import RecorderState, SessionRecorder
 from application.language_services import LanguageServices
 from application.math_tools import MathToolsMonitor
@@ -698,6 +699,8 @@ class WorkspaceController:
             gui_dispatch=self._gui_dispatch,
             job_factory=self._clip_jobs(),
         )
+
+        self.updates = UpdateService(current_version=APP_VERSION)  # R3-8: asked for in Help, or on start if switched on
 
         self.extensions = ExtensionService(
             extensions_dir=self._paths.config_dir / "extensions",

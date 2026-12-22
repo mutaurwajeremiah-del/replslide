@@ -402,6 +402,7 @@ HELP_MENU: tuple[MenuEntry, ...] = (
     MenuEntry("help.restore_samples", "Restore sample projects", "refresh"),
     MenuEntry("tools.diagnostic_report", "Diagnostic report…", "info"),
     SEP,
+    MenuEntry("help.check_updates", "Check for updates…", "refresh"),
     MenuEntry("help.about", "About ReplSlide", "info"),
 )
 

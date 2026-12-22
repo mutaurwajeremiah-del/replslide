@@ -401,8 +401,12 @@ class MainWindow(QMainWindow):
         self.share_ui = MainWindowShare(self)  # P3-24 Classroom Share indicator + dialogs
         from ui.polls import MainWindowPolls
         from ui.dialogs.submissions_quiz_dialog import MainWindowStudentWork
+        from ui.dialogs.update_dialog import MainWindowUpdates
 
         self.polls_ui = MainWindowPolls(self)  # P3-25 polls on the Stage
+        self.updates = MainWindowUpdates(self)  # R3-8
+        if self.controller.settings.get("general.check_updates") and not self.controller._safe_mode:
+            QTimer.singleShot(8000, self, self.updates.check_at_start)  # after start-up has settled
         self.student_work = MainWindowStudentWork(self)  # R3-7 student code and quizzes
         from ui.pause_predict import MainWindowPredict  # v2x-claude: Pause & Predict (3.1.13)
 
@@ -1660,6 +1664,8 @@ class MainWindow(QMainWindow):
                 self._open_lesson_packager()
             elif cmd_id == "help.help":
                 self._open_help_dialog()
+            elif cmd_id == "help.check_updates":
+                self.updates.show()
             elif cmd_id == "help.about":
                 self._open_about_dialog()
             elif cmd_id == "file.new_from_template":

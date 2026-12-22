@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import logging
 import shutil
 import urllib.request
 from datetime import datetime, timezone
@@ -19,9 +20,13 @@ from domain.updates import (
     UpdateSettings,
     can_apply_update_now,
     is_newer_version,
+    release_page,
     validate_https_url,
     verify_sha256,
 )
+
+
+_log = logging.getLogger(__name__)
 
 
 def is_velopack_available() -> bool:
@@ -29,20 +34,27 @@ def is_velopack_available() -> bool:
     return importlib.util.find_spec("velopack") is not None
 
 
+class HttpsOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """An encrypted request must never be sent on to a plain one."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, validate_https_url(newurl))
+
+
 def _default_fetch(url: str) -> bytes:
     safe = validate_https_url(url)
     req = urllib.request.Request(
         safe,
-        headers={"Accept": "application/vnd.github+json", "User-Agent": "ReplSlide-Updater/1.0"},
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "ReplSlide"},
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    with urllib.request.build_opener(HttpsOnlyRedirects).open(req, timeout=15) as resp:
         return resp.read(2 * 1024 * 1024)
 
 
 def _default_download(url: str, dest: Path) -> None:
     safe = validate_https_url(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(safe, timeout=60) as resp, dest.open("wb") as fh:
+    with urllib.request.build_opener(HttpsOnlyRedirects).open(safe, timeout=60) as resp, dest.open("wb") as fh:
         shutil.copyfileobj(resp, fh)
 
 
@@ -70,8 +82,13 @@ class UpdateService:
             url = validate_https_url(self.settings.feed_url)
             raw = self._fetcher(url)
             data = json.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeDecodeError, RecursionError, OSError) as exc:
-            return UpdateCheckResult(status="error", message=f"Could not check for updates: {exc}")
+        except OSError as exc:  # no network, a time-out, or GitHub refusing (it limits checks per hour)
+            _log.info("update check failed: %s", exc)
+            return UpdateCheckResult(status="error", message="GitHub could not be reached. Check the internet "
+                                                             "connection, or try again later.")
+        except (ValueError, UnicodeDecodeError, RecursionError) as exc:
+            _log.info("update check gave a bad answer: %s", exc)
+            return UpdateCheckResult(status="error", message="GitHub gave an answer ReplSlide could not read. Try again later.")
 
         if not isinstance(data, dict):
             return UpdateCheckResult(status="error", message="Update feed returned an unexpected format.")
@@ -89,11 +106,10 @@ class UpdateService:
             (a for a in assets if isinstance(a, dict) and str(a.get("name", "")).endswith(".zip")),
             None,
         )
-        if picked is None:
-            return UpdateCheckResult(status="error", message="Release has no downloadable Windows package.")
+        picked = picked or {}  # the version counts even while its download is being added
         try:
-            dl_url = validate_https_url(str(picked.get("browser_download_url", "")))
-        except ValueError as exc:
+            dl_url = validate_https_url(str(picked["browser_download_url"])) if picked else ""
+        except (KeyError, ValueError) as exc:
             return UpdateCheckResult(status="error", message=str(exc))
 
         digest = str(picked.get("digest", "")).strip()
@@ -106,6 +122,7 @@ class UpdateService:
             asset_name=str(picked.get("name", "")),
             download_url=dl_url,
             sha256=digest,
+            page_url=release_page(str(data.get("html_url", ""))),
         )
         return UpdateCheckResult(
             status="update_available",

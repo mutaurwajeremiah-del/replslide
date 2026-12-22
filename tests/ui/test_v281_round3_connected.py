@@ -322,7 +322,5 @@ def test_every_feature_module_is_reachable_from_the_app() -> None:
     assert features == NOT_CONNECTED_YET
 
 
-# Built, but not reachable from the app yet. Remove a line when its feature is connected.
-NOT_CONNECTED_YET = {
-    "application.update_service",
-}
+# Built, but not reachable from the app yet. Every v2.x feature is connected; keep it empty.
+NOT_CONNECTED_YET: set = set()
