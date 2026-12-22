@@ -34,6 +34,7 @@ from application.ai_studio.bridge import CHATBOTS
 from application.ai_studio.consent import ConsentToken
 from domain.ai_studio.models import IMAGE_FALLBACKS, IMAGE_PROVIDERS
 from application.ai_studio.service import SOURCE_SERVICES
+from ui.labels import ai_studio as ai_labels
 
 YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query="
 
@@ -236,6 +237,8 @@ class AIStudioExtrasMixin:
         pid = str(self.cmb_provider.currentData())
         name = self._service.remove_api_key(pid)
         self.lbl_status.setText(f"Key '{name}' removed from Windows Credential Manager." if name else f"No key is stored for {pid}.")
+        if hasattr(self, "_refresh_provider_status"):
+            self._refresh_provider_status()
 
     def _test_connection(self) -> None:
         req = self._collect_request()
@@ -268,16 +271,12 @@ class AIStudioExtrasMixin:
     def _build_tab_bridge(self) -> None:
         w = QWidget(self)
         lay = QVBoxLayout(w)
-        intro = QLabel(
-            "No API key? Use your free ChatGPT, Claude or Gemini account. 1) Copy the prompt. "
-            "2) Open the chatbot, paste, send. 3) Copy its whole reply, paste it below, and build. "
-            "ReplSlide never signs in or reads your browser: only what you paste is used.",
-            w,
-        )
+        intro = QLabel(ai_labels.BRIDGE_PRIVACY_TEXT, w)
         intro.setWordWrap(True)
         lay.addWidget(intro)
+        self.lbl_bridge_privacy = intro
         row = QHBoxLayout()
-        self.btn_copy_bridge = QPushButton("1. Copy Prompt", w)
+        self.btn_copy_bridge = QPushButton(ai_labels.BRIDGE_STEP_1, w)
         self.btn_copy_bridge.clicked.connect(self._copy_bridge_prompt)
         row.addWidget(self.btn_copy_bridge)
         self.bridge_buttons: dict = {}
@@ -288,20 +287,29 @@ class AIStudioExtrasMixin:
             self.bridge_buttons[name] = b
         row.addStretch(1)
         lay.addLayout(row)
+        self.btn_bridge_tech = QPushButton(ai_labels.BRIDGE_SHOW_TECH, w)
+        self.btn_bridge_tech.setCheckable(True)
+        self.btn_bridge_tech.toggled.connect(self._toggle_bridge_tech)
+        lay.addWidget(self.btn_bridge_tech, 0, Qt.AlignmentFlag.AlignLeft)
         self.txt_bridge_prompt = QPlainTextEdit(w)
         self.txt_bridge_prompt.setReadOnly(True)
         self.txt_bridge_prompt.setPlaceholderText("The prompt appears here when you copy it (this is exactly what you will paste).")
         self.txt_bridge_prompt.setMaximumHeight(150)
+        self.txt_bridge_prompt.hide()
         lay.addWidget(self.txt_bridge_prompt)
-        lay.addWidget(QLabel("3. Paste the chatbot's reply:", w))
+        lay.addWidget(QLabel(f"{ai_labels.BRIDGE_STEP_3}:", w))
         self.txt_bridge_reply = QPlainTextEdit(w)
         self.txt_bridge_reply.setPlaceholderText('{"schema": 1, "objectives": [...], ...}')
         lay.addWidget(self.txt_bridge_reply, 1)
-        self.btn_bridge_build = QPushButton("4. Build From Pasted Reply", w)
+        self.btn_bridge_build = QPushButton(ai_labels.BRIDGE_BUILD_LABEL, w)
         self.btn_bridge_build.setObjectName("primaryButton")
         self.btn_bridge_build.clicked.connect(self._build_from_bridge)
         lay.addWidget(self.btn_bridge_build)
         self.tabs.addTab(w, "Free Account")
+
+    def _toggle_bridge_tech(self, on: bool) -> None:
+        self.txt_bridge_prompt.setVisible(bool(on))
+        self.btn_bridge_tech.setText(ai_labels.BRIDGE_HIDE_TECH if on else ai_labels.BRIDGE_SHOW_TECH)
 
     def _copy_bridge_prompt(self) -> None:
         req = self._collect_request()

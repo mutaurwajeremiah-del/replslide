@@ -445,13 +445,14 @@ def render_blueprint_markdown(bp: Mapping[str, Any]) -> str:
 
 
 def render_source_register(sources: Sequence[ResearchSource], videos: Sequence[VideoReference], images: Sequence[Mapping[str, Any]] = ()) -> str:
-    lines = ["# Source register", "", "Every source, its origin and whether anyone has checked it. Unverified items must be checked before they are cited.", ""]
-    lines += ["## References (other people's work)", "", "| Id | Title | By | Year | Origin | Verified | Licence / note |", "|---|---|---|---|---|---|---|"]
+    lines = ["# Source register", "", "Every source, where it came from (provenance), and whether anyone has fact-checked it. Unverified items must be checked before they are cited.", ""]
+    lines += ["## References (other people's work)", "", "| Id | Title | By | Year | Provenance | Fact-checked | Licence / note |", "|---|---|---|---|---|---|---|"]
     for s in sources:
         title = f"[{_cell(s.title)}]({s.url})" if s.url else _cell(s.title)
+        prov = s.provenance or s.source_type
         lines.append(
-            f"| {s.id} | {title} | {_cell(s.author_or_institution)} | {_cell(s.year_or_date) or '-'} | {s.source_type} "
-            f"| {'yes' if s.verified else '**no**'} | {_cell(s.license_note) or '-'} |"
+            f"| {s.id} | {title} | {_cell(s.author_or_institution)} | {_cell(s.year_or_date) or '-'} | {prov} "
+            f"| {'yes' if s.fact_checked else '**no**'} | {_cell(s.license_note) or '-'} |"
         )
     if not sources:
         lines.append("| - | (no sources) | | | | | |")

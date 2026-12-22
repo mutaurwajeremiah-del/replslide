@@ -49,10 +49,17 @@ from ui import chrome
 from ui.dialogs.ai_studio_dialog import (
     PROVIDER_LABELS,
     STYLE_CHOICES,
+    DEPTH_CHOICES,
+    INTERACTIVITY_CHOICES,
+    TONE_CHOICES,
+    ProviderStatusBlock,
     _BuildWorker,
     _CallWorker,
+    format_validation_badges,
 )
-from ui.widgets.shared_chrome import StudioPopover
+from ui.labels import ai_studio as ai_labels
+from ui.motion import ShimmerLabel, SkeletonRevealWidget
+from ui.widgets.shared_chrome import AnimatedFold, StudioPopover
 
 
 SUGGESTION_PROMPTS = (
@@ -66,12 +73,13 @@ SUGGESTION_PROMPTS = (
 
 @dataclass
 class _ChatMessage:
-    role: str  # "user" | "assistant" | "step" | "artifact" | "bridge"
+    role: str  # "user" | "assistant" | "step" | "artifact" | "bridge" | "progress"
     title: str
     body: str
     detail: str = ""
     artifact_key: str = ""
     command_items: list[tuple[str, str, str]] = field(default_factory=list)
+    collapsed: bool = False
 
 
 @dataclass
@@ -128,23 +136,61 @@ class _CollapsibleCard(QFrame):
 
 
 class _BridgeCard(QFrame):
-    """Inline Free-Account Chatbot Bridge card (copy prompt -> open chatbot -> paste reply -> build)."""
+    """Inline 3-step Bridge card (copy prompt -> open provider -> paste reply) (R2-3).
+
+    Technical prompt/JSON details stay hidden behind a toggle by default. Only one
+    Bridge card is active per lesson; older cards collapse to a single expandable bar.
+    """
 
     build_requested = Signal(str)
+    expand_requested = Signal()
 
-    def __init__(self, prompt_text: str, on_status: Callable[[str], None], parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        prompt_text: str,
+        on_status: Callable[[str], None],
+        *,
+        collapsed: bool = False,
+        parent: Optional[QWidget] = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("ribbonCard")
+        self.collapsed = bool(collapsed)
+        self._prompt_text = prompt_text
+        self._on_status = on_status
+
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 10, 12, 10)
         lay.setSpacing(6)
-        hdr = QLabel("Free Account Bridge — copy prompt, ask any web chatbot, paste JSON reply below", self)
+
+        hdr_row = QHBoxLayout()
+        hdr = QLabel(
+            f"{ai_labels.BRIDGE_TITLE} (previous card — collapsed)" if self.collapsed else ai_labels.BRIDGE_TITLE,
+            self,
+        )
         hdr.setObjectName("crumbSection")
         hdr.setWordWrap(True)
-        lay.addWidget(hdr)
+        hdr_row.addWidget(hdr, 1)
+
+        self.btn_expand = QPushButton(ai_labels.BRIDGE_EXPAND_LABEL, self)
+        self.btn_expand.setObjectName("ghostButton")
+        self.btn_expand.clicked.connect(self.expand_requested.emit)
+        self.btn_expand.setVisible(self.collapsed)
+        hdr_row.addWidget(self.btn_expand)
+        lay.addLayout(hdr_row)
+
+        self.active_body = QWidget(self)
+        abl = QVBoxLayout(self.active_body)
+        abl.setContentsMargins(0, 0, 0, 0)
+        abl.setSpacing(6)
+
+        self.lbl_privacy = QLabel(ai_labels.BRIDGE_PRIVACY_TEXT, self.active_body)
+        self.lbl_privacy.setObjectName("captionLabel")
+        self.lbl_privacy.setWordWrap(True)
+        abl.addWidget(self.lbl_privacy)
 
         row = QHBoxLayout()
-        self.btn_copy = QPushButton("1. Copy Prompt", self)
+        self.btn_copy = QPushButton(ai_labels.BRIDGE_STEP_1, self.active_body)
         self.btn_copy.clicked.connect(
             lambda: (
                 QGuiApplication.clipboard().setText(prompt_text),
@@ -152,29 +198,178 @@ class _BridgeCard(QFrame):
             )
         )
         row.addWidget(self.btn_copy)
+
+        lbl_step2 = QLabel(ai_labels.BRIDGE_STEP_2 + ":", self.active_body)
+        lbl_step2.setObjectName("captionLabel")
+        row.addWidget(lbl_step2)
         for name, url in CHATBOTS.items():
-            b = QPushButton(f"Open {name}", self)
+            b = QPushButton(f"Open {name}", self.active_body)
             b.setObjectName("ghostButton")
             b.clicked.connect(lambda _c=False, u=url: QDesktopServices.openUrl(QUrl(u)))
             row.addWidget(b)
         row.addStretch(1)
-        lay.addLayout(row)
+        abl.addLayout(row)
 
-        self.ed_prompt = QPlainTextEdit(self)
+        self.btn_tech_details = QPushButton(ai_labels.BRIDGE_SHOW_TECH, self.active_body)
+        self.btn_tech_details.setObjectName("ghostButton")
+        self.btn_tech_details.setCheckable(True)
+        self.btn_tech_details.toggled.connect(self._toggle_tech_details)
+        abl.addWidget(self.btn_tech_details, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.ed_prompt = QPlainTextEdit(self.active_body)
         self.ed_prompt.setReadOnly(True)
         self.ed_prompt.setPlainText(prompt_text)
         self.ed_prompt.setMaximumHeight(96)
-        lay.addWidget(self.ed_prompt)
+        self.ed_prompt.hide()
+        abl.addWidget(self.ed_prompt)
 
-        self.ed_reply = QPlainTextEdit(self)
-        self.ed_reply.setPlaceholderText('Paste the chatbot JSON reply here (e.g. {"schema": 1, ...})')
+        lbl_step3 = QLabel(ai_labels.BRIDGE_STEP_3, self.active_body)
+        lbl_step3.setObjectName("captionLabel")
+        abl.addWidget(lbl_step3)
+
+        self.ed_reply = QPlainTextEdit(self.active_body)
+        self.ed_reply.setPlaceholderText('Paste the chatbot reply here (e.g. {"schema": 1, ...})')
         self.ed_reply.setMaximumHeight(110)
-        lay.addWidget(self.ed_reply)
+        abl.addWidget(self.ed_reply)
 
-        self.btn_build = QPushButton("Build From Pasted Reply", self)
+        self.btn_build = QPushButton(ai_labels.BRIDGE_BUILD_LABEL, self.active_body)
         self.btn_build.setObjectName("primaryButton")
         self.btn_build.clicked.connect(lambda: self.build_requested.emit(self.ed_reply.toPlainText().strip()))
-        lay.addWidget(self.btn_build)
+        abl.addWidget(self.btn_build)
+
+        self.active_body.setVisible(not self.collapsed)
+        lay.addWidget(self.active_body)
+
+    def _toggle_tech_details(self, on: bool) -> None:
+        self.ed_prompt.setVisible(bool(on))
+        self.btn_tech_details.setText(ai_labels.BRIDGE_HIDE_TECH if on else ai_labels.BRIDGE_SHOW_TECH)
+
+
+class _StageRow(QWidget):
+    """One pipeline stage row (Plan / Research / Build / Validate) with shimmer & skeleton (R2-9)."""
+
+    inspect_requested = Signal(str)
+    retry_requested = Signal(str)
+
+    def __init__(self, stage_key: str, label: str, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.stage_key = stage_key
+        self.label = label
+        self.status = "pending"
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 2, 0, 2)
+        root.setSpacing(2)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.lbl_name = QLabel(label, self)
+        self.lbl_name.setMinimumWidth(72)
+        self.lbl_name.setObjectName("crumbSection")
+        top.addWidget(self.lbl_name)
+
+        self.lbl_status = ShimmerLabel("Waiting", self)
+        self.lbl_status.setObjectName("captionLabel")
+        top.addWidget(self.lbl_status, 1)
+
+        self.btn_inspect = QPushButton("Inspect", self)
+        self.btn_inspect.setObjectName("ghostButton")
+        self.btn_inspect.setEnabled(False)
+        self.btn_inspect.clicked.connect(lambda: self.inspect_requested.emit(self.stage_key))
+        top.addWidget(self.btn_inspect)
+
+        self.btn_retry = QPushButton("Retry", self)
+        self.btn_retry.setObjectName("outlineButton")
+        self.btn_retry.setEnabled(False)
+        self.btn_retry.clicked.connect(lambda: self.retry_requested.emit(self.stage_key))
+        top.addWidget(self.btn_retry)
+        root.addLayout(top)
+
+        self.skeleton = SkeletonRevealWidget(self, rows=1)
+        self.skeleton.setMinimumHeight(20)
+        self._summary_lbl = QLabel("", self.skeleton)
+        self._summary_lbl.setObjectName("captionLabel")
+        self._summary_lbl.setWordWrap(True)
+        self.skeleton.reveal(self._summary_lbl)
+        self.skeleton.hide()
+        root.addWidget(self.skeleton)
+
+    def set_state(self, status: str, message: str = "") -> None:
+        self.status = status
+        is_running = status == "running"
+        self.lbl_status.set_shimmering(is_running)
+        if status == "pending":
+            self.lbl_status.setText("Waiting")
+            self.skeleton.reveal(self._summary_lbl)
+            self.skeleton.hide()
+            self.btn_inspect.setEnabled(False)
+            self.btn_retry.setEnabled(False)
+        elif is_running:
+            self.lbl_status.setText(message or f"Running {self.label}…")
+            self.skeleton.show()
+            self.skeleton.show_skeleton()
+            self.btn_inspect.setEnabled(False)
+            self.btn_retry.setEnabled(False)
+        elif status == "failed":
+            self.lbl_status.setText(f"Failed — {message}" if message else "Failed")
+            self._summary_lbl.setText(message or "Stage failed.")
+            self.skeleton.show()
+            self.skeleton.reveal(self._summary_lbl)
+            self.btn_inspect.setEnabled(True)
+            self.btn_retry.setEnabled(True)
+        elif status == "warning":
+            self.lbl_status.setText(f"Done with notes — {message}" if message else "Done with notes")
+            self._summary_lbl.setText(message or "Completed with warnings.")
+            self.skeleton.show()
+            self.skeleton.reveal(self._summary_lbl)
+            self.btn_inspect.setEnabled(True)
+            self.btn_retry.setEnabled(True)
+        else:
+            self.lbl_status.setText(f"Done — {message}" if message else "Done")
+            self._summary_lbl.setText(message or "Completed.")
+            self.skeleton.show()
+            self.skeleton.reveal(self._summary_lbl)
+            self.btn_inspect.setEnabled(True)
+            self.btn_retry.setEnabled(True)
+
+
+class _BuildProgressCard(QFrame):
+    """Per-stage build progress card (Plan, Research, Build, Validate) with inspect & retry (R2-9)."""
+
+    inspect_requested = Signal(str)
+    retry_requested = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("ribbonCard")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 8, 12, 8)
+        lay.setSpacing(4)
+        hdr = QLabel("Build progress", self)
+        hdr.setObjectName("crumbSection")
+        lay.addWidget(hdr)
+
+        self.stage_rows: dict[str, _StageRow] = {}
+        for key, label in ai_labels.STAGE_SPECS:
+            row = _StageRow(key, label, self)
+            row.inspect_requested.connect(self.inspect_requested.emit)
+            row.retry_requested.connect(self.retry_requested.emit)
+            lay.addWidget(row)
+            self.stage_rows[key] = row
+
+    def set_stage(self, key: str, status: str, message: str = "") -> None:
+        row = self.stage_rows.get(key)
+        if row is not None:
+            row.set_state(status, message)
+
+    def sync_from_state(self, stage_runs: dict[str, Any]) -> None:
+        for key, _label in ai_labels.STAGE_SPECS:
+            info = stage_runs.get(key) if isinstance(stage_runs, dict) else None
+            if isinstance(info, dict):
+                msg = str(info.get("error") or info.get("summary") or "")
+                self.set_stage(key, str(info.get("status", "pending")), msg)
+            else:
+                self.set_stage(key, "pending", "")
 
 
 class _ComposerInput(QPlainTextEdit):
@@ -236,12 +431,14 @@ class AIStudioPage(QWidget):
         self._settings = initial_settings or StudioSettings()
         self._applying_setting = False
         self._attached: list[str] = []
-        self._mode = "build"  # "ask" | "build"
+        self._mode = "build"  # "ask" | "build" | "bridge"
         self._worker_thread: Optional[QThread] = None
         self._worker: Optional[_BuildWorker] = None
         self._threads: list[tuple[QThread, _CallWorker]] = []
-        self._chats: list[_ChatSession] = [_ChatSession(str(uuid.uuid4())[:8], "New lesson", messages=[])]
+        self._chats: list[_ChatSession] = [_ChatSession(str(uuid.uuid4())[:8], ai_labels.NEW_LESSON_LABEL, messages=[])]
         self._active_chat_idx = 0
+        self.build_progress_card: Optional[_BuildProgressCard] = None
+        self._artifact_previews: dict[str, str] = {}
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -260,7 +457,7 @@ class AIStudioPage(QWidget):
         self.btn_back.clicked.connect(self.back_requested.emit)
         tl.addWidget(self.btn_back)
 
-        self.btn_toggle_sidebar = chrome.tool_button(top, icon="layout-grid", tip="Toggle chats sidebar")
+        self.btn_toggle_sidebar = chrome.tool_button(top, icon="layout-grid", tip=ai_labels.TOGGLE_SIDEBAR_TIP)
         self.btn_toggle_sidebar.setAccessibleName("Toggle AI Studio sidebar")
         self.btn_toggle_sidebar.clicked.connect(lambda: self.sidebar.setVisible(not self.sidebar.isVisible()))
         tl.addWidget(self.btn_toggle_sidebar)
@@ -269,9 +466,7 @@ class AIStudioPage(QWidget):
         title.setObjectName("crumbSection")
         tl.addWidget(title)
 
-        from ui.motion import ShimmerLabel
-
-        self.lbl_status = ShimmerLabel("Ready — offline draft mode (zero network sent without confirmation).", top)
+        self.lbl_status = ShimmerLabel("Ready — choose a mode or describe a lesson.", top)
         self.lbl_status.setObjectName("mutedLabel")
         tl.addWidget(self.lbl_status, 1)
 
@@ -286,12 +481,16 @@ class AIStudioPage(QWidget):
         self.btn_setup_guide.clicked.connect(self._open_setup_guide)
         tl.addWidget(self.btn_setup_guide)
 
-        self.btn_toggle_preview = QPushButton("Artifacts Preview", top)
+        self.btn_toggle_preview = QPushButton(ai_labels.ARTIFACT_INSPECTOR_TITLE, top)
         self.btn_toggle_preview.setObjectName("outlineButton")
         self.btn_toggle_preview.setCheckable(True)
         self.btn_toggle_preview.toggled.connect(self.set_preview_open)
         tl.addWidget(self.btn_toggle_preview)
         root.addWidget(top)
+
+        # Single-source 3-line provider status block in header (R2-1)
+        self.header_provider_status = ProviderStatusBlock(self)
+        root.addWidget(self.header_provider_status)
 
         # Esc navigates back cleanly when no popup is open.
         esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
@@ -323,14 +522,14 @@ class AIStudioPage(QWidget):
         lay.setContentsMargins(10, 10, 10, 10)
         lay.setSpacing(8)
 
-        self.btn_new_chat = QPushButton("+ New chat", sb)
+        self.btn_new_chat = QPushButton(f"+ {ai_labels.NEW_LESSON_LABEL}", sb)
         self.btn_new_chat.setObjectName("primaryButton")
-        self.btn_new_chat.clicked.connect(self.new_chat)
+        self.btn_new_chat.clicked.connect(self.new_lesson)
         lay.addWidget(self.btn_new_chat)
 
         self.ed_search_chats = QLineEdit(sb)
-        self.ed_search_chats.setPlaceholderText("Search chats…")
-        self.ed_search_chats.setAccessibleName("Search AI Studio chats")
+        self.ed_search_chats.setPlaceholderText(ai_labels.SEARCH_LESSONS_PLACEHOLDER)
+        self.ed_search_chats.setAccessibleName("Search AI Studio lessons")
         self.ed_search_chats.textChanged.connect(lambda _t: self._refresh_chats_list())
         lay.addWidget(self.ed_search_chats)
 
@@ -345,21 +544,24 @@ class AIStudioPage(QWidget):
         nav.addWidget(self.btn_nav_skills)
         lay.addLayout(nav)
 
-        lbl_chats = QLabel("Pinned & Recents", sb)
-        lbl_chats.setObjectName("captionLabel")
-        lay.addWidget(lbl_chats)
+        self.lbl_lessons_heading = QLabel(ai_labels.LESSONS_HEADING, sb)
+        self.lbl_lessons_heading.setObjectName("captionLabel")
+        lay.addWidget(self.lbl_lessons_heading)
 
         self.list_chats = QListWidget(sb)
-        self.list_chats.setAccessibleName("Pinned and recent chats")
+        self.list_chats.setAccessibleName("Lessons")
         self.list_chats.currentRowChanged.connect(self._on_chat_selected)
         lay.addWidget(self.list_chats, 1)
 
-        self.btn_pin_chat = QPushButton("Pin / Unpin chat", sb)
+        self.btn_pin_chat = QPushButton(ai_labels.PIN_LESSON_LABEL, sb)
         self.btn_pin_chat.setObjectName("ghostButton")
         self.btn_pin_chat.clicked.connect(self._toggle_pin_current_chat)
         lay.addWidget(self.btn_pin_chat)
 
-        self.btn_provider_status = QPushButton("Provider: Offline draft", sb)
+        self.sidebar_provider_status = ProviderStatusBlock(sb)
+        lay.addWidget(self.sidebar_provider_status)
+
+        self.btn_provider_status = QPushButton("Change provider…", sb)
         self.btn_provider_status.setObjectName("outlineButton")
         self.btn_provider_status.clicked.connect(self._show_provider_popover)
         lay.addWidget(self.btn_provider_status)
@@ -492,11 +694,12 @@ class AIStudioPage(QWidget):
         input_row.addWidget(self.btn_attach)
 
         self.prompt_edit = _ComposerInput(self.composer)
-        self.prompt_edit.setPlaceholderText("Ask AI Studio or describe a lecture…")
+        self.prompt_edit.setPlaceholderText("Describe the lesson you want to prepare or ask which ReplSlide tool fits…")
         self.prompt_edit.setAccessibleName("AI Studio prompt")
         self.prompt_edit.setMinimumHeight(34)
         self.prompt_edit.setMaximumHeight(56)
         self.prompt_edit.submit_requested.connect(self.send_message)
+        self.prompt_edit.textChanged.connect(self.refresh_why_skills)
         input_row.addWidget(self.prompt_edit, 1)
 
         self.btn_provider_pop = QPushButton("Offline", self.composer)
@@ -517,9 +720,85 @@ class AIStudioPage(QWidget):
         input_row.addWidget(self.btn_send)
         cmp_l.addLayout(input_row)
 
+        # Inline Teaching context row (audience, level, duration, style) (R2-4)
+        self.teaching_context_row = QWidget(self.composer)
+        tcl = QHBoxLayout(self.teaching_context_row)
+        tcl.setContentsMargins(2, 2, 2, 2)
+        tcl.setSpacing(6)
+        lbl_ctx = QLabel(f"{ai_labels.TEACHING_CONTEXT_LABEL}:", self.teaching_context_row)
+        lbl_ctx.setObjectName("captionLabel")
+        tcl.addWidget(lbl_ctx)
+
+        self.ed_audience = QLineEdit(self._settings.audience, self.teaching_context_row)
+        self.ed_audience.setPlaceholderText("Audience")
+        self.ed_audience.setAccessibleName("Audience")
+        self.ed_audience.setMinimumWidth(110)
+        self.ed_audience.editingFinished.connect(
+            lambda: self._save_setting("ai_studio.audience", self.ed_audience.text().strip())
+        )
+        tcl.addWidget(self.ed_audience, 1)
+
+        self.cmb_band = QComboBox(self.teaching_context_row)
+        self.cmb_band.setAccessibleName("Level")
+        for b in LearnerBand:
+            self.cmb_band.addItem(b.value.capitalize(), b.value)
+        self.cmb_band.setCurrentIndex(max(0, self.cmb_band.findData(self._settings.learner_band.value)))
+        tcl.addWidget(self.cmb_band)
+
+        self.spn_duration = QSpinBox(self.teaching_context_row)
+        self.spn_duration.setAccessibleName("Duration in minutes")
+        self.spn_duration.setRange(5, 240)
+        self.spn_duration.setSuffix(" min")
+        self.spn_duration.setValue(self._settings.duration_min)
+        tcl.addWidget(self.spn_duration)
+
+        self.cmb_style = QComboBox(self.teaching_context_row)
+        self.cmb_style.setAccessibleName("Style")
+        for k, label in STYLE_CHOICES:
+            self.cmb_style.addItem(label, k)
+        self.cmb_style.setCurrentIndex(max(0, self.cmb_style.findData(self._settings.presentation_style)))
+        tcl.addWidget(self.cmb_style)
+        cmp_l.addWidget(self.teaching_context_row)
+
+        # Collapsible Advanced settings fold using Stage 2 AnimatedFold (R2-4)
+        self.advanced_fold = AnimatedFold(ai_labels.ADVANCED_SETTINGS_LABEL, self.composer)
+        adv_form = QFormLayout()
+        adv_form.setContentsMargins(0, 0, 0, 0)
+        adv_form.setSpacing(6)
+        self.cmb_mode = QComboBox(self.advanced_fold)
+        for m in TeachingMode:
+            self.cmb_mode.addItem(m.value.replace("_", " ").capitalize(), m.value)
+        self.cmb_mode.setCurrentIndex(max(0, self.cmb_mode.findData(self._settings.teaching_mode.value)))
+        self.cmb_depth = QComboBox(self.advanced_fold)
+        for val, lbl in DEPTH_CHOICES:
+            self.cmb_depth.addItem(lbl, val)
+        self.cmb_depth.setCurrentIndex(max(0, self.cmb_depth.findData(self._settings.technical_depth)))
+        self.cmb_tone = QComboBox(self.advanced_fold)
+        for val, lbl in TONE_CHOICES:
+            self.cmb_tone.addItem(lbl, val)
+        self.cmb_tone.setCurrentIndex(max(0, self.cmb_tone.findData(self._settings.tone)))
+        self.cmb_interactivity = QComboBox(self.advanced_fold)
+        for val, lbl in INTERACTIVITY_CHOICES:
+            self.cmb_interactivity.addItem(lbl, val)
+        self.cmb_interactivity.setCurrentIndex(max(0, self.cmb_interactivity.findData(self._settings.interactivity_level)))
+        self.cmb_theme = QComboBox(self.advanced_fold)
+        for th in ("studio_light", "slate_clean", "high_contrast", "chalk_dark"):
+            self.cmb_theme.addItem(th.replace("_", " ").title(), th)
+        self.cmb_theme.setCurrentIndex(max(0, self.cmb_theme.findData(self._settings.design_theme)))
+        adv_form.addRow("Teaching approach:", self.cmb_mode)
+        adv_form.addRow("Technical depth:", self.cmb_depth)
+        adv_form.addRow("Tone:", self.cmb_tone)
+        adv_form.addRow("Interactivity:", self.cmb_interactivity)
+        adv_form.addRow("Deck theme:", self.cmb_theme)
+        self.advanced_fold.content_layout.addLayout(adv_form)
+        cmp_l.addWidget(self.advanced_fold)
+
+        # Mode bar with Build File §3.0 names and one-line descriptions (R2-2)
         self.mode_bar = QWidget(col)
-        mbl = QHBoxLayout(self.mode_bar)
-        mbl.setContentsMargins(2, 0, 2, 0)
+        mbl_outer = QVBoxLayout(self.mode_bar)
+        mbl_outer.setContentsMargins(2, 0, 2, 0)
+        mbl_outer.setSpacing(4)
+        mbl = QHBoxLayout()
         mbl.setSpacing(10)
 
         pill = QFrame(self.mode_bar)
@@ -527,18 +806,19 @@ class AIStudioPage(QWidget):
         pl = QHBoxLayout(pill)
         pl.setContentsMargins(4, 3, 4, 3)
         pl.setSpacing(2)
-        self.btn_mode_ask = QPushButton("Ask", pill)
-        self.btn_mode_ask.setCheckable(True)
-        self.btn_mode_ask.clicked.connect(lambda: self.set_mode("ask"))
-        self.btn_mode_build = QPushButton("Build", pill)
+        self.btn_mode_build = QPushButton(ai_labels.MODE_CREATE_LESSON, pill)
         self.btn_mode_build.setCheckable(True)
         self.btn_mode_build.setChecked(True)
         self.btn_mode_build.clicked.connect(lambda: self.set_mode("build"))
-        self.btn_bridge = QPushButton("Bridge", pill)
-        self.btn_bridge.setToolTip("Use your free ChatGPT/Claude/Gemini account via copy-paste")
-        self.btn_bridge.clicked.connect(self._insert_bridge_card)
-        pl.addWidget(self.btn_mode_ask)
+        self.btn_mode_ask = QPushButton(ai_labels.MODE_FIND_TOOLS, pill)
+        self.btn_mode_ask.setCheckable(True)
+        self.btn_mode_ask.clicked.connect(lambda: self.set_mode("ask"))
+        self.btn_bridge = QPushButton(ai_labels.MODE_WEB_AI_ACCOUNT, pill)
+        self.btn_bridge.setCheckable(True)
+        self.btn_bridge.setToolTip(ai_labels.MODE_DESCRIPTIONS["bridge"])
+        self.btn_bridge.clicked.connect(self._on_bridge_mode_clicked)
         pl.addWidget(self.btn_mode_build)
+        pl.addWidget(self.btn_mode_ask)
         pl.addWidget(self.btn_bridge)
         mbl.addWidget(pill)
         mbl.addStretch(1)
@@ -552,6 +832,33 @@ class AIStudioPage(QWidget):
         chrome.bind_icon(self.btn_send_mode_pop, "chevron-down", size=12)
         self.btn_send_mode_pop.clicked.connect(self._show_options_popover)
         mbl.addWidget(self.btn_send_mode_pop)
+        mbl_outer.addLayout(mbl)
+
+        self.lbl_mode_description = QLabel(ai_labels.MODE_DESCRIPTIONS["build"], self.mode_bar)
+        self.lbl_mode_description.setObjectName("captionLabel")
+        self.lbl_mode_description.setWordWrap(True)
+        mbl_outer.addWidget(self.lbl_mode_description)
+
+        # Pre-build "Why these skills?" strip (R2-5)
+        self.why_skills_box = QFrame(self.mode_bar)
+        self.why_skills_box.setObjectName("ribbonCard")
+        wsl = QVBoxLayout(self.why_skills_box)
+        wsl.setContentsMargins(8, 5, 8, 5)
+        wsl.setSpacing(2)
+        ws_hdr = QHBoxLayout()
+        lbl_ws = QLabel(ai_labels.WHY_SKILLS_LABEL, self.why_skills_box)
+        lbl_ws.setObjectName("crumbSection")
+        ws_hdr.addWidget(lbl_ws, 1)
+        self.btn_why_skills_studio = QPushButton("Skill Studio…", self.why_skills_box)
+        self.btn_why_skills_studio.setObjectName("ghostButton")
+        self.btn_why_skills_studio.clicked.connect(self._open_skills)
+        ws_hdr.addWidget(self.btn_why_skills_studio)
+        wsl.addLayout(ws_hdr)
+        self.lbl_why_skills = QLabel("", self.why_skills_box)
+        self.lbl_why_skills.setObjectName("captionLabel")
+        self.lbl_why_skills.setWordWrap(True)
+        wsl.addWidget(self.lbl_why_skills)
+        mbl_outer.addWidget(self.why_skills_box)
 
         self.bottom_composer_dock = QWidget(col)
         self.bottom_composer_layout = QVBoxLayout(self.bottom_composer_dock)
@@ -576,41 +883,73 @@ class AIStudioPage(QWidget):
         target_lay.addWidget(self.mode_bar)
         self.bottom_composer_dock.setVisible(not in_hero)
 
-    # -- Right Resizable Artifact Preview Pane ------------------------------------------
+    # -- Right Resizable Artifact Inspector (R2-6, R2-7) --------------------------------
 
     def _build_preview_pane(self) -> None:
         pane = QFrame(self)
         pane.setObjectName("toolbarStrip")
-        pane.setMinimumWidth(280)
+        pane.setMinimumWidth(300)
         pl = QVBoxLayout(pane)
         pl.setContentsMargins(10, 10, 10, 10)
         pl.setSpacing(8)
 
         ph = QHBoxLayout()
-        self.lbl_preview_title = QLabel("Artifact Preview", pane)
+        self.lbl_preview_title = QLabel(ai_labels.ARTIFACT_INSPECTOR_TITLE, pane)
         self.lbl_preview_title.setObjectName("crumbSection")
         ph.addWidget(self.lbl_preview_title, 1)
-        btn_close = chrome.tool_button(pane, icon="x", tip="Hide preview")
+        btn_close = chrome.tool_button(pane, icon="x", tip="Hide inspector")
         btn_close.clicked.connect(lambda: self.set_preview_open(False))
         ph.addWidget(btn_close)
         pl.addLayout(ph)
 
+        # Two separate validation badges (R2-7): Structure checked + Content review
+        badges_box = QFrame(pane)
+        badges_box.setObjectName("ribbonCard")
+        bxl = QVBoxLayout(badges_box)
+        bxl.setContentsMargins(8, 6, 8, 6)
+        bxl.setSpacing(4)
+        self.lbl_badge_structure = QLabel("", badges_box)
+        self.lbl_badge_structure.setObjectName("captionLabel")
+        self.lbl_badge_structure.setWordWrap(True)
+        bxl.addWidget(self.lbl_badge_structure)
+        crow = QHBoxLayout()
+        self.lbl_badge_content = QLabel("", badges_box)
+        self.lbl_badge_content.setObjectName("captionLabel")
+        self.lbl_badge_content.setWordWrap(True)
+        crow.addWidget(self.lbl_badge_content, 1)
+        self.btn_approve_content = QPushButton(ai_labels.APPROVE_CONTENT_LABEL, badges_box)
+        self.btn_approve_content.setObjectName("outlineButton")
+        self.btn_approve_content.clicked.connect(self._toggle_content_approval)
+        crow.addWidget(self.btn_approve_content)
+        bxl.addLayout(crow)
+        pl.addWidget(badges_box)
+
+        lbl_list = QLabel("Generated artifacts", pane)
+        lbl_list.setObjectName("captionLabel")
+        pl.addWidget(lbl_list)
+
+        self.artifact_list = QListWidget(pane)
+        self.artifact_list.setMaximumHeight(130)
+        self.artifact_list.setAccessibleName("Generated lesson artifacts")
+        self.artifact_list.currentRowChanged.connect(self._on_artifact_selected)
+        pl.addWidget(self.artifact_list)
+
         self.preview_text = QPlainTextEdit(pane)
         self.preview_text.setReadOnly(True)
-        self.preview_text.setPlaceholderText("Select an artifact card or build a lesson to inspect slides, code, diagrams, or validation.")
+        self.preview_text.setPlaceholderText("Select an artifact or build a lesson to inspect slides, code, diagrams, or validation.")
         pl.addWidget(self.preview_text, 1)
 
         actions = QVBoxLayout()
         actions.setSpacing(4)
-        self.btn_attach_deck = QPushButton("Attach Generated Deck", pane)
+        self.btn_attach_deck = QPushButton(ai_labels.HANDOFF_ATTACH_DECK, pane)
         self.btn_attach_deck.clicked.connect(self._attach_deck)
-        self.btn_export_wb = QPushButton("Export Diagram to Whiteboard", pane)
+        self.btn_export_wb = QPushButton(ai_labels.HANDOFF_EXPORT_DIAGRAM, pane)
         self.btn_export_wb.clicked.connect(self._push_whiteboard)
-        self.btn_start_poll = QPushButton("Start First Poll", pane)
+        self.btn_start_poll = QPushButton(ai_labels.HANDOFF_START_POLL, pane)
         self.btn_start_poll.clicked.connect(self._start_poll)
-        self.btn_open_complexity = QPushButton("Open Complexity Studio", pane)
+        self.btn_open_complexity = QPushButton(ai_labels.HANDOFF_COMPLEXITY, pane)
         self.btn_open_complexity.clicked.connect(self._open_complexity)
-        self.btn_open_packager = QPushButton("Open Lesson Packager", pane)
+        self.btn_open_packager = QPushButton(ai_labels.HANDOFF_PACKAGER, pane)
         self.btn_open_packager.clicked.connect(self._open_packager)
         for b in (
             self.btn_attach_deck, self.btn_export_wb, self.btn_start_poll,
@@ -623,12 +962,17 @@ class AIStudioPage(QWidget):
         self.preview_pane = pane
         self.splitter.addWidget(pane)
 
-    # -- StudioPopovers (Provider & Keys / Teaching Options) ----------------------------
+    # -- StudioPopovers (Provider & Keys / Quick Options) -------------------------------
 
     def _build_popovers(self) -> None:
         self.provider_popover = StudioPopover(self)
-        p_form = QFormLayout(self.provider_popover)
-        p_form.setContentsMargins(12, 12, 12, 12)
+        p_lay = QVBoxLayout(self.provider_popover)
+        p_lay.setContentsMargins(12, 12, 12, 12)
+        p_lay.setSpacing(6)
+        self.popover_provider_status = ProviderStatusBlock(self.provider_popover)
+        p_lay.addWidget(self.popover_provider_status)
+
+        p_form = QFormLayout()
         self.cmb_provider = QComboBox(self.provider_popover)
         for pid in ("local_offline", "gemini", "openai_compatible", "anthropic", "ollama_local"):
             self.cmb_provider.addItem(PROVIDER_LABELS[pid], pid)
@@ -655,34 +999,21 @@ class AIStudioPage(QWidget):
         p_form.addRow("API Key:", self.ed_api_key)
         p_form.addRow("", krow)
         p_form.addRow("", self.chk_external)
+        p_lay.addLayout(p_form)
 
         self.options_popover = StudioPopover(self)
-        o_form = QFormLayout(self.options_popover)
-        o_form.setContentsMargins(12, 12, 12, 12)
-        self.ed_audience = QLineEdit(self._settings.audience, self.options_popover)
-        self.ed_audience.editingFinished.connect(
-            lambda: self._save_setting("ai_studio.audience", self.ed_audience.text().strip())
+        o_lay = QVBoxLayout(self.options_popover)
+        o_lay.setContentsMargins(12, 12, 12, 12)
+        o_lbl = QLabel(
+            "Teaching context (audience, level, duration, style) sits directly under the prompt box. "
+            "Open Advanced settings below it for approach, depth, tone, interactivity, and theme.",
+            self.options_popover,
         )
-        self.cmb_band = QComboBox(self.options_popover)
-        for b in LearnerBand:
-            self.cmb_band.addItem(b.value.capitalize(), b.value)
-        self.cmb_band.setCurrentIndex(max(0, self.cmb_band.findData(self._settings.learner_band.value)))
-        self.cmb_mode = QComboBox(self.options_popover)
-        for m in TeachingMode:
-            self.cmb_mode.addItem(m.value.replace("_", " ").capitalize(), m.value)
-        self.cmb_mode.setCurrentIndex(max(0, self.cmb_mode.findData(self._settings.teaching_mode.value)))
-        self.spn_duration = QSpinBox(self.options_popover)
-        self.spn_duration.setRange(5, 240)
-        self.spn_duration.setValue(self._settings.duration_min)
-        self.cmb_style = QComboBox(self.options_popover)
-        for k, label in STYLE_CHOICES:
-            self.cmb_style.addItem(label, k)
-        self.cmb_style.setCurrentIndex(max(0, self.cmb_style.findData(self._settings.presentation_style)))
-        o_form.addRow("Audience:", self.ed_audience)
-        o_form.addRow("Level:", self.cmb_band)
-        o_form.addRow("Teaching style:", self.cmb_mode)
-        o_form.addRow("Duration (min):", self.spn_duration)
-        o_form.addRow("Deck style:", self.cmb_style)
+        o_lbl.setWordWrap(True)
+        o_lay.addWidget(o_lbl)
+        btn_open_adv = QPushButton(f"Open {ai_labels.ADVANCED_SETTINGS_LABEL}", self.options_popover)
+        btn_open_adv.clicked.connect(lambda: (self.advanced_fold.set_open(True), self.options_popover.close()))
+        o_lay.addWidget(btn_open_adv)
 
     def _link_settings(self) -> None:
         links = (
@@ -690,6 +1021,10 @@ class AIStudioPage(QWidget):
             ("ai_studio.learner_band", self.cmb_band),
             ("ai_studio.teaching_mode", self.cmb_mode),
             ("ai_studio.presentation_style", self.cmb_style),
+            ("ai_studio.technical_depth", self.cmb_depth),
+            ("ai_studio.tone", self.cmb_tone),
+            ("ai_studio.interactivity_level", self.cmb_interactivity),
+            ("ai_studio.deck_theme", self.cmb_theme),
         )
         for key, box in links:
             box.currentIndexChanged.connect(
@@ -701,6 +1036,7 @@ class AIStudioPage(QWidget):
         self.chk_external.toggled.connect(
             lambda on: (self._save_setting("ai_studio.allow_external_transmission", bool(on)), self._refresh_provider_badges())
         )
+        self.refresh_why_skills()
 
     def _save_setting(self, key: str, value: Any) -> None:
         if self._on_setting_changed is not None and not self._applying_setting:
@@ -722,6 +1058,10 @@ class AIStudioPage(QWidget):
                 "ai_studio.learner_band": self.cmb_band,
                 "ai_studio.teaching_mode": self.cmb_mode,
                 "ai_studio.presentation_style": self.cmb_style,
+                "ai_studio.technical_depth": self.cmb_depth,
+                "ai_studio.tone": self.cmb_tone,
+                "ai_studio.interactivity_level": self.cmb_interactivity,
+                "ai_studio.deck_theme": self.cmb_theme,
             }
             if key in mapping:
                 idx = mapping[key].findData(value)
@@ -748,9 +1088,31 @@ class AIStudioPage(QWidget):
     # -- Public Actions & Mode ----------------------------------------------------------
 
     def set_mode(self, mode: str) -> None:
-        self._mode = "ask" if mode == "ask" else "build"
-        self.btn_mode_ask.setChecked(self._mode == "ask")
-        self.btn_mode_build.setChecked(self._mode == "build")
+        if mode not in ("build", "ask", "bridge"):
+            mode = "build"
+        self._mode = mode
+        self.btn_mode_build.setChecked(mode == "build")
+        self.btn_mode_ask.setChecked(mode == "ask")
+        self.btn_bridge.setChecked(mode == "bridge")
+        self.lbl_mode_description.setText(ai_labels.MODE_DESCRIPTIONS[mode])
+
+    def _on_bridge_mode_clicked(self) -> None:
+        self.set_mode("bridge")
+        self._insert_bridge_card()
+
+    def refresh_why_skills(self) -> None:
+        text = self.prompt_edit.toPlainText().strip() or "Prepare a 50-minute lecture with slides"
+        req = self._collect_request(text)
+        sel = self._service.skill_selection(req)
+        parts = []
+        for a in sel.active:
+            why = "; ".join(a.reasons) if a.reasons else "default skill"
+            parts.append(f"• {a.name} — {why}")
+        for sid, reason in sel.skipped:
+            pkg = self._service.skills.get(sid)
+            name = pkg.name if pkg else sid
+            parts.append(f"• {name} (skipped: {reason})")
+        self.lbl_why_skills.setText("\n".join(parts) if parts else "No extra skills match this request yet.")
 
     def set_preview_open(self, on: bool) -> None:
         self.preview_pane.setVisible(bool(on))
@@ -761,13 +1123,18 @@ class AIStudioPage(QWidget):
         if on:
             self._refresh_preview_default()
 
-    def new_chat(self) -> None:
-        sess = _ChatSession(str(uuid.uuid4())[:8], f"Lesson {len(self._chats) + 1}")
+    def new_lesson(self) -> None:
+        sess = _ChatSession(str(uuid.uuid4())[:8], f"{ai_labels.LESSONS_HEADING[:-1]} {len(self._chats) + 1}")
         self._chats.insert(0, sess)
         self._active_chat_idx = 0
+        self.build_progress_card = None
         self._refresh_chats_list()
         self._render_thread()
         self.prompt_edit.setFocus()
+
+    def new_chat(self) -> None:
+        """Backwards-compatible alias for ``new_lesson``."""
+        self.new_lesson()
 
     def _on_escape(self) -> None:
         if self.provider_popover.isVisible():
@@ -853,11 +1220,11 @@ class AIStudioPage(QWidget):
             learner_band=LearnerBand(str(self.cmb_band.currentData() or "novice")),
             teaching_mode=TeachingMode(str(self.cmb_mode.currentData() or "intuition_first")),
             duration_min=int(self.spn_duration.value()),
-            design_theme=self._settings.design_theme,
+            technical_depth=str(self.cmb_depth.currentData() or self._settings.technical_depth),
+            tone=str(self.cmb_tone.currentData() or self._settings.tone),
+            interactivity_level=str(self.cmb_interactivity.currentData() or self._settings.interactivity_level),
+            design_theme=str(self.cmb_theme.currentData() or self._settings.design_theme),
             presentation_style=str(self.cmb_style.currentData() or "auto"),
-            technical_depth=self._settings.technical_depth,
-            tone=self._settings.tone,
-            interactivity_level=self._settings.interactivity_level,
             model_id=model,
             endpoint=self._settings.endpoint,
             image_provider=self._settings.image_provider,
@@ -930,20 +1297,71 @@ class AIStudioPage(QWidget):
             )
             return
 
+        if self._mode == "bridge":
+            self._insert_bridge_card()
+            return
+
         self._set_busy(True, "Planning, gathering research & building artifacts…")
+        sess.messages.append(_ChatMessage("progress", "Build progress", ""))
+        self._render_thread()
+        self._start_build_worker(req, token, stage=None)
+
+    def _start_build_worker(
+        self,
+        req: StudioRequest,
+        token: Optional[ConsentToken],
+        *,
+        stage: Optional[str] = None,
+    ) -> None:
         thread = QThread(self)
-        worker = _BuildWorker(self._service, req, self._output_dir, token)
+        worker = _BuildWorker(self._service, req, self._output_dir, token, stage=stage)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
+        worker.stage_changed.connect(self._on_stage_changed)
         worker.finished.connect(self._on_build_finished)
         worker.finished.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
         self._worker_thread = thread
         self._worker = worker
         self._threads = [(t, w) for (t, w) in self._threads if not t.isFinished()]
         self._threads.append((thread, worker))
         thread.start()
+
+    def _on_stage_changed(self, stage_key: str, status: str, message: str) -> None:
+        if self.build_progress_card is not None:
+            self.build_progress_card.set_stage(stage_key, status, message)
+
+    def retry_stage(self, stage_key: str) -> None:
+        if self._worker_thread is not None:
+            return
+        req = self._service.state.request or self._collect_request(
+            self.prompt_edit.toPlainText().strip() or "Prepare a 50-minute introductory lecture"
+        )
+        provider = self._service.get_provider(req)
+        token: Optional[ConsentToken] = None
+        if provider.requires_network and stage_key in ("build", "research"):
+            manifest = self._service.prepare_transmission_manifest(req)
+            token = self._confirm_external(manifest, provider.provider_id)
+            if token is None:
+                return
+        self._set_busy(True, f"Retrying {stage_key}…")
+        self._start_build_worker(req, token, stage=stage_key)
+
+    def _inspect_stage(self, stage_key: str) -> None:
+        st = self._service.state
+        if stage_key == "plan" and st.plan is not None:
+            self._show_artifact_preview("Stage 1 · Plan", json.dumps(st.plan.to_dict(), indent=2))
+        elif stage_key == "research":
+            data = {
+                "sources": [s.to_dict() for s in st.sources],
+                "claims": [c.to_dict() for c in st.claims],
+            }
+            self._show_artifact_preview("Stage 2 · Research", json.dumps(data, indent=2))
+        elif stage_key == "build":
+            self._show_artifact_preview("Stage 3 · Build", self._build_preview_summary() or "No artifacts built yet.")
+        elif stage_key == "validate" and st.validation is not None:
+            self._show_artifact_preview("Stage 4 · Validate", json.dumps(st.validation.to_dict(), indent=2))
+        else:
+            self._show_artifact_preview(f"Stage · {stage_key.title()}", "No data recorded for this stage yet.")
 
     def _on_ask_done(self, result, err: str) -> None:
         self._set_busy(False, "Ready.")
@@ -965,7 +1383,7 @@ class AIStudioPage(QWidget):
         self._set_busy(False, "AI Studio artifacts built." if not err else f"Build failed: {err}")
         sess = self._current_chat()
         if err:
-            sess.messages.append(_ChatMessage("assistant", "Build failed", err))
+            sess.messages.append(_ChatMessage("assistant", "Build stopped with error (partial artifacts kept)", err))
         else:
             st = self._service.state
             plan_txt = json.dumps(st.plan.to_dict(), indent=2) if st.plan else ""
@@ -980,12 +1398,12 @@ class AIStudioPage(QWidget):
                 _ChatMessage("artifact", f"Built {len(st.built_files)} teaching artifact(s)", "\n".join(built_lines) or "Generated lesson artifacts.", detail, artifact_key="summary")
             )
             if st.validation:
-                v_ok = st.validation.valid if hasattr(st.validation, "valid") else True
+                s_txt, c_txt, _ok = format_validation_badges(st.validation)
                 sess.messages.append(
-                    _ChatMessage("step", "Step 4 · Validate", "Passed checks." if v_ok else "See validation findings.", json.dumps(st.validation.to_dict(), indent=2))
+                    _ChatMessage("step", "Step 4 · Validate", f"{s_txt}  ·  {c_txt}", json.dumps(st.validation.to_dict(), indent=2))
                 )
-            self._refresh_artifacts_summary()
-            self._refresh_preview_default()
+        self._refresh_artifacts_summary()
+        self._refresh_preview_default()
         self._render_thread()
 
     def wait_for_workers(self, timeout_ms: int = 3000) -> None:
@@ -1018,7 +1436,18 @@ class AIStudioPage(QWidget):
         req = self._collect_request(prompt_text)
         bridge_txt = self._service.bridge_prompt(req)
         sess = self._current_chat()
-        sess.messages.append(_ChatMessage("bridge", "Free Account Bridge", prompt_text, bridge_txt))
+        # Only one active Bridge card per lesson: collapse older ones (R2-3)
+        for m in sess.messages:
+            if m.role == "bridge":
+                m.collapsed = True
+        sess.messages.append(_ChatMessage("bridge", ai_labels.BRIDGE_TITLE, prompt_text, bridge_txt, collapsed=False))
+        self._render_thread()
+
+    def _expand_bridge_message(self, target_msg: _ChatMessage) -> None:
+        sess = self._current_chat()
+        for m in sess.messages:
+            if m.role == "bridge":
+                m.collapsed = m is not target_msg
         self._render_thread()
 
     def _build_from_bridge(self, reply: str, prompt_text: str) -> None:
@@ -1066,11 +1495,13 @@ class AIStudioPage(QWidget):
             self._service._secrets.set_secret(store_key, secret)
         self.ed_api_key.clear()
         self.lbl_status.setText(f"Saved key under '{store_key}' in Windows Credential Manager.")
+        self._refresh_provider_badges()
 
     def _remove_key(self) -> None:
         pid = str(self.cmb_provider.currentData())
         name = self._service.remove_api_key(pid)
         self.lbl_status.setText(f"Removed key '{name}'." if name else f"No key saved for {pid}.")
+        self._refresh_provider_badges()
 
     def _test_connection(self) -> None:
         req = self._collect_request("connection check")
@@ -1118,11 +1549,58 @@ class AIStudioPage(QWidget):
                 parts.append(f"  {k}: {v}")
         return "\n".join(parts)
 
+    def _toggle_content_approval(self) -> None:
+        rep = self._service.state.validation
+        new_val = not bool(rep and rep.content_approved)
+        self._service.approve_content(new_val)
+        self._refresh_preview_default()
+
+    def _on_artifact_selected(self, row: int) -> None:
+        if row < 0:
+            return
+        item = self.artifact_list.item(row)
+        if item is None:
+            return
+        key = str(item.data(Qt.ItemDataRole.UserRole) or "")
+        text = self._artifact_previews.get(key)
+        if text is not None:
+            self.lbl_preview_title.setText(f"{ai_labels.ARTIFACT_INSPECTOR_TITLE} · {key}")
+            self.preview_text.setPlainText(text)
+
     def _refresh_preview_default(self) -> None:
+        st = self._service.state
+        s_txt, c_txt, approved = format_validation_badges(st.validation)
+        self.lbl_badge_structure.setText(s_txt)
+        self.lbl_badge_content.setText(c_txt)
+        self.btn_approve_content.setText(ai_labels.REVOKE_APPROVAL_LABEL if approved else ai_labels.APPROVE_CONTENT_LABEL)
+
+        # Populate per-artifact inspector list with dedicated preview text (R2-6)
+        self._artifact_previews.clear()
+        self.artifact_list.blockSignals(True)
+        self.artifact_list.clear()
+        for key, path_str in st.built_files.items():
+            p = Path(path_str)
+            status = "Ready" if p.is_file() else "Missing"
+            item = QListWidgetItem(f"{key} · {p.name} ({status})")
+            item.setData(Qt.ItemDataRole.UserRole, key)
+            self.artifact_list.addItem(item)
+            if key == "pptx" and st.deck_spec_dict:
+                lines = [f"Deck: {p.name}", "Slides:"]
+                for i, s in enumerate(st.deck_spec_dict.get("slides", []), start=1):
+                    lines.append(f"  {i}. [{s.get('layout')}] {s.get('title')}")
+                self._artifact_previews[key] = "\n".join(lines)
+            elif p.is_file() and p.suffix.lower() in {".md", ".txt", ".json", ".py", ".c", ".cpp", ".h", ".js", ".java"}:
+                try:
+                    self._artifact_previews[key] = p.read_text(encoding="utf-8", errors="replace")[:4000]
+                except OSError:
+                    self._artifact_previews[key] = f"File: {p}"
+            else:
+                self._artifact_previews[key] = f"Artifact '{key}'\nPath: {p}\nStatus: {status}"
+        self.artifact_list.blockSignals(False)
+
         summary = self._build_preview_summary()
         if summary and not self.preview_text.toPlainText().strip():
             self.preview_text.setPlainText(summary)
-        st = self._service.state
         self.btn_attach_deck.setEnabled(bool(st.built_files.get("pptx")) and self._on_attach_pptx is not None)
         self.btn_export_wb.setEnabled(bool(st.diagrams) and self._on_export_whiteboard is not None)
         self.btn_start_poll.setEnabled(bool(st.lesson_plan and st.lesson_plan.polls) and self._on_start_poll is not None)
@@ -1187,10 +1665,17 @@ class AIStudioPage(QWidget):
         self.lbl_status.setText(message)
 
     def _refresh_provider_badges(self) -> None:
-        pid = str(self.cmb_provider.currentData() or "local_offline")
-        short = PROVIDER_LABELS.get(pid, pid).split(" (")[0]
+        from application.ai_studio.provider_status import ProviderStatusSummary, describe_provider_status
+
+        req = self._collect_request("")
+        summary = self._service.provider_status(req)
+        if not isinstance(summary, ProviderStatusSummary):
+            summary = describe_provider_status(req.settings, has_api_key=False)
+        short = summary.selected_provider.split(" (")[0]
         self.btn_provider_pop.setText(short)
-        self.btn_provider_status.setText(f"Provider: {short}")
+        self.header_provider_status.set_status(summary)
+        self.sidebar_provider_status.set_status(summary)
+        self.popover_provider_status.set_status(summary)
         band = str(self.cmb_band.currentData() or "novice")
         mins = int(self.spn_duration.value())
         self.lbl_setting_chips.setText(f"{band} · {mins}m")
@@ -1244,8 +1729,17 @@ class AIStudioPage(QWidget):
         self._place_composer(in_hero=not has_msgs)
         self.empty_state.setVisible(not has_msgs)
         self.thread_items_container.setVisible(has_msgs)
+        self.build_progress_card = None
+        stage_runs = self._service.state.extra.get("stage_runs") or {}
         for msg in sess.messages:
-            if msg.role in ("step", "artifact"):
+            if msg.role == "progress":
+                pcard = _BuildProgressCard(parent=self.thread_items_container)
+                pcard.sync_from_state(stage_runs)
+                pcard.inspect_requested.connect(self._inspect_stage)
+                pcard.retry_requested.connect(self.retry_stage)
+                self.build_progress_card = pcard
+                self.thread_items_layout.addWidget(pcard)
+            elif msg.role in ("step", "artifact"):
                 card = _CollapsibleCard(msg, parent=self.thread_items_container)
                 card.preview_requested.connect(self._show_artifact_preview)
                 self.thread_items_layout.addWidget(card)
@@ -1253,9 +1747,11 @@ class AIStudioPage(QWidget):
                 bcard = _BridgeCard(
                     msg.detail,
                     self.lbl_status.setText,
+                    collapsed=msg.collapsed,
                     parent=self.thread_items_container,
                 )
                 bcard.build_requested.connect(lambda r, p=msg.body: self._build_from_bridge(r, p))
+                bcard.expand_requested.connect(lambda m=msg: self._expand_bridge_message(m))
                 self.thread_items_layout.addWidget(bcard)
             else:
                 card = QFrame(self.thread_items_container)

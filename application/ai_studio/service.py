@@ -31,6 +31,7 @@ from application.ai_studio.outline import (
     payload_from_text,
 )
 from application.ai_studio.pedagogy_engine import build_lesson_plan, lint_pedagogy
+from application.ai_studio.provider_status import ProviderStatusSummary, describe_provider_status
 from application.ai_studio.research_library import library_sources, videos_from_prompt
 from application.ai_studio.router import _infer_topic_title, _modules_for_intent, classify_intent, plan_from_request
 from application.ai_studio import skill_builders as sb
@@ -131,6 +132,28 @@ class AIStudioService:
             model_id=request.settings.model_id,
             endpoint=request.settings.endpoint,
         )
+
+    def provider_status(self, request: StudioRequest) -> ProviderStatusSummary:
+        """Single source of truth for the 3-line provider status block (R2-1)."""
+        provider = self.get_provider(request)
+        return describe_provider_status(
+            request.settings,
+            has_api_key=self.has_api_key(request.settings.provider_id),
+            requires_network=provider.requires_network,
+            destination_host=provider.destination_host,
+        )
+
+    def _set_stage_run(self, stage: str, status: str, *, summary: str = "", error: str = "") -> None:
+        runs = self.state.extra.setdefault("stage_runs", {})
+        if not isinstance(runs, dict):
+            runs = {}
+            self.state.extra["stage_runs"] = runs
+        runs[stage] = {
+            "status": status,
+            "summary": summary,
+            "error": error,
+            "updated_utc": self._now(),
+        }
 
     # -- attached files -------------------------------------------------------------
 
@@ -369,7 +392,7 @@ class AIStudioService:
         n = sum(1 for s in self.state.sources if s.id.startswith("commons_")) + 1
         src = ResearchSource(
             id=f"commons_{n}", title=c.title, author_or_institution=c.author or "Wikimedia Commons contributor",
-            url=c.page_url, source_type=c.kind, verified=True,
+            url=c.page_url, source_type=c.kind, provenance="wikimedia_commons", verified=False, fact_checked=False,
             license_note=(c.licence + (f" ({c.licence_url})" if c.licence_url else "")) + ("" if c.licence_ok else " - check the licence before use"),
             summary=c.attribution,
         )
@@ -409,7 +432,7 @@ class AIStudioService:
         kind = "encyclopedia" if c.service == "wikipedia" else ("paper" if c.venue else "reference")
         src = ResearchSource(
             id=f"web_{n}", title=c.title, author_or_institution=c.authors or ("Wikipedia contributors" if c.service == "wikipedia" else "Unknown author"),
-            url=url, year_or_date=c.year, source_type=kind, verified=False,
+            url=url, year_or_date=c.year, source_type=kind, provenance=f"web_search:{c.service}", verified=False, fact_checked=False,
             license_note=("Open access" if c.open_access else "May be paywalled") + f"; found through {source_search.SERVICES[c.service][0]}",
             summary=c.summary or c.citation,
         )
@@ -423,16 +446,72 @@ class AIStudioService:
         for s in self.state.sources:
             if s.id == source_id:
                 s.verified = bool(verified)
+                s.fact_checked = bool(verified)
         self._persist()
 
-    def create_plan(self, request: StudioRequest) -> StudioProjectState:
-        plan = plan_from_request(request, auto_route=True)
-        self.state.request = request
-        self.state.plan = plan
-        self.state.extra["skills"] = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt).to_dict()
-        self.state.stage = WorkspaceStage.PLAN
+    def approve_content(self, approved: bool = True) -> None:
+        """Mark the lesson content as reviewed and approved (or revoke approval) by the teacher."""
+        if self.state.validation is None:
+            self.validate_all()
+        assert self.state.validation is not None
+        self.state.validation.content_approved = bool(approved)
+        self.state.validation.content_approved_utc = self._now() if approved else ""
         self._persist()
-        return self.state
+
+    def run_stage(
+        self,
+        stage: str,
+        *,
+        request: Optional[StudioRequest] = None,
+        output_dir: Optional[Path] = None,
+        consent_token: Optional[ConsentToken] = None,
+        cancelled: Callable[[], bool] = lambda: False,
+        bridge_reply: Optional[str] = None,
+    ) -> StudioProjectState:
+        """Run or retry a single pipeline stage (plan, research, build, validate)."""
+        key = (stage or "").strip().lower()
+        req = request or self.state.request
+        if key == "plan":
+            if req is None:
+                raise ValueError("Create a request before running Plan.")
+            return self.create_plan(req)
+        if key == "research":
+            if req is None:
+                raise ValueError("Create a request before running Research.")
+            return self.gather_research(req, consent_token=consent_token, cancelled=cancelled)
+        if key == "build":
+            return self.build_artifacts(
+                output_dir=output_dir,
+                consent_token=consent_token,
+                cancelled=cancelled,
+                bridge_reply=bridge_reply,
+            )
+        if key == "validate":
+            self.validate_all()
+            self._persist()
+            return self.state
+        raise ValueError(f"Unknown AI Studio stage '{stage}'.")
+
+    def create_plan(self, request: StudioRequest) -> StudioProjectState:
+        self._set_stage_run("plan", "running", summary="Planning lesson…")
+        try:
+            plan = plan_from_request(request, auto_route=True)
+            self.state.request = request
+            self.state.plan = plan
+            sel = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt)
+            self.state.extra["skills"] = sel.to_dict()
+            self.state.stage = WorkspaceStage.PLAN
+            self._set_stage_run(
+                "plan",
+                "done",
+                summary=f"{plan.title} · {len(plan.objectives)} objective(s) · {len(sel.active)} skill(s)",
+            )
+            self._persist()
+            return self.state
+        except Exception as exc:
+            self._set_stage_run("plan", "failed", error=str(exc))
+            self._persist()
+            raise
 
     def gather_research(
         self,
@@ -448,52 +527,65 @@ class AIStudioService:
         plan = self.state.plan
         assert plan is not None
 
-        atts = self.attachments(request)
-        teacher = [
-            ResearchSource(
-                id=f"teacher_file_{i}",
-                title=a.name,
-                author_or_institution="Teacher-provided material",
-                source_type="teacher_material",
-                verified=True,  # the teacher's own file: authoritative for this lesson
-                license_note="The teacher's own file, read on this computer.",
-                summary="; ".join(a.key_points[:3]),
-            )
-            for i, a in enumerate(atts, start=1)
-            if a.ok
-        ]
-        self.state.extra["attachments"] = [
-            {"name": a.name, "kind": a.kind, "chars": len(a.text), "truncated": a.truncated, "error": a.error, "key_points": a.key_points}
-            for a in atts
-        ]
-        # keep sources added by hand (Commons pictures/videos) across a rebuild
-        picked = [s for s in self.state.sources if s.id.startswith(("commons_", "web_"))]
-        sources = teacher + list(library_sources()) + picked
-        videos = videos_from_prompt(request.prompt)
-        for i, v in enumerate(self.state.extra.get("picked_videos", []), start=1):
-            videos.append(
-                VideoReference(
-                    id=f"commons_video_{i}", title=str(v.get("title", "Video")), creator=str(v.get("creator", "")),
-                    url=str(v.get("url", "")), license_note=str(v.get("license_note", "")),
-                    description="Chosen by the teacher from Wikimedia Commons (free licence).",
-                    pedagogical_focus="Teacher-selected demonstration",
+        self._set_stage_run("research", "running", summary="Gathering sources…")
+        try:
+            atts = self.attachments(request)
+            teacher = [
+                ResearchSource(
+                    id=f"teacher_file_{i}",
+                    title=a.name,
+                    author_or_institution="Teacher-provided material",
+                    source_type="teacher_material",
+                    provenance="teacher",
+                    verified=False,
+                    fact_checked=False,
+                    license_note="The teacher's own file, read on this computer.",
+                    summary="; ".join(a.key_points[:3]),
                 )
+                for i, a in enumerate(atts, start=1)
+                if a.ok
+            ]
+            self.state.extra["attachments"] = [
+                {"name": a.name, "kind": a.kind, "chars": len(a.text), "truncated": a.truncated, "error": a.error, "key_points": a.key_points}
+                for a in atts
+            ]
+            # keep sources added by hand (Commons pictures/videos) across a rebuild
+            picked = [s for s in self.state.sources if s.id.startswith(("commons_", "web_"))]
+            sources = teacher + list(library_sources()) + picked
+            videos = videos_from_prompt(request.prompt)
+            for i, v in enumerate(self.state.extra.get("picked_videos", []), start=1):
+                videos.append(
+                    VideoReference(
+                        id=f"commons_video_{i}", title=str(v.get("title", "Video")), creator=str(v.get("creator", "")),
+                        url=str(v.get("url", "")), license_note=str(v.get("license_note", "")),
+                        description="Chosen by the teacher from Wikimedia Commons (free licence).",
+                        pedagogical_focus="Teacher-selected demonstration",
+                    )
+                )
+            # Nothing here is checked against this topic yet, so no claim is marked grounded.
+            claims = [
+                ClaimRecord(
+                    claim=f"The lesson sequence for {plan.title} (prediction before execution, contrasting cases "
+                    "before formalisation) follows the cited teaching-method literature.",
+                    source_ids=[s.id for s in sources],
+                    status="unverified",
+                )
+            ]
+            self.state.sources = sources
+            self.state.video_references = videos
+            self.state.claims = claims
+            self.state.stage = WorkspaceStage.RESEARCH
+            self._set_stage_run(
+                "research",
+                "done",
+                summary=f"{len(sources)} source record(s) · {len(videos)} video link(s)",
             )
-        # Nothing here is checked against this topic yet, so no claim is marked grounded.
-        claims = [
-            ClaimRecord(
-                claim=f"The lesson sequence for {plan.title} (prediction before execution, contrasting cases "
-                "before formalisation) follows the cited teaching-method literature.",
-                source_ids=[s.id for s in sources],
-                status="unverified",
-            )
-        ]
-        self.state.sources = sources
-        self.state.video_references = videos
-        self.state.claims = claims
-        self.state.stage = WorkspaceStage.RESEARCH
-        self._persist()
-        return self.state
+            self._persist()
+            return self.state
+        except Exception as exc:
+            self._set_stage_run("research", "failed", error=str(exc))
+            self._persist()
+            raise
 
     def build_artifacts(
         self,
@@ -515,197 +607,218 @@ class AIStudioService:
         plan = self.state.plan
         assert plan is not None
 
-        provider = self.get_provider(request)
-        out_root = Path(output_dir) if output_dir is not None else (self._project_root or Path.cwd())
-        mods = set(plan.selected_modules)
-        # a duration in the prompt ("a 30-minute lesson") wins over the default in settings
-        lesson_settings = dataclasses.replace(request.settings, duration_min=int(plan.estimated_duration_min or request.settings.duration_min))
-        lesson = build_lesson_plan(plan.title, lesson_settings, plan.objectives)
-        outline_issues: List[ValidationIssue] = []
-        model_used = "offline-scaffold"
-        drafted_by = provider.provider_id
-        if bridge_reply is not None:
-            payload = payload_from_text(bridge_reply)
-            if not payload:
-                if "{" in bridge_reply:
-                    raise ValueError(
-                        "ReplSlide couldn't read the JSON in the pasted reply; part of it may be missing or "
-                        "changed. Copy the chatbot's whole answer again, or ask it to put the JSON in a code "
-                        "block and copy that block."
-                    )
-                raise ValueError("The pasted reply has no JSON object in it. Paste the chatbot's whole answer (it should start with '{').")
-            drafted_by, model_used = BRIDGE_PROVIDER_ID, BRIDGE_MODEL_ID
-            draft, outline_issues = parse_outline(payload)
-            apply_outline(lesson, draft)
-            known = {s.id for s in self.state.sources}
-            self.state.sources.extend(s for s in draft.sources if s.id not in known)
-            self.state.extra["provider_outline"] = {
-                "provider_id": BRIDGE_PROVIDER_ID,
-                "model_id": BRIDGE_MODEL_ID,
-                "objectives": len(draft.objectives),
-                "misconceptions": len(draft.misconceptions),
-                "polls": len(draft.polls),
-                "sources": len(draft.sources),
-                "issues": [i.to_dict() for i in outline_issues],
-            }
-        elif provider.requires_network:
-            manifest = self.prepare_transmission_manifest(request)
-            self._consent_gate.authorize(
-                manifest,
-                allow_external_transmission=request.settings.allow_external_transmission,
-                token=consent_token,
-            )
-            system, user = self.outbound_prompts(request)
-            result = provider.generate_structured(
-                system_prompt=system,
-                user_prompt=user,
-                consent_token=consent_token,
-                cancelled=cancelled,
-                timeout_s=PROVIDER_TIMEOUT_S,
-            )
-            if cancelled():
-                return self.state
-            model_used = result.model_id
-            draft, outline_issues = parse_outline(result.payload if "text" not in result.payload else {})
-            apply_outline(lesson, draft)
-            known = {s.id for s in self.state.sources}
-            self.state.sources.extend(s for s in draft.sources if s.id not in known)
-            self.state.extra["provider_outline"] = {
-                "provider_id": result.provider_id,
-                "model_id": result.model_id,
-                "objectives": len(draft.objectives),
-                "misconceptions": len(draft.misconceptions),
-                "polls": len(draft.polls),
-                "sources": len(draft.sources),
-                "issues": [i.to_dict() for i in outline_issues],
-            }
-        else:
-            self.state.extra.pop("provider_outline", None)
-        code_arts = build_code_artifacts(plan.title) if "code" in mods else []
-        selection = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt)
-        self.state.extra["skills"] = selection.to_dict()
-        diagram = None
-        if "diagram" in mods or "deck" in mods:
-            if selection.has("replslide.visual-explainer"):
-                # the Visual Explainer picks the form and draws it from the lesson's own words
-                form, why = sb.recommend_visual(plan.title, request.prompt)
-                we = lesson.worked_examples[0] if lesson.worked_examples else None
-                diagram = build_diagram_spec(
-                    plan.title, form=form, reason=why,
-                    steps=list(we.steps) if we else [],
-                    ideas=[o.statement for o in lesson.objectives],
-                    contrast=we.contrasting_case if we else "",
-                )
-            else:
-                diagram = build_diagram_spec(plan.title)
-
-        self.state.lesson_plan = lesson
-        self.state.code_artifacts = code_arts
-        self.state.diagrams = [diagram] if diagram else []
-
+        self._set_stage_run("build", "running", summary="Building lesson artifacts…")
         built: Dict[str, str] = {}
         prov: List[ArtifactProvenance] = []
         now = self._now()
 
-        if "notes" in mods or "assessment" in mods or "lesson_plan" in mods or "pedagogy" in mods:
-            notes_md = render_lesson_markdown(lesson, self.state.sources) + self._materials_markdown()
-            notes_path = out_root / "notes" / "ai_studio_lesson.md"
-            notes_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(notes_path, notes_md)
-            built["lesson_notes"] = str(notes_path)
-            prov.append(
-                ArtifactProvenance(
-                    artifact_id="lesson_notes",
-                    artifact_kind="markdown",
-                    request_summary=request.prompt[:120],
-                    output_path=str(notes_path),
-                    provider_id=drafted_by,
-                    model_id=model_used,
-                    source_ids=[s.id for s in self.state.sources],
-                    created_utc=now,
-                )
-            )
+        def _checkpoint_partial() -> None:
+            self.state.built_files = dict(built)
+            kept_imgs = [p for p in self.state.provenance if p.artifact_kind == "image"]
+            self.state.provenance = list(prov) + kept_imgs
+            self._persist()
 
-        if code_arts:
-            kept_files: List[str] = []
-            written_code = write_code_artifacts(out_root, code_arts, kept=kept_files)
-            if kept_files:
-                outline_issues = list(outline_issues) + [
-                    ValidationIssue(
-                        code="CODE_FILE_KEPT",
-                        message=(
-                            f"Kept your existing {', '.join(kept_files)}: it is different from the new demo, so it was "
-                            "not overwritten. Rename or move it and build again to get the new version."
-                        ),
-                        severity=IssueSeverity.WARNING,
-                        artifact_id="code_artifacts",
+        try:
+            provider = self.get_provider(request)
+            out_root = Path(output_dir) if output_dir is not None else (self._project_root or Path.cwd())
+            mods = set(plan.selected_modules)
+            # a duration in the prompt ("a 30-minute lesson") wins over the default in settings
+            lesson_settings = dataclasses.replace(request.settings, duration_min=int(plan.estimated_duration_min or request.settings.duration_min))
+            lesson = build_lesson_plan(plan.title, lesson_settings, plan.objectives)
+            outline_issues: List[ValidationIssue] = []
+            model_used = "offline-scaffold"
+            drafted_by = provider.provider_id
+            if bridge_reply is not None:
+                payload = payload_from_text(bridge_reply)
+                if not payload:
+                    if "{" in bridge_reply:
+                        raise ValueError(
+                            "ReplSlide couldn't read the JSON in the pasted reply; part of it may be missing or "
+                            "changed. Copy the chatbot's whole answer again, or ask it to put the JSON in a code "
+                            "block and copy that block."
+                        )
+                    raise ValueError("The pasted reply has no JSON object in it. Paste the chatbot's whole answer (it should start with '{').")
+                drafted_by, model_used = BRIDGE_PROVIDER_ID, BRIDGE_MODEL_ID
+                draft, outline_issues = parse_outline(payload)
+                apply_outline(lesson, draft)
+                known = {s.id for s in self.state.sources}
+                self.state.sources.extend(s for s in draft.sources if s.id not in known)
+                self.state.extra["provider_outline"] = {
+                    "provider_id": BRIDGE_PROVIDER_ID,
+                    "model_id": BRIDGE_MODEL_ID,
+                    "objectives": len(draft.objectives),
+                    "misconceptions": len(draft.misconceptions),
+                    "polls": len(draft.polls),
+                    "sources": len(draft.sources),
+                    "issues": [i.to_dict() for i in outline_issues],
+                }
+            elif provider.requires_network:
+                manifest = self.prepare_transmission_manifest(request)
+                self._consent_gate.authorize(
+                    manifest,
+                    allow_external_transmission=request.settings.allow_external_transmission,
+                    token=consent_token,
+                )
+                system, user = self.outbound_prompts(request)
+                result = provider.generate_structured(
+                    system_prompt=system,
+                    user_prompt=user,
+                    consent_token=consent_token,
+                    cancelled=cancelled,
+                    timeout_s=PROVIDER_TIMEOUT_S,
+                )
+                if cancelled():
+                    self._set_stage_run("build", "cancelled", summary="Build cancelled.")
+                    self._persist()
+                    return self.state
+                model_used = result.model_id
+                draft, outline_issues = parse_outline(result.payload if "text" not in result.payload else {})
+                apply_outline(lesson, draft)
+                known = {s.id for s in self.state.sources}
+                self.state.sources.extend(s for s in draft.sources if s.id not in known)
+                self.state.extra["provider_outline"] = {
+                    "provider_id": result.provider_id,
+                    "model_id": result.model_id,
+                    "objectives": len(draft.objectives),
+                    "misconceptions": len(draft.misconceptions),
+                    "polls": len(draft.polls),
+                    "sources": len(draft.sources),
+                    "issues": [i.to_dict() for i in outline_issues],
+                }
+            else:
+                self.state.extra.pop("provider_outline", None)
+            code_arts = build_code_artifacts(plan.title) if "code" in mods else []
+            selection = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt)
+            self.state.extra["skills"] = selection.to_dict()
+            diagram = None
+            if "diagram" in mods or "deck" in mods:
+                if selection.has("replslide.visual-explainer"):
+                    # the Visual Explainer picks the form and draws it from the lesson's own words
+                    form, why = sb.recommend_visual(plan.title, request.prompt)
+                    we = lesson.worked_examples[0] if lesson.worked_examples else None
+                    diagram = build_diagram_spec(
+                        plan.title, form=form, reason=why,
+                        steps=list(we.steps) if we else [],
+                        ideas=[o.statement for o in lesson.objectives],
+                        contrast=we.contrasting_case if we else "",
                     )
-                ]
-            for k, p in written_code.items():
-                built[k] = str(p)
-            prov.append(
-                ArtifactProvenance(
-                    artifact_id="code_artifacts",
-                    artifact_kind="source_code",
-                    request_summary=request.prompt[:120],
-                    output_path=str(written_code.get("code_py", "")),
-                    # Code always comes from the built-in templates, never from the provider.
-                    provider_id="local_offline",
-                    model_id="offline-scaffold",
-                    created_utc=now,
-                )
-            )
+                else:
+                    diagram = build_diagram_spec(plan.title)
 
-        if "poll" in mods and lesson.polls:
-            poll_path = out_root / "polls" / "conceptest_poll.json"
-            poll_path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_text(poll_path, json.dumps([p.to_dict() for p in lesson.polls], indent=2, ensure_ascii=False))
-            built["poll_spec"] = str(poll_path)
+            self.state.lesson_plan = lesson
+            self.state.code_artifacts = code_arts
+            self.state.diagrams = [diagram] if diagram else []
 
-        if "deck" in mods and diagram is not None:
-            deck_spec = build_deck_spec(
-                lesson,
-                code_arts,
-                diagram,
-                self.state.sources,
-                self.state.video_references,
-                request.settings,
-            )
-            self._augment_deck(deck_spec)
-            if selection.has(STORY_SKILL):
-                changes = sb.apply_storytelling(
-                    deck_spec, lesson, sb.resolved_style(request.settings, plan.intent.value), self.skills.settings_for(STORY_SKILL)
+            if "notes" in mods or "assessment" in mods or "lesson_plan" in mods or "pedagogy" in mods:
+                notes_md = render_lesson_markdown(lesson, self.state.sources) + self._materials_markdown()
+                notes_path = out_root / "notes" / "ai_studio_lesson.md"
+                notes_path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_text(notes_path, notes_md)
+                built["lesson_notes"] = str(notes_path)
+                prov.append(
+                    ArtifactProvenance(
+                        artifact_id="lesson_notes",
+                        artifact_kind="markdown",
+                        request_summary=request.prompt[:120],
+                        output_path=str(notes_path),
+                        provider_id=drafted_by,
+                        model_id=model_used,
+                        source_ids=[s.id for s in self.state.sources],
+                        created_utc=now,
+                    )
                 )
-                self.state.extra["storytelling"] = changes
-            self.state.deck_spec_dict = deck_spec.to_dict()
-            pptx_path = out_root / "presentation" / "ai_studio_deck.pptx"
-            res = build_pptx_from_deck_spec(deck_spec, pptx_path)
-            built["pptx"] = str(res.pptx_path)
-            built["deckspec"] = str(res.deckspec_path)
-            prov.append(
-                ArtifactProvenance(
-                    artifact_id="deck_pptx",
-                    artifact_kind="pptx",
-                    request_summary=request.prompt[:120],
-                    spec_path=str(res.deckspec_path),
-                    output_path=str(res.pptx_path),
-                    provider_id=drafted_by,
-                    model_id=model_used,
-                    source_ids=[s.id for s in self.state.sources],
-                    created_utc=now,
-                )
-            )
+                _checkpoint_partial()
 
-        prov.extend(self._build_skill_outputs(selection, out_root, built, drafted_by, model_used, now))
-        self.state.built_files = built
-        # generated pictures keep their own provenance records across rebuilds
-        prov.extend(p for p in self.state.provenance if p.artifact_kind == "image")
-        self.state.provenance = prov
-        self.state.stage = WorkspaceStage.BUILD
-        self._outline_issues = outline_issues
-        self.validate_all()
-        self._persist()
-        return self.state
+            if code_arts:
+                kept_files: List[str] = []
+                written_code = write_code_artifacts(out_root, code_arts, kept=kept_files)
+                if kept_files:
+                    outline_issues = list(outline_issues) + [
+                        ValidationIssue(
+                            code="CODE_FILE_KEPT",
+                            message=(
+                                f"Kept your existing {', '.join(kept_files)}: it is different from the new demo, so it was "
+                                "not overwritten. Rename or move it and build again to get the new version."
+                            ),
+                            severity=IssueSeverity.WARNING,
+                            artifact_id="code_artifacts",
+                        )
+                    ]
+                for k, p in written_code.items():
+                    built[k] = str(p)
+                prov.append(
+                    ArtifactProvenance(
+                        artifact_id="code_artifacts",
+                        artifact_kind="source_code",
+                        request_summary=request.prompt[:120],
+                        output_path=str(written_code.get("code_py", "")),
+                        # Code always comes from the built-in templates, never from the provider.
+                        provider_id="local_offline",
+                        model_id="offline-scaffold",
+                        created_utc=now,
+                    )
+                )
+                _checkpoint_partial()
+
+            if "poll" in mods and lesson.polls:
+                poll_path = out_root / "polls" / "conceptest_poll.json"
+                poll_path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_text(poll_path, json.dumps([p.to_dict() for p in lesson.polls], indent=2, ensure_ascii=False))
+                built["poll_spec"] = str(poll_path)
+                _checkpoint_partial()
+
+            if "deck" in mods and diagram is not None:
+                deck_spec = build_deck_spec(
+                    lesson,
+                    code_arts,
+                    diagram,
+                    self.state.sources,
+                    self.state.video_references,
+                    request.settings,
+                )
+                self._augment_deck(deck_spec)
+                if selection.has(STORY_SKILL):
+                    changes = sb.apply_storytelling(
+                        deck_spec, lesson, sb.resolved_style(request.settings, plan.intent.value), self.skills.settings_for(STORY_SKILL)
+                    )
+                    self.state.extra["storytelling"] = changes
+                self.state.deck_spec_dict = deck_spec.to_dict()
+                pptx_path = out_root / "presentation" / "ai_studio_deck.pptx"
+                res = build_pptx_from_deck_spec(deck_spec, pptx_path)
+                built["pptx"] = str(res.pptx_path)
+                built["deckspec"] = str(res.deckspec_path)
+                prov.append(
+                    ArtifactProvenance(
+                        artifact_id="deck_pptx",
+                        artifact_kind="pptx",
+                        request_summary=request.prompt[:120],
+                        spec_path=str(res.deckspec_path),
+                        output_path=str(res.pptx_path),
+                        provider_id=drafted_by,
+                        model_id=model_used,
+                        source_ids=[s.id for s in self.state.sources],
+                        created_utc=now,
+                    )
+                )
+                _checkpoint_partial()
+
+            prov.extend(self._build_skill_outputs(selection, out_root, built, drafted_by, model_used, now))
+            self.state.built_files = built
+            # generated pictures keep their own provenance records across rebuilds
+            prov.extend(p for p in self.state.provenance if p.artifact_kind == "image")
+            self.state.provenance = prov
+            self.state.stage = WorkspaceStage.BUILD
+            self._outline_issues = outline_issues
+            self._set_stage_run("build", "done", summary=f"Built {len(built)} artifact(s)")
+            self.validate_all(reset_content_approval=True)
+            self._persist()
+            return self.state
+        except Exception as exc:
+            if built:
+                _checkpoint_partial()
+            self._set_stage_run("build", "failed", summary=f"Kept {len(built)} partial artifact(s)" if built else "", error=str(exc))
+            self._persist()
+            raise
 
     def _build_skill_outputs(
         self, selection: SkillSelection, out_root: Path, built: Dict[str, str], drafted_by: str, model_used: str, now: str
@@ -879,9 +992,12 @@ class AIStudioService:
         self._persist()
         return self.state
 
-    def validate_all(self) -> ValidationReport:
+    def validate_all(self, *, reset_content_approval: bool = False) -> ValidationReport:
+        prev = self.state.validation
+        approved = False if reset_content_approval else bool(prev and prev.content_approved)
+        approved_utc = "" if reset_content_approval or not approved else (prev.content_approved_utc if prev else "")
         issues: List[ValidationIssue] = list(getattr(self, "_outline_issues", []))
-        unverified = [s.id for s in self.state.sources if not s.verified]
+        unverified = [s.id for s in self.state.sources if not s.fact_checked]
         if unverified:
             issues.append(
                 ValidationIssue(
@@ -895,36 +1011,56 @@ class AIStudioService:
                     artifact_id="research",
                 )
             )
+        checks_run = 0
         if self.state.lesson_plan is not None:
             issues.extend(lint_pedagogy(self.state.lesson_plan))
+            checks_run += 1
         spec: Optional[DeckSpec] = None
         if self.state.deck_spec_dict is not None:
             spec = DeckSpec.from_dict(self.state.deck_spec_dict)
             issues.extend(validate_deck_spec(spec))
+            checks_run += 1
         pptx_str = self.state.built_files.get("pptx")
-        if pptx_str:
+        if pptx_str and Path(pptx_str).is_file():
             qa = inspect_pptx(Path(pptx_str), spec=spec)
             self._last_qa = qa
+            checks_run += 1
             for qi in qa.issues:
                 if not any(existing.code == qi.code and existing.artifact_id == qi.artifact_id for existing in issues):
                     issues.append(qi)
-        issues.extend(self._skill_issues(spec))
+        skill_issues, skills_checked, skill_checks_run = self._skill_issues_detailed(spec)
+        issues.extend(skill_issues)
+        checks_run += skill_checks_run
         errors = sum(1 for i in issues if i.severity == IssueSeverity.ERROR)
         warnings = sum(1 for i in issues if i.severity == IssueSeverity.WARNING)
         rep = ValidationReport(
             ok=errors == 0,
+            structure_ok=errors == 0,
             summary=f"{errors} error(s), {warnings} warning(s)",
             issues=issues,
             checked_utc=self._now(),
+            skills_checked=skills_checked,
+            checks_run=checks_run,
+            content_approved=approved,
+            content_approved_utc=approved_utc,
         )
         self.state.validation = rep
+        self._set_stage_run(
+            "validate",
+            "done" if errors == 0 and warnings == 0 else ("warning" if errors == 0 else "failed"),
+            summary=f"{errors} error(s), {warnings} warning(s) · {len(skills_checked)} skill(s) checked",
+        )
         return rep
 
     def _skill_issues(self, spec: Optional[DeckSpec]) -> List[ValidationIssue]:
-        """Run the validators of every skill active for the current request."""
+        issues, _checked, _count = self._skill_issues_detailed(spec)
+        return issues
+
+    def _skill_issues_detailed(self, spec: Optional[DeckSpec]) -> tuple[List[ValidationIssue], List[str], int]:
+        """Run the validators of every active enabled skill and report exact skills/check counts."""
         request, plan = self.state.request, self.state.plan
         if request is None or plan is None:
-            return []
+            return [], [], 0
         sel = selection_for(self.skills, plan.intent.value, plan.selected_modules, request.prompt, self.state.extra.get("skills"))
         ctx = SkillCheckContext(
             state=self.state,
@@ -934,11 +1070,16 @@ class AIStudioService:
             schema_dirs={p.id: p.folder for p in self.skills.packages()},
         )
         issues: List[ValidationIssue] = []
+        skills_checked: List[str] = []
+        checks_run = 0
         for sid in sel.ids():
             pkg = self.skills.get(sid)
             if pkg is None or not self.skills.is_enabled(sid):
                 continue
-            issues.extend(run_validators(pkg.manifest.validators, ctx, self.skills.settings_for(sid)))
+            if pkg.manifest.validators:
+                skills_checked.append(sid)
+                checks_run += len(pkg.manifest.validators)
+                issues.extend(run_validators(pkg.manifest.validators, ctx, self.skills.settings_for(sid)))
         for msg in self.state.extra.get("skill_output_problems", []):
             issues.append(ValidationIssue("SKILL_TEMPLATE_FALLBACK", msg, IssueSeverity.WARNING, "skills"))
-        return issues
+        return issues, skills_checked, checks_run
