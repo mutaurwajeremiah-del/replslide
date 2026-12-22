@@ -3090,7 +3090,7 @@ class MainWindow(QMainWindow):
                             self,
                             "Reference Not Attached",
                             f"The reference file '{dlg.reference_path}' could not be found, so it "
-                            "was not attached. Use Project → Attach Reference to add it later.",
+                            "was not attached. Use File → Attach → Reference… to add it later.",
                         )
                 self._post_open_ui_sync(res.recovery)
         finally:

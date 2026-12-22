@@ -51,7 +51,7 @@ class LanguageServicesDialog(QDialog):
         self.chk_enabled.setChecked(bool(controller.settings.get("lsp.enabled")))
         self.chk_enabled.toggled.connect(lambda on: (controller.settings.set("lsp.enabled", bool(on)), self.refresh()))
         lay.addWidget(self.chk_enabled)
-        self.chk_completions = QCheckBox("Offer their completions in a separate list (Edit → Language Server Completions…)", self)
+        self.chk_completions = QCheckBox("Offer their completions in a separate list (Code → Complete)", self)
         self.chk_completions.setChecked(bool(controller.settings.get("lsp.completions")))
         self.chk_completions.toggled.connect(lambda on: controller.settings.set("lsp.completions", bool(on)))
         lay.addWidget(self.chk_completions)

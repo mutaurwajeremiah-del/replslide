@@ -1002,14 +1002,14 @@ def materialize_template(controller: "WorkspaceController", template_id: str) ->
     elif template_id == "interactive_class":
         slides = [
             ("Join Live Session", ("Scan the Classroom Share QR code on screen", "Follow notes and answer quick polls"), "Show Class Join Slide (Ctrl+Alt+J)."),
-            ("Concept Check Poll #1", ("Which data structure gives O(1) average lookup?", "A) Sorted array  B) Hash table  C) Linked list"), "Launch poll from Tools -> Start Poll."),
+            ("Concept Check Poll #1", ("Which data structure gives O(1) average lookup?", "A) Sorted array  B) Hash table  C) Linked list"), "Launch the poll from Classroom -> Poll."),
             ("Discussion & Wrap-up", ("Review live class distribution", "Connect back to today's invariant"), "Discuss poll results."),
         ]
         deck = _write_deck(root / ".pw" / "_tpl_ic.pptx", "Interactive Class", slides, builds=True)
         controller.attach_presentation_file(deck, mode="copy")
         deck.unlink(missing_ok=True)
         notes = (
-            "## Slide 1\n- Start **Classroom Share** (`Tools → Start Classroom Share…`) and press `Ctrl+Alt+J`.\n\n"
+            "## Slide 1\n- Start **Classroom Share** (`Classroom → Share`) and press `Ctrl+Alt+J`.\n\n"
             "## Slide 2\n- Launch **Start Poll…** with options A/B/C.\n"
         )
         store.write_text("notes/notes.md", notes)

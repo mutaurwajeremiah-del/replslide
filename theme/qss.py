@@ -438,6 +438,8 @@ QCheckBox:disabled, QRadioButton:disabled {{ color: {c('text-disabled')}; }}
 QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {c('border-strong')}; border-radius: 5px; background: {c('surface')}; }}
 QCheckBox::indicator:hover {{ border-color: {c('accent')}; }}
 QCheckBox::indicator:checked {{ background: {c('accent')}; border-color: {c('accent')}; image: {u('check-on-accent')}; }}
+QListView::indicator, QTreeView::indicator, QTableView::indicator {{ width: 14px; height: 14px; border: 1px solid {c('border-strong')}; border-radius: 4px; background: {c('surface')}; }}
+QListView::indicator:checked, QTreeView::indicator:checked, QTableView::indicator:checked {{ background: {c('accent')}; border-color: {c('accent')}; image: {u('check-on-accent')}; }}
 QRadioButton::indicator {{ width: 15px; height: 15px; border: 1px solid {c('border-strong')}; border-radius: 8px; background: {c('surface')}; }}
 QRadioButton::indicator:checked {{ border: 1px solid {c('accent')}; background: {c('surface-elevated')}; image: {u('dot-accent')}; }}
 

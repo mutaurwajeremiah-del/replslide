@@ -34,7 +34,7 @@ from domain.submissions import CodeSubmission
 from ui import chrome
 from ui.polls import _Bars
 
-NEED_SHARE = "Start Classroom Share first (Classroom tab), so students can join on their phones."
+NEED_SHARE = "Start Classroom Share first (Classroom → Share), so students can join on their phones."
 NO_QUIZ = "Open a quiz file. AI Studio makes one with every lesson: polls/conceptest_poll.json."
 
 

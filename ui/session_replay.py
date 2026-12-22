@@ -186,7 +186,7 @@ class ReplayDialog(QDialog):
             self.session_combo.setCurrentIndex(len(self._sessions) - 1)
             self._load_session()
         else:
-            self.view.setPlainText("No recorded sessions in this project yet. Start one from the Session menu.")
+            self.view.setPlainText("No recorded sessions in this project yet. Start one with Slide Show → Record.")
             self.btn_export.setEnabled(False)
             self.btn_video.setEnabled(False)
 
