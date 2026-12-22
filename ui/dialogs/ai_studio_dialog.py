@@ -83,16 +83,14 @@ class ProviderStatusBlock(QFrame):
 def format_validation_badges(report: Any) -> tuple[str, str, bool]:
     """Return (structure_badge_text, content_badge_text, is_content_approved)."""
     if report is None:
-        return (
-            f"{ai_labels.BADGE_STRUCTURE_CHECKED} (0 skills)",
-            ai_labels.BADGE_CONTENT_NEEDS_REVIEW,
-            False,
-        )
+        return (ai_labels.BADGE_STRUCTURE_NOT_CHECKED, ai_labels.BADGE_CONTENT_NEEDS_REVIEW, False)
     ok = bool(getattr(report, "structure_ok", getattr(report, "ok", True)))
     n_skills = len(getattr(report, "skills_checked", ()) or ())
     plural = "skill" if n_skills == 1 else "skills"
     struct_label = ai_labels.BADGE_STRUCTURE_CHECKED if ok else ai_labels.BADGE_STRUCTURE_ISSUES
     struct_txt = f"{struct_label} ({n_skills} {plural})"
+    if ok and not getattr(report, "structure_checked", True):
+        struct_txt = ai_labels.BADGE_STRUCTURE_NOT_CHECKED  # a plan alone has nothing to check
     approved = bool(getattr(report, "content_approved", False))
     content_txt = ai_labels.BADGE_CONTENT_APPROVED if approved else ai_labels.BADGE_CONTENT_NEEDS_REVIEW
     return (struct_txt, content_txt, approved)

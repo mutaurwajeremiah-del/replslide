@@ -10,10 +10,12 @@ import difflib
 import hmac
 import secrets
 import threading
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from contracts.errors import PersistenceError
 from core.atomicio import atomic_write_text
 from domain.classroom_share import RateLimiter
 from domain.submissions import (
@@ -30,7 +32,13 @@ QUIZ_VOTE_ROUTE = "/quiz/vote"
 
 
 class SubmissionService:
-    """Stores student code submissions safely without ever auto-executing them."""
+    """Stores student code submissions safely without ever auto-executing them.
+
+    Names are typed by students, so they prove nothing: work is never overwritten. Every
+    submission gets its own file, and one that reuses another device's name is flagged."""
+
+    MAX_PER_DEVICE = 40
+    MAX_PER_SESSION = 600
 
     def __init__(
         self,
@@ -48,6 +56,9 @@ class SubmissionService:
         self._session_code: str = ""
         self._open: bool = False
         self._items: Dict[str, CodeSubmission] = {}
+        self._write_lock = threading.Lock()
+        self._name_owner: Dict[str, str] = {}  # student id (lower case) -> token
+        self._per_device: Dict[str, int] = {}
 
     @property
     def active(self) -> bool:
@@ -63,10 +74,12 @@ class SubmissionService:
 
     def start_session(self, session_id: str = "") -> str:
         with self._lock:
-            self._session_id = sanitize_student_id(session_id or "session")
+            self._session_id = sanitize_student_id(session_id or datetime.now().strftime("session-%Y%m%d-%H%M%S"))
             self._session_code = f"{secrets.randbelow(1_000_000):06d}"
             self._open = True
             self._items.clear()
+            self._name_owner.clear()
+            self._per_device.clear()
             self._limiter.clear()
             return self._session_code
 
@@ -89,7 +102,9 @@ class SubmissionService:
             session_id = self._session_id
 
         provided = str(body.get("session_code", "")).strip()
-        if not provided or not hmac.compare_digest(provided, expected_code):
+        if not provided or not hmac.compare_digest(
+            provided.encode("utf-8", "replace"), expected_code.encode("ascii")
+        ):
             return 403, {"error": "Wrong session code."}
 
         try:
@@ -103,38 +118,63 @@ class SubmissionService:
             return 400, {"error": "Submission code must be non-empty text."}
         if "\x00" in code_val:
             return 400, {"error": "Binary content is not allowed."}
-        raw_bytes = code_val.encode("utf-8", errors="strict")
+        try:
+            raw_bytes = code_val.encode("utf-8")
+        except UnicodeEncodeError:
+            return 400, {"error": "The code contains characters that cannot be saved."}
         if len(raw_bytes) > MAX_SUBMISSION_BYTES:
             return 413, {"error": f"Submission exceeds {MAX_SUBMISSION_BYTES // 1024} KB limit."}
 
         root = self._root_fn()
         if root is None:
             return 409, {"error": "No project folder is open."}
-        base_dir = (Path(root) / "submissions" / session_id).resolve()
-        dest_dir = (base_dir / student_id).resolve()
-        dest_path = (dest_dir / filename).resolve()
-        try:
-            dest_path.relative_to(base_dir)
-        except ValueError:
-            return 400, {"error": "Invalid destination path."}
+        # One writer at a time: picking a free name and creating the file must not interleave.
+        with self._write_lock:
+            with self._lock:
+                if session_id != self._session_id or not self._open:
+                    return 409, {"error": "Code submissions are closed for this session."}
+                if self._per_device.get(client_ip, 0) >= self.MAX_PER_DEVICE:
+                    return 429, {"error": "This device has reached its limit for this session."}
+                if len(self._items) >= self.MAX_PER_SESSION:
+                    return 429, {"error": "This session has reached its submission limit."}
+            try:
+                # Create first, then resolve: Windows can spell a path differently (short names)
+                # before the folder exists, and the containment check would refuse honest work.
+                dest_dir = Path(root) / "submissions" / session_id / student_id
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest_dir = dest_dir.resolve()
+                if not dest_dir.is_relative_to((Path(root) / "submissions" / session_id).resolve()):
+                    return 400, {"error": "Invalid destination path."}
+                dest_path = dest_dir / filename
+                attempt = 1
+                while dest_path.exists():
+                    attempt += 1
+                    dest_path = dest_dir / f"{Path(filename).stem}-{attempt}{Path(filename).suffix}"
+                atomic_write_text(dest_path, code_val)
+            except (OSError, PersistenceError):
+                return 507, {"error": "The lecturer's computer could not save the file. Tell your lecturer."}
+            return self._record(root, session_id, student_id, dest_path, len(raw_bytes), client_ip, token)
 
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(dest_path, code_val)
-
+    def _record(
+        self, root: Path, session_id: str, student_id: str, dest_path: Path, size: int, client_ip: str, token: str
+    ) -> Tuple[int, dict[str, Any]]:
         sub_id = secrets.token_hex(6)
         rel = str(dest_path.relative_to(Path(root).resolve())).replace("\\", "/")
         item = CodeSubmission(
             sub_id=sub_id,
             session_id=session_id,
             student_id=student_id,
-            filename=filename,
+            filename=dest_path.name,
             rel_path=rel,
-            size_bytes=len(raw_bytes),
+            size_bytes=size,
             received_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
         with self._lock:
+            owner = self._name_owner.setdefault(student_id.lower(), token)
+            item = replace(item, name_shared=owner != token)
             self._items[sub_id] = item
-        return 200, {"ok": True, "sub_id": sub_id, "filename": filename, "size_bytes": len(raw_bytes)}
+            self._per_device[client_ip] = self._per_device.get(client_ip, 0) + 1
+        return 200, {"ok": True, "sub_id": sub_id, "filename": item.filename, "size_bytes": size}
 
     def list_submissions(self) -> List[CodeSubmission]:
         with self._lock:

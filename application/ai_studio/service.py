@@ -988,7 +988,7 @@ class AIStudioService:
                 p.revision += 1
                 if self._storage is not None:
                     self._storage.save_revision("deck_spec", p.revision, json.dumps(spec.to_dict(), indent=2))
-        self.validate_all()
+        self.validate_all(reset_content_approval=True)  # the approved wording has changed
         self._persist()
         return self.state
 
@@ -1028,6 +1028,17 @@ class AIStudioService:
             for qi in qa.issues:
                 if not any(existing.code == qi.code and existing.artifact_id == qi.artifact_id for existing in issues):
                     issues.append(qi)
+        for art_id, raw_path in self.state.built_files.items():
+            if raw_path and not Path(raw_path).exists():
+                issues.append(
+                    ValidationIssue(
+                        code="ARTIFACT_MISSING",
+                        message=f"{Path(raw_path).name} is no longer at {Path(raw_path).parent}. Build it again or put it back.",
+                        severity=IssueSeverity.ERROR,
+                        artifact_id=art_id,
+                    )
+                )
+        structure_checked = bool(checks_run or self.state.built_files)
         skill_issues, skills_checked, skill_checks_run = self._skill_issues_detailed(spec)
         issues.extend(skill_issues)
         checks_run += skill_checks_run
@@ -1036,6 +1047,7 @@ class AIStudioService:
         rep = ValidationReport(
             ok=errors == 0,
             structure_ok=errors == 0,
+            structure_checked=structure_checked,
             summary=f"{errors} error(s), {warnings} warning(s)",
             issues=issues,
             checked_utc=self._now(),

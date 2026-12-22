@@ -113,6 +113,7 @@ class ValidationReport:
     issues: List[ValidationIssue] = field(default_factory=list)
     checked_utc: str = ""
     structure_ok: Optional[bool] = None
+    structure_checked: bool = True  # False while nothing is built, so there was nothing to check
     skills_checked: List[str] = field(default_factory=list)
     checks_run: int = 0
     content_approved: bool = False
@@ -137,6 +138,7 @@ class ValidationReport:
             {
                 "ok": self.ok,
                 "structure_ok": bool(self.structure_ok),
+                "structure_checked": bool(self.structure_checked),
                 "summary": self.summary,
                 "issues": [i.to_dict() for i in self.issues],
                 "checked_utc": self.checked_utc,
@@ -153,6 +155,7 @@ class ValidationReport:
         known = {
             "ok",
             "structure_ok",
+            "structure_checked",
             "summary",
             "issues",
             "checked_utc",
@@ -174,6 +177,7 @@ class ValidationReport:
             issues=issues,
             checked_utc=str(raw.get("checked_utc", "")),
             structure_ok=bool(raw.get("structure_ok", ok)),
+            structure_checked=bool(raw.get("structure_checked", True)),
             skills_checked=[str(x) for x in raw_skills] if _is_list(raw_skills) else [],
             checks_run=int(raw.get("checks_run", 0) or 0),
             content_approved=bool(raw.get("content_approved", False)),

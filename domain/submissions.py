@@ -40,7 +40,7 @@ def sanitize_submission_filename(name: str) -> str:
     if not _SAFE_NAME_RE.fullmatch(clean):
         raise ValueError("Filename contains unsupported characters.")
     p = Path(clean)
-    if p.stem.lower() in _WIN_RESERVED:
+    if clean.split(".", 1)[0].lower() in _WIN_RESERVED:
         raise ValueError("Filename uses a reserved Windows device name.")
     if p.suffix.lower() not in ALLOWED_SUBMISSION_EXTENSIONS:
         raise ValueError(f"File extension '{p.suffix}' is not allowed.")
@@ -58,6 +58,8 @@ def sanitize_student_id(student_id: str) -> str:
     clean = student_id.strip()
     if not _SAFE_STUDENT_RE.fullmatch(clean):
         raise ValueError("Student ID contains unsupported characters.")
+    if clean.endswith("."):  # Windows drops it, so "bob." would land in bob's folder
+        raise ValueError("Student ID cannot end with a dot.")
     if clean.split(".", 1)[0].lower() in _WIN_RESERVED:
         raise ValueError("Student ID uses a reserved Windows device name.")
     return clean
@@ -80,6 +82,7 @@ class CodeSubmission:
     rel_path: str
     size_bytes: int
     received_utc: str
+    name_shared: bool = False  # someone else already handed in under this name
 
 
 @dataclass(frozen=True)
@@ -133,6 +136,8 @@ class QuizSpec:
             if not q_text or not isinstance(opts_raw, list) or len(opts_raw) < 2:
                 raise ValueError(f"Question {i} needs text and at least 2 options.")
             opts = tuple(str(o).strip() for o in opts_raw if str(o).strip())
+            if len(opts) < 2:
+                raise ValueError(f"Question {i} needs text and at least 2 options.")
             questions.append(
                 QuizQuestion(
                     id=str(item.get("id", f"q{i}")),
@@ -161,6 +166,8 @@ class QuizSession:
             return 409, "This quiz has closed."
         if not isinstance(question_idx, int) or isinstance(question_idx, bool) or not 0 <= question_idx < len(self.spec.questions):
             return 400, "Invalid question index."
+        if question_idx != self.current_index:
+            return 409, "That question is not on the screen now."
         q = self.spec.questions[question_idx]
         if isinstance(answer_idx, bool) or not isinstance(answer_idx, int) or not 0 <= answer_idx < len(q.options):
             return 400, "Pick one of the options."
