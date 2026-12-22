@@ -415,7 +415,13 @@ class CodeEditor(QPlainTextEdit):
                 )
                 marker = self.line_area.markers.get(line)
                 marker_key = {"error": "error", "warning": "warning", "difference": "text-muted"}.get(marker)
-                if marker_key is not None:
+                if line in self.line_area.breakpoints:
+                    diameter = max(6.0, metrics.height() * 0.45)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(self._color("error"))
+                    center_y = top + metrics.height() / 2.0
+                    painter.drawEllipse(QPointF(diameter * 0.75, center_y), diameter / 2.0, diameter / 2.0)
+                elif marker_key is not None:
                     diameter = max(2.0, metrics.height() / 4.0)
                     painter.setPen(Qt.PenStyle.NoPen)
                     painter.setBrush(self._color(marker_key))
@@ -426,6 +432,20 @@ class CodeEditor(QPlainTextEdit):
             bottom = top + self.blockBoundingRect(block).height()
             block_number += 1
         painter.end()
+
+    def line_at_gutter_y(self, y: float) -> int:
+        """Map a vertical gutter pixel coordinate to a 1-based document line number."""
+        block = self.firstVisibleBlock()
+        block_number = block.blockNumber()
+        top = self.blockBoundingGeometry(block).translated(self.contentOffset()).top()
+        while block.isValid():
+            bottom = top + self.blockBoundingRect(block).height()
+            if top <= y < bottom:
+                return block_number + 1
+            block = block.next()
+            top = bottom
+            block_number += 1
+        return 0
 
     def toggle_comment(self) -> None:
         """Toggle comments for selected lines as one undoable edit."""

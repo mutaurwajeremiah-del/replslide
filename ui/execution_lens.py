@@ -37,6 +37,7 @@ class ExecutionLensPanel(QWidget):
     step_back_requested = Signal()
     step_over_requested = Signal()
     run_to_cursor_requested = Signal()
+    continue_requested = Signal()
     reset_requested = Signal()
     end_requested = Signal()
 
@@ -64,6 +65,7 @@ class ExecutionLensPanel(QWidget):
         self.btn_step = btn("chevron-right", "Step", "Step to the next line", self.step_requested)
         self.btn_over = btn("chevrons-right", "Step over", "Step over (stay in this function)", self.step_over_requested)
         self.btn_end = btn("skip-forward", "End", "Jump to the last step", self.end_requested)
+        self.btn_continue = btn("play-circle", "Continue", "Continue to next breakpoint", self.continue_requested)
         self.btn_cursor = btn("corner-down-right", "To cursor", "Run to the editor's cursor line", self.run_to_cursor_requested)
         bar.addSpacing(10)
         self.view_combo = QComboBox(self)
@@ -131,7 +133,7 @@ class ExecutionLensPanel(QWidget):
         tracing = st.state is LensState.TRACING
         self.btn_trace.setEnabled(not tracing)
         self.btn_stop.setEnabled(tracing)
-        for b in (self.btn_reset, self.btn_back, self.btn_step, self.btn_over, self.btn_end, self.btn_cursor):
+        for b in (self.btn_reset, self.btn_back, self.btn_step, self.btn_over, self.btn_end, self.btn_continue, self.btn_cursor):
             b.setEnabled(ready)
         if ready:
             self.btn_back.setEnabled(st.pos > 0)
@@ -141,9 +143,11 @@ class ExecutionLensPanel(QWidget):
         step = st.step
         if ready and step is not None:
             text = f"Step {st.pos + 1} / {st.count} · line {step.line} in {step.func}()"
+            if st.hit_count > 0:
+                text += f" · hit {st.hit_count}"
             if st.message and st.pos == 0:
                 text += f" · {st.message}"
-            elif st.message.startswith("Line "):
+            elif st.message.startswith("Line ") or st.message.startswith("Breakpoint"):
                 text += f" · {st.message}"
         else:
             text = st.message if st.state is not LensState.IDLE else ""
@@ -184,6 +188,7 @@ class MainWindowLens:
         p.step_back_requested.connect(c.lens.step_back)
         p.step_over_requested.connect(c.lens.step_over)
         p.reset_requested.connect(c.lens.reset)
+        p.continue_requested.connect(c.lens.continue_to_breakpoint)
         p.run_to_cursor_requested.connect(self.run_to_cursor)
         p.set_colors(chrome.current_colors())
         c.bus.subscribe(LensViewState, self.apply)

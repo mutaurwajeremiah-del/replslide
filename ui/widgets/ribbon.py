@@ -63,6 +63,20 @@ def format_toolchain_chip(env: object, active_file: str = "") -> tuple[str, bool
     suffix = Path(active_file).suffix.lower() if active_file else ""
     if suffix == ".py":
         return (py_label, True) if py_ok else (shell_labels.NO_COMPILER_LABEL, False)
+    if suffix == ".java":
+        jdk = getattr(env, "jdk", None)
+        if jdk and (getattr(jdk, "found", False) or getattr(jdk, "available", False)):
+            m = re.search(r"(\d+)", str(getattr(jdk, "version", "") or ""))
+            ver = m.group(1) if m else ""
+            return (f"JDK {ver}".strip(), True)
+        return (shell_labels.NO_JDK_LABEL, False)
+    if suffix in (".js", ".mjs", ".cjs"):
+        node = getattr(env, "node", None)
+        if node and (getattr(node, "found", False) or getattr(node, "available", False)):
+            m = re.search(r"(\d+)", str(getattr(node, "version", "") or ""))
+            ver = m.group(1) if m else ""
+            return (f"Node {ver}".strip(), True)
+        return (shell_labels.NO_NODE_LABEL, False)
     if suffix in (".cpp", ".cc", ".cxx", ".hpp"):
         return (f"{c_label} · C++", True) if c_ok else (shell_labels.NO_COMPILER_LABEL, False)
     if suffix in (".c", ".h"):

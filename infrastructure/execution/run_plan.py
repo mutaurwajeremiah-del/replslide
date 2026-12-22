@@ -463,3 +463,154 @@ def build_cpp_compile_plan(
         timeout_s=timeout_s,
         unbuffered_stdout=unbuffered_stdout,
     )
+
+
+# ---------------------------------------------------------------- R3-3 Java & R3-4 JavaScript
+
+@dataclass(frozen=True)
+class JdkInfo:
+    """Describes a detected Java Development Kit (javac + java)."""
+
+    javac_path: str
+    java_path: str
+    version: str
+    major: int = 0
+    available: bool = False
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class NodeInfo:
+    """Describes a detected Node.js runtime."""
+
+    path: str
+    version: str
+    major: int = 0
+    available: bool = False
+    note: str = ""
+
+
+_JAVA_PACKAGE_RE = re.compile(r"^\s*package\s+([A-Za-z_][\w.]*)\s*;", re.MULTILINE)
+_JAVA_CLASS_RE = re.compile(r"\b(?:public\s+)?class\s+([A-Za-z_]\w*)\b")
+_JAVA_MAIN_RE = re.compile(r"\bpublic\s+static\s+void\s+main\s*\(")
+
+
+def detect_java_main_class(source: Path) -> str:
+    """Return the fully qualified Java main class name (falling back to file stem)."""
+    path = Path(source)
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return path.stem
+    pkg_m = _JAVA_PACKAGE_RE.search(text)
+    pkg = pkg_m.group(1) if pkg_m else ""
+    cls_name = path.stem
+    if _JAVA_MAIN_RE.search(text):
+        cls_m = re.search(r"\bpublic\s+class\s+([A-Za-z_]\w*)\b", text) or _JAVA_CLASS_RE.search(text)
+        if cls_m:
+            cls_name = cls_m.group(1)
+    return f"{pkg}.{cls_name}" if pkg else cls_name
+
+
+def build_java_compile_plan(
+    jdk: JdkInfo,
+    sources: Sequence[Path],
+    out_dir: Path,
+    *,
+    cwd: Path,
+    timeout_s: float = 60.0,
+    memory_limit_bytes: Optional[int] = 1024 * 1024 * 1024,
+    output_max_bytes: Optional[int] = 10 * 1024 * 1024,
+) -> RunPlan:
+    """Build a ``javac -d <out_dir> <sources...>`` compilation plan."""
+    _validate_timeout(timeout_s)
+    if not sources:
+        raise ValidationError("NO_JAVA_SOURCES", "No Java source files specified.")
+    args = ("-d", str(out_dir), "-encoding", "UTF-8", *(str(s) for s in sources))
+    return RunPlan(
+        executable=jdk.javac_path,
+        args=args,
+        cwd=str(cwd),
+        env_overrides={},
+        stdin_policy=InputPolicy.NONE,
+        timeout_s=timeout_s,
+        label="javac",
+        memory_limit_bytes=memory_limit_bytes,
+        output_max_bytes=output_max_bytes,
+    )
+
+
+def build_java_run_plan(
+    jdk: JdkInfo,
+    classpath: Path,
+    main_class: str,
+    *,
+    cwd: Path,
+    stdin_policy: InputPolicy = InputPolicy.INTERACTIVE,
+    timeout_s: float = 30.0,
+    memory_limit_bytes: Optional[int] = 512 * 1024 * 1024,
+    output_max_bytes: Optional[int] = 10 * 1024 * 1024,
+) -> RunPlan:
+    """Build a ``java -cp <classpath> <main_class>`` execution plan inside B9 limits."""
+    _validate_timeout(timeout_s)
+    return RunPlan(
+        executable=jdk.java_path,
+        args=("-cp", str(classpath), main_class),
+        cwd=str(cwd),
+        env_overrides={},
+        stdin_policy=stdin_policy,
+        timeout_s=timeout_s,
+        label="java",
+        memory_limit_bytes=memory_limit_bytes,
+        output_max_bytes=output_max_bytes,
+    )
+
+
+def build_java_quick_run_plan(
+    jdk: JdkInfo,
+    source: Path,
+    *,
+    cwd: Path,
+    stdin_policy: InputPolicy = InputPolicy.INTERACTIVE,
+    timeout_s: float = 30.0,
+    memory_limit_bytes: Optional[int] = 512 * 1024 * 1024,
+    output_max_bytes: Optional[int] = 10 * 1024 * 1024,
+) -> RunPlan:
+    """Single-file JEP 330 quick-run plan (``java Main.java``, JDK 11+)."""
+    _validate_timeout(timeout_s)
+    return RunPlan(
+        executable=jdk.java_path,
+        args=(str(source),),
+        cwd=str(cwd),
+        env_overrides={},
+        stdin_policy=stdin_policy,
+        timeout_s=timeout_s,
+        label="java",
+        memory_limit_bytes=memory_limit_bytes,
+        output_max_bytes=output_max_bytes,
+    )
+
+
+def build_node_run_plan(
+    node: NodeInfo,
+    source: Path,
+    *,
+    cwd: Path,
+    stdin_policy: InputPolicy = InputPolicy.INTERACTIVE,
+    timeout_s: float = 30.0,
+    memory_limit_bytes: Optional[int] = 512 * 1024 * 1024,
+    output_max_bytes: Optional[int] = 10 * 1024 * 1024,
+) -> RunPlan:
+    """Build a ``node <source>`` execution plan inside B9 sandbox limits."""
+    _validate_timeout(timeout_s)
+    return RunPlan(
+        executable=node.path,
+        args=(str(source),),
+        cwd=str(cwd),
+        env_overrides={},
+        stdin_policy=stdin_policy,
+        timeout_s=timeout_s,
+        label="node",
+        memory_limit_bytes=memory_limit_bytes,
+        output_max_bytes=output_max_bytes,
+    )
