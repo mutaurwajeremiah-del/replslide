@@ -58,6 +58,7 @@ from application.lesson_packager import PackageOptions, SlideInfo
 from application.lesson_template_service import LessonTemplateService
 from application.student_work_page import STUDENT_WORK_JS
 from application.submissions import QUIZ_VOTE_ROUTE, SUBMIT_MAX_BODY, SUBMIT_ROUTE, QuizService, SubmissionService
+from application.replay_video import ReplayVideoService
 from application.session_recorder import RecorderState, SessionRecorder
 from application.language_services import LanguageServices
 from application.math_tools import MathToolsMonitor
@@ -690,6 +691,14 @@ class WorkspaceController:
             job_factory=self._clip_jobs(),
         )
 
+        # R3-5: a recorded session as an MP4, with the same ffmpeg setting as Clip Studio.
+        self.replay_video = ReplayVideoService(
+            find_ffmpeg=self.clips._find,
+            publish=self.bus.publish,
+            gui_dispatch=self._gui_dispatch,
+            job_factory=self._clip_jobs(),
+        )
+
         self.extensions = ExtensionService(
             extensions_dir=self._paths.config_dir / "extensions",
             on_disabled_changed=lambda ids: self.settings.set("extensions.disabled_ids", list(ids)),
@@ -1004,6 +1013,13 @@ class WorkspaceController:
         from infrastructure.network.lan_info import qr_matrix
 
         return qr_matrix(text)
+
+    def slide_picture_for(self, label: str) -> str:
+        """The picture of a recorded slide, when the same deck is open; "" otherwise."""
+        for s in self.presentation.view_state().slides:
+            if label == f"Slide {s.index}" + (f": {s.title}" if s.title else ""):
+                return s.thumbnail_path if s.thumbnail_path and Path(s.thumbnail_path).is_file() else ""
+        return ""
 
     def _publish_student_work(self) -> None:
         self.bus.publish(self.submissions.view_state())
@@ -2958,6 +2974,8 @@ class WorkspaceController:
             self.stop_session_recording()  # P3-22: flush buffered replay events
         except Exception as exc:
             logger.debug("Session recording stop on shutdown ignored: %s", exc)
+        self.replay_video.cancel()
+        self.replay_video.join(10.0)
         self.lens.stop()  # P3-23: kills a tracing child (Job Object on Windows)
         self.share.stop()  # P3-24: never leave a server running
         try:

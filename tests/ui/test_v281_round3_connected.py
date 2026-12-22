@@ -324,6 +324,5 @@ def test_every_feature_module_is_reachable_from_the_app() -> None:
 
 # Built, but not reachable from the app yet. Remove a line when its feature is connected.
 NOT_CONNECTED_YET = {
-    "application.replay_video",
     "application.update_service",
 }
