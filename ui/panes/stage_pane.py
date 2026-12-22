@@ -387,13 +387,14 @@ class _StageCanvas(QWidget):
             return
 
         target = self.slide_viewport_rect()
+        blank_area = self.rect() if self.on_projector else target
 
         if st.blank is BlankKind.BLACK:
-            painter.fillRect(target, QColor(0, 0, 0))
+            painter.fillRect(blank_area, QColor(0, 0, 0))
             painter.end()
             return
         if st.blank is BlankKind.WHITE:
-            painter.fillRect(target, QColor(255, 255, 255))
+            painter.fillRect(blank_area, QColor(255, 255, 255))
             painter.end()
             return
 

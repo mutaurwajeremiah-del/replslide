@@ -963,6 +963,9 @@ class MainWindow(QMainWindow):
                 "compact",
             )
             self.controller.settings.set("appearance.bottom_panel_state", active_preset)
+            if self.v_splitter.sizes()[1] <= self.tokens.size("bottom_panel_min"):
+                # First opening since start-up: the splitter has no height to go back to yet.
+                self._apply_bottom_preset(active_preset)
 
     def _apply_bottom_preset(self, key: str) -> None:
         total = max(300, sum(self.v_splitter.sizes()))

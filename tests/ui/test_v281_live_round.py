@@ -96,3 +96,32 @@ def test_the_welcome_tip_names_something_that_is_on_the_home_screen(app) -> None
     dlg.deleteLater()
     assert "Try Sample Project" not in text
     assert "Samples" in text, "the Home screen's filter for the ready-made lessons"
+
+
+def test_the_first_run_opens_the_terminal_tall_enough_to_use(teacher_win) -> None:
+    """The first time it opened it got the bare minimum: the input box sat under the status bar."""
+    w = teacher_win
+    w.resize(1366, 768)
+    w.show()
+    QApplication.processEvents()
+    panel = w.bottom_panel
+    assert panel.is_collapsed, "a new teacher starts with it folded"
+    panel.select_tab("terminal")  # what Run does before any output arrives
+    QApplication.processEvents()
+    total = sum(w.v_splitter.sizes())
+    assert w.v_splitter.sizes()[1] >= int(total * 0.27) - 2
+
+
+def test_a_blanked_projector_is_blank_to_its_edges(teacher_win) -> None:
+    """The strips beside the slide kept their bluish glow, so the room still saw a lit screen."""
+    from dataclasses import replace
+
+    from contracts.enums import BlankKind, SessionState
+
+    canvas = teacher_win.stage_mode_window.canvas
+    canvas.resize(1600, 720)
+    for kind, colour in ((BlankKind.BLACK, "#000000"), (BlankKind.WHITE, "#ffffff")):
+        canvas.apply_state(replace(canvas._state, deck_name="Deck", slide_index=1, slide_count=2,
+                                   session_state=SessionState.RUNNING, blank=kind))
+        img = canvas.grab().toImage()
+        assert img.pixelColor(img.width() // 40, img.height() // 2).name() == colour
