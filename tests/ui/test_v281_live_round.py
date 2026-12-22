@@ -49,3 +49,50 @@ def test_pause_and_predict_shows_its_ampersand(teacher_win) -> None:
     for b in view.activity_buttons.values():
         assert "&" not in b.text().replace("&&", ""), b.text()
         assert "&&" not in b.accessibleName()
+
+
+def test_the_projector_slide_goes_edge_to_edge(teacher_win) -> None:
+    """The laptop pane's decorative margin was also taken off every side of the projector's slide."""
+    sm = teacher_win.stage_mode_window
+    sm.canvas.resize(1280, 720)
+    assert sm.canvas.slide_viewport_rect().getRect() == (0, 0, 1280, 720)
+    assert teacher_win.stage.canvas.slide_viewport_rect().x() > 0, "the laptop pane keeps its margin"
+
+
+def test_the_laptop_pane_shows_the_slide_while_powerpoint_is_on_the_projector(teacher_win, tmp_path) -> None:
+    """It was a dark box with "Live PowerPoint Slide Show"; the projector itself must not flash a finished slide."""
+    from dataclasses import replace
+
+    from PySide6.QtGui import QColor, QPixmap
+
+    from contracts.enums import BackendMode, SessionState, WindowMode
+
+    still = tmp_path / "slide.png"
+    pm = QPixmap(640, 360)
+    pm.fill(QColor("red"))
+    pm.save(str(still))
+
+    def middle(canvas) -> str:
+        canvas.resize(640, 400)
+        canvas.apply_state(replace(
+            canvas._state, deck_name="Deck", slide_index=1, slide_count=2, backend_mode=BackendMode.COM_LIVE,
+            session_state=SessionState.RUNNING, window_mode=WindowMode.ALIGNED, current_still_path=str(still)))
+        img = canvas.grab().toImage()
+        return img.pixelColor(img.width() // 2, img.height() // 4).name()
+
+    assert middle(teacher_win.stage.canvas) == "#ff0000"
+    assert middle(teacher_win.stage_mode_window.canvas) != "#ff0000"
+
+
+def test_the_welcome_tip_names_something_that_is_on_the_home_screen(app) -> None:
+    """It said to click 'Try Sample Project': that button only exists when there are no projects at all."""
+    from PySide6.QtWidgets import QLabel
+
+    from contracts.view_states import EnvironmentViewState
+    from ui.dialogs.system_dialogs import FirstRunNoticeDialog
+
+    dlg = FirstRunNoticeDialog(EnvironmentViewState())
+    text = " ".join(lab.text() for lab in dlg.findChildren(QLabel))
+    dlg.deleteLater()
+    assert "Try Sample Project" not in text
+    assert "Samples" in text, "the Home screen's filter for the ready-made lessons"

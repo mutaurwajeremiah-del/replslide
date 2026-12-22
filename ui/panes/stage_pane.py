@@ -74,6 +74,7 @@ class _StageCanvas(QWidget):
         self._muted_color = QColor(162, 172, 186)
         self._accent_color = QColor(120, 162, 255)
         self._cached_still_path = ""
+        self.on_projector = False  # the students' copy: edge to edge, and no still under a live show
         self._cached_pixmap: Optional[QPixmap] = None
         self._temp_slide: Optional[QPixmap] = None  # P3-26 whiteboard/image shown as a slide
 
@@ -265,7 +266,7 @@ class _StageCanvas(QWidget):
         """Compute centered 16:9 letterbox rectangle in widget-local logical coordinates."""
         w = max(1, self.width())
         h = max(1, self.height())
-        margin = 18 if w > 360 else 8
+        margin = 0 if self.on_projector else 18 if w > 360 else 8
         aw = max(1, w - 2 * margin)
         ah = max(1, h - 2 * margin)
         tw = aw
@@ -407,8 +408,10 @@ class _StageCanvas(QWidget):
             st.backend_mode is BackendMode.COM_LIVE
             and st.session_state is SessionState.RUNNING
             and st.window_mode is WindowMode.ALIGNED
+            and (self.on_projector or self._cached_pixmap is None)
         ):
-            # External aligned PowerPoint window covers target; draw subtle backing label underneath
+            # PowerPoint covers this. On the laptop it may be on the projector instead, so the slide's
+            # picture is drawn there (below); never on the projector, where it would flash hidden builds.
             painter.fillRect(target, QColor(18, 20, 26))
             painter.setPen(self._muted_color)
             painter.drawText(
@@ -549,6 +552,8 @@ class _StageCanvas(QWidget):
 
     def _paint_slide_frame(self, painter: QPainter, target: QRect) -> None:
         """Soft drop shadow and hairline border around the slide, like a projected sheet."""
+        if self.on_projector:
+            return
         painter.save()
         painter.setPen(Qt.PenStyle.NoPen)
         for i, alpha in enumerate((34, 22, 14, 8)):

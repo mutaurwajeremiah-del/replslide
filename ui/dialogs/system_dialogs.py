@@ -1021,7 +1021,7 @@ class FirstRunNoticeDialog(QDialog):
         tl = QHBoxLayout(tip)
         tl.setContentsMargins(14, 10, 14, 10)
         lbl = QLabel(
-            "Tip: Click 'Try Sample Project' on the Home screen to explore a ready-made sorting lesson."
+            "Tip: Click Samples on the Home screen and open one to explore a ready-made lesson."
             + chr(10) + chr(10)
             # R-068 execution disclaimer: nothing runs automatically, and code that does run
             # is not isolated from the user's files.

@@ -114,6 +114,7 @@ class StageModeWindow(QWidget):
         root.addWidget(self.body, 1)
 
         self.canvas = _StageCanvas(self.body)
+        self.canvas.on_projector = True
         self.canvas.set_reduced_motion(True)
         self.canvas.setMouseTracking(True)
         self.canvas.geometry_changed.connect(self._emit_alignment)

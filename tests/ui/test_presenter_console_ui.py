@@ -377,7 +377,7 @@ def test_scenes_set_both_screens_and_show_pressed(show) -> None:
     _boot, win, coord = show
     view = coord.view
     assert [b.text() for b in view.scene_buttons.values()] == ["Explain", "Show code", "Run it", "Board"]
-    assert [b.text() for b in view.activity_buttons.values()] == ["Poll", "Pause & Predict"]
+    assert [b.text().replace("&&", "&") for b in view.activity_buttons.values()] == ["Poll", "Pause & Predict"]
     assert view.scenes_group is not view.activities_group
     assert not any(b in view.scenes_group.findChildren(QAbstractButton) for b in view.activity_buttons.values())
 
