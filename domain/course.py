@@ -77,7 +77,9 @@ def parse_course_json(raw: str | Mapping[str, Any]) -> CourseSpec:
     if not isinstance(code, str) or not isinstance(term, str):
         raise ValueError("Course code and term must be strings.")
 
-    shared_raw = str(parsed.get("shared_assets_dir", "shared_assets"))
+    shared_raw = parsed.get("shared_assets_dir", "shared_assets")
+    if not isinstance(shared_raw, str):
+        raise ValueError("shared_assets_dir must be a string.")
     shared_safe = validate_safe_rel_path(shared_raw, what="shared_assets_dir")
 
     raw_lessons = parsed.get("lessons", [])
@@ -87,9 +89,16 @@ def parse_course_json(raw: str | Mapping[str, Any]) -> CourseSpec:
     for i, entry in enumerate(raw_lessons, start=1):
         if not isinstance(entry, Mapping):
             raise ValueError(f"Lesson entry {i} must be an object.")
-        lid = str(entry.get("lesson_id", "")).strip()
-        ltitle = str(entry.get("title", "")).strip()
-        lpath = str(entry.get("path", "")).strip()
+        raw_lid = entry.get("lesson_id", "")
+        raw_ltitle = entry.get("title", "")
+        raw_lpath = entry.get("path", "")
+        raw_last_taught = entry.get("last_taught_utc", "")
+        raw_notes = entry.get("notes", "")
+        if not all(isinstance(v, str) for v in (raw_lid, raw_ltitle, raw_lpath, raw_last_taught, raw_notes)):
+            raise ValueError(f"Lesson entry {i} string fields must be strings.")
+        lid = raw_lid.strip()
+        ltitle = raw_ltitle.strip()
+        lpath = raw_lpath.strip()
         week = entry.get("week", i)
         if not lid or not ltitle or not lpath:
             raise ValueError(f"Lesson entry {i} requires lesson_id, title, and path.")
@@ -107,8 +116,8 @@ def parse_course_json(raw: str | Mapping[str, Any]) -> CourseSpec:
                 title=ltitle,
                 path=lpath,
                 week=week,
-                last_taught_utc=str(entry.get("last_taught_utc", "")),
-                notes=str(entry.get("notes", "")),
+                last_taught_utc=raw_last_taught,
+                notes=raw_notes,
             )
         )
 
