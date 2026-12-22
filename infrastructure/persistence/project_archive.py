@@ -21,6 +21,7 @@ _EXCLUDED_PREFIXES: tuple[str, ...] = (
     ".pw/logs",
     ".build",
     ".venv",
+    "submissions",  # students' names and code: an exported project is often shared
 )
 
 

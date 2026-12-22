@@ -42,7 +42,7 @@ button,input{font:inherit}
 .ln .n{flex:0 0 auto;width:3.4em;padding-right:1em;text-align:right;color:#6e7681;user-select:none}.ln .t{flex:1 0 auto;padding-right:16px}
 .kw{color:var(--kw)}.ctl{color:var(--ctl)}.str{color:var(--str)}.com{color:var(--com)}.num{color:var(--num)}.type{color:var(--type)}.fn{color:var(--fn)}.pp{color:var(--pp)}.cst{color:var(--cst)}
 #chip{position:absolute;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));background:rgba(0,0,0,.55);color:#ddd;border-radius:999px;padding:4px 10px;font-size:12px;display:flex;gap:8px;align-items:center;pointer-events:none;transition:opacity .4s}
-#chip .dot{width:8px;height:8px;border-radius:50%;background:#3fb950}#chip.off .dot{background:#d29922}
+#chip .dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:#3fb950}#chip.off .dot{background:#d29922}
 #tools{position:absolute;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));display:flex;gap:6px}
 .round{width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.18);background:rgba(20,20,20,.72);color:#fff;font-size:18px;display:flex;align-items:center;justify-content:center}
 #modeBtn{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:none;width:auto;padding:0 14px;border-radius:22px;gap:6px;font-size:14px;font-weight:600}
@@ -67,7 +67,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px
 <h1>Classroom companion</h1><div class="mut">See the lecturer's slides and code on your phone.</div>
 <form id="f"><input id="pin" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" aria-label="6-digit PIN" placeholder="PIN">
 <button class="btn" type="submit">Join</button></form><p class="err" id="err" role="alert"></p>
-<p class="mut">Enter the PIN shown on the screen (6 digits). Nothing about you is stored: your browser gets a random session key that is forgotten when the lecturer stops sharing.</p>
+<p class="mut">Enter the PIN shown on the screen (6 digits). Nothing about you is stored unless you send in code: your browser gets a random session key that is forgotten when the lecturer stops sharing.</p>
 </div></div>
 <div id="app" aria-live="polite">
  <div id="panes" class="m-main">
@@ -75,7 +75,7 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px
   <div class="pane" id="p-second"></div>
  </div>
  <div id="chip"><span class="dot"></span><span id="pos">Connecting…</span></div>
- <div id="tools"><button class="round" id="moreBtn" aria-label="Notes and results" hidden>i</button><button class="round" id="fsBtn" aria-label="Full screen">&#x26F6;</button></div>
+ <div id="tools"><button class="round" id="moreBtn" aria-label="Notes and results" hidden>i</button><button class="round" id="fsBtn" aria-label="Full screen"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6V2h4M12 2h4v4M16 12v4h-4M6 16H2v-4"/></svg></button></div>
  <button class="round" id="modeBtn" aria-haspopup="true" aria-expanded="false"></button>
  <div id="modeMenu" role="menu"></div>
  <div id="invite" role="dialog" aria-live="assertive"><div id="inviteText"></div>

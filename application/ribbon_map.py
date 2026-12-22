@@ -264,6 +264,8 @@ CLASSROOM_TAB = RibbonTab(
         RibbonGroup("interactive", "Interactive", (
             _i("share.poll", "Poll", "bar-chart", "large"),
             _i("share.predict", "Pause & Predict", "timer", "large"),  # v2x-claude: A11 (3.1.13)
+            _i("share.quiz", "Quiz", "help-circle", "large"),
+            _i("share.submissions", "Student code", "file-code", "large"),
         ), priority=3),
         RibbonGroup("remote", "Remote", (
             _i("share.remote", "Remote", "mouse-pointer"),

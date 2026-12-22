@@ -400,8 +400,10 @@ class MainWindow(QMainWindow):
 
         self.share_ui = MainWindowShare(self)  # P3-24 Classroom Share indicator + dialogs
         from ui.polls import MainWindowPolls
+        from ui.dialogs.submissions_quiz_dialog import MainWindowStudentWork
 
         self.polls_ui = MainWindowPolls(self)  # P3-25 polls on the Stage
+        self.student_work = MainWindowStudentWork(self)  # R3-7 student code and quizzes
         from ui.pause_predict import MainWindowPredict  # v2x-claude: Pause & Predict (3.1.13)
 
         self.predict_ui = MainWindowPredict(self)
@@ -1592,6 +1594,10 @@ class MainWindow(QMainWindow):
                 self.lens_glue.toggle_breakpoint_at_cursor()
             elif cmd_id == "run.trace":
                 self.lens_glue.trace()
+            elif cmd_id == "share.submissions":
+                self.student_work.show("code")
+            elif cmd_id == "share.quiz":
+                self.student_work.show("quiz")
             elif cmd_id == "share.start":
                 self.share_ui.start()
             elif cmd_id == "share.stop":
@@ -3256,7 +3262,9 @@ class MainWindow(QMainWindow):
         )
         if dest:
             count = self.controller.export_project_zip(Path(dest))
-            self.toast.show_toast(f"Exported {count} project files to {Path(dest).name}.")
+            root = self.controller.projects.root
+            left_out = " Student code was left out." if root is not None and (root / "submissions").is_dir() else ""
+            self.toast.show_toast(f"Exported {count} project files to {Path(dest).name}.{left_out}")
 
     def _import_project_archive(self) -> None:
         zip_file, _ = QFileDialog.getOpenFileName(

@@ -343,6 +343,8 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("share.join_slide", "Show / Hide Class Join Slide", "Ctrl+Alt+J", "App", "always"),  # QR on the projector
     CommandSpec("share.poll", "Start Poll…", None, "Project", "project open"),  # P3-25
     CommandSpec("share.predict", "Pause & Predict…", "Ctrl+Shift+Q", "App", "always"),  # v2.1 A11 (3.1.13)
+    CommandSpec("share.submissions", "Student Code…", None, "Project", "project open"),  # R3-7
+    CommandSpec("share.quiz", "Class Quiz…", None, "Project", "project open"),  # R3-7
     CommandSpec("share.remote", "Connect Presenter Phone…", None, "Project", "project open"),  # presenter remote
     CommandSpec("share.remote_revoke", "Disconnect Presenter Phone", None, "App", "always"),  # presenter remote
     CommandSpec("tools.language_services", "Language Services…", None, "App", "always"),  # P3-28

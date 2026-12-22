@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import difflib
 import hmac
+import math
 import secrets
 import threading
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -19,16 +20,28 @@ from contracts.errors import PersistenceError
 from core.atomicio import atomic_write_text
 from domain.classroom_share import RateLimiter
 from domain.submissions import (
+    ALLOWED_SUBMISSION_EXTENSIONS,
     MAX_SUBMISSION_BYTES,
     CodeSubmission,
     QuizSession,
     QuizSpec,
+    clean_display_name,
     sanitize_student_id,
     sanitize_submission_filename,
+    student_folder,
 )
 
 SUBMIT_ROUTE = "/submit/code"
 QUIZ_VOTE_ROUTE = "/quiz/vote"
+# The code travels as JSON, where every quote, backslash and new line takes two characters.
+SUBMIT_MAX_BODY = 2 * MAX_SUBMISSION_BYTES + 8 * 1024
+SHOWN_FOLDER = "shown"  # submissions/shown/: the anonymous copies used in class
+
+
+@dataclass(frozen=True)
+class StudentWorkViewState:
+    accepting: bool = False
+    received: int = 0
 
 
 class SubmissionService:
@@ -47,7 +60,11 @@ class SubmissionService:
         clock: Callable[[], float],
         max_per_window: int = 5,
         window_s: float = 10.0,
+        suggest_filename: Callable[[], str] = lambda: "answer.txt",
+        on_change: Callable[[], None] = lambda: None,
     ) -> None:
+        self._suggest = suggest_filename
+        self._changed = on_change
         self._root_fn = project_root_fn
         self._clock = clock
         self._limiter = RateLimiter(max_per_window, window_s, clock)
@@ -56,6 +73,7 @@ class SubmissionService:
         self._session_code: str = ""
         self._open: bool = False
         self._items: Dict[str, CodeSubmission] = {}
+        self._earlier: Dict[str, CodeSubmission] = {}
         self._write_lock = threading.Lock()
         self._name_owner: Dict[str, str] = {}  # student id (lower case) -> token
         self._per_device: Dict[str, int] = {}
@@ -81,13 +99,27 @@ class SubmissionService:
             self._name_owner.clear()
             self._per_device.clear()
             self._limiter.clear()
-            return self._session_code
+            code = self._session_code
+        self._changed()
+        return code
+
+    def public_state(self) -> Optional[dict[str, Any]]:
+        """What a phone that joined with the PIN is told; nothing while closed."""
+        with self._lock:
+            return {"session": self._session_code, "suggest": self._suggest()} if self._open else None
+
+    def view_state(self) -> StudentWorkViewState:
+        with self._lock:
+            return StudentWorkViewState(self._open, len(self._items))
 
     def close_session(self) -> None:
         with self._lock:
+            was_open = self._open
             self._open = False
             self._session_code = ""
             self._limiter.clear()
+        if was_open:
+            self._changed()
 
     def handle_submit(self, client_ip: str, body: dict[str, Any], token: str) -> Tuple[int, dict[str, Any]]:
         """Validate and store a code submission (NEVER runs the code)."""
@@ -108,7 +140,8 @@ class SubmissionService:
             return 403, {"error": "Wrong session code."}
 
         try:
-            student_id = sanitize_student_id(str(body.get("student_id", "anon")))
+            typed = str(body.get("student_id", "anon"))
+            student_id = student_folder(typed)
             filename = sanitize_submission_filename(str(body.get("filename", "")))
         except ValueError as exc:
             return 400, {"error": str(exc)}
@@ -153,10 +186,13 @@ class SubmissionService:
                 atomic_write_text(dest_path, code_val)
             except (OSError, PersistenceError):
                 return 507, {"error": "The lecturer's computer could not save the file. Tell your lecturer."}
-            return self._record(root, session_id, student_id, dest_path, len(raw_bytes), client_ip, token)
+            got = self._record(root, session_id, student_id, dest_path, len(raw_bytes), client_ip, token, typed)
+        self._changed()
+        return got
 
     def _record(
-        self, root: Path, session_id: str, student_id: str, dest_path: Path, size: int, client_ip: str, token: str
+        self, root: Path, session_id: str, student_id: str, dest_path: Path, size: int, client_ip: str, token: str,
+        typed_name: str,
     ) -> Tuple[int, dict[str, Any]]:
         sub_id = secrets.token_hex(6)
         rel = str(dest_path.relative_to(Path(root).resolve())).replace("\\", "/")
@@ -168,6 +204,7 @@ class SubmissionService:
             rel_path=rel,
             size_bytes=size,
             received_utc=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            display_name=clean_display_name(typed_name) or student_id,
         )
         with self._lock:
             owner = self._name_owner.setdefault(student_id.lower(), token)
@@ -180,12 +217,53 @@ class SubmissionService:
         with self._lock:
             return list(self._items.values())
 
+    def sessions(self) -> List[str]:
+        """Sessions with saved work in this project, newest first."""
+        root = self._root_fn()
+        base = Path(root) / "submissions" if root is not None else None
+        if base is None or not base.is_dir():
+            return []
+        return sorted((p.name for p in base.iterdir() if p.is_dir() and p.name != SHOWN_FOLDER), reverse=True)
+
+    def list_session(self, session_id: str) -> List[CodeSubmission]:
+        """This session's work, or an earlier session's read back from the project folder."""
+        root = self._root_fn()
+        if session_id == self._session_id or root is None:
+            return self.list_submissions()
+        root = Path(root).resolve()
+        found = []
+        for p in (root / "submissions" / session_id).glob("*/*"):
+            if p.suffix.lower() not in ALLOWED_SUBMISSION_EXTENSIONS or not p.is_file():
+                continue
+            st = p.stat()
+            rel = p.relative_to(root).as_posix()
+            when = datetime.fromtimestamp(st.st_mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            found.append(CodeSubmission(rel, session_id, p.parent.name, p.name, rel, st.st_size, when,
+                                        display_name=p.parent.name))
+        found.sort(key=lambda s: (s.received_utc, s.rel_path))
+        with self._lock:
+            self._earlier = {s.sub_id: s for s in found}
+        return found
+
+    def copy_for_class(self, sub_id: str) -> str:
+        """Copy one submission to a file that does not name the student; returns its project path."""
+        source = self._resolve_item(sub_id)
+        root = Path(self._root_fn() or "").resolve()
+        n = 1
+        while (folder := root / "submissions" / SHOWN_FOLDER / f"answer-{n}").exists():
+            n += 1
+        folder.mkdir(parents=True)
+        # Java needs its file to be named after the class; anything else gets a neutral name.
+        name = source.name if source.suffix.lower() == ".java" else f"answer-{n}{source.suffix.lower()}"
+        atomic_write_text(folder / name, source.read_text(encoding="utf-8", errors="replace"))
+        return (folder / name).relative_to(root).as_posix()
+
     def _resolve_item(self, sub_id: str) -> Path:
         root = self._root_fn()
         if root is None:
             raise FileNotFoundError("No project open.")
         with self._lock:
-            item = self._items.get(sub_id)
+            item = self._items.get(sub_id) or self._earlier.get(sub_id)
         if item is None:
             raise KeyError(sub_id)
         p = (Path(root).resolve() / item.rel_path).resolve()
@@ -209,12 +287,81 @@ class SubmissionService:
 class QuizService:
     """Runs a multi-question quiz (loaded from ``conceptest_poll.json``) over Classroom Share."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, clock: Callable[[], float] = lambda: 0.0,
+                 on_change: Callable[[], None] = lambda: None) -> None:
         self.session: Optional[QuizSession] = None
+        self._clock = clock
+        self._changed = on_change
+        self._quiz_id = ""  # a phone still showing an older quiz cannot vote in this one
+        self.started = False
+        self._revealed: set[int] = set()
+        self._shown_at: Dict[int, float] = {}
+        self._lock = threading.RLock()
 
     def load_spec(self, spec: QuizSpec) -> QuizSession:
-        self.session = QuizSession(spec=spec, current_index=0, open=True)
+        with self._lock:
+            self.session = QuizSession(spec=spec, current_index=0, open=True)
+            self._quiz_id, self.started = secrets.token_hex(4), False
+            self._revealed.clear()
+            self._shown_at.clear()
+        self._changed()
         return self.session
+
+    # -- running it in class
+    def start(self) -> None:
+        """Put the first question on the phones."""
+        with self._lock:
+            if self.session is None:
+                raise ValueError("Open a quiz first.")
+            self.started, self.session.open, self.session.current_index = True, True, 0
+            self._shown_at = {0: self._clock()}
+        self._changed()
+
+    @property
+    def revealed(self) -> bool:
+        return self.session is not None and self.session.current_index in self._revealed
+
+    def reveal(self) -> None:
+        """Show the answer and the totals; the question then takes no more votes."""
+        with self._lock:
+            if self.session is not None and self.started:
+                self._revealed.add(self.session.current_index)
+        self._changed()
+
+    def remaining_s(self) -> Optional[int]:
+        """Seconds left for the question on the screen; None when it has no time limit."""
+        s = self.session
+        limit = s.spec.questions[s.current_index].timer_s if s is not None and self.started else 0
+        if not limit:
+            return None
+        return max(0, math.ceil(limit - (self._clock() - self._shown_at.get(s.current_index, self._clock()))))
+
+    def public_state(self) -> Optional[Dict[str, Any]]:
+        """The question a phone may see. The right answer and totals go out only once revealed."""
+        with self._lock:
+            s = self.session
+            if s is None or not self.started or not s.open:
+                return None
+            i, q, left = s.current_index, s.spec.questions[s.current_index], self.remaining_s()
+            out: Dict[str, Any] = {"id": self._quiz_id, "index": i, "total": len(s.spec.questions),
+                                   "question": q.question, "options": list(q.options), "remaining": left,
+                                   "revealed": self.revealed, "open": not self.revealed and left != 0}
+            if self.revealed:
+                out.update(counts=s.summary()["questions"][i]["counts"], correct=q.correct_index,
+                           explanation=q.explanation)
+            return out
+
+    def post_vote(self, body: dict[str, Any], token: str, _address: str = "") -> Tuple[int, dict[str, Any]]:
+        """A vote from a phone (server thread)."""
+        with self._lock:
+            state = self.public_state()
+            if state is None or body.get("quiz") != self._quiz_id:
+                return 409, {"error": "This quiz has ended."}
+            if not state["open"]:
+                return 409, {"error": "This question has closed."}
+            got = self.handle_vote(body, token)
+        self._changed()
+        return got
 
     def load_from_poll_json(self, path: Path, *, title: str = "Classroom Quiz") -> QuizSession:
         return self.load_spec(QuizSpec.from_conceptest_poll_json(Path(path), title=title))
@@ -230,13 +377,19 @@ class QuizService:
     def advance(self, delta: int = 1) -> int:
         if self.session is None:
             return 0
-        n = len(self.session.spec.questions)
-        self.session.current_index = max(0, min(n - 1, self.session.current_index + delta))
+        with self._lock:
+            n = len(self.session.spec.questions)
+            self.session.current_index = max(0, min(n - 1, self.session.current_index + delta))
+            self._shown_at.setdefault(self.session.current_index, self._clock())
+        self._changed()
         return self.session.current_index
 
     def close(self) -> None:
-        if self.session is not None:
+        """End the quiz; its results stay for export."""
+        if self.session is not None and (self.session.open or self.started):
             self.session.open = False
+            self.started = False
+            self._changed()
 
     def summary(self) -> Dict[str, Any]:
         if self.session is None:

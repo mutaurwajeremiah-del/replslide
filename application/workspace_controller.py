@@ -36,7 +36,7 @@ from application.extension_service import ExtensionService
 from application.execution_lens import ExecutionLensService
 from application.classroom_page import render_page
 from application.polls import POLL_JS, PollService
-from application.classroom_share import ClassroomShareService
+from application.classroom_share import ClassroomShareService, ShareViewState
 from application.clip_studio import ClipExportService, suggest_scenes
 from application.find_in_project import SearchHit, search_project
 from application.preflight_service import PreflightFacts
@@ -56,6 +56,8 @@ from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
 from application.lesson_packager import PackageOptions, SlideInfo
 from application.lesson_template_service import LessonTemplateService
+from application.student_work_page import STUDENT_WORK_JS
+from application.submissions import QUIZ_VOTE_ROUTE, SUBMIT_MAX_BODY, SUBMIT_ROUTE, QuizService, SubmissionService
 from application.session_recorder import RecorderState, SessionRecorder
 from application.language_services import LanguageServices
 from application.math_tools import MathToolsMonitor
@@ -617,7 +619,7 @@ class WorkspaceController:
         self.share = ClassroomShareService(
             server_factory=self._make_share_server,
             build_snapshot=self._share_snapshot,
-            page=lambda: render_page(POLL_JS),
+            page=lambda: render_page(POLL_JS + STUDENT_WORK_JS),
             clock=self._clock.monotonic,
             scheduler=self._scheduler,
             publish=self.bus.publish,
@@ -631,6 +633,22 @@ class WorkspaceController:
             gui_dispatch=self._gui_dispatch,
             results_path=lambda: (self.projects.root / ".pw" / "poll_results.jsonl") if self.projects.root else None,
         )
+        # R3-7: students hand in code and answer quizzes on the same page, only while the lecturer allows it.
+        self.submissions = SubmissionService(
+            lambda: None if self.projects._read_only else self.projects.root,
+            clock=self._clock.monotonic,
+            suggest_filename=self._suggested_hand_in_name,
+            on_change=lambda: self._gui_dispatch(self._publish_student_work),
+        )
+        self.quizzes = QuizService(clock=self._clock.monotonic,
+                                   on_change=lambda: self._gui_dispatch(self._publish_student_work))
+        self.share.routes = {
+            SUBMIT_ROUTE: (lambda body, token, address: self.submissions.handle_submit(address, body, token),
+                           SUBMIT_MAX_BODY),
+            QUIZ_VOTE_ROUTE: (self.quizzes.post_vote, 1024),
+        }
+        self.share.snapshot_parts = {"submit": self.submissions.public_state, "quiz": self.quizzes.public_state}
+        self.bus.subscribe(ShareViewState, self._stop_student_work_with_share)
         # v2x-claude: Pause & Predict (Build File 3.1.13) on top of the poll; totals only.
         from application.pause_predict import PredictService
         from application.polls import PollViewState
@@ -986,6 +1004,19 @@ class WorkspaceController:
         from infrastructure.network.lan_info import qr_matrix
 
         return qr_matrix(text)
+
+    def _publish_student_work(self) -> None:
+        self.bus.publish(self.submissions.view_state())
+
+    def _stop_student_work_with_share(self, st: ShareViewState) -> None:
+        if not st.active:
+            self.submissions.close_session()
+            self.quizzes.close()
+
+    def _suggested_hand_in_name(self) -> str:
+        manifest = self.projects.manifest
+        language = str(getattr(manifest, "language", "") or "")
+        return {"python": "answer.py", "c": "answer.c", "cpp": "answer.cpp"}.get(language, "answer.txt")
 
     def _share_snapshot(self, opts):
         from domain.classroom_share import (
