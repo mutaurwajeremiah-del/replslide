@@ -2946,6 +2946,7 @@ class WorkspaceController:
             if bench.is_alive():
                 logger.warning("Benchmark worker did not stop within 5 s of shutdown.")
         self._persist_last_slide()
+        self._save_breakpoints()
         self.presentation.shutdown()
         if self._autosave is not None:
             # Like close_project: a snapshot timer firing after the project closed raised

@@ -355,7 +355,7 @@ RUN_MENU: tuple[MenuEntry, ...] = (
         "run.build",
         "Build",
         "hammer",
-        description="Compile C, C++ or Java without running to check for errors and warnings.",
+        description="Compile without running to check for errors.",
     ),
     MenuEntry(
         "run.stop",
@@ -374,7 +374,7 @@ RUN_MENU: tuple[MenuEntry, ...] = (
         "run.toggle_breakpoint",
         "Toggle Breakpoint",
         "circle",
-        description="Mark this line so Continue in Execution Lens stops here.",
+        description="Make Continue stop at this line.",
     ),
     MenuEntry(
         "run.clear_console",

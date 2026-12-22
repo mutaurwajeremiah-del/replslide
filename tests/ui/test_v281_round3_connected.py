@@ -110,6 +110,16 @@ def test_breakpoint_follows_its_line_while_editing(teacher_win) -> None:
     assert ed.line_area.breakpoints == {3}
 
 
+def test_moved_breakpoint_is_kept_when_quitting_with_the_project_open(teacher_win) -> None:
+    w = teacher_win
+    _open(w, "src/loop.py", LOOP)
+    _click_gutter(w, 3)
+    QTextCursor(w.workbench.editor.document()).insertText("# a new first line\n")
+    saved = w.controller.projects.root / ".pw" / "breakpoints.json"
+    w.controller.shutdown()
+    assert json.loads(saved.read_text(encoding="utf-8")) == {"src/loop.py": [4]}
+
+
 def test_f9_toggles_a_breakpoint_from_the_keyboard(teacher_win) -> None:
     w = teacher_win
     _open(w, "src/loop.py", LOOP)
