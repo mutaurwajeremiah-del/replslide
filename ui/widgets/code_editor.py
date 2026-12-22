@@ -517,6 +517,7 @@ class CodeEditor(QPlainTextEdit):
         file load (live check 2026-12-10: Close Project, open it again, crash). So the change
         handler waits until the new document is complete."""
         self._replacing_text = True
+        self.line_area.set_breakpoints(set())  # they belong to the old text; the owner sets the new ones
         try:
             super().setPlainText(text)
         finally:
@@ -528,6 +529,7 @@ class CodeEditor(QPlainTextEdit):
         if getattr(self, "_replacing_text", False):
             return
         self._cached_revision = -1
+        self.line_area.follow_text()
         self.revision_changed.emit(self.document().revision())
         self._notify_machine()
         self._update_extra_selections()

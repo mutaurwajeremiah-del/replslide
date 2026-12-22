@@ -30,11 +30,12 @@ def test_file_run_help_dropdowns_follow_the_spec_structure() -> None:
     assert top == ["New", "Open", "Save", "Save All", "Attach", "Import Image…", "Export", "Close Project",
                    "Move Active File to Recycle Bin", "Settings…", "Quit"]
     new = next(e for e in rm.FILE_MENU if e.label == "New")
-    assert [c.command_id for c in new.children] == ["file.new_project", "file.new_file", "file.new_from_template"]
+    assert [c.command_id for c in new.children] == ["file.new_project", "file.new_file", "file.new_from_template", "file.new_course"]
     trash = next(e for e in rm.FILE_MENU if e.command_id == rm.SPECIAL_TRASH_FILE)
     assert trash.danger
     assert [e.command_id for e in rm.RUN_MENU if e.command_id != "-"] == [
-        "run.run", "run.build", "run.stop", "run.trace", "run.clear_console", "run.select_toolchain"]
+        "run.run", "run.build", "run.stop", "run.trace", "run.toggle_breakpoint",
+        "run.clear_console", "run.select_toolchain"]
     assert {e.command_id for e in rm.HELP_MENU} >= {"help.help", "help.focus_tip", "help.about",
                                                     "help.restore_samples", "tools.diagnostic_report"}
 

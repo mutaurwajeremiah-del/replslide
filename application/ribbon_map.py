@@ -317,9 +317,11 @@ FILE_MENU: tuple[MenuEntry, ...] = (
         MenuEntry("file.new_project", "Project…", "folder-open"),
         MenuEntry("file.new_file", "File…", "file-code"),
         MenuEntry("file.new_from_template", "From template…", "layout-grid"),
+        MenuEntry("file.new_course", "Course…", "book-open"),
     )),
     MenuEntry("", "Open", "folder-open", children=(
         MenuEntry("file.open_project", "Project…", "folder-open"),
+        MenuEntry("file.open_course", "Course…", "book-open"),
         MenuEntry(SPECIAL_RECENTS, "Recent projects"),
     )),
     MenuEntry("file.save", "Save", "save"),
@@ -367,6 +369,12 @@ RUN_MENU: tuple[MenuEntry, ...] = (
         "Trace with Execution Lens",
         "eye",
         description="Run step-by-step and record variable changes in Execution Lens.",
+    ),
+    MenuEntry(
+        "run.toggle_breakpoint",
+        "Toggle Breakpoint",
+        "circle",
+        description="Mark this line so Continue in Execution Lens stops here.",
     ),
     MenuEntry(
         "run.clear_console",

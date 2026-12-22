@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QWidget
 
 
@@ -8,6 +9,7 @@ class LineNumberArea(QWidget):
     """Gutter child that delegates width and painting to its editor."""
 
     breakpoint_toggled = Signal(int)
+    breakpoints_moved = Signal()  # editing above a breakpoint moved it to another line
 
     def __init__(self, editor: QWidget) -> None:
         """Attach the gutter to an editor implementing the gutter callbacks."""
@@ -15,6 +17,7 @@ class LineNumberArea(QWidget):
         self._editor = editor
         self._markers: dict[int, str] = {}
         self._breakpoints: set[int] = set()
+        self._anchors: list[QTextCursor] = []  # Qt moves these with the text as it is edited
         self.setObjectName("lineNumberArea")
         self.setAccessibleName("Line number gutter")
 
@@ -38,8 +41,19 @@ class LineNumberArea(QWidget):
 
     def set_breakpoints(self, lines: set[int]) -> None:
         """Replace 1-based breakpoint line numbers and repaint the gutter."""
-        self._breakpoints = {int(x) for x in lines if int(x) >= 1}
+        doc = self._editor.document()  # type: ignore[attr-defined]
+        self._breakpoints = {int(x) for x in lines if 1 <= int(x) <= doc.blockCount()}
+        self._anchors = [QTextCursor(doc.findBlockByNumber(n - 1)) for n in sorted(self._breakpoints)]
         self.update()
+
+    def follow_text(self) -> None:
+        """After an edit, keep every breakpoint on the line of code it was set on."""
+        if not self._anchors:
+            return
+        moved = {a.blockNumber() + 1 for a in self._anchors}
+        if moved != self._breakpoints:
+            self.set_breakpoints(moved)
+            self.breakpoints_moved.emit()
 
     @property
     def breakpoints(self) -> set[int]:
@@ -50,13 +64,8 @@ class LineNumberArea(QWidget):
         ln = int(line)
         if ln < 1:
             return False
-        if ln in self._breakpoints:
-            self._breakpoints.remove(ln)
-            added = False
-        else:
-            self._breakpoints.add(ln)
-            added = True
-        self.update()
+        added = ln not in self._breakpoints
+        self.set_breakpoints(self._breakpoints ^ {ln})
         self.breakpoint_toggled.emit(ln)
         return added
 

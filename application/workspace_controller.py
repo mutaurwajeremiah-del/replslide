@@ -55,6 +55,7 @@ from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode, l
 from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
 from application.lesson_packager import PackageOptions, SlideInfo
+from application.lesson_template_service import LessonTemplateService
 from application.session_recorder import RecorderState, SessionRecorder
 from application.language_services import LanguageServices
 from application.math_tools import MathToolsMonitor
@@ -116,6 +117,7 @@ from domain.language_profile import LanguageProfile, LanguageRegistry
 from domain.manifest_schema import _is_safe_project_relative
 from domain.project import UiState
 from domain.whiteboard import WhiteboardDoc, load_board, save_board
+from domain.workspace_types import workspace_type
 from infrastructure.analysis.completion_engine import CompletionEngine
 from infrastructure.analysis.reference_compare import compare as compare_with_reference
 from infrastructure.analysis.reference_index import IndexedReference, ReferenceStore
@@ -596,6 +598,9 @@ class WorkspaceController:
         self.recorder: Optional[SessionRecorder] = None
         self.bus.subscribe(PresentationViewState, self._timeline_on_presentation)
         self.bus.subscribe(RunViewState, self._timeline_on_run)
+
+        self.lesson_templates = LessonTemplateService()
+        self._template_starter: Optional[Tuple[str, str]] = None
 
         # P3-23 Execution Lens: trace in a child process, then step through the recording.
         self.lens = ExecutionLensService(
@@ -1215,10 +1220,45 @@ class WorkspaceController:
     def check_cloud_sync_warning(self, path: Path) -> Optional[str]:
         return detect_cloud_sync(path)
 
-    def create_project(self, spec: ProjectSpec) -> OpenResult:
-        res = self.projects.create(spec)
+    def create_project(self, spec: ProjectSpec, *, lesson_template: str = "", topic: str = "") -> OpenResult:
+        """Create and open a project, optionally filled from a lesson template (R3-1)."""
+        notes: list[str] = []
+        if lesson_template:
+            # Prepared before anything is created, so a bad template leaves nothing half made.
+            uses_code = workspace_type(spec.workspace_type).uses_code
+            template = self.lesson_templates.get(lesson_template)
+            if template is not None and uses_code and template.language:
+                spec = replace(spec, language=template.language)
+            for rel, text in self.lesson_templates.render(lesson_template, topic=topic, project_name=spec.name):
+                if rel.startswith("notes/"):
+                    notes.append(text.strip())
+                elif uses_code:
+                    self._template_starter = (rel.rsplit("/", 1)[-1], text)
+        try:
+            res = self.projects.create(spec)
+        finally:
+            self._template_starter = None
+        if notes and self.projects.root is not None:
+            # The Notes pane shows this one file, so all of the template's notes go there.
+            atomic_write_text(self.projects.root / "notes" / "notes.md", "\n\n".join(notes) + "\n")
         self._after_project_activated()
         return res
+
+    def set_breakpoints(self, key: str, lines: set[int]) -> None:
+        """Remember a file's breakpoints, now and for the next time the project is opened."""
+        self.lens.set_breakpoints(key, lines)
+        self._save_breakpoints()
+
+    def _save_breakpoints(self) -> None:
+        root = self.projects.root
+        if root is None or self.projects._read_only:
+            return
+        if not self.lens.has_breakpoints and not (root / ".pw" / "breakpoints.json").exists():
+            return
+        try:
+            self.lens.save_breakpoints(root)
+        except (OSError, AppError):
+            logger.warning("Breakpoints could not be saved", exc_info=True)
 
     def open_project(self, root: Path) -> OpenResult:
         res = self.projects.open(root)
@@ -1399,6 +1439,8 @@ class WorkspaceController:
         self.tabs = TabController()
         self.diagnostics = DiagnosticStore()
         self._load_diagnostic_marks(root)
+        self.lens.clear()
+        self.lens.load_breakpoints(root)
         self._last_slide_seen = None
         self.references = ReferenceStore()
         self.completion_engine = CompletionEngine(self.references)
@@ -1726,6 +1768,9 @@ class WorkspaceController:
         if self.share.active:
             self.share.stop("Classroom Share stopped because the project closed.")
         self._persist_last_slide()
+        self._save_breakpoints()
+        self.lens.clear()  # a trace belongs to the project it was recorded in
+        self.lens.clear_breakpoints()
         if self.execution.view_state().state in (RunState.COMPILING, RunState.RUNNING):
             self.execution.stop()
         self.presentation.close_deck()
@@ -2338,6 +2383,8 @@ class WorkspaceController:
             self.recorder.on_whiteboard()
 
     def _starter_for_language(self, language_id: str) -> Optional[Tuple[str, str]]:
+        if self._template_starter is not None:
+            return self._template_starter  # R3-1: the lesson template brings its own first file
         if not language_id:
             return None
         try:

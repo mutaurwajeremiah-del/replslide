@@ -143,12 +143,10 @@ class ExecutionLensPanel(QWidget):
         step = st.step
         if ready and step is not None:
             text = f"Step {st.pos + 1} / {st.count} · line {step.line} in {step.func}()"
-            if st.hit_count > 0:
+            if st.message:
+                text += f" · {st.message}"
+            elif st.hit_count:
                 text += f" · hit {st.hit_count}"
-            if st.message and st.pos == 0:
-                text += f" · {st.message}"
-            elif st.message.startswith("Line ") or st.message.startswith("Breakpoint"):
-                text += f" · {st.message}"
         else:
             text = st.message if st.state is not LensState.IDLE else ""
         self.lbl_pos.setText(text)
@@ -189,6 +187,10 @@ class MainWindowLens:
         p.step_over_requested.connect(c.lens.step_over)
         p.reset_requested.connect(c.lens.reset)
         p.continue_requested.connect(c.lens.continue_to_breakpoint)
+        self.gutter = window.workbench.editor.line_area
+        self._gutter_shows: object = None
+        self.gutter.breakpoint_toggled.connect(self._on_breakpoint_toggled)
+        self.gutter.breakpoints_moved.connect(self._on_breakpoints_moved)
         p.run_to_cursor_requested.connect(self.run_to_cursor)
         p.set_colors(chrome.current_colors())
         c.bus.subscribe(LensViewState, self.apply)
@@ -196,6 +198,31 @@ class MainWindowLens:
     def trace(self) -> bool:
         self.w.bottom_panel.tool_page_requested.emit("lens")  # v2.0: a Lab tool tab
         return self.w.controller.trace_active_file()
+
+    # -- breakpoints (R3-6): the gutter shows the active file's, the lens service keeps them all
+    def on_editor_state(self, state) -> None:
+        """Another file, or reloaded text, is in the editor: show that file's breakpoints."""
+        showing = (state.active_path, state.buffer_epoch)
+        if showing != self._gutter_shows:
+            self._gutter_shows = showing
+            self.gutter.set_breakpoints(self.w.controller.lens.breakpoints_for(state.active_path or ""))
+
+    def _on_breakpoint_toggled(self, line: int) -> None:
+        c = self.w.controller
+        key = c.tabs.active
+        if not key or not c.lens.can_trace(key):
+            self.gutter.set_breakpoints(set())
+            self.w.toast.show_toast("Breakpoints work in Python, C and C++ files, the ones Execution Lens can step through.")
+            return
+        c.set_breakpoints(key, self.gutter.breakpoints)
+
+    def _on_breakpoints_moved(self) -> None:
+        c = self.w.controller
+        if c.tabs.active:
+            c.lens.set_breakpoints(c.tabs.active, self.gutter.breakpoints)  # written on the next toggle or on close
+
+    def toggle_breakpoint_at_cursor(self) -> None:
+        self.gutter.toggle_breakpoint(self.w.workbench.editor.textCursor().blockNumber() + 1)
 
     def run_to_cursor(self) -> bool:
         line = self.w.workbench.editor.textCursor().blockNumber() + 1

@@ -108,6 +108,7 @@ from ui.labels.workflow import (
 )
 from ui.file_colors import FileColors
 from domain.workspace_types import workspace_type
+from ui.dialogs import course_view
 from ui.dialogs import (
     AboutLicensesDialog,
     BenchmarkDialog,
@@ -1583,6 +1584,12 @@ class MainWindow(QMainWindow):
                 self.replay.add_chapter()
             elif cmd_id == "session.replay":
                 self.replay.open_replay()
+            elif cmd_id == "file.new_course":
+                course_view.new_course(self)
+            elif cmd_id == "file.open_course":
+                course_view.open_course(self)
+            elif cmd_id == "run.toggle_breakpoint":
+                self.lens_glue.toggle_breakpoint_at_cursor()
             elif cmd_id == "run.trace":
                 self.lens_glue.trace()
             elif cmd_id == "share.start":
@@ -1761,6 +1768,7 @@ class MainWindow(QMainWindow):
 
     def _on_editor_state(self, state: EditorViewState) -> None:
         self.workbench.apply_editor_state(state, self.controller.buffer_text)
+        self.lens_glue.on_editor_state(state)
         self.lbl_caret.setText(f"Ln {state.caret.line}, Col {state.caret.col}")
         self.complexity_hints.on_editor_state(state)
         if state.active_path != getattr(self, "_caption_active", None):
@@ -3051,7 +3059,9 @@ class MainWindow(QMainWindow):
             if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.project_spec is not None:
                 if not self._leave_current_project():
                     return
-                res = self.controller.create_project(dlg.project_spec)
+                res = self.controller.create_project(
+                    dlg.project_spec, lesson_template=dlg.selected_template_id(), topic=dlg.selected_topic()
+                )
                 if dlg.template_id:
                     from application.samples_and_templates import materialize_template
 

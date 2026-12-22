@@ -229,6 +229,8 @@ class CommandSpec(NamedTuple):
 COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("file.new_project", "New Project…", "Ctrl+N", "App", "always"),
     CommandSpec("file.open_project", "Open Project…", "Ctrl+O", "App", "always"),
+    CommandSpec("file.new_course", "New Course…", None, "App", "always"),  # R3-2
+    CommandSpec("file.open_course", "Open Course…", None, "App", "always"),  # R3-2
     CommandSpec("file.close_project", "Close Project", "Ctrl+Shift+W", "Project", "project open"),
     CommandSpec("file.new_file", "New File", "Ctrl+Shift+N", "Project", "project open"),
     CommandSpec("file.save", "Save", "Ctrl+S", "Editor", "active buffer dirty"),
@@ -335,6 +337,7 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("session.add_chapter", "Add Replay Chapter…", None, "Project", "project open"),  # P3-22
     CommandSpec("session.replay", "Session Replay…", None, "Project", "project open"),  # P3-22
     CommandSpec("run.trace", "Trace with Execution Lens", None, "Run", "project open"),  # P3-23
+    CommandSpec("run.toggle_breakpoint", "Toggle Breakpoint", "F9", "Editor", "project open"),  # R3-6
     CommandSpec("share.start", "Start Classroom Share…", None, "Project", "project open"),  # P3-24
     CommandSpec("share.stop", "Stop Classroom Share", None, "App", "always"),  # P3-24
     CommandSpec("share.join_slide", "Show / Hide Class Join Slide", "Ctrl+Alt+J", "App", "always"),  # QR on the projector
