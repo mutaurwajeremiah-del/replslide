@@ -134,9 +134,9 @@ def test_presentation_blank_sorter_notes_and_running_rules() -> None:
 
 
 def test_run_build_run_and_stop_matrix() -> None:
-    assert enablement_for("run.build", AppSnapshot(active_is_c=True)).reason == "No compiler found."
-    assert enablement_for("run.build", AppSnapshot(toolchain_ok=True)).reason == "Select a C file."
-    ready_c = AppSnapshot(active_is_c=True, toolchain_ok=True)
+    assert enablement_for("run.build", AppSnapshot(active_is_buildable=True)).reason == "No compiler found."
+    assert enablement_for("run.build", AppSnapshot(toolchain_ok=True)).reason == "Select a C, C++ or Java file."
+    ready_c = AppSnapshot(active_is_buildable=True, toolchain_ok=True)
     assert enablement_for("run.build", ready_c).enabled
     compiling = replace(ready_c, run=RunViewState(state=RunState.COMPILING))
     assert enablement_for("run.build", compiling).reason == "A run is already in progress."

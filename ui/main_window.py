@@ -1954,6 +1954,10 @@ class MainWindow(QMainWindow):
             stmt = f'print("{line}")'
         elif path.endswith((".cpp", ".cc", ".cxx", ".hpp")):
             stmt = f'std::cout << "{line}" << std::endl;'
+        elif path.endswith(".java"):
+            stmt = f'System.out.println("{line}");'
+        elif path.endswith((".js", ".mjs", ".cjs")):
+            stmt = f'console.log("{line}");'
         else:
             stmt = f'printf("{line}\\n");'
         cur = ed.textCursor()
@@ -2018,6 +2022,9 @@ class MainWindow(QMainWindow):
             tip_lines.append(f"C/C++: {env.c_compiler.name} {env.c_compiler.version}")
         if env.python.found:
             tip_lines.append(f"Python: {env.python.version}")
+        for name, tool in (("Java", env.jdk), ("Node.js", env.node)):
+            if tool is not None and tool.found:
+                tip_lines.append(f"{name}: {tool.version}")
         self.btn_toolchain.setToolTip("\n".join(tip_lines + ["Click to choose a toolchain."]))
         self._refresh_shell_chips()  # v2x-neon:
         self._refresh_enablement()
@@ -3189,7 +3196,7 @@ class MainWindow(QMainWindow):
         name, ok = QInputDialog.getText(
             self,
             "New Source File",
-            "Enter filename inside src/ (e.g. helper.c, demo.cpp, script.py):",
+            "Enter filename inside src/ (e.g. helper.c, demo.cpp, script.py, Main.java, app.js):",
         )
         if ok and name.strip():
             self.controller.create_source_file(name.strip())
@@ -4108,7 +4115,7 @@ class MainWindow(QMainWindow):
                     dest = self.controller.import_image(p)
                     self.workbench.set_images(self.controller.project_images(), select_path=dest)
                     self.workbench.set_mode(WorkbenchMode.IMAGE)
-                elif suf in (".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".py"):
+                elif suf in (".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".py", ".java", ".js", ".mjs", ".cjs"):
                     self.controller.open_file(str(p), activate=True)
                 event.acceptProposedAction()
             except AppError as exc:

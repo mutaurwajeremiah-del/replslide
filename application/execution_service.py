@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Mapping, Optional, Protocol, Sequence, Tuple
 
@@ -38,14 +38,21 @@ from infrastructure.execution.output_pipeline import (
 from infrastructure.execution.run_plan import (
     CompilerInfo,
     InterpreterInfo,
+    JdkInfo,
+    NodeInfo,
     RunPlan,
     build_c_compile_plan,
     build_c_run_plan,
     build_cpp_compile_plan,
+    build_java_compile_plan,
+    build_java_run_plan,
+    build_node_run_plan,
     build_output_path,
     build_python_plan,
     command_preview,
     derive_cpp_compiler,
+    detect_java_main_class,
+    java_source_root,
 )
 from infrastructure.execution.run_state import (
     RunStateMachine,
@@ -55,6 +62,12 @@ from infrastructure.execution.run_state import (
 from infrastructure.execution.toolchain import ToolchainDetector
 
 logger = logging.getLogger(__name__)
+
+C_SUFFIXES = (".c", ".cpp", ".cc", ".cxx")
+JAVA_SUFFIXES = (".java",)
+JS_SUFFIXES = (".js", ".mjs", ".cjs")
+RUNNABLE_SUFFIXES = (".py", *C_SUFFIXES, *JAVA_SUFFIXES, *JS_SUFFIXES)
+_MODE_PARSERS = {"python": "python", "java_run": "java", "node": "node"}  # run mode -> output parser
 
 
 def program_reads_stdin(path: Optional[Path]) -> bool:
@@ -143,6 +156,8 @@ class ExecutionService:
         settings: Callable[[], ExecutionSettings],
         interpreter: Callable[[], Optional[InterpreterInfo]],
         compiler: Callable[[], Optional[CompilerInfo]],
+        jdk: Callable[[], Optional[JdkInfo]] = lambda: None,
+        node: Callable[[], Optional[NodeInfo]] = lambda: None,
         before_run: Callable[[], None] = lambda: None,
         problems_sink: Callable[
             [str, Sequence[ProblemItem]], None
@@ -157,6 +172,9 @@ class ExecutionService:
         self._settings = settings
         self._interpreter = interpreter
         self._compiler = compiler
+        self._jdk_provider = jdk
+        self._node_provider = node
+        self._jdk: Optional[JdkInfo] = None  # the one this run was compiled with
         self._before_run = before_run
         self._problems_sink = problems_sink
 
@@ -263,19 +281,22 @@ class ExecutionService:
         self._kill_requested = False
         self._idle_check_handle = None
         self._last_idle_hint = None
-        self._idle.reads_stdin = mode != "build" and program_reads_stdin(path)
+        self._idle.reads_stdin = mode not in ("build", "java_build") and program_reads_stdin(path)
 
     def build(self, path: Path) -> None:
-        """Compile a C or C++ source file without executing it."""
+        """Compile a C, C++ or Java source file without executing it."""
         self._ensure_available()
         self._before_run()
 
         source = Path(path)
         suffix = source.suffix.lower()
-        if suffix not in (".c", ".cpp", ".cc", ".cxx"):
+        if suffix in JAVA_SUFFIXES:
+            self._compile_java(source, mode="java_build", input_policy=InputPolicy.NONE)
+            return
+        if suffix not in C_SUFFIXES:
             raise ValidationError(
                 "UNSUPPORTED_FILE",
-                "Only C or C++ source files can be built.",
+                "Only C, C++ or Java source files can be built.",
                 recovery_action="choose_another_file",
             )
 
@@ -339,21 +360,50 @@ class ExecutionService:
         path: Path,
         input_policy: InputPolicy = InputPolicy.INTERACTIVE,
     ) -> None:
-        """Run Python directly or compile and execute a C/C++ source file."""
+        """Run Python or JavaScript directly, or compile and execute C, C++ or Java."""
         self._ensure_available()
         self._before_run()
 
         source = Path(path)
         suffix = source.suffix.lower()
 
-        if suffix not in (".py", ".c", ".cpp", ".cc", ".cxx"):
+        if suffix not in RUNNABLE_SUFFIXES:
             raise ValidationError(
                 "UNSUPPORTED_FILE",
                 "This file type cannot be executed.",
                 recovery_action="choose_another_file",
             )
 
+        if suffix in JAVA_SUFFIXES:
+            self._compile_java(source, mode="java_run", input_policy=input_policy)
+            return
+
         settings = self._settings()
+
+        if suffix in JS_SUFFIXES:
+            node = self._node_provider()
+            if node is None or not node.available:
+                raise MissingDependencyError(
+                    "NO_NODE",
+                    "No Node.js found. Install Node.js (the LTS version), then open the file again.",
+                    recovery_action="install_node",
+                )
+            self._prepare(source, mode="node", input_policy=input_policy, toolchain_name="node")
+            self._start_run(
+                build_node_run_plan(
+                    node,
+                    source,
+                    cwd=source.parent,
+                    args=settings.args,
+                    env=settings.env,
+                    stdin_policy=input_policy,
+                    timeout_s=settings.timeout_s,
+                    memory_limit_bytes=settings.memory_limit_bytes,
+                    output_max_bytes=settings.output_max_bytes,
+                ),
+                node.version,
+            )
+            return
 
         if suffix == ".py":
             interpreter = self._interpreter()
@@ -440,6 +490,39 @@ class ExecutionService:
             )
 
         self._start_compile(compile_plan, used_compiler)
+
+    def _compile_java(self, source: Path, *, mode: str, input_policy: InputPolicy) -> None:
+        """Compile with javac into ``.build/<name>.classes``; "java_run" then runs the program."""
+        root = self._project_root()
+        if root is None:
+            raise ValidationError(
+                "PROJECT_NOT_OPEN",
+                "Open a project before running a Java source file.",
+                recovery_action="open_project",
+            )
+        jdk = self._jdk_provider()
+        if jdk is None or not jdk.available:
+            raise MissingDependencyError(
+                "NO_JDK",
+                "No JDK found. Install a Java Development Kit (21 or newer), then open the file again.",
+                recovery_action="install_jdk",
+            )
+        settings = self._settings()
+        out_dir = build_output_path(root, source, exe_suffix=".classes")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        self._prepare(source, mode=mode, input_policy=input_policy, toolchain_name="javac")
+        self._jdk = jdk
+        plan = build_java_compile_plan(
+            jdk,
+            [source],
+            out_dir,
+            cwd=source.parent,
+            source_root=java_source_root(source),
+            timeout_s=settings.timeout_s,
+        )
+        self._start_compile(
+            plan, CompilerInfo(kind="javac", path=jdk.javac_path, version=jdk.version, available=True)
+        )
 
     def _start_compile(
         self,
@@ -660,11 +743,14 @@ class ExecutionService:
             stderr=self._all_stderr_text(),
         )
 
-        if self._mode == "python":
+        if self._mode in _MODE_PARSERS:
             diagnostics = parse_output(
-                self._all_output_text(),
-                "python",
+                self._all_output_text() if self._mode == "python" else self._all_stderr_text(),
+                _MODE_PARSERS[self._mode],
             )
+            if exit_code == 0 and self._mode != "python":
+                diagnostics = []  # a stack trace the program caught and printed is not a failure
+            diagnostics = [self._with_full_path(d) for d in diagnostics]
             self._problems_sink(
                 "run",
                 to_problem_items(diagnostics, id_prefix="run"),
@@ -673,6 +759,13 @@ class ExecutionService:
             self._problems_sink("run", [])
 
         self._finish(summary)
+
+    def _with_full_path(self, diag):
+        """Java stack traces name the file only ("Main.java"); give Problems a path it can open."""
+        if self._source_path is None or Path(diag.file).name != diag.file:
+            return diag
+        candidate = self._source_path.parent / diag.file
+        return replace(diag, file=str(candidate)) if candidate.is_file() else diag
 
     def _handle_compile_exit(self, exit_code: int) -> None:
         """Interpret compiler output and decide whether execution can proceed."""
@@ -701,7 +794,7 @@ class ExecutionService:
             self._finish(self._machine.summary())
             return
 
-        if self._mode == "build":
+        if self._mode in ("build", "java_build"):
             self._finish(self._machine.finish_build())
             return
 
@@ -721,6 +814,25 @@ class ExecutionService:
             )
 
         settings = self._settings()
+        if self._mode == "java_run" and self._jdk is not None:
+            self._compiler_kind = "java"
+            self._start_run(
+                build_java_run_plan(
+                    self._jdk,
+                    build_output_path(root, self._source_path, exe_suffix=".classes"),
+                    detect_java_main_class(self._source_path),
+                    cwd=self._source_path.parent,
+                    args=settings.args,
+                    env=settings.env,
+                    stdin_policy=self._input_policy,
+                    timeout_s=settings.timeout_s,
+                    memory_limit_bytes=settings.memory_limit_bytes,
+                    output_max_bytes=settings.output_max_bytes,
+                ),
+                self._jdk.version,
+            )
+            return
+
         output = build_output_path(root, self._source_path)
 
         plan = build_c_run_plan(

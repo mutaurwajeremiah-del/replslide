@@ -495,21 +495,53 @@ _JAVA_CLASS_RE = re.compile(r"\b(?:public\s+)?class\s+([A-Za-z_]\w*)\b")
 _JAVA_MAIN_RE = re.compile(r"\bpublic\s+static\s+void\s+main\s*\(")
 
 
+_JAVA_COMMENT_OR_STRING_RE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"', re.S)
+
+
+def _java_code(source: Path) -> str:
+    """Source text without comments and strings, so "this class shows..." is not a class."""
+    try:
+        text = Path(source).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return _JAVA_COMMENT_OR_STRING_RE.sub(" ", text)
+
+
+def java_source_root(source: Path) -> Path:
+    """The folder that holds the file's package folders (its own folder without a package)."""
+    path = Path(source)
+    m = _JAVA_PACKAGE_RE.search(_java_code(path))
+    folder = path.parent
+    parts = m.group(1).split(".") if m else []
+    if parts and [p.lower() for p in folder.parts[-len(parts):]] == [p.lower() for p in parts]:
+        for _ in parts:
+            folder = folder.parent
+    return folder
+
+
 def detect_java_main_class(source: Path) -> str:
     """Return the fully qualified Java main class name (falling back to file stem)."""
     path = Path(source)
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return path.stem
+    text = _java_code(path)
     pkg_m = _JAVA_PACKAGE_RE.search(text)
     pkg = pkg_m.group(1) if pkg_m else ""
     cls_name = path.stem
     if _JAVA_MAIN_RE.search(text):
-        cls_m = re.search(r"\bpublic\s+class\s+([A-Za-z_]\w*)\b", text) or _JAVA_CLASS_RE.search(text)
+        cls_m = re.search(r"\bpublic\s+(?:(?:final|abstract|strictfp)\s+)*class\s+([A-Za-z_]\w*)\b", text) or _JAVA_CLASS_RE.search(text)
         if cls_m:
             cls_name = cls_m.group(1)
     return f"{pkg}.{cls_name}" if pkg else cls_name
+
+
+# Without these a Windows JVM writes the console's old code page and accents arrive broken.
+_JAVA_UTF8 = ("-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "-Dstdin.encoding=UTF-8", "-Dfile.encoding=UTF-8")
+_JAVAC_UTF8 = ("-J-Dstdout.encoding=UTF-8", "-J-Dstderr.encoding=UTF-8")
+
+
+def _java_heap(memory_limit_bytes: Optional[int]) -> tuple[str, ...]:
+    """Keep the heap under the sandbox limit: the program then gets a readable OutOfMemoryError
+    instead of the whole JVM being killed."""
+    return (f"-Xmx{max(16, memory_limit_bytes * 5 // 8 // (1024 * 1024))}m",) if memory_limit_bytes else ()
 
 
 def build_java_compile_plan(
@@ -518,6 +550,7 @@ def build_java_compile_plan(
     out_dir: Path,
     *,
     cwd: Path,
+    source_root: Optional[Path] = None,
     timeout_s: float = 60.0,
     memory_limit_bytes: Optional[int] = 1024 * 1024 * 1024,
     output_max_bytes: Optional[int] = 10 * 1024 * 1024,
@@ -526,7 +559,9 @@ def build_java_compile_plan(
     _validate_timeout(timeout_s)
     if not sources:
         raise ValidationError("NO_JAVA_SOURCES", "No Java source files specified.")
-    args = ("-d", str(out_dir), "-encoding", "UTF-8", *(str(s) for s in sources))
+    # -sourcepath lets javac find the other files of the program by itself.
+    lookup = ("-sourcepath", str(source_root)) if source_root is not None else ()
+    args = ("-d", str(out_dir), "-encoding", "UTF-8", *_JAVAC_UTF8, *lookup, *(str(s) for s in sources))
     return RunPlan(
         executable=jdk.javac_path,
         args=args,
@@ -546,6 +581,8 @@ def build_java_run_plan(
     main_class: str,
     *,
     cwd: Path,
+    args: Sequence[str] = (),
+    env: Optional[Mapping[str, str]] = None,
     stdin_policy: InputPolicy = InputPolicy.INTERACTIVE,
     timeout_s: float = 30.0,
     memory_limit_bytes: Optional[int] = 512 * 1024 * 1024,
@@ -555,9 +592,9 @@ def build_java_run_plan(
     _validate_timeout(timeout_s)
     return RunPlan(
         executable=jdk.java_path,
-        args=("-cp", str(classpath), main_class),
+        args=(*_JAVA_UTF8, *_java_heap(memory_limit_bytes), "-cp", str(classpath), main_class, *args),
         cwd=str(cwd),
-        env_overrides={},
+        env_overrides=dict(env or {}),
         stdin_policy=stdin_policy,
         timeout_s=timeout_s,
         label="java",
@@ -596,6 +633,8 @@ def build_node_run_plan(
     source: Path,
     *,
     cwd: Path,
+    args: Sequence[str] = (),
+    env: Optional[Mapping[str, str]] = None,
     stdin_policy: InputPolicy = InputPolicy.INTERACTIVE,
     timeout_s: float = 30.0,
     memory_limit_bytes: Optional[int] = 512 * 1024 * 1024,
@@ -605,9 +644,9 @@ def build_node_run_plan(
     _validate_timeout(timeout_s)
     return RunPlan(
         executable=node.path,
-        args=(str(source),),
+        args=(str(source), *args),
         cwd=str(cwd),
-        env_overrides={},
+        env_overrides=dict(env or {}),
         stdin_policy=stdin_policy,
         timeout_s=timeout_s,
         label="node",

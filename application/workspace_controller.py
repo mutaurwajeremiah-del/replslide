@@ -24,6 +24,10 @@ from application.checkpoint_service import (
 from application.cue_service import CueService
 from application.command_state import AppSnapshot, Enablement, enablement_map
 from application.execution_service import (
+    C_SUFFIXES,
+    JAVA_SUFFIXES,
+    JS_SUFFIXES,
+    RUNNABLE_SUFFIXES,
     ExecutionService,
     ExecutionSettings,
     ProcessPort,
@@ -54,6 +58,7 @@ from application.lesson_packager import PackageOptions, SlideInfo
 from application.session_recorder import RecorderState, SessionRecorder
 from application.language_services import LanguageServices
 from application.math_tools import MathToolsMonitor
+from application.runtime_tools import RuntimeTools
 from application.presentation_service import PresentationService, PresentationSettings
 from application.project_service import OpenResult, ProjectService
 from application.suggestion_machine import EditorSnapshot, SuggestionMachine, TabOutcome
@@ -75,6 +80,7 @@ from contracts.errors import AppError, PersistenceError, ValidationError
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import (
     MathToolsViewState,
+    RuntimeEnv,
     AnnotationViewState,
     BenchmarkViewState,
     Caret,
@@ -724,6 +730,11 @@ class WorkspaceController:
 
         # Execution & Benchmark services
         port = process_port or SubprocessProcessPort(dispatch=self._gui_dispatch)
+        self.runtimes = RuntimeTools(
+            {"jdk": lambda: self.detector.detect_jdk(), "node": lambda: self.detector.detect_node()},
+            on_found=self._publish_environment,
+            gui_dispatch=self._gui_dispatch,
+        )
         self.execution = ExecutionService(
             port=port,
             detector=self.detector,
@@ -734,6 +745,8 @@ class WorkspaceController:
             settings=self._execution_settings,
             interpreter=self.selected_interpreter,
             compiler=self.selected_compiler,
+            jdk=lambda: self.runtimes.get("jdk"),
+            node=lambda: self.runtimes.get("node"),
             before_run=self._before_run_hook,
             problems_sink=self._on_run_problems,
         )
@@ -889,8 +902,33 @@ class WorkspaceController:
             libreoffice=lo,
             qtpdf_available=qtpdf,
         )
-        self.bus.publish(self._environment)
+        if hasattr(self, "runtimes"):  # the first probe runs before the services exist
+            self.runtimes.forget()
+            self._look_for_runtime(self.tabs.active or "")
+        self._publish_environment()
         return self._environment
+
+    def _publish_environment(self) -> None:
+        """Publish the machine's tools, with Java and Node.js as far as they are known."""
+        if hasattr(self, "runtimes"):
+            jdk, node = self.runtimes.known("jdk"), self.runtimes.known("node")
+            self._environment = replace(
+                self._environment,
+                jdk=jdk and RuntimeEnv(jdk.available, jdk.version, jdk.javac_path, jdk.note),
+                node=node and RuntimeEnv(node.available, node.version, node.path, node.note),
+            )
+        self.bus.publish(self._environment)
+
+    @staticmethod
+    def _runtime_key(path: str) -> str:
+        """The runtime a file needs beyond Python and C: "jdk", "node" or ""."""
+        suffix = Path(path).suffix.lower()
+        return "jdk" if suffix in JAVA_SUFFIXES else ("node" if suffix in JS_SUFFIXES else "")
+
+    def _look_for_runtime(self, path: str) -> None:
+        key = self._runtime_key(path)
+        if key:
+            self.runtimes.look_in_background(key)
 
     def environment_view(self) -> EnvironmentViewState:
         return self._environment
@@ -1432,7 +1470,7 @@ class WorkspaceController:
             src_dir = root / "src"
             if src_dir.is_dir():
                 for item in sorted(src_dir.iterdir()):
-                    if item.is_file() and item.suffix.lower() in (".c", ".cpp", ".cc", ".cxx", ".py", ".h", ".hpp"):
+                    if item.is_file() and item.suffix.lower() in (*RUNNABLE_SUFFIXES, ".h", ".hpp"):
                         rel = to_project_relative(root, item)
                         self.open_file(rel, activate=not opened_any)
                         opened_any = True
@@ -1753,6 +1791,7 @@ class WorkspaceController:
 
         self.tabs.open(key, read_only=ro, activate=activate)
         if activate:
+            self._look_for_runtime(key)
             self.analyze_buffer(key)
         self._publish_editor_and_problems()
         return key
@@ -1771,6 +1810,8 @@ class WorkspaceController:
             else self.language_for_path(safe_name)
         )
         initial = prof.templates.get("main", "") if prof is not None else ""
+        if prof is not None and prof.id == "java":  # Java wants the class named after its file
+            initial = initial.replace("class Main", f"class {Path(safe_name).stem}")
         store = AtomicFileStore(root, backup_dir=".pw/backups")
         store.write_text(rel, initial)
         return self.open_file(rel, read_only=False, activate=True)
@@ -2014,7 +2055,7 @@ class WorkspaceController:
         ext_items = self.extensions.evaluate_diagnostics(buf.text, lang, file=key)
         self.diagnostics.set_source(f"ext:{key}", ext_items)
 
-        if self._show_ref_differences and not buf.read_only:
+        if lang in ("c", "cpp", "python") and self._show_ref_differences and not buf.read_only:
             refs = [r for r in self.references.all() if r.language == ("python" if lang == "python" else "c")]
             ref_items: list[ProblemItem] = []
             for ref in refs:
@@ -2363,7 +2404,7 @@ class WorkspaceController:
             query,
             case_sensitive=case_sensitive,
             whole_word=whole_word,
-            include_globs=("*.c", "*.cpp", "*.cc", "*.cxx", "*.h", "*.hpp", "*.py", "*.md", "*.txt"),
+            include_globs=(*(f"*{s}" for s in RUNNABLE_SUFFIXES), "*.h", "*.hpp", "*.md", "*.txt"),
         )
 
     def export_project_zip(self, dest_zip: Path) -> int:
@@ -2696,13 +2737,17 @@ class WorkspaceController:
 
         active = self.tabs.active
         active_ext = Path(active).suffix.lower() if active else ""
-        is_c_or_cpp = active_ext in (".c", ".cpp", ".cc", ".cxx")
+        is_c_or_cpp = active_ext in C_SUFFIXES
         is_py = active_ext == ".py"
-        is_runnable = is_c_or_cpp or is_py
+        is_runnable = active_ext in RUNNABLE_SUFFIXES
+        runtime_key = self._runtime_key(active or "")
+        runtime = self.runtimes.known(runtime_key) if runtime_key else None
+        # Not looked for yet counts as available: Run then looks, and says so if it is missing.
+        runtime_missing = runtime is not None and not runtime.available
         toolchain_ok = (
             (self.selected_compiler() is not None)
             if is_c_or_cpp
-            else (self.selected_interpreter() is not None if is_py else False)
+            else (self.selected_interpreter() is not None if is_py else bool(runtime_key) and not runtime_missing)
         )
         writable_code = bool(
             active
@@ -2730,7 +2775,8 @@ class WorkspaceController:
             active_dirty=bool(active and self.tabs.is_dirty(active)),
             any_dirty=any(self.tabs.is_dirty(p) for p in self.tabs.order),
             has_history=has_history,
-            active_is_c=is_c_or_cpp,
+            active_is_buildable=is_c_or_cpp or active_ext in JAVA_SUFFIXES,
+            toolchain_missing=runtime.note if runtime_missing else "",
             active_is_runnable=is_runnable,
             active_writable_code=writable_code,
             toolchain_ok=toolchain_ok,

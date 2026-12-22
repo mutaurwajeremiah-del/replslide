@@ -69,14 +69,14 @@ def format_toolchain_chip(env: object, active_file: str = "") -> tuple[str, bool
             m = re.search(r"(\d+)", str(getattr(jdk, "version", "") or ""))
             ver = m.group(1) if m else ""
             return (f"JDK {ver}".strip(), True)
-        return (shell_labels.NO_JDK_LABEL, False)
+        return (shell_labels.CHECKING_JDK_LABEL if jdk is None else shell_labels.NO_JDK_LABEL, False)
     if suffix in (".js", ".mjs", ".cjs"):
         node = getattr(env, "node", None)
         if node and (getattr(node, "found", False) or getattr(node, "available", False)):
             m = re.search(r"(\d+)", str(getattr(node, "version", "") or ""))
             ver = m.group(1) if m else ""
             return (f"Node {ver}".strip(), True)
-        return (shell_labels.NO_NODE_LABEL, False)
+        return (shell_labels.CHECKING_NODE_LABEL if node is None else shell_labels.NO_NODE_LABEL, False)
     if suffix in (".cpp", ".cc", ".cxx", ".hpp"):
         return (f"{c_label} · C++", True) if c_ok else (shell_labels.NO_COMPILER_LABEL, False)
     if suffix in (".c", ".h"):

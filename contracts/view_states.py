@@ -328,12 +328,24 @@ class MathToolsViewState:
 
 
 @dataclass(frozen=True)
+class RuntimeEnv:
+    """A language runtime looked for only when a file needs it (Java, JavaScript)."""
+
+    found: bool = False
+    version: str = ""
+    path: str = ""
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class EnvironmentViewState:
     powerpoint: EnvItem = field(default_factory=EnvItem)
     python: PythonEnv = field(default_factory=PythonEnv)
     c_compiler: CompilerEnv = field(default_factory=CompilerEnv)
     libreoffice: EnvItem = field(default_factory=EnvItem)
     qtpdf_available: bool = False
+    jdk: Optional[RuntimeEnv] = None  # None = not looked for yet
+    node: Optional[RuntimeEnv] = None
 
 
 # ---------------------------------------------------------------- settings

@@ -353,7 +353,7 @@ RUN_MENU: tuple[MenuEntry, ...] = (
         "run.build",
         "Build",
         "hammer",
-        description="Compile C or C++ without running to check for errors and warnings.",
+        description="Compile C, C++ or Java without running to check for errors and warnings.",
     ),
     MenuEntry(
         "run.stop",
