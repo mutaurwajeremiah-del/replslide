@@ -132,7 +132,7 @@ class StageModeWindow(QWidget):
         self.output_view.hide()
         body.addWidget(self.output_view, 1, 1)
         body.setColumnStretch(0, 1)
-        body.setColumnStretch(1, 1)
+        body.setColumnStretch(1, 0)  # slides only at first; an empty column with stretch still takes half
         self._layout = ProjectorLayout(source="slides", slides=True, mirror=None)
 
         # Ink and Spotlight live in a top-level tool window that tracks the slide canvas. A

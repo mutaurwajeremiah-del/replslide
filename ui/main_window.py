@@ -2394,6 +2394,7 @@ class MainWindow(QMainWindow):
         self.external_stage_overlay.overlay.set_colors(annot_colors)
         self.external_stage_overlay.overlay.set_spotlight_tokens(spot_tokens)
         self.stage_mode_window.apply_theme(colors, annot_colors, spot_tokens)
+        self.presenter.view.refresh_scene_icons(colors)
         self.btn_theme_toggle.setText("Dark" if mode == "dark" else "Light")
         chrome.set_icon_name(self.btn_theme_toggle, "moon" if mode == "dark" else "sun")
         self.btn_theme_toggle.setToolTip(f"Theme: {mode.capitalize()} — click to switch")

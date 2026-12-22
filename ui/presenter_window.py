@@ -314,6 +314,7 @@ class PresenterWindow(QWidget):
             b.setMinimumHeight(32)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setIcon(scene_icon(scene.projector, colors))
+            b.setProperty("sceneProjector", scene.projector)
             b.setIconSize(QSize(28, 16))
             b.setAccessibleName(f"Scene: {b.text()}")
             b.setToolTip(
@@ -343,7 +344,7 @@ class PresenterWindow(QWidget):
         ag.addWidget(acap)
         self.activity_buttons: dict[str, QPushButton] = {}
         for key, text in L.ACTIVITIES.items():
-            b = QPushButton(text, self.activities_group)
+            b = QPushButton(text.replace("&", "&&"), self.activities_group)  # a lone & is a shortcut mark
             b.setCheckable(True)
             b.setMinimumHeight(32)
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -747,6 +748,11 @@ class PresenterWindow(QWidget):
     def set_tool_states(self, *, spotlight: bool, annotate: bool) -> None:
         self._set_checked(self.btn_spot, spotlight)
         self._set_checked(self.btn_annot, annotate)
+
+    def refresh_scene_icons(self, colors: dict[str, str]) -> None:
+        """Redraw the scene pictures in the theme's colours (they are built before the theme is known)."""
+        for b in self.scene_buttons.values():
+            b.setIcon(scene_icon(str(b.property("sceneProjector")), colors))
 
     def set_scene(self, scene_id: Optional[str]) -> None:
         for sid, b in self.scene_buttons.items():
