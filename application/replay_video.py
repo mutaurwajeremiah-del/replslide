@@ -27,7 +27,7 @@ _log = logging.getLogger(__name__)
 class ReplayVideoOptions:
     width: int = 1280
     height: int = 720
-    fps: int = 30
+    fps: int = 15  # a change shows within 67 ms; twice the speed of 30 to export
     duration_s: float = 0.0
     include_ink: bool = True
     include_chapters: bool = True
@@ -81,6 +81,7 @@ def build_raw_video_ffmpeg_command(
     fps: int = 30,
     audio_path: str = "",
     metadata_path: str = "",
+    duration_s: float = 0.0,
 ) -> List[str]:
     """Build ffmpeg argv for BGRA rawvideo -> fast-start H.264 MP4 (720p default)."""
     argv: List[str] = [
@@ -113,7 +114,9 @@ def build_raw_video_ffmpeg_command(
         next_idx += 1
     argv += ["-map", "0:v:0"]
     if audio_idx is not None:
-        argv += ["-map", f"{audio_idx}:a:0", "-c:a", "aac", "-b:a", "160k", "-shortest"]
+        argv += ["-map", f"{audio_idx}:a:0", "-c:a", "aac", "-b:a", "160k"]
+        if duration_s > 0:
+            argv += ["-t", f"{duration_s:.3f}"]  # a longer recording stops with the picture
     if meta_idx is not None:
         argv += ["-map_metadata", str(meta_idx)]
     argv += [
@@ -159,8 +162,10 @@ def render_session_to_video(
     expected_bytes = w * h * 4
     total_frames = max(1, int(round(duration_s * fps)))
 
-    out = Path(out_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
+    final = Path(out_path)
+    final.parent.mkdir(parents=True, exist_ok=True)
+    # Written beside the target and moved at the end: a stopped export never spoils an earlier video.
+    out = final.with_name(f"{final.stem}.{os.getpid()}.part.mp4")
     meta_file: Optional[Path] = None
     if opts.include_chapters and session.chapters():
         fd, raw_meta = tempfile.mkstemp(prefix="pw-ffmeta-", suffix=".txt")
@@ -177,14 +182,20 @@ def render_session_to_video(
         fps=fps,
         audio_path=audio_arg,
         metadata_path=str(meta_file) if meta_file is not None else "",
+        duration_s=duration_s,
     )
-    proc = popen(
-        argv,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
-        creationflags=0x08000000 if os.name == "nt" else 0,
-    )
+    try:
+        proc = popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            creationflags=0x08000000 if os.name == "nt" else 0,
+        )
+    except OSError as exc:
+        if meta_file is not None:
+            meta_file.unlink(missing_ok=True)
+        return False, f"ffmpeg could not be started: {exc}"
     job = None
     if job_factory is not None:
         try:
@@ -197,6 +208,7 @@ def render_session_to_video(
     t_err.start()
 
     cancelled = False
+    failure = ""
     try:
         assert proc.stdin is not None
         for idx in range(total_frames):
@@ -218,14 +230,16 @@ def render_session_to_video(
                     proc.kill()
             else:
                 proc.kill()
-        proc.stdin.close()
-        proc.wait(timeout=60)
-    except Exception as exc:
         try:
-            proc.kill()
-        except Exception:
-            pass
-        return False, str(exc)
+            proc.stdin.close()
+        except OSError:
+            if not cancelled:
+                raise
+        proc.wait(timeout=300)  # moving the index to the front rewrites a long video
+    except Exception as exc:
+        failure = str(exc) or type(exc).__name__
+        proc.kill()
+        proc.wait(timeout=30)
     finally:
         t_err.join(2)
         if job is not None:
@@ -239,14 +253,83 @@ def render_session_to_video(
             except OSError:
                 pass
 
+    said = b"".join(err_chunks).decode("utf-8", errors="replace").strip()[-1200:]
     if cancelled:
+        failure = "Cancelled."
+    elif failure:
+        failure = said or failure  # ffmpeg's own reason beats "broken pipe"
+    elif proc.returncode != 0:
+        failure = said or f"ffmpeg exited with code {proc.returncode}"
+    if not failure:
+        try:
+            os.replace(out, final)
+        except OSError as exc:
+            failure = f"The video could not be saved: {exc}"
+    if failure:
         try:
             out.unlink(missing_ok=True)
         except OSError:
-            pass
-        return False, "Cancelled."
-    if proc.returncode != 0:
-        err_txt = b"".join(err_chunks).decode("utf-8", errors="replace").strip()
-        return False, err_txt[-1200:] or f"ffmpeg exited with code {proc.returncode}"
+            _log.warning("could not remove %s", out)
+        return False, failure
     on_progress(1.0)
     return True, ""
+
+
+@dataclass(frozen=True)
+class ReplayVideoState:
+    running: bool = False
+    progress: float = 0.0
+    video: str = ""
+    error: str = ""
+
+
+class ReplayVideoService:
+    """One export at a time, off the GUI thread; ReplayVideoState reports how it goes."""
+
+    def __init__(self, *, find_ffmpeg: Callable[[], str], publish: Callable[[object], None],
+                 gui_dispatch: Callable[[Callable[[], None]], None], job_factory=None) -> None:
+        self._find = find_ffmpeg
+        self._publish = publish
+        self._dispatch = gui_dispatch
+        self._jobs = job_factory
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+
+    def ffmpeg_path(self) -> str:
+        return self._find()
+
+    @property
+    def busy(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def cancel(self) -> None:
+        self._stop.set()
+
+    def join(self, timeout: float = 30.0) -> None:
+        if self._thread is not None:
+            self._thread.join(timeout)
+
+    def _say(self, state: ReplayVideoState) -> None:
+        self._dispatch(lambda: self._publish(state))
+
+    def start(self, session: Session, out: Path, frames: Callable[[float, int, int, bool], bytes],
+              options: ReplayVideoOptions) -> bool:
+        if self.busy:
+            return False
+        stop = self._stop = threading.Event()
+        ffmpeg = self._find()
+        self._publish(ReplayVideoState(running=True))
+
+        def work() -> None:
+            try:
+                ok, error = render_session_to_video(
+                    session, out, frames, options, ffmpeg_path=ffmpeg or "missing-ffmpeg", stop=stop, job_factory=self._jobs,
+                    on_progress=lambda f: self._say(ReplayVideoState(running=True, progress=f)))
+            except Exception as exc:  # never leave the window waiting
+                _log.warning("replay video failed", exc_info=True)
+                ok, error = False, str(exc)
+            self._say(ReplayVideoState(video=str(out)) if ok else ReplayVideoState(error=error))
+
+        self._thread = threading.Thread(target=work, name="pw-replay-video", daemon=True)
+        self._thread.start()
+        return True

@@ -3,6 +3,7 @@ with diff-against-now and searchable chapters, and the export preview.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import Qt, Signal
@@ -11,6 +12,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QSlider,
     QSplitter,
@@ -27,10 +30,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from application.replay_export import plan_export
+from application.replay_export import default_file_name, plan_export
+from application.replay_video import ReplayVideoOptions, ReplayVideoState
 from application.session_recorder import RecorderState, RecordingViewState
 from domain.session_timeline import Session, fmt_t, unified_diff
 from ui import chrome
+from ui.replay_frames import ReplayFrames
 
 
 class RecordingIndicator(QWidget):
@@ -94,6 +99,7 @@ class ReplayDialog(QDialog):
     """Read-only view of a file at time T, a diff against now, and searchable chapters."""
 
     export_requested = Signal(object)  # Session
+    video_requested = Signal(object)  # Session
 
     def __init__(self, sessions: Sequence[Session], current_text: Callable[[str], str],
                  parent: Optional[QWidget] = None, *, skipped_lines: int = 0) -> None:
@@ -120,6 +126,9 @@ class ReplayDialog(QDialog):
         self.btn_export.setObjectName("primaryButton")
         self.btn_export.clicked.connect(lambda: self.session and self.export_requested.emit(self.session))
         top.addWidget(self.btn_export)
+        self.btn_video = QPushButton("Export Video…", self)
+        self.btn_video.clicked.connect(lambda: self.session and self.video_requested.emit(self.session))
+        top.addWidget(self.btn_video)
         lay.addLayout(top)
 
         row = QHBoxLayout()
@@ -177,8 +186,9 @@ class ReplayDialog(QDialog):
             self.session_combo.setCurrentIndex(len(self._sessions) - 1)
             self._load_session()
         else:
-            self.view.setPlainText("No recorded sessions in this project yet. Start one from the Session menu.")
+            self.view.setPlainText("No recorded sessions in this project yet. Start one with Slide Show → Record.")
             self.btn_export.setEnabled(False)
+            self.btn_video.setEnabled(False)
 
     @property
     def session(self) -> Optional[Session]:
@@ -285,6 +295,143 @@ class ExportPreviewDialog(QDialog):
         self.btn_ok.setEnabled(bool(p.files))
 
 
+class ReplayVideoDialog(QDialog):
+    """Choose what goes into the video, then watch it being made."""
+
+    def __init__(self, controller, session: Session, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.c = controller
+        self.setWindowTitle("Export Replay Video")
+        self.resize(520, 420)
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Title:", self))
+        self.title = QLineEdit("Lecture replay", self)
+        lay.addWidget(self.title)
+        lay.addWidget(QLabel("Files to show:", self))
+        self._files = QVBoxLayout()
+        lay.addLayout(self._files)
+        self.file_checks: list[QCheckBox] = []
+        row = QHBoxLayout()
+        self.size_combo = QComboBox(self)
+        self.size_combo.setAccessibleName("Video size")
+        self.size_combo.addItem("720p (smaller file)", (1280, 720))
+        self.size_combo.addItem("1080p (sharper text)", (1920, 1080))
+        row.addWidget(QLabel("Size:", self))
+        row.addWidget(self.size_combo, 1)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        self.audio = QLineEdit(self)
+        self.audio.setReadOnly(True)
+        self.audio.setPlaceholderText("No sound (optional)")
+        self.audio.setAccessibleName("Sound recording")
+        self.btn_audio = QPushButton("Add sound…", self)
+        self.btn_audio.setToolTip("A recording of your voice that starts when the session recording started.")
+        self.btn_audio.clicked.connect(self._pick_audio)
+        row.addWidget(self.audio, 1)
+        row.addWidget(self.btn_audio)
+        lay.addLayout(row)
+        self.lbl_what = QLabel("The video shows the code, the slides and what was run. The session recording has no "
+                               "sound, drawings or program output, so they are not in it.", self)
+        self.lbl_what.setObjectName("captionLabel")
+        self.lbl_what.setWordWrap(True)
+        lay.addWidget(self.lbl_what)
+        lay.addStretch(1)
+        self.progress = QProgressBar(self)
+        self.progress.setRange(0, 1000)
+        self.progress.setVisible(False)
+        lay.addWidget(self.progress)
+        self.lbl_state = QLabel("", self)
+        self.lbl_state.setWordWrap(True)
+        self.lbl_state.setAccessibleName("Status")
+        lay.addWidget(self.lbl_state)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.btn_cancel = QPushButton("Cancel Export", self)
+        self.btn_cancel.setVisible(False)
+        self.btn_cancel.clicked.connect(self._cancel)
+        self.btn_export = QPushButton("Export Video…", self)
+        self.btn_export.setObjectName("primaryButton")
+        self.btn_export.clicked.connect(self.export)
+        self.btn_close = QPushButton("Close", self)
+        self.btn_close.clicked.connect(self.reject)
+        for b in (self.btn_cancel, self.btn_export, self.btn_close):
+            row.addWidget(b)
+        lay.addLayout(row)
+        self.pick_path: Callable[[], str] = self._pick_path
+        self._running = False
+        self._sub = self.c.bus.subscribe(ReplayVideoState, self.apply)
+        self.set_session(session)
+
+    def set_session(self, session: Session) -> None:
+        self._session = session
+        for cb in self.file_checks:
+            self._files.removeWidget(cb)
+            cb.deleteLater()
+        self.file_checks = []
+        for f in session.files():
+            cb = QCheckBox(f, self)
+            cb.setChecked(True)
+            cb.toggled.connect(self.refresh)
+            self.file_checks.append(cb)
+            self._files.addWidget(cb)
+        self.refresh()
+
+    def _chosen(self) -> list[str]:
+        return [cb.text() for cb in self.file_checks if cb.isChecked()]
+
+    def refresh(self) -> None:
+        ready = bool(self.c.replay_video.ffmpeg_path())
+        self.btn_export.setEnabled(ready and bool(self._chosen()) and not self._running)
+        if not ready:
+            self.lbl_state.setText("Making a video needs ffmpeg, a free program that is not part of ReplSlide. "
+                                   "Install it, or choose where it is in Settings → Clip Studio.")
+
+    def export(self) -> None:
+        path = self.pick_path()
+        if not path:
+            return
+        if not path.lower().endswith(".mp4"):
+            path += ".mp4"
+        w, h = self.size_combo.currentData()
+        frames = ReplayFrames(self._session, self._chosen(), title=self.title.text().strip() or "Lecture replay",
+                              slide_picture=self.c.slide_picture_for)
+        self.c.replay_video.start(self._session, Path(path), frames,
+                                  ReplayVideoOptions(width=w, height=h, audio_path=self.audio.text()))
+
+    def _cancel(self) -> None:
+        self.lbl_state.setText("Stopping…")
+        self.c.replay_video.cancel()
+
+    def apply(self, st: ReplayVideoState) -> None:
+        self._running = st.running
+        self.progress.setVisible(st.running)
+        self.progress.setValue(int(st.progress * 1000))
+        self.btn_cancel.setVisible(st.running)
+        self.refresh()
+        if st.running:
+            self.lbl_state.setText(f"Making the video… {int(st.progress * 100)}%")
+        elif st.error:
+            self.lbl_state.setText("Cancelled. Nothing was saved." if st.error == "Cancelled." else st.error)
+        elif st.video:
+            self.lbl_state.setText(f"Saved {Path(st.video).name} in {Path(st.video).parent}.")
+
+    def _pick_audio(self) -> None:
+        chosen, _f = QFileDialog.getOpenFileName(self, "Add Sound", "", "Sound (*.wav *.mp3 *.m4a *.aac *.ogg *.flac)")
+        self.audio.setText(chosen)
+
+    def _pick_path(self) -> str:
+        name = str(Path(default_file_name(self._session)).with_suffix(".mp4"))
+        path, _f = QFileDialog.getSaveFileName(self, "Export Replay Video", name, "Video (*.mp4)")
+        return path
+
+    def done(self, r: int) -> None:  # noqa: D401 - QDialog API
+        if self.c.replay_video.busy:
+            self.c.replay_video.cancel()
+            self.c.replay_video.join(10.0)
+        self._sub.unsubscribe()
+        super().done(r)
+
+
 class MainWindowReplay:
     """Thin glue so main_window.py only needs a few lines (P3-22)."""
 
@@ -354,6 +501,7 @@ class MainWindowReplay:
         sessions, bad = parse_text(store.read_text())
         dlg = ReplayDialog(sessions, self.c.buffer_text, self.w, skipped_lines=bad)
         dlg.export_requested.connect(self.export)
+        dlg.video_requested.connect(self.export_video)
         if self.exec_dialogs:
             dlg.exec()
         return dlg
@@ -370,6 +518,13 @@ class MainWindowReplay:
         self.c.write_text_file(path, render_html(session, dlg.plan()))
         self.w.toast.show_toast("Replay exported. It opens in any browser, offline.")
         return path
+
+    def export_video(self, session: Session) -> ReplayVideoDialog:
+        dlg = ReplayVideoDialog(self.c, session, self.w)
+        if self.exec_dialogs:
+            dlg.exec()
+            dlg.deleteLater()
+        return dlg
 
     # -- default (interactive) hooks
     def _ask_text(self, title: str, label: str) -> Optional[str]:

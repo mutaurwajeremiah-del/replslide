@@ -10,6 +10,7 @@ from typing import Mapping, Optional, Sequence, Tuple
 
 from contracts.enums import DiagnosticCategory, Severity
 from contracts.errors import ValidationError
+from domain.java_js_profiles import JAVA_PROFILE, JAVASCRIPT_PROFILE
 from domain.language_profile import HighlightRules, LanguageProfile
 
 _EXT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,63}$")
@@ -764,4 +765,16 @@ def builtin_extensions() -> Tuple[ExtensionManifest, ...]:
             ),
         ),
     )
-    return (cpp_pack, snippets_pack, hints_pack)
+    java_js_pack = ExtensionManifest(
+        id="pw.java-js-classroom",
+        name="Java & JavaScript Classroom Support",
+        version="1.0.0",
+        description=(
+            "Adds colouring and starter files for Java and JavaScript. Running them needs a JDK "
+            "(21 or newer) or Node.js installed on this computer."
+        ),
+        builtin=True,
+        kind="pwext",
+        languages=(JAVA_PROFILE, JAVASCRIPT_PROFILE),
+    )
+    return (cpp_pack, java_js_pack, snippets_pack, hints_pack)

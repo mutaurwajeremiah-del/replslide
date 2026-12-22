@@ -61,6 +61,7 @@ class ExecutionLensService:
         self._file = ""
         self._adapter_name = ""
         self._message = ""
+        self._trace_message = ""  # "12 steps recorded", shown again at the first step
         self._stop: Optional[threading.Event] = None
         self._thread: Optional[threading.Thread] = None
         self._gen = 0  # bumped by every trace/clear: a late result from an older run is dropped
@@ -103,6 +104,16 @@ class ExecutionLensService:
         bps.add(ln)
         return True
 
+    def can_trace(self, file_key: str) -> bool:
+        return self._adapter_for(str(file_key)) is not None
+
+    @property
+    def has_breakpoints(self) -> bool:
+        return bool(self._breakpoints)
+
+    def clear_breakpoints(self) -> None:
+        self._breakpoints = {}
+
     def set_breakpoints(self, file_key: str, lines: set[int]) -> None:
         clean = {int(x) for x in lines if int(x) >= 1}
         if clean:
@@ -121,6 +132,7 @@ class ExecutionLensService:
         return dest
 
     def load_breakpoints(self, project_root: Path) -> None:
+        self.clear_breakpoints()  # never carry one project's breakpoints into the next
         src = Path(project_root) / ".pw" / "breakpoints.json"
         if not src.is_file():
             return
@@ -143,8 +155,10 @@ class ExecutionLensService:
         self._last_hit_count = count if hit else 0
         if hit and self._cursor.step is not None:
             self._message = f"Breakpoint at line {self._cursor.step.line} (hit {count})"
+        elif not bps:
+            self._message = "No breakpoints in this file. Click beside a line number (or press F9) to add one."
         else:
-            self._message = "No more breakpoints reached after this step."
+            self._message = "No more breakpoints after this step."
         self._announce()
         return hit
 
@@ -198,7 +212,7 @@ class ExecutionLensService:
                         parts.append(trace.truncated)
                     if trace.error:
                         parts.append(f"ended with {trace.error}")
-                    self._message = " · ".join(parts)
+                    self._message = self._trace_message = " · ".join(parts)
                 else:
                     self._state = LensState.FAILED
                     self._message = trace.error or trace.truncated or "Nothing was recorded."
@@ -229,6 +243,9 @@ class ExecutionLensService:
         if self._cursor is None or self._state is not LensState.READY:
             return None
         result = fn(self._cursor)
+        # A breakpoint note is about the step it stopped at, not the one we moved to.
+        self._last_hit_count = 0
+        self._message = self._trace_message if self._cursor.pos == 0 else ""
         self._announce()
         return self._cursor.step if result is not False else None
 
@@ -245,6 +262,7 @@ class ExecutionLensService:
         if self._cursor is None or self._state is not LensState.READY:
             return False
         ok = self._cursor.run_to_line(line)
+        self._last_hit_count = 0
         self._message = "" if ok else f"Line {line} is not reached again after this step."
         self._announce()
         return ok

@@ -35,7 +35,7 @@ from PySide6.QtWidgets import (
 from application.benchmark_service import ImplementationSpec
 from application.find_in_project import SearchHit
 from contracts.commands import COMMAND_TABLE, BenchmarkSpec
-from contracts.view_states import EnvironmentViewState
+from contracts.view_states import EnvironmentViewState, RuntimeEnv
 
 
 
@@ -78,6 +78,15 @@ class _DiffHighlighter(QSyntaxHighlighter):
                 bg.setAlpha(28)
                 fmt.setBackground(bg)
             self.setFormat(0, len(text), fmt)
+
+
+
+def _runtime_line(tool: Optional[RuntimeEnv]) -> str:
+    """Java and Node.js are looked for only when a file needs them; say which case it is."""
+    if tool is None:
+        return "Not looked for yet (checked when you open a file that needs it)"
+    return f"Found ({tool.version})" if tool.found else tool.note
+
 
 class BenchmarkDialog(QDialog):
     """Configure and launch an empirical multi-file classroom benchmark (D8.3)."""
@@ -731,6 +740,9 @@ class EnvironmentDetailsDialog(QDialog):
             "",
             f"C / C++ Compiler     : {'Found (' + env.c_compiler.name + ' ' + env.c_compiler.version + ')' if env.c_compiler.found else 'Not detected on PATH (install MinGW-w64 GCC, LLVM Clang, or MSVC Build Tools to compile C/C++)'}",
             f"  Executable         : {env.c_compiler.path or '—'}",
+            "",
+            f"Java (JDK)           : {_runtime_line(env.jdk)}",
+            f"Node.js              : {_runtime_line(env.node)}",
             "",
             f"LibreOffice (PDF)    : {'Found (' + env.libreoffice.version + ')' if env.libreoffice.found else 'Not installed (optional static slide fallback)'}",
             f"QtPdf Renderer       : {'Available' if env.qtpdf_available else 'Not available'}",

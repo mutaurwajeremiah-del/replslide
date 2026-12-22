@@ -41,8 +41,14 @@ def validate_safe_rel_path(raw: str, *, what: str = "path") -> str:
 
 
 def slugify_topic(topic: str) -> str:
-    s = re.sub(r"[^a-zA-Z0-9]+", "_", (topic or "").strip().lower()).strip("_")
-    return s or "lesson"
+    s = re.sub(r"[^a-zA-Z0-9]+", "_", (topic or "").strip().lower())[:60].strip("_")
+    return f"{s}_lesson" if s in _WIN_RESERVED else s or "lesson"
+
+
+def code_safe(text: str) -> str:
+    """A topic goes inside string literals, printf formats and comments of the starter code."""
+    flat = " ".join(text.split())
+    return flat.replace("\\", "/").replace('"', "'").replace("%", " percent").replace("*/", "* /")
 
 
 def substitute_tokens(

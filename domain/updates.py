@@ -18,6 +18,14 @@ DEFAULT_UPDATE_FEED_URL = (
 )
 
 
+RELEASES_PAGE = "https://github.com/mutaurwajeremiah-del/replslide/releases"
+
+
+def release_page(url: str) -> str:
+    """The release's own page; anything outside this project's releases becomes the latest page."""
+    return url if url.startswith(RELEASES_PAGE + "/") and url.isprintable() else RELEASES_PAGE + "/latest"
+
+
 def validate_https_url(url: str) -> str:
     """Refuse any non-HTTPS or malformed URL."""
     s = (url or "").strip()
@@ -71,6 +79,7 @@ class UpdateRelease:
     asset_name: str
     download_url: str
     sha256: str
+    page_url: str = RELEASES_PAGE + "/latest"
 
 
 @dataclass(frozen=True)

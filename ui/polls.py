@@ -219,7 +219,7 @@ class MainWindowPolls:
 
     def start(self) -> bool:
         if not self.c.share.active:
-            self.w.toast.show_toast("Start Classroom Share first (Tools → Start Classroom Share…), then start a poll.")
+            self.w.toast.show_toast("Start Classroom Share first (Classroom → Share), then start a poll.")
             return False
         dlg = StartPollDialog(self.w)
         if not self.choose(dlg):

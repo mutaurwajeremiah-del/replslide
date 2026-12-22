@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import logging
+import os
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Callable, Optional, Tuple
@@ -18,6 +20,19 @@ from domain.classroom_share import RateLimiter, TokenRegistry, pin_matches, rout
 
 _log = logging.getLogger(__name__)
 MAX_BODY = 4096
+
+
+class _ExclusiveHTTPServer(ThreadingHTTPServer):
+    """On Windows, address reuse lets two programs open the same port, and students would reach
+    either one. Opening it exclusively makes a busy port fail, so the caller tries the next."""
+
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class ClassroomServer:
@@ -35,6 +50,7 @@ class ClassroomServer:
         frames: Optional[Callable[[str], Optional[Tuple[int, bytes]]]] = None,
         remote: Optional[object] = None,
         route_max_body: Optional[dict[str, int]] = None,
+        routes: Optional[dict[str, Tuple[Callable[[dict, str, str], Tuple[int, dict]], int]]] = None,
     ) -> None:
         self.pin = pin
         self._snapshot = snapshot
@@ -51,10 +67,12 @@ class ClassroomServer:
         self.remote = remote
         self.remote_routes = frozenset(remote.routes()) if remote is not None else frozenset()
         self.extra_routes = self.extra_routes | self.remote_routes
-        self._route_max_body = dict(route_max_body or {})
+        # R3-7: POST routes with their own handler(body, token, address) and body limit.
+        self.routes = dict(routes or {})
+        self.extra_routes = self.extra_routes | frozenset(("POST", r) for r in self.routes)
+        self._route_max_body = {**(route_max_body or {}), **{r: cap for r, (_h, cap) in self.routes.items()}}
         handler = self._make_handler()
-        self._httpd = ThreadingHTTPServer((host, port), handler)
-        self._httpd.daemon_threads = True
+        self._httpd = _ExclusiveHTTPServer((host, port), handler)
         self._thread: Optional[threading.Thread] = None
 
     @property
@@ -194,6 +212,9 @@ class ClassroomServer:
                 route = self._gate("POST")
                 if route is None:
                     return
+                if route in server.routes and not server.tokens.valid(self._token()):
+                    self._json(401, {"error": "Enter the PIN first."})  # before reading a large body
+                    return
                 body = self._body(route)
                 if body is None:
                     return
@@ -215,11 +236,15 @@ class ClassroomServer:
                 if not server.tokens.valid(self._token()):
                     self._json(401, {"error": "Enter the PIN first."})
                     return
-                if server.post_hook is None:
+                own = server.routes.get(route)
+                if own is None and server.post_hook is None:
                     self._json(404, {"error": "Not found"})
                     return
                 try:
-                    code, obj = server.post_hook(route, body, self._token() or "")
+                    if own is not None:
+                        code, obj = own[0](body, self._token() or "", self.client_address[0])
+                    else:
+                        code, obj = server.post_hook(route, body, self._token() or "")
                 except Exception:
                     _log.warning("share POST hook failed", exc_info=True)
                     code, obj = 500, {"error": "Something went wrong."}

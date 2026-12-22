@@ -264,6 +264,8 @@ CLASSROOM_TAB = RibbonTab(
         RibbonGroup("interactive", "Interactive", (
             _i("share.poll", "Poll", "bar-chart", "large"),
             _i("share.predict", "Pause & Predict", "timer", "large"),  # v2x-claude: A11 (3.1.13)
+            _i("share.quiz", "Quiz", "help-circle", "large"),
+            _i("share.submissions", "Student code", "file-code", "large"),
         ), priority=3),
         RibbonGroup("remote", "Remote", (
             _i("share.remote", "Remote", "mouse-pointer"),
@@ -317,9 +319,11 @@ FILE_MENU: tuple[MenuEntry, ...] = (
         MenuEntry("file.new_project", "Project…", "folder-open"),
         MenuEntry("file.new_file", "File…", "file-code"),
         MenuEntry("file.new_from_template", "From template…", "layout-grid"),
+        MenuEntry("file.new_course", "Course…", "book-open"),
     )),
     MenuEntry("", "Open", "folder-open", children=(
         MenuEntry("file.open_project", "Project…", "folder-open"),
+        MenuEntry("file.open_course", "Course…", "book-open"),
         MenuEntry(SPECIAL_RECENTS, "Recent projects"),
     )),
     MenuEntry("file.save", "Save", "save"),
@@ -353,7 +357,7 @@ RUN_MENU: tuple[MenuEntry, ...] = (
         "run.build",
         "Build",
         "hammer",
-        description="Compile C or C++ without running to check for errors and warnings.",
+        description="Compile without running to check for errors.",
     ),
     MenuEntry(
         "run.stop",
@@ -367,6 +371,12 @@ RUN_MENU: tuple[MenuEntry, ...] = (
         "Trace with Execution Lens",
         "eye",
         description="Run step-by-step and record variable changes in Execution Lens.",
+    ),
+    MenuEntry(
+        "run.toggle_breakpoint",
+        "Toggle Breakpoint",
+        "circle",
+        description="Make Continue stop at this line.",
     ),
     MenuEntry(
         "run.clear_console",
@@ -392,6 +402,7 @@ HELP_MENU: tuple[MenuEntry, ...] = (
     MenuEntry("help.restore_samples", "Restore sample projects", "refresh"),
     MenuEntry("tools.diagnostic_report", "Diagnostic report…", "info"),
     SEP,
+    MenuEntry("help.check_updates", "Check for updates…", "refresh"),
     MenuEntry("help.about", "About ReplSlide", "info"),
 )
 

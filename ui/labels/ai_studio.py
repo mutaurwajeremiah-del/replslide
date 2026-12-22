@@ -68,6 +68,7 @@ HANDOFF_START_POLL: str = "Start poll"
 HANDOFF_COMPLEXITY: str = "Open Complexity Studio"
 HANDOFF_PACKAGER: str = "Open Lesson Packager"
 
+BADGE_STRUCTURE_NOT_CHECKED: str = "Structure: not checked yet"
 BADGE_STRUCTURE_CHECKED: str = "Structure checked"
 BADGE_STRUCTURE_ISSUES: str = "Structure: needs fixes"
 BADGE_CONTENT_NEEDS_REVIEW: str = "Content: needs your review"

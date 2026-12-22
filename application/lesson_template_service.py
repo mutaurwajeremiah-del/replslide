@@ -12,6 +12,7 @@ from domain.lesson_templates import (
     BUILTIN_TEMPLATES,
     LessonTemplate,
     TemplateFile,
+    code_safe,
     parse_template_json,
     substitute_tokens,
     validate_safe_rel_path,
@@ -94,6 +95,30 @@ class LessonTemplateService:
                 files=tuple(loaded_files),
             )
 
+    def render(self, template_id: str, *, topic: str, project_name: str) -> List[tuple[str, str]]:
+        """The template's files as (relative path, text), with the topic filled in."""
+        tpl = self._templates.get(template_id)
+        if tpl is None:
+            raise KeyError(f"Unknown template: {template_id!r}")
+        chosen = " ".join((topic or "").split()) or tpl.default_topic
+        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        out: List[tuple[str, str]] = []
+        for tf in tpl.files:
+            prose = tf.rel_path.lower().endswith((".md", ".txt"))
+
+            def fill(text: str, safe: bool) -> str:
+                return substitute_tokens(
+                    text,
+                    topic=code_safe(chosen) if safe else chosen,
+                    project_name=code_safe(project_name) if safe else project_name,
+                    language=tpl.language,
+                    date_str=date_str,
+                )
+
+            rel = validate_safe_rel_path(fill(tf.rel_path, True), what="generated file path")
+            out.append((rel, fill(tf.content, not prose)))
+        return out
+
     def create_project_from_template(
         self,
         template_id: str,
@@ -115,32 +140,17 @@ class LessonTemplateService:
         if dest.exists():
             raise FileExistsError(f"Folder already exists: {dest}")
 
-        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        chosen_topic = (topic or "").strip() or tpl.default_topic
+        chosen_topic = " ".join((topic or "").split()) or tpl.default_topic
+        files = self.render(template_id, topic=topic, project_name=safe_name)
         dest.mkdir(parents=True, exist_ok=False)
 
-        for tf in tpl.files:
-            rel_sub = substitute_tokens(
-                tf.rel_path,
-                topic=chosen_topic,
-                project_name=safe_name,
-                language=tpl.language,
-                date_str=date_str,
-            )
-            rel_safe = validate_safe_rel_path(rel_sub, what="generated file path")
+        for rel_safe, body in files:
             target = (dest / rel_safe).resolve()
             try:
                 target.relative_to(dest)
             except ValueError as exc:
                 raise ValueError(f"Generated file escapes project folder: {rel_safe}") from exc
             target.parent.mkdir(parents=True, exist_ok=True)
-            body = substitute_tokens(
-                tf.content,
-                topic=chosen_topic,
-                project_name=safe_name,
-                language=tpl.language,
-                date_str=date_str,
-            )
             atomic_write_text(target, body)
 
         meta = {

@@ -39,10 +39,11 @@ class AppSnapshot:
     active_dirty: bool = False
     any_dirty: bool = False
     has_history: bool = False
-    active_is_c: bool = False
+    active_is_buildable: bool = False  # C, C++ or Java
     active_is_runnable: bool = False
     active_writable_code: bool = False
     toolchain_ok: bool = False
+    toolchain_missing: str = ""  # plain-language reason, when a specific tool was looked for
     has_reference: bool = False
     has_selection: bool = False
     tabs_open: int = 0
@@ -193,10 +194,10 @@ def _command_enablement(command_id: str, snap: AppSnapshot) -> Enablement:
         return _result(snap.any_dirty, "No changes to save.")
 
     if command_id == "run.build":
-        if not snap.active_is_c:
-            return Enablement(False, "Select a C file.")
+        if not snap.active_is_buildable:
+            return Enablement(False, "Select a C, C++ or Java file.")
         if not snap.toolchain_ok:
-            return Enablement(False, "No compiler found.")
+            return Enablement(False, snap.toolchain_missing or "No compiler found.")
         state = snap.run.state if snap.run is not None else RunState.IDLE
         return _result(
             state not in {RunState.COMPILING, RunState.RUNNING},
@@ -206,7 +207,7 @@ def _command_enablement(command_id: str, snap: AppSnapshot) -> Enablement:
         if not snap.active_is_runnable:
             return Enablement(False, "Select a runnable file.")
         if not snap.toolchain_ok:
-            return Enablement(False, "The required toolchain is not available.")
+            return Enablement(False, snap.toolchain_missing or "The required toolchain is not available.")
         state = snap.run.state if snap.run is not None else RunState.IDLE
         return _result(
             state in {RunState.IDLE, RunState.FINISHED},

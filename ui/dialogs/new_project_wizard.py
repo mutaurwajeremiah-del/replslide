@@ -30,6 +30,7 @@ from core.pathsafe import validate_name
 from domain.lesson_templates import BUILTIN_TEMPLATES
 from domain.workspace_types import (
     CODE_AND_PRESENTATION,
+    NOTES_ONLY,
     WORKSPACE_TYPES,
     effective_deck,
     effective_language,
@@ -405,10 +406,12 @@ class NewProjectDialog(QDialog):
         for tpl in BUILTIN_TEMPLATES:
             self.cmb_template.addItem(f"{tpl.name} ({tpl.subject})", tpl.id)
         self.ed_template_topic = QLineEdit("", form_pane)
-        self.ed_template_topic.setPlaceholderText("Topic for {{TOPIC}} tokens…")
+        self.ed_template_topic.setPlaceholderText("Lesson topic")
         self.ed_template_topic.setAccessibleName("Lesson template topic")
         self.ed_template_topic.setEnabled(False)
         self.cmb_template.currentIndexChanged.connect(self._on_template_changed)
+        for w in (lbl_tpl, self.cmb_template, self.ed_template_topic):
+            w.setVisible(template is None)  # opened from a template card: that one is already chosen
         tpl_row.addWidget(lbl_tpl)
         tpl_row.addWidget(self.cmb_template, 1)
         tpl_row.addWidget(self.ed_template_topic, 1)
@@ -699,6 +702,11 @@ class NewProjectDialog(QDialog):
         if tid:
             for tpl in BUILTIN_TEMPLATES:
                 if tpl.id == tid:
+                    # The template decides what kind of project it needs; the teacher can still change it.
+                    if not tpl.language:
+                        self.select_workspace_type(NOTES_ONLY)
+                    elif not workspace_type(self._workspace_type).uses_code:
+                        self.select_workspace_type(CODE_AND_PRESENTATION)
                     if tpl.language:
                         self._select_language(tpl.language)
                     if not self.ed_template_topic.text().strip():

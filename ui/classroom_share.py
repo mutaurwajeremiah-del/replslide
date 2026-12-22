@@ -68,7 +68,8 @@ class StartShareDialog(QDialog):
         intro = QLabel(
             "Students on the <b>same classroom network</b> can open a read-only page on their phone or laptop "
             "and follow along. They need the 6-digit PIN shown next. Nothing goes to the internet, nothing about "
-            "students is stored, and sharing stops when you click Stop or close the project.", self)
+            "students is stored unless you ask them to send in code, and sharing stops when you click Stop or "
+            "close the project.", self)
         intro.setWordWrap(True)
         lay.addWidget(intro)
         lay.addWidget(QLabel("Share on this network:", self))

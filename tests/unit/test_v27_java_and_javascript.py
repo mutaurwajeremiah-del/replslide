@@ -71,7 +71,7 @@ def test_jdk_detection_plans_diagnostics_and_chip(tmp_path: Path) -> None:
     assert cp.args[:2] == ("-d", str(tmp_path / "out"))
     assert cp.memory_limit_bytes is not None and cp.output_max_bytes is not None
     rp = build_java_run_plan(info, tmp_path / "out", "Main", cwd=tmp_path, stdin_policy=InputPolicy.NONE, timeout_s=5.0)
-    assert rp.args[:3] == ("-cp", str(tmp_path / "out"), "Main")
+    assert rp.args[-3:] == ("-cp", str(tmp_path / "out"), "Main")
     assert rp.memory_limit_bytes is not None and rp.output_max_bytes is not None
 
     # javac & java runtime diagnostics parsing

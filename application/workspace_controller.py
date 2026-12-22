@@ -24,6 +24,10 @@ from application.checkpoint_service import (
 from application.cue_service import CueService
 from application.command_state import AppSnapshot, Enablement, enablement_map
 from application.execution_service import (
+    C_SUFFIXES,
+    JAVA_SUFFIXES,
+    JS_SUFFIXES,
+    RUNNABLE_SUFFIXES,
     ExecutionService,
     ExecutionSettings,
     ProcessPort,
@@ -32,7 +36,7 @@ from application.extension_service import ExtensionService
 from application.execution_lens import ExecutionLensService
 from application.classroom_page import render_page
 from application.polls import POLL_JS, PollService
-from application.classroom_share import ClassroomShareService
+from application.classroom_share import ClassroomShareService, ShareViewState
 from application.clip_studio import ClipExportService, suggest_scenes
 from application.find_in_project import SearchHit, search_project
 from application.preflight_service import PreflightFacts
@@ -51,9 +55,15 @@ from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode, l
 from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
 from application.lesson_packager import PackageOptions, SlideInfo
+from application.lesson_template_service import LessonTemplateService
+from application.student_work_page import STUDENT_WORK_JS
+from application.submissions import QUIZ_VOTE_ROUTE, SUBMIT_MAX_BODY, SUBMIT_ROUTE, QuizService, SubmissionService
+from application.replay_video import ReplayVideoService
+from application.update_service import UpdateService
 from application.session_recorder import RecorderState, SessionRecorder
 from application.language_services import LanguageServices
 from application.math_tools import MathToolsMonitor
+from application.runtime_tools import RuntimeTools
 from application.presentation_service import PresentationService, PresentationSettings
 from application.project_service import OpenResult, ProjectService
 from application.suggestion_machine import EditorSnapshot, SuggestionMachine, TabOutcome
@@ -75,6 +85,7 @@ from contracts.errors import AppError, PersistenceError, ValidationError
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import (
     MathToolsViewState,
+    RuntimeEnv,
     AnnotationViewState,
     BenchmarkViewState,
     Caret,
@@ -110,6 +121,7 @@ from domain.language_profile import LanguageProfile, LanguageRegistry
 from domain.manifest_schema import _is_safe_project_relative
 from domain.project import UiState
 from domain.whiteboard import WhiteboardDoc, load_board, save_board
+from domain.workspace_types import workspace_type
 from infrastructure.analysis.completion_engine import CompletionEngine
 from infrastructure.analysis.reference_compare import compare as compare_with_reference
 from infrastructure.analysis.reference_index import IndexedReference, ReferenceStore
@@ -151,7 +163,7 @@ from infrastructure.powerpoint.window_geometry import (
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "2.8.0"
+APP_VERSION = "2.8.1"
 
 
 @dataclass(frozen=True)
@@ -591,6 +603,9 @@ class WorkspaceController:
         self.bus.subscribe(PresentationViewState, self._timeline_on_presentation)
         self.bus.subscribe(RunViewState, self._timeline_on_run)
 
+        self.lesson_templates = LessonTemplateService()
+        self._template_starter: Optional[Tuple[str, str]] = None
+
         # P3-23 Execution Lens: trace in a child process, then step through the recording.
         self.lens = ExecutionLensService(
             adapter_for=self._lens_adapter,
@@ -606,7 +621,7 @@ class WorkspaceController:
         self.share = ClassroomShareService(
             server_factory=self._make_share_server,
             build_snapshot=self._share_snapshot,
-            page=lambda: render_page(POLL_JS),
+            page=lambda: render_page(POLL_JS + STUDENT_WORK_JS),
             clock=self._clock.monotonic,
             scheduler=self._scheduler,
             publish=self.bus.publish,
@@ -620,6 +635,22 @@ class WorkspaceController:
             gui_dispatch=self._gui_dispatch,
             results_path=lambda: (self.projects.root / ".pw" / "poll_results.jsonl") if self.projects.root else None,
         )
+        # R3-7: students hand in code and answer quizzes on the same page, only while the lecturer allows it.
+        self.submissions = SubmissionService(
+            lambda: None if self.projects._read_only else self.projects.root,
+            clock=self._clock.monotonic,
+            suggest_filename=self._suggested_hand_in_name,
+            on_change=lambda: self._gui_dispatch(self._publish_student_work),
+        )
+        self.quizzes = QuizService(clock=self._clock.monotonic,
+                                   on_change=lambda: self._gui_dispatch(self._publish_student_work))
+        self.share.routes = {
+            SUBMIT_ROUTE: (lambda body, token, address: self.submissions.handle_submit(address, body, token),
+                           SUBMIT_MAX_BODY),
+            QUIZ_VOTE_ROUTE: (self.quizzes.post_vote, 1024),
+        }
+        self.share.snapshot_parts = {"submit": self.submissions.public_state, "quiz": self.quizzes.public_state}
+        self.bus.subscribe(ShareViewState, self._stop_student_work_with_share)
         # v2x-claude: Pause & Predict (Build File 3.1.13) on top of the poll; totals only.
         from application.pause_predict import PredictService
         from application.polls import PollViewState
@@ -660,6 +691,16 @@ class WorkspaceController:
             gui_dispatch=self._gui_dispatch,
             job_factory=self._clip_jobs(),
         )
+
+        # R3-5: a recorded session as an MP4, with the same ffmpeg setting as Clip Studio.
+        self.replay_video = ReplayVideoService(
+            find_ffmpeg=self.clips._find,
+            publish=self.bus.publish,
+            gui_dispatch=self._gui_dispatch,
+            job_factory=self._clip_jobs(),
+        )
+
+        self.updates = UpdateService(current_version=APP_VERSION)  # R3-8: asked for in Help, or on start if switched on
 
         self.extensions = ExtensionService(
             extensions_dir=self._paths.config_dir / "extensions",
@@ -724,6 +765,11 @@ class WorkspaceController:
 
         # Execution & Benchmark services
         port = process_port or SubprocessProcessPort(dispatch=self._gui_dispatch)
+        self.runtimes = RuntimeTools(
+            {"jdk": lambda: self.detector.detect_jdk(), "node": lambda: self.detector.detect_node()},
+            on_found=self._publish_environment,
+            gui_dispatch=self._gui_dispatch,
+        )
         self.execution = ExecutionService(
             port=port,
             detector=self.detector,
@@ -734,6 +780,8 @@ class WorkspaceController:
             settings=self._execution_settings,
             interpreter=self.selected_interpreter,
             compiler=self.selected_compiler,
+            jdk=lambda: self.runtimes.get("jdk"),
+            node=lambda: self.runtimes.get("node"),
             before_run=self._before_run_hook,
             problems_sink=self._on_run_problems,
         )
@@ -889,8 +937,33 @@ class WorkspaceController:
             libreoffice=lo,
             qtpdf_available=qtpdf,
         )
-        self.bus.publish(self._environment)
+        if hasattr(self, "runtimes"):  # the first probe runs before the services exist
+            self.runtimes.forget()
+            self._look_for_runtime(self.tabs.active or "")
+        self._publish_environment()
         return self._environment
+
+    def _publish_environment(self) -> None:
+        """Publish the machine's tools, with Java and Node.js as far as they are known."""
+        if hasattr(self, "runtimes"):
+            jdk, node = self.runtimes.known("jdk"), self.runtimes.known("node")
+            self._environment = replace(
+                self._environment,
+                jdk=jdk and RuntimeEnv(jdk.available, jdk.version, jdk.javac_path, jdk.note),
+                node=node and RuntimeEnv(node.available, node.version, node.path, node.note),
+            )
+        self.bus.publish(self._environment)
+
+    @staticmethod
+    def _runtime_key(path: str) -> str:
+        """The runtime a file needs beyond Python and C: "jdk", "node" or ""."""
+        suffix = Path(path).suffix.lower()
+        return "jdk" if suffix in JAVA_SUFFIXES else ("node" if suffix in JS_SUFFIXES else "")
+
+    def _look_for_runtime(self, path: str) -> None:
+        key = self._runtime_key(path)
+        if key:
+            self.runtimes.look_in_background(key)
 
     def environment_view(self) -> EnvironmentViewState:
         return self._environment
@@ -943,6 +1016,26 @@ class WorkspaceController:
         from infrastructure.network.lan_info import qr_matrix
 
         return qr_matrix(text)
+
+    def slide_picture_for(self, label: str) -> str:
+        """The picture of a recorded slide, when the same deck is open; "" otherwise."""
+        for s in self.presentation.view_state().slides:
+            if label == f"Slide {s.index}" + (f": {s.title}" if s.title else ""):
+                return s.thumbnail_path if s.thumbnail_path and Path(s.thumbnail_path).is_file() else ""
+        return ""
+
+    def _publish_student_work(self) -> None:
+        self.bus.publish(self.submissions.view_state())
+
+    def _stop_student_work_with_share(self, st: ShareViewState) -> None:
+        if not st.active:
+            self.submissions.close_session()
+            self.quizzes.close()
+
+    def _suggested_hand_in_name(self) -> str:
+        manifest = self.projects.manifest
+        language = str(getattr(manifest, "language", "") or "")
+        return {"python": "answer.py", "c": "answer.c", "cpp": "answer.cpp"}.get(language, "answer.txt")
 
     def _share_snapshot(self, opts):
         from domain.classroom_share import (
@@ -1177,10 +1270,45 @@ class WorkspaceController:
     def check_cloud_sync_warning(self, path: Path) -> Optional[str]:
         return detect_cloud_sync(path)
 
-    def create_project(self, spec: ProjectSpec) -> OpenResult:
-        res = self.projects.create(spec)
+    def create_project(self, spec: ProjectSpec, *, lesson_template: str = "", topic: str = "") -> OpenResult:
+        """Create and open a project, optionally filled from a lesson template (R3-1)."""
+        notes: list[str] = []
+        if lesson_template:
+            # Prepared before anything is created, so a bad template leaves nothing half made.
+            uses_code = workspace_type(spec.workspace_type).uses_code
+            template = self.lesson_templates.get(lesson_template)
+            if template is not None and uses_code and template.language:
+                spec = replace(spec, language=template.language)
+            for rel, text in self.lesson_templates.render(lesson_template, topic=topic, project_name=spec.name):
+                if rel.startswith("notes/"):
+                    notes.append(text.strip())
+                elif uses_code:
+                    self._template_starter = (rel.rsplit("/", 1)[-1], text)
+        try:
+            res = self.projects.create(spec)
+        finally:
+            self._template_starter = None
+        if notes and self.projects.root is not None:
+            # The Notes pane shows this one file, so all of the template's notes go there.
+            atomic_write_text(self.projects.root / "notes" / "notes.md", "\n\n".join(notes) + "\n")
         self._after_project_activated()
         return res
+
+    def set_breakpoints(self, key: str, lines: set[int]) -> None:
+        """Remember a file's breakpoints, now and for the next time the project is opened."""
+        self.lens.set_breakpoints(key, lines)
+        self._save_breakpoints()
+
+    def _save_breakpoints(self) -> None:
+        root = self.projects.root
+        if root is None or self.projects._read_only:
+            return
+        if not self.lens.has_breakpoints and not (root / ".pw" / "breakpoints.json").exists():
+            return
+        try:
+            self.lens.save_breakpoints(root)
+        except (OSError, AppError):
+            logger.warning("Breakpoints could not be saved", exc_info=True)
 
     def open_project(self, root: Path) -> OpenResult:
         res = self.projects.open(root)
@@ -1361,6 +1489,8 @@ class WorkspaceController:
         self.tabs = TabController()
         self.diagnostics = DiagnosticStore()
         self._load_diagnostic_marks(root)
+        self.lens.clear()
+        self.lens.load_breakpoints(root)
         self._last_slide_seen = None
         self.references = ReferenceStore()
         self.completion_engine = CompletionEngine(self.references)
@@ -1432,7 +1562,7 @@ class WorkspaceController:
             src_dir = root / "src"
             if src_dir.is_dir():
                 for item in sorted(src_dir.iterdir()):
-                    if item.is_file() and item.suffix.lower() in (".c", ".cpp", ".cc", ".cxx", ".py", ".h", ".hpp"):
+                    if item.is_file() and item.suffix.lower() in (*RUNNABLE_SUFFIXES, ".h", ".hpp"):
                         rel = to_project_relative(root, item)
                         self.open_file(rel, activate=not opened_any)
                         opened_any = True
@@ -1688,6 +1818,9 @@ class WorkspaceController:
         if self.share.active:
             self.share.stop("Classroom Share stopped because the project closed.")
         self._persist_last_slide()
+        self._save_breakpoints()
+        self.lens.clear()  # a trace belongs to the project it was recorded in
+        self.lens.clear_breakpoints()
         if self.execution.view_state().state in (RunState.COMPILING, RunState.RUNNING):
             self.execution.stop()
         self.presentation.close_deck()
@@ -1753,6 +1886,7 @@ class WorkspaceController:
 
         self.tabs.open(key, read_only=ro, activate=activate)
         if activate:
+            self._look_for_runtime(key)
             self.analyze_buffer(key)
         self._publish_editor_and_problems()
         return key
@@ -1771,6 +1905,8 @@ class WorkspaceController:
             else self.language_for_path(safe_name)
         )
         initial = prof.templates.get("main", "") if prof is not None else ""
+        if prof is not None and prof.id == "java":  # Java wants the class named after its file
+            initial = initial.replace("class Main", f"class {Path(safe_name).stem}")
         store = AtomicFileStore(root, backup_dir=".pw/backups")
         store.write_text(rel, initial)
         return self.open_file(rel, read_only=False, activate=True)
@@ -2014,7 +2150,7 @@ class WorkspaceController:
         ext_items = self.extensions.evaluate_diagnostics(buf.text, lang, file=key)
         self.diagnostics.set_source(f"ext:{key}", ext_items)
 
-        if self._show_ref_differences and not buf.read_only:
+        if lang in ("c", "cpp", "python") and self._show_ref_differences and not buf.read_only:
             refs = [r for r in self.references.all() if r.language == ("python" if lang == "python" else "c")]
             ref_items: list[ProblemItem] = []
             for ref in refs:
@@ -2297,6 +2433,8 @@ class WorkspaceController:
             self.recorder.on_whiteboard()
 
     def _starter_for_language(self, language_id: str) -> Optional[Tuple[str, str]]:
+        if self._template_starter is not None:
+            return self._template_starter  # R3-1: the lesson template brings its own first file
         if not language_id:
             return None
         try:
@@ -2363,7 +2501,7 @@ class WorkspaceController:
             query,
             case_sensitive=case_sensitive,
             whole_word=whole_word,
-            include_globs=("*.c", "*.cpp", "*.cc", "*.cxx", "*.h", "*.hpp", "*.py", "*.md", "*.txt"),
+            include_globs=(*(f"*{s}" for s in RUNNABLE_SUFFIXES), "*.h", "*.hpp", "*.md", "*.txt"),
         )
 
     def export_project_zip(self, dest_zip: Path) -> int:
@@ -2696,13 +2834,17 @@ class WorkspaceController:
 
         active = self.tabs.active
         active_ext = Path(active).suffix.lower() if active else ""
-        is_c_or_cpp = active_ext in (".c", ".cpp", ".cc", ".cxx")
+        is_c_or_cpp = active_ext in C_SUFFIXES
         is_py = active_ext == ".py"
-        is_runnable = is_c_or_cpp or is_py
+        is_runnable = active_ext in RUNNABLE_SUFFIXES
+        runtime_key = self._runtime_key(active or "")
+        runtime = self.runtimes.known(runtime_key) if runtime_key else None
+        # Not looked for yet counts as available: Run then looks, and says so if it is missing.
+        runtime_missing = runtime is not None and not runtime.available
         toolchain_ok = (
             (self.selected_compiler() is not None)
             if is_c_or_cpp
-            else (self.selected_interpreter() is not None if is_py else False)
+            else (self.selected_interpreter() is not None if is_py else bool(runtime_key) and not runtime_missing)
         )
         writable_code = bool(
             active
@@ -2730,7 +2872,8 @@ class WorkspaceController:
             active_dirty=bool(active and self.tabs.is_dirty(active)),
             any_dirty=any(self.tabs.is_dirty(p) for p in self.tabs.order),
             has_history=has_history,
-            active_is_c=is_c_or_cpp,
+            active_is_buildable=is_c_or_cpp or active_ext in JAVA_SUFFIXES,
+            toolchain_missing=runtime.note if runtime_missing else "",
             active_is_runnable=is_runnable,
             active_writable_code=writable_code,
             toolchain_ok=toolchain_ok,
@@ -2834,6 +2977,8 @@ class WorkspaceController:
             self.stop_session_recording()  # P3-22: flush buffered replay events
         except Exception as exc:
             logger.debug("Session recording stop on shutdown ignored: %s", exc)
+        self.replay_video.cancel()
+        self.replay_video.join(10.0)
         self.lens.stop()  # P3-23: kills a tracing child (Job Object on Windows)
         self.share.stop()  # P3-24: never leave a server running
         try:
@@ -2853,6 +2998,7 @@ class WorkspaceController:
             if bench.is_alive():
                 logger.warning("Benchmark worker did not stop within 5 s of shutdown.")
         self._persist_last_slide()
+        self._save_breakpoints()
         self.presentation.shutdown()
         if self._autosave is not None:
             # Like close_project: a snapshot timer firing after the project closed raised

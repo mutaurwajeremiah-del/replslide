@@ -28,6 +28,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("general.recent_projects_length", "General", "Recent projects length", 10, APP, "int", minimum=1, maximum=30),
     SettingSpec("general.check_external_changes", "General", "Check external file changes", True, APP, "bool"),
     SettingSpec("general.detect_math_tools", "General", "Detect R, LaTeX and Python maths libraries on start", True, APP, "bool"),  # P3-31
+    SettingSpec("general.check_updates", "General", "Check for a new version on start (asks GitHub)", False, APP, "bool"),  # R3-8
     SettingSpec("general.language", "General", "Language", "en", APP, "enum", choices=("en",)),
     SettingSpec("general.samples_seeded", "General", "Built-in sample projects seeded on first run", False, APP, "bool"),
     SettingSpec("general.pinned_projects", "General", "Pinned project paths on Welcome screen", (), APP, "str_list"),

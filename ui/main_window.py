@@ -108,6 +108,7 @@ from ui.labels.workflow import (
 )
 from ui.file_colors import FileColors
 from domain.workspace_types import workspace_type
+from ui.dialogs import course_view
 from ui.dialogs import (
     AboutLicensesDialog,
     BenchmarkDialog,
@@ -399,8 +400,14 @@ class MainWindow(QMainWindow):
 
         self.share_ui = MainWindowShare(self)  # P3-24 Classroom Share indicator + dialogs
         from ui.polls import MainWindowPolls
+        from ui.dialogs.submissions_quiz_dialog import MainWindowStudentWork
+        from ui.dialogs.update_dialog import MainWindowUpdates
 
         self.polls_ui = MainWindowPolls(self)  # P3-25 polls on the Stage
+        self.updates = MainWindowUpdates(self)  # R3-8
+        if self.controller.settings.get("general.check_updates") and not self.controller._safe_mode:
+            QTimer.singleShot(8000, self, self.updates.check_at_start)  # after start-up has settled
+        self.student_work = MainWindowStudentWork(self)  # R3-7 student code and quizzes
         from ui.pause_predict import MainWindowPredict  # v2x-claude: Pause & Predict (3.1.13)
 
         self.predict_ui = MainWindowPredict(self)
@@ -1583,8 +1590,18 @@ class MainWindow(QMainWindow):
                 self.replay.add_chapter()
             elif cmd_id == "session.replay":
                 self.replay.open_replay()
+            elif cmd_id == "file.new_course":
+                course_view.new_course(self)
+            elif cmd_id == "file.open_course":
+                course_view.open_course(self)
+            elif cmd_id == "run.toggle_breakpoint":
+                self.lens_glue.toggle_breakpoint_at_cursor()
             elif cmd_id == "run.trace":
                 self.lens_glue.trace()
+            elif cmd_id == "share.submissions":
+                self.student_work.show("code")
+            elif cmd_id == "share.quiz":
+                self.student_work.show("quiz")
             elif cmd_id == "share.start":
                 self.share_ui.start()
             elif cmd_id == "share.stop":
@@ -1647,6 +1664,8 @@ class MainWindow(QMainWindow):
                 self._open_lesson_packager()
             elif cmd_id == "help.help":
                 self._open_help_dialog()
+            elif cmd_id == "help.check_updates":
+                self.updates.show()
             elif cmd_id == "help.about":
                 self._open_about_dialog()
             elif cmd_id == "file.new_from_template":
@@ -1761,6 +1780,7 @@ class MainWindow(QMainWindow):
 
     def _on_editor_state(self, state: EditorViewState) -> None:
         self.workbench.apply_editor_state(state, self.controller.buffer_text)
+        self.lens_glue.on_editor_state(state)
         self.lbl_caret.setText(f"Ln {state.caret.line}, Col {state.caret.col}")
         self.complexity_hints.on_editor_state(state)
         if state.active_path != getattr(self, "_caption_active", None):
@@ -1954,6 +1974,10 @@ class MainWindow(QMainWindow):
             stmt = f'print("{line}")'
         elif path.endswith((".cpp", ".cc", ".cxx", ".hpp")):
             stmt = f'std::cout << "{line}" << std::endl;'
+        elif path.endswith(".java"):
+            stmt = f'System.out.println("{line}");'
+        elif path.endswith((".js", ".mjs", ".cjs")):
+            stmt = f'console.log("{line}");'
         else:
             stmt = f'printf("{line}\\n");'
         cur = ed.textCursor()
@@ -2018,6 +2042,9 @@ class MainWindow(QMainWindow):
             tip_lines.append(f"C/C++: {env.c_compiler.name} {env.c_compiler.version}")
         if env.python.found:
             tip_lines.append(f"Python: {env.python.version}")
+        for name, tool in (("Java", env.jdk), ("Node.js", env.node)):
+            if tool is not None and tool.found:
+                tip_lines.append(f"{name}: {tool.version}")
         self.btn_toolchain.setToolTip("\n".join(tip_lines + ["Click to choose a toolchain."]))
         self._refresh_shell_chips()  # v2x-neon:
         self._refresh_enablement()
@@ -3044,7 +3071,9 @@ class MainWindow(QMainWindow):
             if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.project_spec is not None:
                 if not self._leave_current_project():
                     return
-                res = self.controller.create_project(dlg.project_spec)
+                res = self.controller.create_project(
+                    dlg.project_spec, lesson_template=dlg.selected_template_id(), topic=dlg.selected_topic()
+                )
                 if dlg.template_id:
                     from application.samples_and_templates import materialize_template
 
@@ -3061,7 +3090,7 @@ class MainWindow(QMainWindow):
                             self,
                             "Reference Not Attached",
                             f"The reference file '{dlg.reference_path}' could not be found, so it "
-                            "was not attached. Use Project → Attach Reference to add it later.",
+                            "was not attached. Use File → Attach → Reference… to add it later.",
                         )
                 self._post_open_ui_sync(res.recovery)
         finally:
@@ -3189,7 +3218,7 @@ class MainWindow(QMainWindow):
         name, ok = QInputDialog.getText(
             self,
             "New Source File",
-            "Enter filename inside src/ (e.g. helper.c, demo.cpp, script.py):",
+            "Enter filename inside src/ (e.g. helper.c, demo.cpp, script.py, Main.java, app.js):",
         )
         if ok and name.strip():
             self.controller.create_source_file(name.strip())
@@ -3239,7 +3268,9 @@ class MainWindow(QMainWindow):
         )
         if dest:
             count = self.controller.export_project_zip(Path(dest))
-            self.toast.show_toast(f"Exported {count} project files to {Path(dest).name}.")
+            root = self.controller.projects.root
+            left_out = " Student code was left out." if root is not None and (root / "submissions").is_dir() else ""
+            self.toast.show_toast(f"Exported {count} project files to {Path(dest).name}.{left_out}")
 
     def _import_project_archive(self) -> None:
         zip_file, _ = QFileDialog.getOpenFileName(
@@ -4108,7 +4139,7 @@ class MainWindow(QMainWindow):
                     dest = self.controller.import_image(p)
                     self.workbench.set_images(self.controller.project_images(), select_path=dest)
                     self.workbench.set_mode(WorkbenchMode.IMAGE)
-                elif suf in (".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".py"):
+                elif suf in (".c", ".cpp", ".cc", ".cxx", ".h", ".hpp", ".py", ".java", ".js", ".mjs", ".cjs"):
                     self.controller.open_file(str(p), activate=True)
                 event.acceptProposedAction()
             except AppError as exc:

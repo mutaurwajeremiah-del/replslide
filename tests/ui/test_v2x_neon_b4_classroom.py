@@ -27,7 +27,7 @@ def test_classroom_tab_groups_and_pause_predict_slot(teacher_win) -> None:
         "share.stop",
         "share.join_slide",
     ]
-    assert [b.command_id for b in page.groups["interactive"].buttons] == ["share.poll", "share.predict"]  # A11
+    assert [b.command_id for b in page.groups["interactive"].buttons] == ["share.poll", "share.predict", "share.quiz", "share.submissions"]  # A11
     assert [b.command_id for b in page.groups["remote"].buttons] == [
         "share.remote",
         "share.remote_revoke",

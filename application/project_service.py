@@ -34,6 +34,10 @@ _EXT_TO_LANGUAGE: dict[str, str] = {
     ".py": "python",
     ".cpp": "cpp",
     ".hpp": "cpp",
+    ".java": "java",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
     ".md": "markdown",
     ".txt": "text",
 }

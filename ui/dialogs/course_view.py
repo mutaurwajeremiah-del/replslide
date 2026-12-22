@@ -1,6 +1,7 @@
 """Course view dialog: ordered lesson list, status, open, reorder, remove ref (R3-2)."""
 from __future__ import annotations
 
+import functools
 from pathlib import Path
 from typing import Optional
 
@@ -11,7 +12,9 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
+    QMessageBox,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -19,7 +22,29 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from application.course_service import CourseService
+from application.course_service import COURSE_FILE_NAME, CourseService, LessonRefStatus, is_network_path
+from contracts.errors import AppError
+
+
+COURSE_ERRORS = (AppError, OSError, ValueError)
+
+
+def _shows_errors(method):
+    """The course file can be locked, moved or damaged while this window is open."""
+
+    @functools.wraps(method)
+    def guarded(self, *args):
+        try:
+            return method(self, *args)
+        except COURSE_ERRORS as exc:
+            self.lbl_status.setText(f"That did not work: {_reason(exc)}")
+            return None
+
+    return guarded
+
+
+def _reason(exc: Exception) -> str:
+    return exc.info.safe_message if isinstance(exc, AppError) else str(exc)
 
 
 class CourseViewDialog(QDialog):
@@ -77,7 +102,10 @@ class CourseViewDialog(QDialog):
         self.btn_remove = QPushButton("Remove reference", self)
         self.btn_remove.setToolTip("Removes this link from course.json without deleting the lesson folder.")
         self.btn_remove.clicked.connect(self._remove_selected)
-        for b in (self.btn_open, self.btn_add, self.btn_move_up, self.btn_move_down, self.btn_remove):
+        self.btn_taught = QPushButton("Mark as taught", self)
+        self.btn_taught.setToolTip("Records today as the last time you taught this lesson.")
+        self.btn_taught.clicked.connect(self._mark_taught)
+        for b in (self.btn_open, self.btn_taught, self.btn_add, self.btn_move_up, self.btn_move_down, self.btn_remove):
             row.addWidget(b)
         row.addStretch(1)
         root.addLayout(row)
@@ -107,11 +135,17 @@ class CourseViewDialog(QDialog):
             item_title = QTableWidgetItem(ref.title)
             item_title.setToolTip(str(st.resolved_path))
             self.table.setItem(i, 1, item_title)
-            self.table.setItem(i, 2, QTableWidgetItem("Ready" if st.exists else "Missing folder"))
+            self.table.setItem(i, 2, QTableWidgetItem(self._status_text(st)))
             taught = ref.last_taught_utc[:10] if ref.last_taught_utc else "Not taught yet"
             self.table.setItem(i, 3, QTableWidgetItem(taught))
         if spec.lessons and self.table.currentRow() < 0:
             self.table.selectRow(0)
+
+    @staticmethod
+    def _status_text(st: LessonRefStatus) -> str:
+        if is_network_path(st.resolved_path):
+            return "Network folder"
+        return "Ready" if st.exists else "Missing folder"
 
     def _selected_id(self) -> Optional[str]:
         row = self.table.currentRow()
@@ -119,6 +153,7 @@ class CourseViewDialog(QDialog):
             return self._lesson_ids[row]
         return None
 
+    @_shows_errors
     def _open_selected(self) -> None:
         lid = self._selected_id()
         if not lid:
@@ -133,6 +168,7 @@ class CourseViewDialog(QDialog):
             return
         self.lesson_open_requested.emit(st.resolved_path.resolve())
 
+    @_shows_errors
     def _add_lesson(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Choose lesson project folder", str(self._course_dir))
         if not chosen:
@@ -143,6 +179,7 @@ class CourseViewDialog(QDialog):
         self.refresh()
         self.lbl_status.setText(f"Added reference to {p.name} (not copied).")
 
+    @_shows_errors
     def _move_selected(self, delta: int) -> None:
         lid = self._selected_id()
         if not lid:
@@ -152,6 +189,7 @@ class CourseViewDialog(QDialog):
         if lid in self._lesson_ids:
             self.table.selectRow(self._lesson_ids.index(lid))
 
+    @_shows_errors
     def _remove_selected(self) -> None:
         lid = self._selected_id()
         if not lid:
@@ -159,3 +197,65 @@ class CourseViewDialog(QDialog):
         self._service.remove_lesson_ref(self._course_file, lid)
         self.refresh()
         self.lbl_status.setText("Reference removed. The lesson folder on disk was kept intact.")
+
+    @_shows_errors
+    def _mark_taught(self) -> None:
+        lid = self._selected_id()
+        if not lid:
+            return
+        self._service.mark_taught(self._course_file, lid)
+        self.refresh()
+        self.lbl_status.setText("Marked as taught today.")
+
+
+# ---------------------------------------------------------------- opened from the File menu
+
+def new_course(window) -> None:
+    """Ask for a name and a folder, then show the new course."""
+    title, ok = QInputDialog.getText(window, "New Course", "Course name:")
+    if not ok or not title.strip():
+        return
+    folder = QFileDialog.getExistingDirectory(window, "Choose a folder for the course", str(Path.home()))
+    if not folder:
+        return
+    course_file = Path(folder) / COURSE_FILE_NAME
+    if course_file.exists():
+        window.toast.show_toast("This folder already has a course, so ReplSlide opened it instead.")
+    else:
+        try:
+            CourseService().create_course(Path(folder), title.strip())
+        except COURSE_ERRORS as exc:
+            QMessageBox.warning(window, "New Course", f"The course could not be created: {_reason(exc)}")
+            return
+    show_course(window, course_file)
+
+
+def open_course(window) -> None:
+    chosen, _filter = QFileDialog.getOpenFileName(
+        window, "Open Course", str(Path.home()), f"ReplSlide course ({COURSE_FILE_NAME})"
+    )
+    if chosen:
+        show_course(window, Path(chosen))
+
+
+def show_course(window, course_file: Path) -> None:
+    """Show the lesson list; the lesson picked there opens after the window has closed."""
+    try:
+        dlg = CourseViewDialog(course_file, parent=window)
+    except COURSE_ERRORS as exc:
+        QMessageBox.warning(window, "Open Course", f"This course file could not be read: {_reason(exc)}")
+        return
+    picked: list[Path] = []
+
+    def pick(folder: Path) -> None:
+        picked.append(folder)
+        dlg.accept()
+
+    dlg.lesson_open_requested.connect(pick)
+    try:
+        dlg.exec()
+    finally:
+        dlg.setParent(None)
+        dlg.deleteLater()
+    if picked:
+        window._open_project_folder(picked[0])

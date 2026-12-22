@@ -22,6 +22,10 @@ class LessonRefStatus:
     last_taught_utc: str
 
 
+def is_network_path(path: Path) -> bool:
+    return str(path).replace("/", "\\").startswith("\\\\")
+
+
 class CourseService:
     """Create, load, edit, and check status of ``course.json`` lesson lists (Qt-free)."""
 
@@ -64,10 +68,15 @@ class CourseService:
         notes: str = "",
     ) -> CourseSpec:
         spec = self.load_course(course_file)
+        folder = Path(path).resolve()
+        try:  # inside the course folder: keep it relative, so the whole course can be moved or copied
+            stored = folder.relative_to(Path(course_file).resolve().parent).as_posix()
+        except ValueError:
+            stored = str(folder)
         ref = CourseLessonRef(
             lesson_id=f"les_{uuid.uuid4().hex[:8]}",
             title=title.strip() or Path(path).name,
-            path=str(Path(path).resolve()),
+            path=stored,
             week=max(1, int(week)),
             notes=notes,
         )
@@ -116,6 +125,8 @@ class CourseService:
         return LessonRefStatus(
             lesson_id=ref.lesson_id,
             resolved_path=resolved,
-            exists=resolved.is_dir(),
+            # Only looking at \\\\server\\share makes Windows contact that server, and a course file
+            # can come from anyone: a network folder is checked when the teacher opens it.
+            exists=is_network_path(resolved) or resolved.is_dir(),
             last_taught_utc=ref.last_taught_utc,
         )

@@ -60,6 +60,9 @@ class ClassroomShareService:
         self.extra_snapshot: Callable[[], dict] = lambda: {}  # P3-25 adds poll state here
         self.post_hook = None
         self.extra_post_routes: frozenset = frozenset()
+        # R3-7: features with their own POST route, and their own part of the shared state.
+        self.routes: dict = {}
+        self.snapshot_parts: dict[str, Callable[[], Optional[dict]]] = {}
         # Images of what is presented (the Stage with ink, the whiteboard), set by the UI.
         self.frames = FrameStore()
         self.remote = None  # PresenterRemoteService, when the app offers one
@@ -106,12 +109,13 @@ class ClassroomShareService:
         if not host:
             raise ValueError("Choose a network to share on.")
         pin = new_pin()
+        own_routes = {"routes": self.routes} if self.routes else {}
         last_err: Optional[Exception] = None
         for p in range(port, port + PORT_TRIES):
             try:
                 srv = self._factory(host, p, pin, self.snapshot_dict, self._page(), clock=self._clock,
                                     post_hook=self.post_hook, extra_post_routes=self.extra_post_routes,
-                                    frames=self._frame, remote=self.remote)
+                                    frames=self._frame, remote=self.remote, **own_routes)
                 break
             except OSError as exc:
                 last_err = exc
@@ -175,6 +179,10 @@ class ClassroomShareService:
         d = self._snap.to_public_dict()
         try:
             d["extra"] = dict(self.extra_snapshot() or {})
+            for name, part in self.snapshot_parts.items():
+                value = part()
+                if value is not None:
+                    d["extra"][name] = value
         except Exception:
             _log.warning("classroom share extra snapshot failed", exc_info=True)
             d["extra"] = {}
