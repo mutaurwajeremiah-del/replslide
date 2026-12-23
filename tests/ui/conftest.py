@@ -25,6 +25,17 @@ def _one_screen_present_answers_presenter_view(monkeypatch):
     monkeypatch.setattr(MainWindow, "_ask_single_screen_present", lambda self: "presenter")
 
 
+_shared_windows: list = []  # main windows kept open for a whole test module (``shared_win``)
+
+
+def _belongs_to_shared_window(w) -> bool:
+    while w is not None:
+        if any(w is s for s in _shared_windows):
+            return True
+        w = w.parentWidget()
+    return False
+
+
 @pytest.fixture(autouse=True)
 def _destroy_closed_windows():
     """Destroy windows a test closed. Closed top-levels otherwise stay alive for the whole
@@ -38,7 +49,7 @@ def _destroy_closed_windows():
     from PySide6.QtCore import QCoreApplication, QEvent
 
     for w in QApplication.topLevelWidgets():
-        if not w.isVisible():
+        if not w.isVisible() and not _belongs_to_shared_window(w):
             w.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     gc.collect()
@@ -103,6 +114,41 @@ def error_logs():
 def teacher_win(app, tmp_path, monkeypatch):
     """The real main window, offscreen, outline-only slides, the sample project open.
     ``teacher_win._seen`` records every warning, question and toast a teacher would see."""
+    yield from _open_teacher_window(tmp_path, monkeypatch)
+
+
+@pytest.fixture(scope="module")
+def _shared_teacher_win(app, tmp_path_factory):
+    with pytest.MonkeyPatch.context() as patch:
+        for w in _open_teacher_window(tmp_path_factory.mktemp("shared"), patch):
+            _shared_windows.append(w)
+            try:
+                yield w
+            finally:
+                _shared_windows.remove(w)
+
+
+@pytest.fixture
+def shared_win(_shared_teacher_win):
+    """``teacher_win`` opened once for the module: quicker, for tests that put back what they
+    change. Afterwards the projector is closed, the ink is gone and the Lab shows the code."""
+    from contracts.enums import WorkbenchMode
+
+    w = _shared_teacher_win
+    w._seen.clear()
+    yield w
+    for ov in w._all_overlays():
+        ov.set_armed(False)
+        ov.set_spotlight_active(False)
+        ov.clear_all()
+    if w.stage_mode_window.isVisible():
+        w.execute_command("view.stage_mode")
+    w.workbench.editor.setVisible(True)
+    w.workbench.set_mode(WorkbenchMode.CODE)
+    QApplication.processEvents()
+
+
+def _open_teacher_window(tmp_path, monkeypatch):
     import json
     import stat
 

@@ -33,8 +33,7 @@ def test_projector_shows_slides_and_code_side_by_side(tmp_path: Path) -> None:
         assert pw.canvas.isVisible() and pw.mirror.isVisible()
         assert pw.canvas.width() > 0 and pw.mirror.width() > 0
         assert pw.canvas.geometry().right() < pw.mirror.geometry().left() + 1  # slides left, code right
-        pw.mirror.refresh()
-        assert pw.mirror._frames, "the code surface is copied onto the projector"
+        assert pw.mirror.code.isVisible() and pw.mirror.code.rows, "the code is drawn on the projector"
         assert "Slides + Code" in pw.btn_source.text()
 
         w.execute_command("projector.show_whiteboard")
@@ -66,8 +65,7 @@ def test_follow_me_tracks_the_working_surface_and_never_projects_notes(tmp_path:
         w._focus_zone = FocusZone.BOTTOM_PANEL
         w._refresh_projector_layout()
         assert pw.projector_layout.mirror == "code_output"
-        # 2.0.3: the code is copied; the output under it is drawn by the projector itself.
-        assert len(w._projector_surfaces("code_output")) == 1
+        # Code and the output under it are both drawn by the projector itself.
         assert pw.mirror.surface == "code" and pw.output_view.isVisible()
     finally:
         w.close()

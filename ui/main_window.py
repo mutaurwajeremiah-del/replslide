@@ -70,6 +70,7 @@ from contracts.enums import (
     WorkbenchMode,
 )
 from contracts.errors import AppError
+from contracts.settings_schema import SETTINGS_BY_KEY
 from core.atomicio import atomic_write_text
 from core.pathsafe import resolve_inside
 from contracts.ports import Clock, Scheduler
@@ -320,6 +321,7 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.slides_region_hidden.connect(self._park_live_show)
         self.stage_mode_window.source_chosen.connect(self._set_projector_source)
         self.stage_mode_window.mirror.set_provider(self._projector_surfaces)
+        self.stage_mode_window.mirror.code.set_source(self.workbench.editor, self.workbench.code_overlay)
         self.bottom_panel.bench_chart.color_for = self.file_colors.color
         # Projector "Output": the Terminal's lines and the Visualizer's frame, full size.
         self.stage_mode_window.output_view.set_sources(
@@ -1457,6 +1459,8 @@ class MainWindow(QMainWindow):
                 self._set_projector_source(
                     next_source(self.controller.settings.get("display.projector_source"))
                 )
+            elif cmd_id in ("projector.code_larger", "projector.code_smaller"):
+                self._resize_projected_code(1 if cmd_id.endswith("larger") else -1)
             elif cmd_id.startswith("projector.show_"):
                 self._set_projector_source(cmd_id[len("projector.show_"):])
             elif cmd_id == "view.zoom_in":
@@ -2355,6 +2359,7 @@ class MainWindow(QMainWindow):
             self.workbench.notes_view.set_math_renderer(  # P1-5
                 self.controller.math_renderer if bool(s.get("editor.notes_math_typesetting")) else None
             )
+            self.stage_mode_window.mirror.code.set_size_pct(int(_num("display.projector_code_size", 100)))
             self.stage_mode_window.fade_ms = 0 if self.display_manager.reduced_motion else self.tokens.motion_ms("panel")
             self.bottom_panel.viz_enabled = bool(s.get("run.visualizer"))  # P2-11
             for ov in self._all_overlays():
@@ -2631,26 +2636,19 @@ class MainWindow(QMainWindow):
 
     def _projector_surfaces(self, surface: str):
         wb = self.workbench
-        if surface in ("code", "code_output"):
-            # The output of "Code + Output" is drawn by the projector itself, under the code.
-            return [(wb.editor_host, 1.0, self._editor_caret_band)]
         if surface == "whiteboard":
             return [(wb.wb_host, 1.0)]
         if surface == "image":
             return [(wb.img_host, 1.0)]
         return []
 
-    def _editor_caret_band(self) -> Optional[tuple[int, int, int]]:
-        """The caret line in the code pane's pixels (the projector keeps it in view), and
-        where the text ends (a short file is shown whole)."""
-        ed = self.workbench.editor
-        host = self.workbench.editor_host
-        r = ed.cursorRect()
-        top = ed.viewport().mapTo(host, r.topLeft()).y()
-        last = ed.document().lastBlock()
-        bottom = ed.blockBoundingGeometry(last).translated(ed.contentOffset()).bottom()
-        end = ed.viewport().mapTo(host, QPoint(0, int(bottom))).y()
-        return (top, top + r.height(), end)
+    def _resize_projected_code(self, step: int) -> None:
+        """A- / A+: the projector's code only; the laptop keeps its own text size."""
+        settings = self.controller.settings
+        spec = SETTINGS_BY_KEY["display.projector_code_size"]
+        pct = max(spec.minimum, min(spec.maximum, int(settings.get(spec.key)) + step * 10))
+        settings.set(spec.key, pct)
+        self.stage_mode_window.mirror.code.set_size_pct(pct)
 
     def _set_projector_source(self, key: str) -> None:
         source = normalize_source(key)

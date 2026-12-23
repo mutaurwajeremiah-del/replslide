@@ -35,6 +35,7 @@ from ui import chrome
 from ui.labels import presenter as L
 from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost
 from ui.panes.stage_pane import _StageCanvas
+from ui.projector_code import LINES_FULL, LINES_WITH_OUTPUT
 from ui.projector_mirror import ProjectorMirror
 from ui.projector_output import ProjectorOutputView
 
@@ -295,8 +296,11 @@ class StageModeWindow(QWidget):
         self.output_view.set_under_code(with_output and copied is not None)
         self.mirror.setVisible(copied is not None)
         self.mirror.set_surface(copied)
+        both = with_output and copied is not None
+        self.mirror.code.set_lines_on_screen(
+            LINES_WITH_OUTPUT if both else LINES_FULL, self.body.height if both else None)
         grid = self._body_grid
-        rows = (64, 36) if copied is not None and with_output else (0, 1) if with_output else (1, 0)
+        rows = (70, 30) if copied is not None and with_output else (0, 1) if with_output else (1, 0)
         grid.setRowStretch(0, rows[0])
         grid.setRowStretch(1, rows[1])
         grid.setColumnStretch(0, 1 if layout.slides else 0)
@@ -370,6 +374,7 @@ class StageModeWindow(QWidget):
     def apply_theme(self, colors: dict[str, str], annot_colors: dict[str, str], spot_tokens: dict[str, object]) -> None:
         self.canvas.set_colors(colors)
         self.mirror.set_colors(colors.get("stage-letterbox", "black"), colors.get("border", "darkgray"))
+        self.mirror.code.set_colors(colors)
         self.output_view.set_colors(colors)
         self._caption_colors = (colors.get("surface", "black"), colors.get("text", "white"))
         self._style_caption()

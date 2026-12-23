@@ -269,6 +269,8 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("projector.show_follow", "Projector Shows: Follow Me", None, "Window", "project open"),
     CommandSpec("projector.show_slides", "Back to slides (students see slides)", "Ctrl+Alt+S", "Window", "project open"),  # v2.1 A3
     CommandSpec("projector.show_code", "Projector Shows: Code", None, "Window", "project open"),
+    CommandSpec("projector.code_larger", "Projector Code: Larger Text", "Ctrl+Alt+=", "Window", "project open"),
+    CommandSpec("projector.code_smaller", "Projector Code: Smaller Text", "Ctrl+Alt+-", "Window", "project open"),
     CommandSpec("projector.show_code_output", "Projector Shows: Code + Output", None, "Window", "project open"),
     CommandSpec("projector.show_output", "Projector Shows: Output", None, "Window", "project open"),
     CommandSpec("projector.show_whiteboard", "Projector Shows: Whiteboard", None, "Window", "project open"),

@@ -14,6 +14,7 @@ from PySide6.QtGui import (
     QPainterPath,
     QPen,
     QRadialGradient,
+    QTransform,
 )
 from PySide6.QtWidgets import QWidget
 
@@ -173,6 +174,7 @@ class AnnotationOverlay(QWidget):
         self._suppress_mouse = False
         self._palm_rejector = PalmRejector(clock)
         self._last_count = 0
+        self._last_painted_marks = 0  # on the projector: one more repaint after the last mark goes
         self._reduced_motion = False
 
         # Spotlight token visual defaults (RGB tuples, zero hex literals in ui/)
@@ -1131,6 +1133,72 @@ class AnnotationOverlay(QWidget):
         if self._press is not None and (self._live_path is not None or self._tool in SHAPE_TOOLS):
             self._paint_preview(painter)
         painter.end()
+
+    # -- the same ink on the projector's own drawing of the code (ui/projector_code.py) --------
+
+    def _live_box(self) -> Optional[QRectF]:
+        """Where the stroke being drawn right now is, or None."""
+        if self._press is None:
+            return None
+        pts = self._live_points or [self._point(self._press), self._point(self._current or self._press)]
+        xs, ys = [x for x, _ in pts], [y for _, y in pts]
+        return QRectF(min(xs), min(ys), max(1.0, max(xs) - min(xs)), max(1.0, max(ys) - min(ys)))
+
+    def is_changing(self) -> bool:
+        """True while something here still moves or fades, or there is ink that may be removed."""
+        return self._press is not None or self.mark_count() > 0 or self._last_painted_marks > 0 or (
+            self._spotlight.active or self._spotlight.is_animating(reduced_motion=self._reduced_motion)
+        )
+
+    def focus_point(self) -> Optional[QPointF]:
+        """What the lecturer points at: the stroke in progress, the Spotlight, or the newest mark."""
+        live = self._live_box()
+        if live is not None:
+            return live.center()
+        spot = self.spotlight_on_screen()
+        if spot is not None:
+            return QPointF(*spot[0])
+        marks = self._store.marks(self._pane)
+        return self._mark_box(marks[-1]).center() if marks else None
+
+    def spotlight_on_screen(self) -> Optional[tuple[tuple[float, float], float, float, QColor]]:
+        """The Spotlight as (centre, radius, feather, dim colour), or None when it is off."""
+        if not self._spotlight.should_render(reduced_motion=self._reduced_motion):
+            return None
+        cfg = self._spotlight.config
+        opacity = cfg.dim_pct / 100.0 * self._spotlight.opacity(reduced_motion=self._reduced_motion)
+        if opacity <= 0.005:
+            return None
+        w, h = float(max(1, self.width())), float(max(1, self.height()))
+        centre = clamp_spotlight_centre(self._spotlight.centre or (w / 2, h / 2), w, h)
+        dim = QColor(self._spot_dim_rgb)
+        dim.setAlphaF(max(0.0, min(1.0, opacity)))
+        return centre, spotlight_radius_px(w, h, cfg.radius_pct), float(cfg.feather_px), dim
+
+    def paint_marks_placed(self, painter: QPainter, place: Callable[[QRectF], QTransform]) -> None:
+        """Draw every mark through ``place(box)``, which says where a mark goes on another surface."""
+        marks = self._store.marks(self._pane)
+        self._last_painted_marks = len(marks)
+        for mark in marks:
+            a = self._store.alpha(mark)
+            painter.save()
+            painter.setTransform(place(self._bare_box(mark)), True)
+            self._paint_mark(painter, mark, a * a * (3.0 - 2.0 * a))
+            painter.restore()
+        live = self._live_box()
+        if live is not None:
+            painter.save()
+            painter.setTransform(place(live), True)
+            self._paint_preview(painter)
+            painter.restore()
+
+    def _bare_box(self, mark: Mark) -> QRectF:
+        """The mark's own extent, without the room kept for its pen and halo."""
+        drawn = self._remapped(mark)
+        if drawn.bounds is not None:
+            return QRectF(*drawn.bounds)
+        xs, ys = [x for x, _ in drawn.points], [y for _, y in drawn.points]
+        return QRectF(min(xs), min(ys), max(1.0, max(xs) - min(xs)), max(1.0, max(ys) - min(ys)))
 
     def _stroke_pen(self, color: QColor, width: float, *, dash: bool = False) -> QPen:
         pen = QPen(color)
