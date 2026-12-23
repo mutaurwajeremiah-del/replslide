@@ -642,6 +642,12 @@ class WorkbenchPane(QWidget):
         if emit:
             self.ink_refine_changed.emit(bool(enabled), settings.size_px, settings.strength)
 
+    def lay_out_hidden_page(self, page: QWidget) -> None:
+        """Give a page that is not open here the size it would have. A stack only sizes its open
+        page, so the projector would otherwise get a tiny picture stretched over the wall."""
+        if page is not self.stack.currentWidget() and page.size() != self.stack.size():
+            page.resize(self.stack.size())
+
     def _build_board_page(self) -> None:
         self.board_page = QWidget(self)
         bl = QVBoxLayout(self.board_page)

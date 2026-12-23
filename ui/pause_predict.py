@@ -17,8 +17,7 @@ from html import escape
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QEvent, QObject, QRect, Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -44,8 +43,7 @@ from contracts.enums import RunState, StreamTag
 from contracts.view_states import RunViewState
 from domain.polls import PollResults
 from domain.predict import PredictQuestion, load_questions
-from ui import chrome
-from ui.polls import _Bars
+from ui.activity_card import ActivityCardWindow, CardHost
 
 QUESTION_FILE = Path("polls") / "conceptest_poll.json"
 
@@ -146,97 +144,20 @@ def _as_results(st: PredictViewState) -> PollResults:
     return PollResults("predict", "predict", st.question, st.options, counts, sum(st.shown), False, True)
 
 
-class PredictCardWindow(QWidget):
-    """Full-screen card on the projector. Showing it never takes the keyboard from the laptop."""
+class PredictCardWindow(ActivityCardWindow):
+    """The Pause & Predict question, then its results, on the projector."""
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
-        self.setObjectName("predictCard")
+        super().__init__(L.PREDICT_CARD_TITLE, parent)
         self.setAccessibleName("Pause & Predict question on the projector")
-        self.setWindowTitle(L.PREDICT_CARD_TITLE)
-        self._follow: Optional[QWidget] = None
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(48, 32, 48, 32)
-        lay.setSpacing(14)
-        self.lbl_title = QLabel(L.PREDICT_CARD_TITLE, self)
-        self.lbl_title.setObjectName("predictMuted")
-        lay.addWidget(self.lbl_title)
-        self.lbl_question = QLabel("", self)
-        self.lbl_question.setWordWrap(True)
-        lay.addWidget(self.lbl_question)
-        self.lbl_options = QLabel("", self)
-        self.lbl_options.setWordWrap(True)
-        self.lbl_options.setTextFormat(Qt.TextFormat.RichText)
-        lay.addWidget(self.lbl_options)
-        self.bars = _Bars(self)
         self.bars.setAccessibleName("Prediction results")
-        lay.addWidget(self.bars, 1)
-        self.lbl_match = QLabel("", self)
-        self.lbl_match.setObjectName("chipSuccess")
-        lay.addWidget(self.lbl_match, 0, Qt.AlignmentFlag.AlignLeft)
-        self.lbl_hint = QLabel(L.PREDICT_CARD_HINT, self)
-        self.lbl_hint.setObjectName("predictMuted")
-        self.lbl_hint.setWordWrap(True)
-        lay.addWidget(self.lbl_hint)
-        lay.addStretch(0)
 
     def apply(self, st: PredictViewState) -> None:
-        self.lbl_question.setText(st.question)
-        rows = "<br>".join(f"<b>{escape(a)}</b>&nbsp;&nbsp;{escape(o)}" for a, o in zip(st.letters, st.options))
-        self.lbl_options.setText(rows)
-        self.lbl_options.setVisible(not st.revealed)
-        self.bars.results = _as_results(st) if st.revealed else None
-        self.bars.setVisible(st.revealed)
-        self.bars.update()
-        text = ""
+        note = ""
         if st.revealed and st.match_text:
-            text = L.output_matches(st.letters[st.matched]) if st.matched is not None else L.PREDICT_NO_MATCH
-        self.lbl_match.setText(text)
-        self.lbl_match.setVisible(bool(text))
-        self.lbl_hint.setVisible(not st.revealed)
-
-    def apply_colors(self, colors: dict) -> None:
-        bg = colors.get("surface", "black")
-        fg = colors.get("text", "white")
-        muted = colors.get("text-muted", fg)
-        self.setStyleSheet(
-            f"QWidget#predictCard {{ background: {bg}; }}"
-            f" QLabel {{ color: {fg}; background: transparent; }}"
-            f" QLabel#predictMuted {{ color: {muted}; }}"
-        )
-        self.setAutoFillBackground(True)
-
-    def _fit_fonts(self) -> None:
-        h = max(240, self.height())
-        for label, share, bold in ((self.lbl_title, 0.035, False), (self.lbl_question, 0.06, True),
-                                   (self.lbl_options, 0.05, False), (self.lbl_match, 0.045, True),
-                                   (self.lbl_hint, 0.028, False), (self.bars, 0.04, False)):
-            f = QFont(label.font())
-            f.setPixelSize(max(12, int(h * share)))
-            f.setBold(bold)
-            label.setFont(f)
-
-    def show_on(self, rect: QRect, follow: Optional[QWidget] = None) -> None:
-        if self._follow is not None and self._follow is not follow:
-            self._follow.removeEventFilter(self)
-        self._follow = follow
-        if follow is not None:
-            follow.installEventFilter(self)
-        self.setGeometry(rect)
-        self._fit_fonts()
-        self.show()
-        self.raise_()
-
-    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        if watched is self._follow and self.isVisible() and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
-            self.setGeometry(self._follow.geometry())
-        return False
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._fit_fonts()
+            note = L.output_matches(st.letters[st.matched]) if st.matched is not None else L.PREDICT_NO_MATCH
+        self.set_content(st.question, tuple(zip(st.letters, st.options)), hint=L.PREDICT_CARD_HINT,
+                         results=_as_results(st) if st.revealed else None, note=note)
 
 
 # ---------------------------------------------------------------- lecturer panel
@@ -426,16 +347,20 @@ class MainWindowPredict:
         self.w = window
         c = self.c = window.controller
         self.card = PredictCardWindow(window)
-        self.panel = PredictPanel()
+        self._card_host = CardHost(window, self.card)
+        self.card.dismissed.connect(lambda: self.panel.btn_card.setChecked(False))
+        self.float_host = QDialog(window)
+        self.panel = PredictPanel(self.float_host)
         self.panel.revote_requested.connect(c.predict.revote)
         self.panel.reveal_requested.connect(c.predict.reveal)
         self.panel.hands_changed.connect(c.predict.set_hands)
         self.panel.card_requested.connect(self._card_wanted)
         self.panel.close_requested.connect(self.end)
-        self.float_host = QDialog(window)
         self.float_host.setWindowTitle(L.ACTIVITIES["predict"])
         self.float_host.setModal(False)
-        QVBoxLayout(self.float_host).setContentsMargins(0, 0, 0, 0)
+        host_lay = QVBoxLayout(self.float_host)
+        host_lay.setContentsMargins(0, 0, 0, 0)
+        host_lay.addWidget(self.panel)
         self.float_host.rejected.connect(self.end)
         self.choose: Callable[[StartPredictDialog], bool] = lambda d: d.exec() == QDialog.DialogCode.Accepted
         self._restore_follow = False
@@ -509,17 +434,6 @@ class MainWindowPredict:
             self.c.settings.set("display.projector_source", FOLLOW)
 
     # -- where things go
-    def _card_target(self):
-        stage = self.w.stage_mode_window
-        if stage.isVisible():
-            return stage.geometry(), stage
-        s = self.c.settings
-        geom = self.w.display_manager.select_stage_geometry(
-            preferred_name=str(s.get("presentation.stage_display") or "primary"),
-            stage_on_external=bool(s.get("display.stage_on_external")),
-        )
-        return geom, None
-
     def _card_wanted(self, on: bool) -> None:
         self._card_on = bool(on)
         self._sync_card(self.c.predict.view_state())
@@ -529,13 +443,7 @@ class MainWindowPredict:
             self.card.hide()
             return
         self.card.apply(st)
-        if not self.card.isVisible():
-            self.card.apply_colors(chrome.current_colors())
-            rect, follow = self._card_target()
-            self.card.show_on(rect, follow)
-            own = self.w.screen()
-            if own is not None and not own.geometry().intersects(rect):
-                self.w.activateWindow()
+        self._card_host.show()
 
     def _presenter_view(self):
         p = getattr(self.w, "presenter", None)
@@ -589,6 +497,7 @@ class MainWindowPredict:
     def _hide_poll_panel(self, *_a) -> None:
         polls_ui = getattr(self.w, "polls_ui", None)
         if polls_ui is not None and self.active:
+            polls_ui.card.hide()
             polls_ui.panel.hide()  # the round's poll is shown in the Pause & Predict panel
 
     def _on_run(self, st: RunViewState) -> None:

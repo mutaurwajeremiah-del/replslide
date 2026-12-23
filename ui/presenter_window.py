@@ -57,7 +57,7 @@ from application.presenter_view import (
 from application.projector_layout import FOLLOW, normalize_source
 from application.projector_names import output_name
 from application.teaching_scenes import Scene, active_scene, load_scenes
-from contracts.enums import BlankKind, SessionState
+from contracts.enums import BlankKind, SessionState, WorkbenchMode
 from contracts.view_states import PresentationViewState
 from ui import chrome
 from ui.labels import presenter as L
@@ -969,6 +969,7 @@ class PresenterCoordinator(QObject):
         self.view.preview.set_covers(
             lambda: (
                 getattr(getattr(window, "predict_ui", None), "card", None),
+                getattr(getattr(window, "polls_ui", None), "card", None),
                 getattr(getattr(window, "share_ui", None), "join", None),
             )
         )
@@ -1135,6 +1136,8 @@ class PresenterCoordinator(QObject):
         scene = next((s for s in self.scenes if s.id == scene_id), None)
         if scene is None:
             return
+        if scene.projector == "whiteboard":
+            self._w.workbench.set_mode(WorkbenchMode.BOARD)  # the lecturer draws here
         self._w._set_projector_source(scene.projector)
         self.set_mode(scene.laptop)
         self.sync_header()

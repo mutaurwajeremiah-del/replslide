@@ -12,7 +12,7 @@ from PySide6.QtCore import QRect, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from application.projector_layout import MIRROR_CODE
+from application.projector_layout import MIRROR_CODE, MIRROR_WHITEBOARD
 from ui.projector_code import ProjectorCodeView
 
 # surface name -> widgets to stack top to bottom with their share of the height.
@@ -33,6 +33,7 @@ class ProjectorMirror(QWidget):
         self._surface: Optional[str] = None
         self._frames: list[tuple[QPixmap, float]] = []
         self._bg = QColor(Qt.GlobalColor.black)
+        self._paper = QColor(self._bg)  # beside a whiteboard: more board, not black bars
         self._gap = QColor(Qt.GlobalColor.darkGray)
         self._timer = QTimer(self)
         self._timer.setInterval(_FRAME_MS)
@@ -45,8 +46,9 @@ class ProjectorMirror(QWidget):
     def set_provider(self, provider: SurfaceProvider) -> None:
         self._provider = provider
 
-    def set_colors(self, background: str, gap: str) -> None:
+    def set_colors(self, background: str, gap: str, paper: str = "") -> None:
         self._bg = QColor(background)
+        self._paper = QColor(paper or background)
         self._gap = QColor(gap)
         self.update()
 
@@ -76,7 +78,7 @@ class ProjectorMirror(QWidget):
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), self._bg)
+        p.fillRect(self.rect(), self._paper if self._surface == MIRROR_WHITEBOARD else self._bg)
         if not self._frames:
             p.end()
             return

@@ -2637,8 +2637,10 @@ class MainWindow(QMainWindow):
     def _projector_surfaces(self, surface: str):
         wb = self.workbench
         if surface == "whiteboard":
+            wb.lay_out_hidden_page(wb.board_page)
             return [(wb.wb_host, 1.0)]
         if surface == "image":
+            wb.lay_out_hidden_page(wb.image_page)
             return [(wb.img_host, 1.0)]
         return []
 
@@ -2654,16 +2656,7 @@ class MainWindow(QMainWindow):
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
         # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
-        # Students see never switches the laptop's active Workbench). Still ensure an unshown  # v2x-neon:
-        # target page has a non-zero size so live mirror grabs are not stretched.  # v2x-neon:
-        wb = self.workbench  # v2x-neon:
-        target_page = {  # v2x-neon:
-            "whiteboard": wb.board_page,  # v2x-neon:
-            "slides_whiteboard": wb.board_page,  # v2x-neon:
-            "image": wb.image_page,  # v2x-neon:
-        }.get(source)  # v2x-neon:
-        if target_page is not None and target_page.width() <= 0 and wb.stack.width() > 0:  # v2x-neon:
-            target_page.resize(wb.stack.size())  # v2x-neon:
+        # Students see never switches the laptop's active Workbench).
         self._refresh_projector_layout()
         if not self.stage_mode_window.isVisible():
             self._toggle_stage_mode()

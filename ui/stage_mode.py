@@ -373,7 +373,8 @@ class StageModeWindow(QWidget):
 
     def apply_theme(self, colors: dict[str, str], annot_colors: dict[str, str], spot_tokens: dict[str, object]) -> None:
         self.canvas.set_colors(colors)
-        self.mirror.set_colors(colors.get("stage-letterbox", "black"), colors.get("border", "darkgray"))
+        self.mirror.set_colors(colors.get("stage-letterbox", "black"), colors.get("border", "darkgray"),
+                               paper=colors.get("ed-bg") or colors.get("surface", "white"))
         self.mirror.code.set_colors(colors)
         self.output_view.set_colors(colors)
         self._caption_colors = (colors.get("surface", "black"), colors.get("text", "white"))

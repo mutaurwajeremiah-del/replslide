@@ -10,10 +10,14 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QEvent, QObject, QRect, Qt, Signal
-from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtGui import QFontMetricsF
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
 
 from application.classroom_share import ShareViewState
+from ui.activity_card import set_text_px
+
+HINT = "Scan the code with your phone camera to join. Or open the address below and type this PIN:"
+HINT_NO_QR = "Open the address below on your phone, then type this PIN:"
 
 #: Keys that hide the join slide when it has focus (the lecturer clicked it on the projector).
 HIDE_KEYS = {
@@ -40,25 +44,31 @@ class JoinSlideWindow(QWidget):
         self.setAccessibleName("Classroom Share join slide")
         self.setWindowTitle("Join this class")
         self._follow: Optional[QWidget] = None
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 16, 24, 16)
-        lay.setSpacing(6)
+        lay = self._lay = QVBoxLayout(self)
+        lay.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         self.lbl_title = QLabel("Join this class", self)
-        self.lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.lbl_title)
         self.qr: Optional[QWidget] = None
+        # The QR code on the left and the PIN beside it, so both can be large; the address needs
+        # the whole width of the slide for itself.
+        self._middle = QHBoxLayout()
         self._qr_slot = QVBoxLayout()
-        lay.addLayout(self._qr_slot, 1)
-        self.lbl_url = QLabel(self)
-        self.lbl_url.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.lbl_url)
-        self.lbl_pin = QLabel(self)
-        self.lbl_pin.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.lbl_pin)
-        self.lbl_hint = QLabel("Scan the code with your phone camera, or open the address, then enter the PIN.", self)
-        self.lbl_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._middle.addLayout(self._qr_slot, 1)
+        side = QVBoxLayout()
+        side.addStretch(1)
+        self.lbl_hint = QLabel("", self)
+        self.lbl_hint.setObjectName("joinHint")
         self.lbl_hint.setWordWrap(True)
-        lay.addWidget(self.lbl_hint)
+        side.addWidget(self.lbl_hint)
+        self.lbl_pin = QLabel(self)
+        side.addWidget(self.lbl_pin)
+        side.addStretch(1)
+        self._middle.addLayout(side, 1)
+        lay.addLayout(self._middle, 1)
+        self.lbl_url = QLabel(self)
+        lay.addWidget(self.lbl_url)
+        for label in (self.lbl_title, self.lbl_url):
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
     # -- content -------------------------------------------------------------------
 
@@ -74,9 +84,8 @@ class JoinSlideWindow(QWidget):
         self._qr_slot.addWidget(self.qr, 1)
         self.lbl_url.setText(st.url)
         self.lbl_pin.setText(f"PIN  {st.pin[:3]} {st.pin[3:]}")
-        self.lbl_hint.setVisible(True)
-        if not matrix:
-            self.lbl_hint.setText("Open the address on your phone, then enter the PIN.")
+        self.lbl_hint.setText(HINT if matrix else HINT_NO_QR)
+        self._fit_fonts()
 
     def apply_colors(self, colors: dict) -> None:
         bg = colors.get("surface", "black")
@@ -87,16 +96,23 @@ class JoinSlideWindow(QWidget):
             f" QLabel {{ color: {fg}; background: transparent; }}"
             f" QLabel#joinHint {{ color: {muted}; }}"
         )
-        self.lbl_hint.setObjectName("joinHint")
         self.setAutoFillBackground(True)
+        self._fit_fonts()
 
     def _fit_fonts(self) -> None:
-        h = max(240, self.height())
-        for label, share, bold in ((self.lbl_title, 0.07, True), (self.lbl_url, 0.055, False), (self.lbl_pin, 0.09, True), (self.lbl_hint, 0.03, False)):
-            f = QFont(label.font())
-            f.setPixelSize(max(12, int(h * share)))
-            f.setBold(bold)
-            label.setFont(f)
+        h, w = max(240, self.height()), max(320, self.width())
+        edge = int(h * 0.04)
+        self._lay.setContentsMargins(int(w * 0.04), edge, int(w * 0.04), edge)
+        self._lay.setSpacing(edge // 2)
+        self._middle.setSpacing(int(w * 0.03))
+        wide = w - 2 * int(w * 0.04)
+        for label, share, bold, room in ((self.lbl_title, 0.075, True, wide), (self.lbl_url, 0.105, True, wide),
+                                         (self.lbl_pin, 0.17, True, int(wide * 0.47)), (self.lbl_hint, 0.045, False, 0)):
+            px = int(h * share)
+            set_text_px(label, px, bold)
+            need = QFontMetricsF(label.font()).horizontalAdvance(label.text()) + 8
+            if room and need > room:  # a long address gets smaller, never cut
+                set_text_px(label, int(px * room / need), bold)
 
     # -- placement -----------------------------------------------------------------
 

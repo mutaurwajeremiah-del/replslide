@@ -100,11 +100,15 @@ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className
 async function goFull(){const d=document.documentElement;try{if(!document.fullscreenElement&&d.requestFullscreen){await d.requestFullscreen({navigationUI:'hide'});}}catch(e){}
  try{if(screen.orientation&&screen.orientation.lock){await screen.orientation.lock('landscape');}}catch(e){}}
 $('fsBtn').onclick=()=>{if(document.fullscreenElement){document.exitFullscreen().catch(()=>{});}else{goFull();}};
-$('f').onsubmit=async e=>{e.preventDefault();$('err').textContent='';goFull();
+async function join(){$('err').textContent='';
  try{const r=await fetch('/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:$('pin').value})});
   const j=await r.json();if(!r.ok){$('err').textContent=j.error||'Could not join.';return;}
   token=j.token;$('login').style.display='none';$('app').style.display='block';tick();}
- catch(x){$('err').textContent='The lecturer is not sharing right now.';}};
+ catch(x){$('err').textContent='The lecturer is not sharing right now.';}}
+$('f').onsubmit=e=>{e.preventDefault();goFull();join();};
+/* The QR code puts the PIN after the #, which a phone never sends; clear it, then join. */
+function pinFromQr(){const m=location.hash.match(/^#p=(\d{6})$/);if(!m)return;history.replaceState(null,'',location.pathname);$('pin').value=m[1];if(!token)join();}
+addEventListener('hashchange',pinFromQr);
 
 /* ---------- code colouring (VS Code Dark+ colours) ---------- */
 const W=s=>new Set(s.split(' '));
@@ -222,6 +226,7 @@ async function tick(){if(!token)return;
  setTimeout(tick,document.hidden?3000:pollDelay);}
 addEventListener('resize',()=>{if(token)layout();});
 /*EXTRA*/
+pinFromQr();
 </script></body></html>
 """
 

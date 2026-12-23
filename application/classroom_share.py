@@ -29,6 +29,12 @@ class ShareViewState:
     error: str = ""
     options: ShareOptions = ShareOptions()
 
+    @property
+    def join_url(self) -> str:
+        """For the QR code only. Phones never send what follows the ``#``, so the PIN stays out of
+        requests and logs; the page reads it, clears it and joins."""
+        return f"{self.url}#p={self.pin}" if self.url and self.pin else self.url
+
 
 class ClassroomShareService:
     def __init__(

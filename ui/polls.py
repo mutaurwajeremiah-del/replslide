@@ -2,6 +2,7 @@
 lecturer presses Reveal (students never see counts before that either)."""
 from __future__ import annotations
 
+from dataclasses import replace
 from html import escape
 from typing import Optional
 
@@ -24,7 +25,9 @@ from PySide6.QtWidgets import (
 from application.classroom_share import ShareViewState
 from application.polls import PollViewState
 from domain.polls import KINDS, PollResults
+import ui.labels.presenter as PL
 from ui import chrome
+from ui.activity_card import ActivityCardWindow, CardHost
 from ui.chart_style import (
     gradient_pair,
     horizontal_bar_gradient,
@@ -146,6 +149,25 @@ class _Bars(QWidget):
         return len(self.results.counts) if self.results and self.results.revealed else 0
 
 
+class PollCardWindow(ActivityCardWindow):
+    """The poll's question on the projector, then its results after Show results."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__("Poll", parent)
+        self.setAccessibleName("Poll question on the projector")
+        self.bars.setAccessibleName("Poll results")
+
+    def apply(self, r: PollResults) -> None:
+        letters = [(chr(65 + i), o) for i, o in enumerate(r.options)]
+        shown = r
+        if r.options:  # the letters students voted with
+            shown = replace(r, counts=tuple((f"{a}  {label}", n) for (a, _o), (label, n) in zip(letters, r.counts)))
+        self.lbl_title.setText(KINDS[r.kind])
+        hint = PL.POLL_CLOSED_HINT if not r.open else PL.POLL_CARD_HINT if r.options else PL.POLL_CARD_TYPE_HINT
+        self.set_content(r.question, letters, hint=hint, results=shown if r.revealed else None,
+                         note=PL.POLL_NO_ANSWERS if r.revealed and not r.counts else "")
+
+
 class PollStagePanel(QFrame):
     """Floats over the bottom of the Stage while a poll runs."""
 
@@ -209,9 +231,29 @@ class MainWindowPolls:
         self.panel.btn_close.clicked.connect(c.polls.close)
         self.panel.btn_save.clicked.connect(self.save)
         self.panel.btn_end.clicked.connect(c.polls.end)
+        self.card = PollCardWindow(window)
+        self._card_host = CardHost(window, self.card)
+        self.card_on = True
+        self._poll_id = ""
+        self.card.dismissed.connect(lambda: self.show_card(False))
         c.bus.subscribe(PollViewState, self.panel.apply)
+        c.bus.subscribe(PollViewState, self._sync_card)
         c.bus.subscribe(ShareViewState, self._on_share)
         self.choose = lambda d: d.exec() == QDialog.DialogCode.Accepted
+
+    def show_card(self, on: bool) -> None:
+        self.card_on = bool(on)
+        self._sync_card(self.c.polls.view_state())
+
+    def _sync_card(self, st: PollViewState) -> None:
+        r = st.results
+        if r is not None and r.poll_id != self._poll_id:  # every new poll starts on the projector
+            self._poll_id, self.card_on = r.poll_id, True
+        if r is None or not self.card_on or self.c.predict.round is not None:  # Pause & Predict has its own card
+            self._card_host.hide()
+            return
+        self.card.apply(r)
+        self._card_host.show()
 
     def _on_share(self, st: ShareViewState) -> None:
         if not st.active and self.c.polls.poll is not None:
