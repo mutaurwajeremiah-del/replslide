@@ -43,7 +43,7 @@ def test_the_set_up_row_shows_its_boxes_whole(teacher_win) -> None:
     for box in (w.ribbon_chrome.btn_toolchain_chip, w.ribbon_chrome.lbl_projector_chip, w.workspace_picker.btn_picker):
         top = box.mapTo(row, box.rect().topLeft()).y()
         assert top >= 0 and top + box.height() <= row.height(), box.text()
-        assert box.height() >= box.sizeHint().height() - 1 or box.height() >= 24, box.text()
+        assert box.height() >= box.fontMetrics().height() + 4, box.text()  # text, border and a little air
 
 
 def test_the_projector_chip_never_shows_a_windows_device_path() -> None:

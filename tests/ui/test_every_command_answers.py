@@ -139,6 +139,7 @@ def _fingerprint(w) -> set:
     # Annotation and spotlight are painted on the panes: read what the overlays will paint.
     for ov in w._all_overlays():
         parts.add(("overlay", id(ov), ov._armed, ov._tool, ov.brush, repr(ov.spotlight_view_state())))
+    parts.add(("breakpoints", tuple(sorted(w.lens_glue.gutter._breakpoints))))  # a painted dot, not a widget
     return parts
 
 

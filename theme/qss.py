@@ -333,7 +333,8 @@ QLabel#chipWarning, QToolButton#chipWarning {{ color: {c('warning')}; background
 QLabel#chipError {{ color: {c('error')}; background: {c('error-bg')}; border: 1px solid {c('error')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
 QLabel#chipLive {{ color: {c('live')}; background: {c('live-bg')}; border: 1px solid {c('live')}; border-radius: {r_sm}px; padding: 1px 8px; font-size: {caption}px; font-weight: 600; }}
 QToolButton#chip:hover, QToolButton#chipSuccess:hover, QToolButton#chipWarning:hover {{ background: {hover_bg}; }}
-QToolButton#chip, QToolButton#chipSuccess, QToolButton#chipWarning, QFrame#workspacePicker QToolButton {{ min-height: 20px; max-height: 20px; }}
+QToolButton#chip, QToolButton#chipSuccess, QToolButton#chipWarning {{ min-height: 20px; max-height: 20px; }}
+QFrame#workspacePicker QToolButton {{ min-height: 22px; max-height: 22px; }}
 QLabel#mutedLabel, QLabel#captionLabel {{ color: {c('text-muted')}; }}
 QLabel#captionLabel {{ font-size: {caption}px; }}
 QLabel#fieldLabel {{ color: {c('text')}; font-size: {sub}px; font-weight: 600; }}
