@@ -42,6 +42,7 @@ from domain.cues import (
     CueKind,
     new_cue_id,
 )
+from ui import chrome
 
 if TYPE_CHECKING:  # pragma: no cover
     from ui.main_window import MainWindow
@@ -430,6 +431,7 @@ class CueListDialog(QDialog):
 
         self.table = QTableWidget(0, 3, self)
         self.table.setHorizontalHeaderLabels(["Position", "Action", "Status"])
+        chrome.narrow_columns(self.table)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

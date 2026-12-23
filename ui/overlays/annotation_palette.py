@@ -339,7 +339,9 @@ class AnnotationPalette(QFrame):
             btn.setToolButtonStyle(
                 Qt.ToolButtonStyle.ToolButtonIconOnly if compact else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
             )
+            chrome.refresh_icon(btn)
         self.btn_clear.setText("" if compact else "Clear")
+        chrome.refresh_icon(self.btn_clear)
         for w in (self, self.spot_frame):
             w.layout().invalidate()
             w.updateGeometry()

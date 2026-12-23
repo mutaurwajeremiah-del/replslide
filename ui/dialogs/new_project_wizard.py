@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -257,6 +258,18 @@ class _OnboardingShowcasePanel(QWidget):
         painter.end()
 
 
+def free_name(folder: object, name: str) -> str:
+    """``name``, or the next one that is not taken in ``folder`` (Lecture_01 -> Lecture_02)."""
+    root = Path(str(folder))
+    m = re.search(r"(\d+)$", name)
+    stem, number, pad = (name[: m.start()], int(m.group(1)), len(m.group(1))) if m else (f"{name}_", 1, 1)
+    found = name
+    while (root / found).exists():
+        number += 1
+        found = f"{stem}{number:0{pad}d}"
+    return found
+
+
 class NewProjectDialog(QDialog):
     """Classroom New Project wizard with live preview, cloud-sync detection and deck/reference attach."""
 
@@ -334,7 +347,7 @@ class NewProjectDialog(QDialog):
         id_grid.addWidget(lbl_name, 0, 0)
         id_grid.addWidget(lbl_loc, 0, 1)
 
-        self.name_edit = QLineEdit("Lecture_01", form_pane)
+        self.name_edit = QLineEdit(free_name(default_parent_dir, "Lecture_01"), form_pane)
         self.name_edit.setPlaceholderText("e.g. Week03_Sorting")
         self.name_edit.setAccessibleName("Project name")
         self.name_edit.setMinimumHeight(36)
@@ -612,7 +625,7 @@ class NewProjectDialog(QDialog):
             self._select_language(lang)
         suggested = str(getattr(template, "suggested_name", "") or "")
         if suggested:
-            self.name_edit.setText(suggested)
+            self.name_edit.setText(free_name(self.loc_edit.text(), suggested))
         self.setWindowTitle(f"New Project from Template: {getattr(template, 'title', '')}")
 
     # -- path line --------------------------------------------------------------------------
@@ -639,8 +652,12 @@ class NewProjectDialog(QDialog):
     # The form needs about this much width; below it the showcase column gives way (1366x768 at 150%).
     FORM_MIN_WIDTH = 600
 
+    def _form_width(self) -> int:
+        """Width at which nothing in the form is cut off, scroll bar included."""
+        return max(self.FORM_MIN_WIDTH, self.form_scroll.widget().minimumSizeHint().width() + 12)
+
     def _fit_showcase(self) -> None:
-        wide_enough = self.width() - self.showcase.width() >= self.FORM_MIN_WIDTH
+        wide_enough = self.width() - self.showcase.minimumWidth() >= self._form_width()
         if self.showcase.isVisibleTo(self) != wide_enough:
             self.showcase.setVisible(wide_enough)
 
@@ -660,6 +677,9 @@ class NewProjectDialog(QDialog):
     def showEvent(self, event) -> None:  # noqa: N802
         if not getattr(self, "_placed", False):
             self._placed = True
+            for child in (self, *self.findChildren(QWidget)):
+                child.ensurePolished()  # the final fonts decide how wide the form is
+            self.resize(max(self.width(), self.showcase.minimumWidth() + self._form_width()), self.height())
             self.place_on_screen()
         super().showEvent(event)
         colors = chrome.current_colors() or self._colors

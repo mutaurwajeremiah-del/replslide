@@ -16,12 +16,13 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QLabel,
     QMenu,
-    QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
+
+from ui import chrome
 
 _LANG = {"c": "C", "cpp": "C++", "python": "Python"}
 _STATE = {
@@ -58,11 +59,12 @@ class LanguageServicesDialog(QDialog):
         self.tree = QTreeWidget(self)
         self.tree.setHeaderLabels(["Language", "Server", "Status"])
         self.tree.setRootIsDecorated(False)
+        chrome.narrow_columns(self.tree)
         lay.addWidget(self.tree, 1)
-        btn_rescan = QPushButton("Look Again", self)
-        btn_rescan.clicked.connect(lambda: (controller.language_services.rediscover(), self.refresh()))
-        lay.addWidget(btn_rescan)
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
+        btn_rescan = btns.addButton("Look Again", QDialogButtonBox.ButtonRole.ActionRole)
+        btn_rescan.setAutoDefault(False)
+        btn_rescan.clicked.connect(lambda: (controller.language_services.rediscover(), self.refresh()))
         btns.rejected.connect(self.reject)
         lay.addWidget(btns)
         self.refresh()

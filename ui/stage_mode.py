@@ -114,6 +114,7 @@ class StageModeWindow(QWidget):
         root.addWidget(self.body, 1)
 
         self.canvas = _StageCanvas(self.body)
+        self.canvas.on_projector = True
         self.canvas.set_reduced_motion(True)
         self.canvas.setMouseTracking(True)
         self.canvas.geometry_changed.connect(self._emit_alignment)
@@ -132,7 +133,7 @@ class StageModeWindow(QWidget):
         self.output_view.hide()
         body.addWidget(self.output_view, 1, 1)
         body.setColumnStretch(0, 1)
-        body.setColumnStretch(1, 1)
+        body.setColumnStretch(1, 0)  # slides only at first; an empty column with stretch still takes half
         self._layout = ProjectorLayout(source="slides", slides=True, mirror=None)
 
         # Ink and Spotlight live in a top-level tool window that tracks the slide canvas. A

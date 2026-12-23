@@ -166,13 +166,16 @@ def qt_displays():
     from PySide6.QtGui import QGuiApplication
 
     from application.preflight_service import Display
+    from application.projector_names import output_name
+    from ui.display_outputs import screen_output_names
 
+    names = screen_output_names()
     primary = QGuiApplication.primaryScreen()
     out = []
     for scr in QGuiApplication.screens():
         g = scr.geometry()
         dpr = float(scr.devicePixelRatio())
-        out.append(Display(scr.name(), int(g.width() * dpr), int(g.height() * dpr), dpr, scr is primary))
+        out.append(Display(output_name(names, scr.name()), int(g.width() * dpr), int(g.height() * dpr), dpr, scr is primary))
     return out
 
 

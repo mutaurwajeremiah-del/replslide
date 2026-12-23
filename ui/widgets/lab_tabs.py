@@ -79,6 +79,12 @@ class LabTabBar(QTabBar):
         self._hovered = -1
         self.currentChanged.connect(lambda _i: self.refresh_close_buttons())
 
+    def tabSizeHint(self, index: int) -> QSize:  # noqa: N802
+        """Qt leaves out the gap around the close button, which cut every name ("m...c")."""
+        hint = super().tabSizeHint(index)
+        needed = self.fontMetrics().horizontalAdvance(self.tabText(index)) + 52  # padding, gaps and ×
+        return QSize(max(hint.width() + 8, needed), hint.height())
+
     # -- close / dirty buttons -----------------------------------------------------------------
 
     def tabInserted(self, index: int) -> None:  # noqa: N802

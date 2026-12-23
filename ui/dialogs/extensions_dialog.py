@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from application.extension_service import ExtensionService
 from contracts.errors import AppError
+from ui import chrome
 
 
 class ExtensionsDialog(QDialog):
@@ -67,13 +68,14 @@ class ExtensionsDialog(QDialog):
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
         self.table.setWordWrap(False)
+        chrome.narrow_columns(self.table)
         hdr = self.table.horizontalHeader()
         hdr.setStretchLastSection(True)
         from PySide6.QtWidgets import QHeaderView
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(0, 72)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(1, 225)
+        self.table.setColumnWidth(1, 270)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         self.table.setColumnWidth(2, 120)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
@@ -103,7 +105,6 @@ class ExtensionsDialog(QDialog):
 
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        from ui import chrome
         from ui.studio_art import apply_windows_titlebar_theme, is_dark_colors
 
         apply_windows_titlebar_theme(self, is_dark_colors(chrome.current_colors()))
@@ -128,6 +129,7 @@ class ExtensionsDialog(QDialog):
 
                 tag = "Built-in" if item.builtin else "User"
                 name_it = QTableWidgetItem(f"{item.name} ({item.version})")
+                name_it.setToolTip(name_it.text())
                 name_it.setData(Qt.ItemDataRole.UserRole, item.id)
                 name_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 self.table.setItem(r_idx, 1, name_it)
@@ -151,6 +153,7 @@ class ExtensionsDialog(QDialog):
 
                 desc = item.description + (f" [Fault: {item.fault}]" if item.fault else "")
                 desc_it = QTableWidgetItem(desc)
+                desc_it.setToolTip(desc)
                 desc_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 self.table.setItem(r_idx, 4, desc_it)
         finally:

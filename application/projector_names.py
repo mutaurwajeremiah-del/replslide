@@ -56,6 +56,11 @@ def name_outputs(outputs: Sequence[OutputInfo]) -> dict[str, str]:
     return names
 
 
+def plain_name(device: str) -> str:
+    """A Windows device path (``\\\\.\\DISPLAY4``) in words ("Screen 4"); a real name is kept."""
+    return f"Screen {_screen_number(device, 2)}" if device.startswith("\\\\") else device
+
+
 def output_name(names: dict[str, str], device: str, fallback: str = "") -> str:
     """The name for one Qt screen, or a neutral fallback; never "Primary"."""
     found: Optional[str] = names.get(device)

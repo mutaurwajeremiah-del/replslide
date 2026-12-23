@@ -158,7 +158,7 @@ CODE_TAB = RibbonTab(
             _i("edit.dismiss", "Dismiss", "x"),
             _i("edit.lsp_complete", "Complete", "list"),
             _i("edit.tab_moves_focus", "Tab moves focus", "keyboard", checkable=True),
-            _i("edit.toggle_comment", "Comment", "code"),
+            _i("edit.toggle_comment", "Comment", "message-square"),
             _i("edit.pace_along", "Pace-Along", "timer"),
         ), priority=3),
         RibbonGroup("panels", "Panels", (
@@ -171,7 +171,7 @@ CODE_TAB = RibbonTab(
             _i("view.zoom_in", "Zoom in", "zoom-in"),
             _i("view.zoom_out", "Zoom out", "zoom-out"),
             _i("view.zoom_reset", "Reset", "rotate-ccw"),
-            _i("view.word_wrap", "Word wrap", "type", checkable=True),
+            _i("view.word_wrap", "Word wrap", "text-wrap", checkable=True),
             _i("editor.next_problem", "Next problem", "alert-triangle"),
             _i("editor.prev_problem", "Prev problem", "chevron-up"),
         ), priority=2),
@@ -193,13 +193,13 @@ INSERT_TAB = RibbonTab(
     shell_labels.RIBBON_TAB_SPECS[2][1],
     (
         RibbonGroup("equations", "Equations", (
-            _i("edit.insert_equation", "Equation", "type", "large"),
+            _i("edit.insert_equation", "Equation", "sigma", "large"),
             _i("edit.math_ink", "Math ink", "pen-tool", "large"),
             _i("edit.formula_from_image", "From image", "scan"),
             _i("notes.equation_history", "History", "history"),
         ), priority=3),
         RibbonGroup("content", "Content", (
-            _i("notes.add_slide_section", "Slide section", "heading", "large"),
+            _i("notes.add_slide_section", "Slide section", "file-plus", "large"),
             _i("file.import_image", "Image", "image", "large"),
             _i("file.attach_reference", "Reference code", "paperclip"),
         ), priority=2),
@@ -279,7 +279,7 @@ TOOLS_TAB = RibbonTab(
     shell_labels.RIBBON_TAB_SPECS[5][1],
     (
         RibbonGroup("analysis", "Analysis", (
-            _i("tools.complexity_studio", "Complexity", "activity", "large"),
+            _i("tools.complexity_studio", "Complexity", "trending-up", "large"),
             _i("tools.benchmark", "Benchmark", "bar-chart", "large"),
             _i("tools.visualizer", "Visualizer", "activity", "large"),
             _i("tools.execution_lens", "Execution Lens", "eye", "large"),
@@ -287,10 +287,10 @@ TOOLS_TAB = RibbonTab(
         RibbonGroup("ai", "AI", (
             _i("tools.ai_studio", "AI Studio", "sparkles", "large"),
             _i("tools.skill_studio", "Skills", "puzzle"),
-            _i("tools.clip_studio", "Clips", "image"),
+            _i("tools.clip_studio", "Clips", "film"),
         ), priority=2),
         RibbonGroup("language", "Language", (
-            _i("tools.language_services", "Language services", "code"),
+            _i("tools.language_services", "Language services", "server"),
         ), priority=2),
         RibbonGroup("readiness", "Readiness", (
             _i("tools.machine_readiness", "Machine Readiness", "shield-check", "large"),

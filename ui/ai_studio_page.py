@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeyEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -387,6 +387,9 @@ class _ComposerInput(QPlainTextEdit):
         super().keyPressEvent(event)
 
 
+PROMPT_ICONS = ("book-open", "bar-chart", "code", "layers", "sparkles")
+
+
 class AIStudioPage(QWidget):
     """Full-window Claude-style AI Studio workspace embedded in MainWindow.pages."""
 
@@ -459,7 +462,7 @@ class AIStudioPage(QWidget):
 
         self.btn_toggle_sidebar = chrome.tool_button(top, icon="layout-grid", tip=ai_labels.TOGGLE_SIDEBAR_TIP)
         self.btn_toggle_sidebar.setAccessibleName("Toggle AI Studio sidebar")
-        self.btn_toggle_sidebar.clicked.connect(lambda: self.sidebar.setVisible(not self.sidebar.isVisible()))
+        self.btn_toggle_sidebar.clicked.connect(self._toggle_sidebar)
         tl.addWidget(self.btn_toggle_sidebar)
 
         title = QLabel("AI Studio", top)
@@ -490,6 +493,7 @@ class AIStudioPage(QWidget):
 
         # Single-source 3-line provider status block in header (R2-1)
         self.header_provider_status = ProviderStatusBlock(self)
+        self.header_provider_status.hide()
         root.addWidget(self.header_provider_status)
 
         # Esc navigates back cleanly when no popup is open.
@@ -512,6 +516,21 @@ class AIStudioPage(QWidget):
         self._refresh_provider_badges()
 
     # -- Left Sidebar -------------------------------------------------------------------
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        QTimer.singleShot(0, self, self._show_heading)
+
+    def _show_heading(self) -> None:
+        """Putting the cursor in the prompt box scrolls to it, which hid the heading above."""
+        if not self.empty_state.isHidden():
+            self.thread_scroll.verticalScrollBar().setValue(0)
+
+    def _toggle_sidebar(self) -> None:
+        """The provider is named once: in the sidebar, or above the page while that is hidden."""
+        show = self.sidebar.isHidden()
+        self.sidebar.setVisible(show)
+        self.header_provider_status.setVisible(not show)
 
     def _build_sidebar(self) -> None:
         sb = QFrame(self)
@@ -578,7 +597,7 @@ class AIStudioPage(QWidget):
         ol.addStretch(1)
 
         col = QWidget(outer)
-        col.setMaximumWidth(760)
+        col.setMaximumWidth(800)
         col.setMinimumWidth(480)
         col.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         cl = QVBoxLayout(col)
@@ -632,13 +651,12 @@ class AIStudioPage(QWidget):
         cbl = QVBoxLayout(chips_box)
         cbl.setContentsMargins(2, 4, 2, 0)
         cbl.setSpacing(2)
-        prompt_icons = ("book-open", "bar-chart-2", "code", "layers", "sparkles")
         self.suggestion_buttons: list[QPushButton] = []
         for idx, (label, prompt) in enumerate(SUGGESTION_PROMPTS):
             chip = QPushButton(label, chips_box)
             chip.setObjectName("aiPromptRow")
             chip.setToolTip(prompt)
-            chrome.bind_icon(chip, prompt_icons[idx % len(prompt_icons)], size=15)
+            chrome.bind_icon(chip, PROMPT_ICONS[idx % len(PROMPT_ICONS)], size=15)
             chip.clicked.connect(lambda _c=False, p=prompt: self._use_suggestion(p))
             cbl.addWidget(chip)
             self.suggestion_buttons.append(chip)
@@ -725,14 +743,17 @@ class AIStudioPage(QWidget):
         tcl = QHBoxLayout(self.teaching_context_row)
         tcl.setContentsMargins(2, 2, 2, 2)
         tcl.setSpacing(6)
-        lbl_ctx = QLabel(f"{ai_labels.TEACHING_CONTEXT_LABEL}:", self.teaching_context_row)
+        lbl_ctx = QLabel("For:", self.teaching_context_row)  # short, so the row fits the column
+        lbl_ctx.setToolTip(ai_labels.TEACHING_CONTEXT_LABEL)
+        self.teaching_context_row.setAccessibleName(ai_labels.TEACHING_CONTEXT_LABEL)
         lbl_ctx.setObjectName("captionLabel")
         tcl.addWidget(lbl_ctx)
 
         self.ed_audience = QLineEdit(self._settings.audience, self.teaching_context_row)
         self.ed_audience.setPlaceholderText("Audience")
         self.ed_audience.setAccessibleName("Audience")
-        self.ed_audience.setMinimumWidth(110)
+        self.ed_audience.setMinimumWidth(150)
+        self.ed_audience.setCursorPosition(0)
         self.ed_audience.editingFinished.connect(
             lambda: self._save_setting("ai_studio.audience", self.ed_audience.text().strip())
         )
@@ -1073,6 +1094,7 @@ class AIStudioPage(QWidget):
                 self.chk_external.setChecked(bool(value))
             elif key == "ai_studio.audience":
                 self.ed_audience.setText(str(value))
+                self.ed_audience.setCursorPosition(0)
             elif key == "ai_studio.model":
                 self.ed_model.setText("" if looks_like_api_key(str(value)) else str(value))
             elif key == "ai_studio.privacy_banner_dismissed":

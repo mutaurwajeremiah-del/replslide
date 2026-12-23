@@ -30,7 +30,7 @@ class ComplexityHints:
         self.button = QToolButton(status_bar)
         self.button.setObjectName("complexityHint")
         self.button.setAccessibleName("Expected complexity of this file")
-        chrome.decorate(self.button, "bar-chart", size=14)
+        chrome.decorate(self.button, "trending-up", size=14)
         # decorate() sees no text yet, so it makes the button icon-only and renames it
         # "iconButton"; the "O(n²) time · O(1) space" text set later was never drawn.
         self.button.setObjectName("complexityHint")

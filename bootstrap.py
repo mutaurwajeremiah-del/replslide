@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional, Sequence
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QCoreApplication, QSize, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QImage, QPainter
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -218,6 +218,9 @@ def create_application(
     ws_paths, startup_notice = _configure_startup_logging(ws_paths)
 
     existing = QApplication.instance()
+    # The live PowerPoint box is a real Windows sub-window. By default Qt then makes every widget
+    # beside it one too, and paints the see-through ink layer in the wrong place (a second slide).
+    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings, True)
     qapp = existing if isinstance(existing, QApplication) else QApplication(sys.argv[:1])
     qapp.setApplicationName("ReplSlide")
     qapp.setOrganizationName("ReplSlide")

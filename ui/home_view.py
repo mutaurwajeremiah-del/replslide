@@ -305,7 +305,6 @@ class ActivityRail(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 12)
         lay.setSpacing(2)
-        lay.addStretch(1)  # icons sit anchored cleanly from the bottom upward
         self.avatar = _RailAvatar(self)
         lay.addWidget(self.avatar)
         lay.addSpacing(6)
@@ -326,6 +325,7 @@ class ActivityRail(QFrame):
             item.installEventFilter(self)
             self.items[key] = item
             lay.addWidget(item)
+        lay.addStretch(1)  # icons start at the top, as in Office's File page
 
         self.hover_timer = QTimer(self)
         self.hover_timer.setSingleShot(True)

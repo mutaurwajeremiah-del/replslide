@@ -82,6 +82,7 @@ class ExecutionLensPanel(QWidget):
         self.views = QStackedWidget(self)
         self.locals = QTreeWidget(self.views)
         self.locals.setHeaderLabels(["Name", "Value"])
+        chrome.narrow_columns(self.locals)
         self.locals.setRootIsDecorated(False)
         self.locals.setAccessibleName("Local variables")
         self.stack = QListWidget(self.views)

@@ -319,7 +319,7 @@ def test_new_project_form_is_not_cut_off_at_150_percent(app, tmp_path, size) -> 
     QApplication.processEvents()
     assert not dlg.showcase.isVisible()
     assert _form_fits_width(dlg)
-    dlg.resize(1000, 636)  # a roomy screen keeps the showcase
+    dlg.resize(dlg.showcase.minimumWidth() + dlg._form_width(), 636)  # a roomy screen keeps the showcase
     QApplication.processEvents()
     assert dlg.showcase.isVisible() and _form_fits_width(dlg)
     dlg.close()
