@@ -378,6 +378,15 @@ class NotesView(QWidget):
         elif slide is None:
             self._last_linked_slide = None
 
+    def goto_line(self, line: int) -> None:
+        """Put the cursor on a line of the text (1-based), with the text in sight."""
+        if self._mode == "preview":
+            self.set_mode("split")
+        block = self.editor.document().findBlockByNumber(line - 1)
+        if block.isValid():
+            self.editor.setTextCursor(QTextCursor(block))
+            self.editor.centerCursor()
+
     @property
     def math_renderer(self) -> Optional[MathRenderer]:
         return self._math_renderer

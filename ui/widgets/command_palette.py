@@ -363,8 +363,14 @@ class CommandPaletteDialog(QDialog):
         if self._files_only:
             name, _, line_part = q.partition(":")
             line = _LINE_NUMBER_RE.match(line_part)
-            entries = self._file_entries(name.strip(), int(line.group(1)) if line else 0)
-            entries.sort(key=lambda pair: (-pair[0], pair[1].payload[0].endswith(".pw.json")))  # ours, not the lesson's
+            name = name.strip()
+            entries = self._file_entries(name, int(line.group(1)) if line else 0)
+
+            def rank(pair) -> tuple:  # the name typed decides; the files used last come first among equals
+                recent = self._recent_boost(pair[1].key)
+                return recent - pair[0], -recent, pair[1].payload[0].endswith(".pw.json")  # ours, not the lesson's
+
+            entries.sort(key=rank)
             return [e for _, e in entries[:60]]
 
         # Fast empty-query path: keep open_mode("") well under 100 ms even on large projects.

@@ -567,6 +567,9 @@ class WorkbenchPane(QWidget):
             b.clicked.connect(lambda _c=False, m=key: self.notes_view.set_mode(m))
             self.notes_mode_buttons[key] = b
         bl.addWidget(chrome.segmented(bar, list(self.notes_mode_buttons.values())))
+        group = QButtonGroup(bar)  # one is always marked, also when it is clicked again
+        for b in self.notes_mode_buttons.values():
+            group.addButton(b)
         bl.addStretch(1)
         nl.addWidget(bar)
         nl.addWidget(self.notes_view, 1)

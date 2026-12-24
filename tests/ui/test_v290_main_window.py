@@ -231,6 +231,20 @@ def test_ctrl_p_finds_files(win) -> None:
         pal.hide()
 
 
+def test_ctrl_p_puts_the_name_you_type_first_not_the_file_used_last(win) -> None:
+    pal = win.command_palette
+    (win.controller.projects.root / "src" / "main_compare.c").write_text("int x;\n")
+    win._open_project_file_at_line("src/main_compare.c")
+    pal._recent_keys = [k for k in pal._recent_keys if k != "file:src/main.c"]
+    pal.open_files(["src/main_compare.c"])
+    try:
+        assert _found(pal)[0].payload[0] == "src/main_compare.c", "nothing typed: last used first"
+        pal.ed_query.setText("main.c")
+        assert _found(pal)[0].payload[0] == "src/main.c"
+    finally:
+        pal.hide()
+
+
 # -- 18: tab names --------------------------------------------------------------------
 
 def test_tab_names_stay_readable_and_the_full_name_is_on_hover(win) -> None:
@@ -276,6 +290,31 @@ def test_notes_switch_between_write_preview_and_both_on_the_page(win) -> None:
     wb.notes_tools.mode_buttons["edit"].click()
     assert wb.notes_mode_buttons["edit"].isChecked(), "the toolbar's buttons say the same"
     wb.notes_mode_buttons["split"].click()
+
+
+def test_the_chosen_notes_view_stays_marked_when_clicked_again(win) -> None:
+    win.workbench.set_mode(WorkbenchMode.NOTES)
+    for buttons in (win.workbench.notes_mode_buttons, win.workbench.notes_tools.mode_buttons):
+        for _again in range(3):
+            buttons["split"].click()
+            assert buttons["split"].isChecked()
+
+
+def test_a_search_result_in_the_notes_opens_at_its_line(win) -> None:
+    nv = win.workbench.notes_view
+    win.workbench.set_mode(WorkbenchMode.NOTES)
+    old = nv.editor.toPlainText()
+    nv.editor.setPlainText("\n".join(f"line {i}" for i in range(1, 61)))
+    nv.set_mode("preview")
+    try:
+        win.workbench.set_mode(WorkbenchMode.CODE)
+        win._open_project_file_at_line("notes/notes.md", 40)
+        _pump()
+        assert nv.editor.isVisible() and nv.editor.textCursor().block().text() == "line 40"
+    finally:
+        nv.editor.setPlainText(old)
+        win.workbench.flush_pending_notes()
+        nv.set_mode("split")
 
 
 # -- 20: pictures ------------------------------------------------------------------------

@@ -122,6 +122,17 @@ def test_an_upright_phone_can_turn_the_slide_itself(phone, already_full) -> None
     assert _slide_length(page) == 390
 
 
+def test_the_slide_beside_the_code_is_never_turned(phone) -> None:
+    page = _student(phone, UPRIGHT, second="code")
+    page.evaluate("setMode('split', true)")
+    before = _box(page, "#p-main img")
+    page.click("#fsBtn")
+    page.wait_for_timeout(500)
+    assert _box(page, "#p-main img") == before
+    page.evaluate("setMode('main', true)")
+    assert _slide_length(page) == 390, "nor afterwards, by surprise"
+
+
 @pytest.mark.parametrize("size", (UPRIGHT, SIDEWAYS))
 def test_long_code_lines_wrap_on_the_phone(phone, size) -> None:
     page = _student(phone, size, second="code")

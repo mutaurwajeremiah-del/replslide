@@ -3704,7 +3704,7 @@ class MainWindow(QMainWindow):
                 break  # v2x-neon:
         return out  # v2x-neon:
 
-    def _open_in_its_own_place(self, path: str) -> bool:
+    def _open_in_its_own_place(self, path: str, line: int = 0) -> bool:
         """The notes, a picture and the slides are not code: show them where they live."""
         root = self.controller.projects.root
         if root is None:
@@ -3712,6 +3712,8 @@ class MainWindow(QMainWindow):
         full, suffix = (root / path).resolve(), Path(path).suffix.lower()
         if suffix == ".md" and full == (root / "notes" / "notes.md").resolve():
             self.workbench.set_mode(WorkbenchMode.NOTES)
+            if line > 0:
+                self.workbench.notes_view.goto_line(line)
             return True
         if suffix in _PICTURES:
             images = self.controller.project_images()
@@ -3728,7 +3730,7 @@ class MainWindow(QMainWindow):
     def _open_project_file_at_line(self, path: str, line: int = 0, col: int = 1) -> None:
         if not path:
             return
-        if self._open_in_its_own_place(path):
+        if self._open_in_its_own_place(path, line):
             return
         self.workbench.show_code()
         cur_active = (self.controller.tabs.active or "").replace("\\", "/")

@@ -111,6 +111,40 @@ def test_no_card_covers_the_laptop_when_there_is_no_projector(shared_win) -> Non
         w.controller.share.stop()
 
 
+def test_the_card_leaves_when_the_projector_is_unplugged_and_comes_back_with_it(class_win) -> None:
+    w = class_win
+    _start_poll(w)
+    assert w.polls_ui.card.isVisible()
+    w.stage_mode_window.close()  # what an unplugged cable ends in; one screen is left
+    _pump()
+    assert not w.polls_ui.card.isVisible(), "never full screen over the laptop"
+    w.stage_mode_window.enter_on_geometry(PROJECTOR)
+    _pump()
+    assert w.polls_ui.card.isVisible()
+
+
+def test_a_card_shown_before_the_projector_view_stays_in_front_of_it(shared_win, monkeypatch) -> None:
+    w = shared_win
+    w.stage_mode_window.close()
+    monkeypatch.setattr(w.display_manager, "select_stage_geometry", lambda **_k: QRect(PROJECTOR))
+    w.controller.share.start("127.0.0.1", port=0)
+    try:
+        _start_poll(w)
+        card = w.polls_ui.card
+        assert card.isVisible() and card._follow is None
+        raised = []
+        monkeypatch.setattr(card, "raise_", lambda: raised.append(w.stage_mode_window.isVisible()))
+        w.stage_mode_window.enter_on_geometry(PROJECTOR)
+        _pump()
+        assert card.isVisible() and card._follow is w.stage_mode_window
+        assert raised and raised[-1], "brought in front after the projector view opened"
+    finally:
+        w.controller.polls.end()
+        w.controller.share.stop()
+        w.stage_mode_window.close()
+        _pump()
+
+
 # -- 4: Pause & Predict ----------------------------------------------------------
 
 @pytest.mark.parametrize("size", [(1920, 1080), (1280, 720), (1024, 768)])

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from html import escape
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QEvent, QObject, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QLabel, QLayout, QSizePolicy, QVBoxLayout, QWidget
 
@@ -264,25 +264,48 @@ class ActivityCardWindow(QWidget):
         super().keyPressEvent(event)
 
 
-class CardHost:
-    """Shows one activity's card on the projector and takes it off again."""
+class CardHost(QObject):
+    """Shows one activity's card on the projector and takes it off again. The card goes where the
+    projector goes: off when it is unplugged, back when it returns, in front when its view opens."""
 
     def __init__(self, window, card: ActivityCardWindow) -> None:
+        super().__init__(card)
         self._w, self.card = window, card
+        self._wanted = False
+        window.stage_mode_window.installEventFilter(self)
+        window.display_manager.screens_changed.connect(self._later)
+
+    def _later(self) -> None:
+        QTimer.singleShot(0, self, self._replace)
+
+    def _replace(self) -> None:
+        if self._wanted:
+            self.show()
+
+    def eventFilter(self, _obj, event) -> bool:  # noqa: N802
+        if event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            self._later()
+        return False
 
     def show(self) -> bool:
+        self._wanted = True
         target = projector_target(self._w)
         if target is None:
             self.card.hide()
             return False
-        if not self.card.isVisible():
+        rect, follow = target
+        fresh = not self.card.isVisible()
+        if fresh:
             self.card.apply_colors(chrome.current_colors())
-            self.card.show_on(*target)
+        if fresh or self.card._follow is not follow or self.card.geometry() != rect:
+            self.card.show_on(rect, follow)
+        if fresh:
             own = self._w.screen()
-            if own is not None and not own.geometry().intersects(target[0]):
+            if own is not None and not own.geometry().intersects(rect):
                 view = getattr(getattr(self._w, "presenter", None), "view", None)
                 (view if view is not None and view.isVisible() else self._w).activateWindow()
         return True
 
     def hide(self) -> None:
+        self._wanted = False
         self.card.hide()

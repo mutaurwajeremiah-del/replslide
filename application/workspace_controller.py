@@ -163,7 +163,7 @@ from infrastructure.powerpoint.window_geometry import (
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "2.8.2"
+APP_VERSION = "2.9.0"
 
 
 @dataclass(frozen=True)

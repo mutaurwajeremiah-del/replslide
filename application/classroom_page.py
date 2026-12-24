@@ -111,7 +111,7 @@ async function goFull(){const d=document.documentElement;try{if(!document.fullsc
  try{if(screen.orientation&&screen.orientation.lock){await screen.orientation.lock('landscape');return true;}}catch(e){}return false;}
 /* A page cannot turn an iPhone's screen, and some phones refuse: then the slide itself turns. */
 let turned=false;
-function turn(on){turned=on;$('panes').classList.toggle('turned',on);}
+function turn(on){on=on&&(!S.second||mode==='main');if(on!==turned){turned=on;layout();}}
 $('fsBtn').onclick=async()=>{if(turned||(document.fullscreenElement&&innerWidth>innerHeight)){turn(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});return;}
  /* Some phones say yes and stay upright: look at the screen, not at the answer. */
  if(await goFull())await new Promise(r=>setTimeout(r,350));if(innerHeight>innerWidth)turn(true);};
