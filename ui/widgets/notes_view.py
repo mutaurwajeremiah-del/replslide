@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import shiboken6
 from PySide6.QtCore import QSettings, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QImage, QPalette, QTextCursor, QTextFormat
+from PySide6.QtGui import QImage, QPalette, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QPlainTextEdit,
@@ -61,12 +61,48 @@ def preview_markdown(text: str) -> str:
     return _INLINE_MATH.sub(_inline_source, body)
 
 
-class _MathPreview(QTextBrowser):
+class MathPreview(QTextBrowser):
     """QTextBrowser that serves rendered formulas from memory (P1-5)."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self.math_images: dict[str, QImage] = {}
+
+    def show_markdown(self, body: str, renderer: Optional[MathRenderer], color: str = "") -> Optional[list[str]]:
+        """Show ``body`` with its formulas drawn at the text's size. None when they could not be
+        drawn at all (no renderer): nothing is changed then, so the caller shows plain text."""
+        if renderer is None or not has_math(body):
+            return None
+        color = color or self.palette().color(QPalette.ColorRole.Text).name()
+        size = max(10, self.font().pixelSize() if self.font().pixelSize() > 0 else 16)
+        md, resources, errors = render_math_markdown(body, renderer, color=color, size_px=size)
+        # Errors are "<formula>: <message>"; match the renderer's own message, not the formula.
+        if any(e.rsplit(": ", 1)[-1].startswith("math renderer not installed") for e in errors):
+            return None
+        self.math_images = {r.url: QImage.fromData(r.png) for r in resources}
+        self.setMarkdown(md)
+        self._centre_formulas()
+        return errors
+
+    def _centre_formulas(self) -> None:
+        """Pictures stand on the text line; a formula reads better in the middle of it."""
+        middle = QTextCharFormat.VerticalAlignment.AlignMiddle
+        spots = []
+        block = self.document().begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                part = it.fragment()
+                if part.charFormat().isImageFormat():
+                    spots.append((part.position(), part.length(), QTextCharFormat(part.charFormat())))
+                it += 1
+            block = block.next()
+        for pos, length, fmt in spots:
+            fmt.setVerticalAlignment(middle)
+            cur = QTextCursor(self.document())
+            cur.setPosition(pos)
+            cur.setPosition(pos + length, QTextCursor.MoveMode.KeepAnchor)
+            cur.setCharFormat(fmt)
 
     def loadResource(self, kind: int, url: QUrl):  # noqa: N802 - Qt naming
         if url.scheme() == URL_SCHEME:
@@ -90,7 +126,7 @@ class NotesView(QWidget):
         self.editor = QPlainTextEdit(self)
         self.editor.setObjectName("notesEditor")
         self.editor.setAccessibleName("Notes text")
-        self.preview = _MathPreview(self)
+        self.preview = MathPreview(self)
         self._math_renderer: Optional[MathRenderer] = None
         self.math_errors: list[str] = []
         self.preview.setObjectName("notesPreview")
@@ -339,6 +375,10 @@ class NotesView(QWidget):
         elif slide is None:
             self._last_linked_slide = None
 
+    @property
+    def math_renderer(self) -> Optional[MathRenderer]:
+        return self._math_renderer
+
     def set_math_renderer(self, renderer: Optional[MathRenderer]) -> None:
         """P1-5: typeset $…$ / $$…$$ with an offline renderer (None = show as code)."""
         self._math_renderer = CachedRenderer(renderer) if renderer is not None else None
@@ -353,19 +393,9 @@ class NotesView(QWidget):
 
     def _render_preview(self) -> None:
         _, body = parse_front_matter(self.text())
-        self.math_errors = []
-        if self._math_renderer is not None and has_math(body):
-            color = getattr(self, "_colors", {}).get("text", "") or self.preview.palette().color(
-                QPalette.ColorRole.Text
-            ).name()
-            size = max(10, self.preview.font().pixelSize() if self.preview.font().pixelSize() > 0 else 16)
-            md, resources, errors = render_math_markdown(body, self._math_renderer, color=color, size_px=size)
-            # Errors are "<formula>: <message>"; match the renderer's own message, not the formula.
-            missing = any(e.rsplit(": ", 1)[-1].startswith("math renderer not installed") for e in errors)
-            if not missing:
-                self.math_errors = errors
-                self.preview.math_images = {r.url: QImage.fromData(r.png) for r in resources}
-                self.preview.setMarkdown(md)
-                return
+        errors = self.preview.show_markdown(body, self._math_renderer, getattr(self, "_colors", {}).get("text", ""))
+        self.math_errors = errors or []
+        if errors is not None:
+            return
         self.preview.math_images = {}
         self.preview.setMarkdown(preview_markdown(self.text()))

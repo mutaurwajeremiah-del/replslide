@@ -86,7 +86,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("presenter.splitter_state", "Presentation", "Presenter View preview / notes split", "", APP, "str"),  # v2.1 A7
     SettingSpec("cues.mode", "Presentation", "Lecture cues (Prompt / Auto-Sync / Off)", "prompt", APP, "enum", choices=("prompt", "auto", "off")),
     # Annotation
-    SettingSpec("annotation.duration_s", "Annotation", "Default display duration (s, 0 = until cleared)", 2.5, APP, "float", minimum=0, maximum=60),
+    SettingSpec("annotation.duration_s", "Annotation", "Drawings fade after (seconds, 0 = stay until cleared or the slide changes)", 0.0, APP, "float", minimum=0, maximum=60),
     SettingSpec("annotation.mark_width_px", "Annotation", "Mark width (px)", 4, APP, "int", minimum=1, maximum=16),
     SettingSpec("annotation.palette", "Annotation", "Palette", ("red", "green", "yellow"), APP, "str_list"),
     SettingSpec("annotation.palm_rejection", "Annotation", "Palm rejection", True, APP, "bool"),

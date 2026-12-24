@@ -70,6 +70,11 @@ PREVIEW_SLIDE_PICTURE = "Slide picture (PowerPoint window not captured)"
 PROJECTOR_DISCONNECTED = "Projector disconnected. Your screen is still working."
 SHOW_ON_LAPTOP = "Show on laptop"
 NO_PROJECTOR = "No projector"
+# What "Students see" says while something covers the projector's own view.
+JOIN_SLIDE_SHOWN = "Join slide"
+BLANK_SHOWN = "Blank screen"
+CODE_LARGER = "Larger code on the projector (Ctrl+Alt+=)"
+CODE_SMALLER = "Smaller code on the projector (Ctrl+Alt+-)"
 
 
 def projector_chip(output: str) -> str:
@@ -132,13 +137,29 @@ ACTIVITIES = {
     "predict": "Pause & Predict",
 }
 
+START_SHARING = "Start sharing"
+QUIZ = "Quiz"
+STUDENT_CODE = "Student code"
+RUN = "Run"
+STOP = "Stop"
+
+
+def sharing(phones: int) -> str:
+    return f"Sharing: {phones} phone{'s' if phones != 1 else ''}"
+
+
+def answers(n: int, open_: bool) -> str:
+    return f"{n} answer{'s' if n != 1 else ''} · voting {'open' if open_ else 'closed'}"
+
+
 # -- Pause & Predict flow (section 3.1.13)
-PREDICT_REVOTE = "Discuss with your neighbour, then vote again"
-PREDICT_REVEAL = "Reveal"
+PREDICT_REVOTE = "Vote again"
+PREDICT_REVOTE_TIP = "Discuss with your neighbour, then vote again"
+PREDICT_REVEAL = "Show results"
 PREDICT_HIDE = "Hide results"
 PREDICT_HANDS = "Count hands"
 PREDICT_NO_STUDENTS = "No students connected yet"
-PREDICT_PRIVATE = "Only you see these counts until you press Reveal."
+PREDICT_PRIVATE = "Only you see these counts until you press Show results."
 PREDICT_NO_MATCH = "The output matches none of the options."
 PREDICT_CLOSE = "Close"
 VOTE_1 = "Vote 1"
@@ -149,6 +170,9 @@ POLL_CARD_HINT = "Answer on your phone."
 POLL_CARD_TYPE_HINT = "Type your answer on your phone."
 POLL_CLOSED_HINT = "Voting has closed."
 POLL_NO_ANSWERS = "No answers yet."
+POLL_END = "End poll"
+POLL_CLOSE = "Close voting"
+POLL_SAVE = "Save totals"
 PREDICT_SHOW_CARD = "Question on projector"
 PREDICT_PHONES_OFF = "Classroom Share is off: count hands"
 PREDICT_WHY = "Why"

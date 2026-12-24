@@ -17,7 +17,7 @@ from html import escape
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -43,7 +43,7 @@ from contracts.enums import RunState, StreamTag
 from contracts.view_states import RunViewState
 from domain.polls import PollResults
 from domain.predict import PredictQuestion, load_questions
-from ui.activity_card import ActivityCardWindow, CardHost
+from ui.activity_card import ActivityCardWindow, CardHost, ShowWatch
 
 QUESTION_FILE = Path("polls") / "conceptest_poll.json"
 
@@ -178,7 +178,8 @@ class PredictPanel(QFrame):
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        outer.addWidget(scroll)
+        scroll.setMinimumHeight(48)
+        outer.addWidget(scroll, 1)
         body = QWidget(scroll)
         scroll.setWidget(body)
         lay = QVBoxLayout(body)
@@ -215,29 +216,31 @@ class PredictPanel(QFrame):
         self.lbl_why.setWordWrap(True)
         self.lbl_why.setAccessibleName(L.PREDICT_WHY)
         lay.addWidget(self.lbl_why)
-        row = QGridLayout()  # two per row: fits the Presenter View's right column at 911x512
+        lay.addStretch(1)
+        foot = QWidget(self)  # below the scrolled part, so these four are always in sight
+        row = QGridLayout(foot)
+        row.setContentsMargins(8, 0, 8, 6)
         row.setHorizontalSpacing(4)
         row.setVerticalSpacing(4)
-        self.btn_revote = QPushButton(L.PREDICT_REVOTE, body)
-        self.btn_revote.setToolTip(L.PREDICT_REVOTE)
+        self.btn_revote = QPushButton(L.PREDICT_REVOTE, foot)
+        self.btn_revote.setToolTip(L.PREDICT_REVOTE_TIP)
         self.btn_revote.clicked.connect(self.revote_requested.emit)
-        self.btn_reveal = QPushButton(L.PREDICT_REVEAL, body)
+        self.btn_reveal = QPushButton(L.PREDICT_REVEAL, foot)
         self.btn_reveal.setObjectName("primaryButton")
         self.btn_reveal.clicked.connect(lambda: self.reveal_requested.emit(not self._revealed))
-        self.btn_hands = QPushButton(L.PREDICT_HANDS, body)
+        self.btn_hands = QPushButton(L.PREDICT_HANDS, foot)
         self.btn_hands.setCheckable(True)
         self.btn_hands.setToolTip(L.PREDICT_HANDS_TIP)
         self.btn_hands.toggled.connect(self._show_hands)
-        self.btn_card = QPushButton(L.PREDICT_SHOW_CARD, body)
+        self.btn_card = QPushButton(L.PREDICT_SHOW_CARD, foot)
         self.btn_card.setCheckable(True)
         self.btn_card.setChecked(True)
         self.btn_card.toggled.connect(self.card_requested.emit)
         row.addWidget(self.btn_reveal, 0, 0)
-        row.addWidget(self.btn_hands, 0, 1)
-        row.addWidget(self.btn_revote, 1, 0, 1, 2)
-        row.addWidget(self.btn_card, 2, 0, 1, 2)
-        lay.addLayout(row)
-        lay.addStretch(1)
+        row.addWidget(self.btn_revote, 0, 1)
+        row.addWidget(self.btn_hands, 1, 0)
+        row.addWidget(self.btn_card, 1, 1)
+        outer.addWidget(foot)
         self._revealed = False
         self._rows: list[tuple[QLabel, QLabel, QLabel, QSpinBox]] = []
         self._hands_visible = False
@@ -326,19 +329,6 @@ class PredictPanel(QFrame):
 
 # ---------------------------------------------------------------- main window glue
 
-class _ShowWatch(QObject):
-    """Calls ``fn`` when the watched window is shown or hidden."""
-
-    def __init__(self, fn: Callable[[], None]) -> None:
-        super().__init__()
-        self._fn = fn
-
-    def eventFilter(self, obj, ev) -> bool:  # noqa: N802
-        if ev.type() in (QEvent.Type.Show, QEvent.Type.Hide):
-            self._fn()
-        return False
-
-
 class MainWindowPredict:
     """Runs one Pause & Predict round from the Presenter View (Activities row), the main
     window, or Ctrl+Shift+Q."""
@@ -365,8 +355,7 @@ class MainWindowPredict:
         self.choose: Callable[[StartPredictDialog], bool] = lambda d: d.exec() == QDialog.DialogCode.Accepted
         self._restore_follow = False
         self._card_on = True
-        self._watched = None
-        self._watch = _ShowWatch(self._replace)
+        self._watch = ShowWatch(self._replace)
         self._run_id: Optional[str] = None
         self._run_ignore: Optional[str] = None
         self._last_run_id: Optional[str] = None
@@ -445,16 +434,6 @@ class MainWindowPredict:
         self.card.apply(st)
         self._card_host.show()
 
-    def _presenter_view(self):
-        p = getattr(self.w, "presenter", None)
-        view = getattr(p, "view", None)
-        if view is None or not hasattr(view, "host_predict"):
-            return None
-        if self._watched is not view:
-            self._watched = view
-            view.installEventFilter(self._watch)
-        return view if view.isVisible() else None
-
     def _replace(self) -> None:
         if self.active:
             from PySide6.QtCore import QTimer
@@ -462,14 +441,12 @@ class MainWindowPredict:
             QTimer.singleShot(0, self._place_panel)  # after the show/hide settles
 
     def _place_panel(self) -> None:
-        view = self._presenter_view()
+        view = self._watch.presenter_view(self.w)
         if view is not None:
             self.float_host.hide()
-            view.host_predict(self.panel)
+            view.host_activity(self.panel)
         else:
-            pv = getattr(getattr(self.w, "presenter", None), "view", None)
-            if pv is not None and hasattr(pv, "host_predict") and self.panel.parent() is pv.predict_host:
-                pv.host_predict(None)
+            self._leave_presenter_view()
             lay = self.float_host.layout()
             if self.panel.parent() is not self.float_host:
                 self.panel.setParent(self.float_host)
@@ -479,15 +456,18 @@ class MainWindowPredict:
             self.float_host.show()
             self.float_host.raise_()
 
+    def _leave_presenter_view(self) -> None:
+        view = getattr(getattr(self.w, "presenter", None), "view", None)
+        if view is not None and hasattr(view, "release_activity"):
+            view.release_activity(self.panel)
+
     # -- events
     def _apply(self, st: PredictViewState) -> None:
         self.panel.apply(st)
         self._sync_card(st)
         if not st.active:
             self.float_host.hide()
-            view = getattr(getattr(self.w, "presenter", None), "view", None)
-            if view is not None and hasattr(view, "host_predict"):
-                view.host_predict(None)
+            self._leave_presenter_view()
             self._unfix_projector()
         self._hide_poll_panel()
         presenter = getattr(self.w, "presenter", None)

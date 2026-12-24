@@ -128,7 +128,7 @@ def test_presenter_view_fits(booted, theme: str, size: tuple[int, int]) -> None:
     try:
         _check_predict(win, view, whole, theme, size)
     finally:
-        view.host_predict(None)
+        view.host_activity(None)
         view.hide()
 
 
@@ -143,7 +143,7 @@ def _check_predict(win, view, whole: QRect, theme: str, size) -> None:
         letters=("A", "B", "C", "D"), explanation="The biggest value bubbles to the end first; the rest keep order.",
         phase="vote2", revealed=True, counts=(14, 30, 1, 0), total=45, vote1=(20, 22, 2, 1), vote2=(14, 30, 1, 0),
         shown=(14, 30, 1, 0), phones=True, students=45, matched=1, match_text="Output matches B"))
-    view.host_predict(panel)
+    view.host_activity(panel)
     for _ in range(3):
         QApplication.processEvents()
     assert view.minimumSizeHint().width() <= whole.width() and view.minimumSizeHint().height() <= whole.height()

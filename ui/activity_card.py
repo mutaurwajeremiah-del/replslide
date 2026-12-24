@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from html import escape
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import QEvent, QObject, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter
@@ -33,20 +33,14 @@ def projector_target(window) -> Optional[tuple[QRect, Optional[QWidget]]]:
     is the screen the lecturer is working on, where a card would only be in the way."""
     stage = window.stage_mode_window
     if stage.isVisible():
-        rect, follow = stage.geometry(), stage
-    else:
-        s = window.controller.settings
-        rect = window.display_manager.select_stage_geometry(
-            preferred_name=str(s.get("presentation.stage_display") or "primary"),
-            stage_on_external=bool(s.get("display.stage_on_external")),
-        )
-        follow = None
+        return stage.geometry(), stage
+    s = window.controller.settings
+    rect = window.display_manager.select_stage_geometry(
+        preferred_name=str(s.get("presentation.stage_display") or "primary"),
+        stage_on_external=bool(s.get("display.stage_on_external")),
+    )
     own = window.screen()
-    if own is not None and own.geometry().intersects(rect):
-        view = getattr(getattr(window, "presenter", None), "view", None)
-        if follow is None or (view is not None and view.isVisible()):
-            return None
-    return rect, follow
+    return None if own is not None and own.geometry().intersects(rect) else (rect, None)
 
 
 @dataclass(frozen=True)
@@ -121,6 +115,30 @@ class ResultBars(QWidget):
                 p.setBrush(horizontal_bar_gradient(row.bar_rect, start, end, dark=dark))
                 p.drawPath(rounded_right_bar_path(row.bar_rect, min(rad, row.bar_rect.width() / 2)))
         p.end()
+
+
+class ShowWatch(QObject):
+    """Calls ``fn`` when the watched window is shown or hidden."""
+
+    def __init__(self, fn: Callable[[], None]) -> None:
+        super().__init__()
+        self._fn = fn
+        self._watched: Optional[QWidget] = None
+
+    def presenter_view(self, window) -> Optional[QWidget]:
+        """The Presenter View when it is on screen, else None; from now on it is watched."""
+        view = getattr(getattr(window, "presenter", None), "view", None)
+        if view is None or not hasattr(view, "host_activity"):
+            return None
+        if self._watched is not view:
+            self._watched = view
+            view.installEventFilter(self)
+        return view if view.isVisible() else None
+
+    def eventFilter(self, _obj, ev) -> bool:  # noqa: N802
+        if ev.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+            self._fn()
+        return False
 
 
 class ActivityCardWindow(QWidget):
