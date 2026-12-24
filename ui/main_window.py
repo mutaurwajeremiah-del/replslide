@@ -314,6 +314,7 @@ class MainWindow(QMainWindow):
         self.external_stage_overlay.overlay.spotlight_changed.connect(self._live_slide_ink_changed)
         self.stage_mode_window = StageModeWindow(clock, scheduler, self)
         self.stage_mode_window.exit_requested.connect(self._exit_stage_mode)
+        self.stage_mode_window.closing.connect(self._keep_show_when_projector_closes)
         self.stage_mode_window.set_key_router(self._handle_routed_keypress)
         self.stage_mode_window.next_requested.connect(lambda: self.execute_command("present.next"))
         self.stage_mode_window.prev_requested.connect(lambda: self.execute_command("present.prev"))
@@ -2799,6 +2800,21 @@ class MainWindow(QMainWindow):
         self._unpin_show()
         # Back into the Stage pane's box (invisible there while the pane itself is hidden).
         self.stage.set_live_elsewhere(False)
+
+    def _keep_show_when_projector_closes(self) -> None:
+        """PowerPoint's show is a child of the projector window, and Windows destroys children
+        with their parent: after a pulled cable the room saw black when the projector came back
+        (v2.9.0 live round). Take it out first; it then waits in the Stage pane."""
+        if (not self.stage_mode_window.projector_layout.slides
+                or self.controller.presentation.view_state().session_state is not SessionState.RUNNING):
+            return
+        self._unpin_show()
+        self.controller.presentation.release_external_window()
+        QTimer.singleShot(0, self, self._show_waits_in_stage_pane)
+
+    def _show_waits_in_stage_pane(self) -> None:
+        if not self.stage_mode_window.isVisible():  # not reopened in the meantime
+            self.stage.set_live_elsewhere(False)
 
     def _exit_stage_mode(self) -> None:
         self._projector_for_show = False

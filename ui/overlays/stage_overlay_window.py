@@ -104,6 +104,30 @@ def set_window_topmost(hwnd: int, on: bool) -> bool:
         return False
 
 
+_GWLP_HWNDPARENT = -8
+
+
+def set_window_owner(hwnd: int, owner: int) -> bool:
+    """Make ``owner`` the native owner of a top-level window, or nobody (0).
+
+    Windows hides owned windows when their owner is minimised. Qt's setTransientParent is no
+    help here: a window that has been closed and shown again is owned once more."""
+    if sys.platform != "win32" or hwnd <= 0:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        if not user32.IsWindow(wintypes.HWND(hwnd)):
+            return False
+        set_long = getattr(user32, "SetWindowLongPtrW", user32.SetWindowLongW)
+        # Declared as in infrastructure/powerpoint/aligned_window.py: the function is shared.
+        set_long.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        set_long.restype = ctypes.c_ssize_t
+        set_long(wintypes.HWND(hwnd), _GWLP_HWNDPARENT, int(owner))
+        return True
+    except Exception:
+        return False
+
+
 def _query_external_hwnd_client_rect(hwnd: int) -> Optional[tuple[int, int, int, int]]:
     """Return physical screen (x, y, w, h) of an external Win32 window client area, or None."""
     if sys.platform != "win32" or hwnd <= 0:

@@ -33,7 +33,7 @@ from contracts.ports import Clock, Scheduler
 from contracts.view_states import PresentationViewState
 from ui import chrome
 from ui.labels import presenter as L
-from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost
+from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost, set_window_owner
 from ui.panes.stage_pane import _StageCanvas
 from ui.projector_code import LINES_FULL, LINES_WITH_OUTPUT
 from ui.projector_mirror import ProjectorMirror
@@ -74,6 +74,7 @@ class StageModeWindow(QWidget):
     alignment_changed = Signal(object, float)
     slides_region_hidden = Signal()  # the layout has no slide region: park live PowerPoint
     source_chosen = Signal(str)  # a "Projector shows" choice made from the pill
+    closing = Signal()  # still up: last chance to take PowerPoint's show out of this window
 
     def __init__(
         self,
@@ -345,6 +346,17 @@ class StageModeWindow(QWidget):
             handle.setGeometry(screen_rect)
         self.setGeometry(screen_rect)
         self.showFullScreen()
+        self._choose_owner(screen_rect)
+
+    def _choose_owner(self, screen_rect: QRect) -> None:
+        """On its own screen the projector belongs to nobody: minimising the main window took the
+        slides away from the room (v2.9.0 live round). On the main window's screen it stays
+        owned, so the main window can't cover it. Needed after every show (see set_window_owner)."""
+        main = self.parentWidget()
+        if main is None or main.screen() is None:
+            return
+        shares_screen = main.screen().geometry().intersects(screen_rect)
+        set_window_owner(int(self.winId()), int(main.winId()) if shares_screen else 0)
 
     def _check_landed_screen(self) -> None:
         """A projector plugged in after ReplSlide started got the slides full screen on the
@@ -631,6 +643,7 @@ class StageModeWindow(QWidget):
         super().hideEvent(event)
 
     def closeEvent(self, event) -> None:
+        self.closing.emit()
         self._ink_window.detach()
         self.canvas.set_live_embedded(False)
         self._idle_timer.stop()
