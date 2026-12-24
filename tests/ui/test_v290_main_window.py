@@ -397,6 +397,72 @@ def test_set_up_for_leaves_the_code_its_share_of_the_width(win) -> None:
             assert abs(sizes[0] / sum(sizes) - p.workbench_share) < 0.12, (p.label, sizes)
 
 
+def _panel_size(win) -> tuple[list[str], int]:
+    bp = win.bottom_panel
+    return [k for k, b in bp._size_buttons.items() if b.isChecked()], win.v_splitter.sizes()[1]
+
+
+def test_set_up_for_gives_the_bottom_panel_its_size(win) -> None:
+    bp, apply = win.bottom_panel, win.workspace_profile_coordinator.apply_by_id
+    heights = {}
+    for key in ("compact", "expanded"):
+        bp._request_size(key)
+        _pump()
+        heights[key] = win.v_splitter.sizes()[1]
+    assert heights["expanded"] > heights["compact"]
+    try:
+        apply("writing_code")  # from a tall panel to a small one
+        _pump()
+        assert _panel_size(win) == (["compact"], heights["compact"])
+        apply("debugging")
+        _pump()
+        assert _panel_size(win) == (["expanded"], heights["expanded"])
+        apply("board_work")
+        _pump()
+        assert bp.is_collapsed
+        apply("debugging")  # from a folded panel
+        _pump()
+        assert not bp.is_collapsed and _panel_size(win) == (["expanded"], heights["expanded"])
+        assert win.controller.settings.get("appearance.bottom_panel_state") == "expanded"
+    finally:
+        apply("writing_code")
+        bp.set_collapsed(True)
+
+
+def test_a_saved_arrangement_brings_back_its_panel_size(win) -> None:
+    bp, coord = win.bottom_panel, win.workspace_profile_coordinator
+    bp._request_size("max")
+    _pump()
+    tall = win.v_splitter.sizes()[1]
+    saved = coord.save_current("Long output")
+    try:
+        assert saved.bottom_panel_size == "max"
+        bp._request_size("compact")
+        _pump()
+        assert win.v_splitter.sizes()[1] < tall
+        coord.apply_by_id(saved.id)
+        _pump()
+        assert _panel_size(win) == (["max"], tall)
+    finally:
+        coord.delete_custom(saved.id)
+        bp._request_size("compact")
+        bp.set_collapsed(True)
+
+
+def test_opening_the_panel_at_a_size_saves_it_once(win, monkeypatch) -> None:
+    """Each save waits for the disk, and "Set up for" has to stay quick."""
+    bp, settings = win.bottom_panel, win.controller.settings
+    bp.set_collapsed(True)
+    saves, real = [], settings.set
+    monkeypatch.setattr(settings, "set", lambda k, v: (saves.append((k, v)), real(k, v))[1])
+    try:
+        win.workspace_profile_coordinator.apply_by_id("debugging")
+        assert [v for k, v in saves if k == "appearance.bottom_panel_state"] == ["expanded"]
+    finally:
+        win.workspace_profile_coordinator.apply_by_id("writing_code")
+        bp.set_collapsed(True)
+
+
 def test_ctrl_p_lists_the_files_used_last_first(win) -> None:
     pal = win.command_palette
     win.controller.open_file("src/main.c")  # any way of opening counts, not only a click in the list

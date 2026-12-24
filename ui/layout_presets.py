@@ -163,13 +163,10 @@ def apply_workspace_profile(window, profile: WorkspaceProfile) -> float:
         window.file_list.set_open(bool(profile.explorer_visible))
 
         # 4. Bottom panel
-        bp = window.bottom_panel
-        if bool(bp.isVisible()) and bool(bp.is_collapsed) != bool(profile.bottom_panel_collapsed):
-            bp.set_collapsed(bool(profile.bottom_panel_collapsed))
-        elif bool(bp.is_collapsed) != bool(profile.bottom_panel_collapsed):
-            bp.set_collapsed(bool(profile.bottom_panel_collapsed))
-        if not profile.bottom_panel_collapsed and hasattr(window, "_apply_bottom_panel_size"):
-            window._apply_bottom_panel_size(profile.bottom_panel_size)
+        if profile.bottom_panel_collapsed:
+            window.bottom_panel.set_collapsed(True)
+        else:  # the same path as its size buttons: lights the button, opens the panel, sets the height
+            window.bottom_panel._request_size(profile.bottom_panel_size)
 
         # 5. Speaker notes drawer
         if bool(window.stage.btn_notes.isChecked()) != bool(profile.speaker_notes):

@@ -990,6 +990,7 @@ class MainWindow(QMainWindow):
             and not getattr(self, "_bottom_panel_auto_opening", False)
             and not (getattr(self, "code_focus", None) is not None and self.code_focus.active)
             and key in ("compact", "expanded", "max")
+            and self.controller.settings.get("appearance.bottom_panel_state") != key  # a save waits for the disk
         ):
             self.controller.settings.set("appearance.bottom_panel_state", key)
 
