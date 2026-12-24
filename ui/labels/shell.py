@@ -45,6 +45,9 @@ STUDENTS_SEE_OPTIONS: tuple[str, ...] = (
 
 RUN_PROGRAM_LABEL: str = "Run program"
 PRESENT_LESSON_LABEL: str = "Present lesson"
+FILE_SEARCH_PLACEHOLDER: str = "Type part of a file name…"
+FILE_SEARCH_HINT: str = "Files in this lesson. Type > for commands, # for slides"
+SEARCH_HINT: str = "Commands, files, slides and names in your code. Type > for commands only, # for slides, @ for names"
 SEARCH_PLACEHOLDER: str = "Search files, commands, slides and tools… (Alt+Q)"
 NO_COMPILER_LABEL: str = "No compiler found"
 NO_JDK_LABEL: str = "No JDK found"
@@ -86,3 +89,20 @@ def navigation_label_collisions() -> list[tuple[str, str, str]]:
         for label in sorted(overlap):
             collisions.append((left, right, label))
     return collisions
+
+
+# What a tool does, in plain words: on its button and in Help.
+_LENS = "runs your file line by line and shows every variable as it changes"
+_CUE = "a cue is a reminder tied to a slide; it opens the file, line or view you planned for it"
+COMMAND_HELP: dict[str, str] = {
+    "tools.visualizer": "draws the data your program prints as moving bars (lines that start with @viz)",
+    "tools.execution_lens": _LENS,
+    "run.trace": _LENS,
+    "edit.pace_along": "types the next line of your prepared answer for you while you talk",
+    "cue.add_for_slide": _CUE,
+    "cue.add_here": _CUE,
+    "cue.apply": "do what this slide's reminder says",
+    "cue.dismiss": "skip this slide's reminder",
+    "cue.undo": "go back to how it was before the last reminder",
+    "cue.list": "see and change every reminder of this lesson",
+}

@@ -96,7 +96,7 @@ def _place(tab: str, keys: str, fold: str = "") -> dict[str, tuple[str, str]]:
 _PLACEMENT: dict[str, dict[str, tuple[str, str]]] = {
     "Appearance": {
         **_place("Window", "appearance.theme appearance.touch_friendly appearance.ribbon_layout appearance.ribbon_show "
-                           "appearance.bottom_panel_state view.layout_preset appearance.projector_preset"),
+                           "appearance.file_list appearance.file_list_width appearance.bottom_panel_state view.layout_preset appearance.projector_preset"),
         **_place("Whiteboard", "whiteboard.board_theme whiteboard.ink_refine whiteboard.ink_refine_size "
                                "whiteboard.ink_refine_strength"),
     },

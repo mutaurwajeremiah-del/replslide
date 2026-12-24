@@ -102,6 +102,9 @@ def format_projector_chip(descriptors: Sequence[object]) -> tuple[str, bool]:
 def command_tooltip(cmd_id: str, label: str, shortcut: str, *, enabled: bool = True, reason: str = "") -> str:
     """Tooltip text: the label with its shortcut, or the reason a disabled control is greyed out."""
     base = f"{label} ({shortcut})" if shortcut else label
+    if cmd_id in shell_labels.COMMAND_HELP:
+        what = shell_labels.COMMAND_HELP[cmd_id]
+        base = f"{base}\n{what[0].upper()}{what[1:]}"
     if not enabled and reason:
         return f"{base} — {reason}"
     return base
@@ -1257,6 +1260,28 @@ class WorkspaceChrome(QWidget):
         for tid, b in self.command_row.tab_buttons.items():
             label = rm.tab_by_id(tid).label.replace("&", "&&")
             b.setText(f"[{tab_hints.get(tid, '')}] {label}" if on else label)
+
+    def lend_utility_row(self, height: int) -> QWidget:
+        """Empty the row under the tabs and make it ``height`` tall, for the show's small bar to
+        sit on without covering a button; 0 puts the row back as it was."""
+        lent = getattr(self, "_utility_lent", None)
+        if height and lent is None:
+            shown = [w for w in self.utility_row.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly)
+                     if not w.isHidden()]
+            self._utility_lent = (self.utility_row.isHidden(), self.utility_row.height(), shown)
+            for w in shown:
+                w.hide()
+            self.utility_row.show()
+        if height:
+            self.utility_row.setFixedHeight(height)
+        elif lent is not None:
+            was_hidden, old, shown = lent
+            self._utility_lent = None
+            for w in shown:
+                w.show()
+            self.utility_row.setFixedHeight(old)
+            self.utility_row.setVisible(not was_hidden)
+        return self.utility_row
 
     def mount_utility_left(self, widget: QWidget) -> None:
         """Place a compact control on the left side of the workspace utility row."""

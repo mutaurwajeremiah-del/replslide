@@ -239,7 +239,7 @@ class MainWindowShare:
         st = self.c.share.view_state()
         if not st.active:
             return False
-        self.join.set_state(st, self.c.share_qr(st.url))
+        self.join.set_state(st, self.c.share_qr(st.join_url))
         self.join.apply_colors(chrome.current_colors())
         rect, follow = self._join_target()
         self.join.show_on(rect, follow)
@@ -279,7 +279,7 @@ class MainWindowShare:
         st = self.c.share.view_state()
         if not st.active:
             return None
-        dlg = ShareInfoDialog(st, self.c.share_qr(st.url), self.w)
+        dlg = ShareInfoDialog(st, self.c.share_qr(st.join_url), self.w)
         if self.exec_dialogs:
             dlg.exec()
         return dlg

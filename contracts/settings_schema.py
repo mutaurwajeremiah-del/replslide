@@ -39,6 +39,8 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("appearance.ribbon_layout", "Appearance", "Ribbon layout", "classic", APP, "enum", choices=("classic", "single")),
     SettingSpec("appearance.ribbon_show", "Appearance", "Show ribbon", "auto", APP, "enum", choices=("always", "tabs_only", "auto")),
     SettingSpec("appearance.bottom_panel_state", "Appearance", "Terminal panel on start", "minimised", APP, "enum", choices=("minimised", "compact", "expanded", "max")),
+    SettingSpec("appearance.file_list", "Appearance", "File list beside the code", "auto", APP, "enum", choices=("auto", "open", "closed")),
+    SettingSpec("appearance.file_list_width", "Appearance", "File list width (px)", 230, APP, "int", minimum=180, maximum=700),
     SettingSpec("appearance.ui_scale", "Appearance", "UI scale override", "system", APP, "str"),
     SettingSpec("appearance.projector_preset", "Appearance", "Projector preset (apply/revert)", None, APP, "action"),
     # Editor
@@ -86,7 +88,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("presenter.splitter_state", "Presentation", "Presenter View preview / notes split", "", APP, "str"),  # v2.1 A7
     SettingSpec("cues.mode", "Presentation", "Lecture cues (Prompt / Auto-Sync / Off)", "prompt", APP, "enum", choices=("prompt", "auto", "off")),
     # Annotation
-    SettingSpec("annotation.duration_s", "Annotation", "Default display duration (s, 0 = until cleared)", 2.5, APP, "float", minimum=0, maximum=60),
+    SettingSpec("annotation.duration_s", "Annotation", "Drawings fade after (seconds, 0 = stay until cleared or the slide changes)", 0.0, APP, "float", minimum=0, maximum=60),
     SettingSpec("annotation.mark_width_px", "Annotation", "Mark width (px)", 4, APP, "int", minimum=1, maximum=16),
     SettingSpec("annotation.palette", "Annotation", "Palette", ("red", "green", "yellow"), APP, "str_list"),
     SettingSpec("annotation.palm_rejection", "Annotation", "Palm rejection", True, APP, "bool"),
@@ -123,7 +125,8 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("keyboard.scopes", "Keyboard", "Shortcut scope overrides (command id -> global|presenter|editor)", {}, APP, "dict"),  # v2x-neon:
     # Display
     SettingSpec("display.stage_on_external", "Display", "Stage on external display when available", True, APP, "bool"),
-    SettingSpec("display.projector_source", "Display", "Projector shows (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "output", "whiteboard", "image", "slides_code", "slides_whiteboard")),
+    SettingSpec("display.projector_source", "Display", "Students see (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "output", "whiteboard", "image", "slides_code", "slides_whiteboard")),
+    SettingSpec("display.projector_code_size", "Display", "Code size on the projector (%)", 100, APP, "int", minimum=60, maximum=200),
     SettingSpec("display.projector_on_present", "Display", "Open the projector view when a show starts and a second display is connected", True, APP, "bool"),
     SettingSpec("display.restore_window_placement", "Display", "Restore window placement", True, APP, "bool"),
     # Advanced & Privacy

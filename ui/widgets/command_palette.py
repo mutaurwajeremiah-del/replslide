@@ -116,10 +116,8 @@ class CommandPaletteDialog(QDialog):
         lay.setContentsMargins(12, 12, 12, 12)
         lay.setSpacing(8)
 
-        hdr = QLabel(
-            "Unified search across commands, files, slides & symbols — prefix > commands, # slides, @ symbols",
-            self,
-        )
+        self._files_only = False
+        hdr = self.lbl_hint = QLabel(shell_labels.SEARCH_HINT, self)
         hdr.setObjectName("captionLabel")
         lay.addWidget(hdr)
 
@@ -151,7 +149,18 @@ class CommandPaletteDialog(QDialog):
         if len(self._recent_keys) > 30:
             self._recent_keys = self._recent_keys[:30]
 
-    def open_mode(self, initial_text: str = "") -> None:
+    def open_files(self, recent: Sequence[str] = ()) -> None:
+        """Ctrl+P: files only, the ones used last first. ``>`` still finds commands."""
+        for path in reversed(recent):
+            self.record_recent(f"file:{path}")
+        self.open_mode("", files_only=True)
+
+    def open_mode(self, initial_text: str = "", *, files_only: bool = False) -> None:
+        self._files_only = files_only
+        self.setWindowTitle("Open a file" if files_only else "Command Palette")
+        self.ed_query.setPlaceholderText(
+            shell_labels.FILE_SEARCH_PLACEHOLDER if files_only else shell_labels.SEARCH_PLACEHOLDER)
+        self.lbl_hint.setText(shell_labels.FILE_SEARCH_HINT if files_only else shell_labels.SEARCH_HINT)
         self._cached_symbols = None
         self.ed_query.blockSignals(True)
         self.ed_query.setText(initial_text)
@@ -350,6 +359,19 @@ class CommandPaletteDialog(QDialog):
             entries = self._symbol_entries(q[1:].strip())
             entries.sort(key=lambda pair: -pair[0])
             return [e for _, e in entries[:40]]
+
+        if self._files_only:
+            name, _, line_part = q.partition(":")
+            line = _LINE_NUMBER_RE.match(line_part)
+            name = name.strip()
+            entries = self._file_entries(name, int(line.group(1)) if line else 0)
+
+            def rank(pair) -> tuple:  # the name typed decides; the files used last come first among equals
+                recent = self._recent_boost(pair[1].key)
+                return recent - pair[0], -recent, pair[1].payload[0].endswith(".pw.json")  # ours, not the lesson's
+
+            entries.sort(key=rank)
+            return [e for _, e in entries[:60]]
 
         # Fast empty-query path: keep open_mode("") well under 100 ms even on large projects.
         if not q:

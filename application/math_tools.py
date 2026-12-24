@@ -63,7 +63,7 @@ def summary_line(state: MathToolsViewState) -> str:
 
 
 def report_lines(state: MathToolsViewState) -> list[str]:
-    """Plain-text block for the Environment Check dialog."""
+    """Plain-text block for the Machine Readiness dialog."""
     lines = ["=== Maths tools ===", ""]
     if not state.items:
         lines.append("Checking…" if state.probing else "Not checked yet. Click Re-probe Machine.")

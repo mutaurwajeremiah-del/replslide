@@ -84,3 +84,18 @@ def test_mathtext_renderer_reports_missing_library(monkeypatch: pytest.MonkeyPat
     r = MathtextRenderer(cache_dir=tmp_path)
     res = r("x", display=False, color="#000", size_px=16)
     assert res.png is None and "not installed" in res.error
+
+
+def test_a_formula_has_no_paper_of_its_own(tmp_path) -> None:
+    """Dark theme: light letters on a white box could not be read (2.9.0)."""
+    pytest.importorskip("matplotlib")
+    from PySide6.QtGui import QImage
+
+    from infrastructure.rendering.mathtext_renderer import MathtextRenderer
+
+    out = MathtextRenderer(cache_dir=tmp_path)("O(n^2)", display=False, color="#eeeeee", size_px=16)
+    img = QImage.fromData(out.png)
+    assert img.pixelColor(0, 0).alpha() == 0
+    inked = [img.pixelColor(x, y) for x in range(img.width()) for y in range(img.height())
+             if img.pixelColor(x, y).alpha() > 200]
+    assert inked and all(c.red() > 200 for c in inked), "the letters keep the theme's colour"

@@ -28,7 +28,7 @@ button,input{font:inherit}
 .btn{background:var(--acc);color:#fff;border:0;border-radius:10px;padding:10px 16px;min-height:44px;font-weight:600}
 .ghost{background:transparent;color:var(--fg);border:1px solid var(--line)}
 #app{position:fixed;inset:0;display:none}
-#panes{position:absolute;inset:0;display:flex;gap:2px;background:#000}
+#panes{position:absolute;inset:calc(56px + env(safe-area-inset-top)) 0 0 0;display:flex;gap:2px;background:#000}
 .pane{position:relative;flex:1 1 0;min-width:0;min-height:0;display:none;overflow:hidden;background:#000}
 .pane img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:none}
 .pane .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;color:var(--mut)}
@@ -38,12 +38,17 @@ button,input{font:inherit}
 @media (orientation:portrait){#panes.m-split{flex-direction:column}#panes.m-split #p-main{flex:0 0 auto;aspect-ratio:16/9;width:100%}}
 .code{position:absolute;inset:0;overflow:auto;background:var(--code-bg);color:var(--txt);font:13px/1.55 Cascadia Mono,Consolas,ui-monospace,Menlo,monospace;padding:8px 0 64px;-webkit-overflow-scrolling:touch}
 .code .file{position:sticky;top:-8px;background:#252526;color:var(--mut);font:12px system-ui,sans-serif;padding:6px 12px;margin:-8px 0 6px;border-bottom:1px solid var(--line);z-index:1}
-.ln{display:flex;white-space:pre;min-height:1.55em}.ln.cur{background:#2a2d2e;box-shadow:inset 3px 0 0 var(--acc)}
-.ln .n{flex:0 0 auto;width:3.4em;padding-right:1em;text-align:right;color:#6e7681;user-select:none}.ln .t{flex:1 0 auto;padding-right:16px}
+.ln{display:flex;min-height:1.55em}.ln.cur{background:#2a2d2e;box-shadow:inset 3px 0 0 var(--acc)}
+.ln .n{flex:0 0 auto;width:3.4em;padding-right:1em;text-align:right;color:#6e7681;user-select:none}.ln .t{flex:1 1 0;min-width:0;margin-right:12px;white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
 .kw{color:var(--kw)}.ctl{color:var(--ctl)}.str{color:var(--str)}.com{color:var(--com)}.num{color:var(--num)}.type{color:var(--type)}.fn{color:var(--fn)}.pp{color:var(--pp)}.cst{color:var(--cst)}
-#chip{position:absolute;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));background:rgba(0,0,0,.55);color:#ddd;border-radius:999px;padding:4px 10px;font-size:12px;display:flex;gap:8px;align-items:center;pointer-events:none;transition:opacity .4s}
+/* One bar for the title and the buttons: across the top, or down the side of a sideways phone.
+   The slide or code gets the rest, so nothing ever lies over it. */
+#bar{position:absolute;top:0;left:0;right:0;height:calc(56px + env(safe-area-inset-top));padding:env(safe-area-inset-top) 8px 0 12px;display:flex;align-items:center;gap:8px;background:#111}
+#chip{flex:1 1 0;min-width:0;color:#ddd;font-size:14px;display:flex;gap:8px;align-items:center}
+#where{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #chip .dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:#3fb950}#chip.off .dot{background:#d29922}
-#tools{position:absolute;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));display:flex;gap:6px}
+#tools{flex:0 0 auto;display:flex;gap:6px}
+#panes.turned #p-main img{inset:auto;left:50%;top:50%;width:calc(100vh - 56px - env(safe-area-inset-top));width:calc(100dvh - 56px - env(safe-area-inset-top));height:100vw;transform:translate(-50%,-50%) rotate(90deg)}
 .round{width:44px;height:44px;border-radius:50%;border:1px solid rgba(255,255,255,.18);background:rgba(20,20,20,.72);color:#fff;font-size:18px;display:flex;align-items:center;justify-content:center}
 #modeBtn{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:none;width:auto;padding:0 14px;border-radius:22px;gap:6px;font-size:14px;font-weight:600}
 #modeMenu{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:calc(max(12px,env(safe-area-inset-bottom)) + 52px);display:none;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;min-width:210px}
@@ -61,6 +66,11 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px
 .opt{display:block;width:100%;text-align:left;margin:6px 0;background:transparent;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px;min-height:44px}
 #poll input{padding:8px;border-radius:8px;border:1px solid var(--line);background:#111;color:var(--fg)}#poll form{display:flex;gap:6px}#poll form button{background:var(--acc);color:#fff;border:0;border-radius:8px;padding:8px 12px}
 .bar{height:18px;background:var(--acc);border-radius:3px}
+@media (orientation:landscape){
+ #bar{left:auto;bottom:0;width:calc(64px + env(safe-area-inset-right));height:auto;padding:8px env(safe-area-inset-right) 8px 0;flex-direction:column}
+ #chip{flex:0 0 auto;max-width:60px;flex-direction:column;gap:4px;font-size:12px;text-align:center}#where{white-space:normal;overflow-wrap:anywhere}#ttl{display:none}
+ #tools{flex-direction:column}#panes{inset:0 calc(64px + env(safe-area-inset-right)) 0 env(safe-area-inset-left)}
+ #modeBtn,#modeMenu{right:calc(76px + env(safe-area-inset-right))}}
 #rotate{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:var(--card);border-radius:12px;padding:10px 14px;font-size:13px;display:none;pointer-events:none}
 </style></head><body>
 <div id="login"><div class="box">
@@ -74,8 +84,8 @@ table{border-collapse:collapse;width:100%;font-size:13px}td,th{border-bottom:1px
   <div class="pane" id="p-main"></div>
   <div class="pane" id="p-second"></div>
  </div>
- <div id="chip"><span class="dot"></span><span id="pos">Connecting…</span></div>
- <div id="tools"><button class="round" id="moreBtn" aria-label="Notes and results" hidden>i</button><button class="round" id="fsBtn" aria-label="Full screen"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6V2h4M12 2h4v4M16 12v4h-4M6 16H2v-4"/></svg></button></div>
+ <div id="bar"><div id="chip"><span class="dot"></span><span id="where"><span id="pos">Connecting…</span><span id="ttl"></span></span></div>
+ <div id="tools"><button class="round" id="moreBtn" aria-label="Notes and results" hidden>i</button><button class="round" id="fsBtn" aria-label="Bigger slide"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 6V2h4M12 2h4v4M16 12v4h-4M6 16H2v-4"/></svg></button></div></div>
  <button class="round" id="modeBtn" aria-haspopup="true" aria-expanded="false"></button>
  <div id="modeMenu" role="menu"></div>
  <div id="invite" role="dialog" aria-live="assertive"><div id="inviteText"></div>
@@ -98,13 +108,22 @@ function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className
 
 /* ---------- join, full screen, landscape ---------- */
 async function goFull(){const d=document.documentElement;try{if(!document.fullscreenElement&&d.requestFullscreen){await d.requestFullscreen({navigationUI:'hide'});}}catch(e){}
- try{if(screen.orientation&&screen.orientation.lock){await screen.orientation.lock('landscape');}}catch(e){}}
-$('fsBtn').onclick=()=>{if(document.fullscreenElement){document.exitFullscreen().catch(()=>{});}else{goFull();}};
-$('f').onsubmit=async e=>{e.preventDefault();$('err').textContent='';goFull();
+ try{if(screen.orientation&&screen.orientation.lock){await screen.orientation.lock('landscape');return true;}}catch(e){}return false;}
+/* A page cannot turn an iPhone's screen, and some phones refuse: then the slide itself turns. */
+let turned=false;
+function turn(on){on=on&&(!S.second||mode==='main');if(on!==turned){turned=on;layout();}}
+$('fsBtn').onclick=async()=>{if(turned||(document.fullscreenElement&&innerWidth>innerHeight)){turn(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});return;}
+ /* Some phones say yes and stay upright: look at the screen, not at the answer. */
+ if(await goFull())await new Promise(r=>setTimeout(r,350));if(innerHeight>innerWidth)turn(true);};
+async function join(){$('err').textContent='';
  try{const r=await fetch('/auth',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pin:$('pin').value})});
   const j=await r.json();if(!r.ok){$('err').textContent=j.error||'Could not join.';return;}
   token=j.token;$('login').style.display='none';$('app').style.display='block';tick();}
- catch(x){$('err').textContent='The lecturer is not sharing right now.';}};
+ catch(x){$('err').textContent='The lecturer is not sharing right now.';}}
+$('f').onsubmit=e=>{e.preventDefault();goFull();join();};
+/* The QR code puts the PIN after the #, which a phone never sends; clear it, then join. */
+function pinFromQr(){const m=location.hash.match(/^#p=(\d{6})$/);if(!m)return;history.replaceState(null,'',location.pathname);$('pin').value=m[1];if(!token)join();}
+addEventListener('hashchange',pinFromQr);
 
 /* ---------- code colouring (VS Code Dark+ colours) ---------- */
 const W=s=>new Set(s.split(' '));
@@ -141,7 +160,10 @@ function renderCode(box,s){
  box.textContent='';const wrap=el('div','code');const file=el('div','file',s.file||'Code');wrap.appendChild(file);
  const lines=highlight(s.code||'',(s.language||'').toLowerCase());const frag=document.createDocumentFragment();
  lines.forEach((parts,i)=>{const row=el('div','ln');if(i+1===s.code_line)row.classList.add('cur');row.appendChild(el('span','n',String(i+1)));
-  const t=el('span','t');parts.forEach(([text,cls])=>{t.appendChild(cls?el('span',cls,text):document.createTextNode(text));});row.appendChild(t);frag.appendChild(row);});
+  const t=el('span','t');parts.forEach(([text,cls])=>{t.appendChild(cls?el('span',cls,text):document.createTextNode(text));});
+  /* A long line goes on under its own beginning, a little further in. */
+  const lead=(t.textContent.match(/^[ \t]*/)[0].replace(/\t/g,'    ').length);const hang=Math.min(lead,12)+2;t.style.paddingLeft=hang+'ch';t.style.textIndent='-'+hang+'ch';
+  row.appendChild(t);frag.appendChild(row);});
  wrap.appendChild(frag);box.appendChild(wrap);return wrap;}
 
 /* ---------- surfaces ---------- */
@@ -169,7 +191,7 @@ function fillPane(pane,surface){
 function labelFor(sec){return NAMES[sec]||sec;}
 function setMode(m,remember){mode=m;if(remember&&S.second)chosen[S.second]=m;layout();buildMenu();}
 function layout(){const has=!!S.second;const m=has?mode:'main';
- $('panes').className='m-'+m;fillPane($('p-main'),S.view||'');if(has)fillPane($('p-second'),S.second);
+ $('panes').className='m-'+m+(turned&&m==='main'?' turned':'');fillPane($('p-main'),S.view||'');if(has)fillPane($('p-second'),S.second);
  $('modeBtn').style.display=has?'flex':'none';
  const sec=labelFor(S.second),mainName=S.view==='slides'?'Slides':labelFor(S.view||'');$('modeBtn').textContent=m==='split'?mainName+' + '+sec:m==='second'?sec[0].toUpperCase()+sec.slice(1)+' only':mainName+' only';
  const portrait=innerHeight>innerWidth;$('rotate').style.display=(portrait&&m==='main'&&S.view==='slides'&&!sessionStorage.rotHint)?'block':'none';
@@ -207,7 +229,7 @@ function renderSheet(s){$('notes').textContent=s.notes||'';$('sec-notes').hidden
 function render(s){const prevSecond=S.second||'';S=s;S.code=s.code||'';
  if(!s.view&&s.slide_count)S.view='slides';
  document.title=s.deck?s.deck+' — Classroom':'Classroom companion';
- $('pos').textContent=s.slide_count?('Slide '+s.slide_index+' / '+s.slide_count+(s.slide_title?' · '+s.slide_title:'')):(s.deck||'Live');
+ $('pos').textContent=s.slide_count?(s.slide_index+'\u00a0/\u00a0'+s.slide_count):'Live';$('ttl').textContent=s.slide_count?(s.slide_title?' · '+s.slide_title:''):(s.deck?' · '+s.deck:'');
  if(S.second!==prevSecond){hideInvite();
   if(S.second){mode=chosen[S.second]||'main';if(!chosen[S.second])invite(S.second);}else{mode='main';toggleMenu(false);}}
  layout();buildMenu();renderSheet(s);
@@ -218,10 +240,11 @@ async function tick(){if(!token)return;
   if(r.status===401){token=null;$('app').style.display='none';$('login').style.display='flex';$('err').textContent='Sharing restarted. Enter the new PIN.';return;}
   if(!r.ok)throw new Error('HTTP '+r.status);const s=await r.json();$('chip').classList.remove('off');
   const v=JSON.stringify([s.version,s.frames,s.view,s.second,s.code_line,s.extra||{}]);if(v!==ver){ver=v;render(s);}}
- catch(x){$('chip').classList.add('off');$('pos').textContent='Reconnecting…';}
+ catch(x){$('chip').classList.add('off');$('pos').textContent='Reconnecting…';$('ttl').textContent='';}
  setTimeout(tick,document.hidden?3000:pollDelay);}
-addEventListener('resize',()=>{if(token)layout();});
+addEventListener('resize',()=>{if(innerWidth>innerHeight)turn(false);if(token)layout();});
 /*EXTRA*/
+pinFromQr();
 </script></body></html>
 """
 

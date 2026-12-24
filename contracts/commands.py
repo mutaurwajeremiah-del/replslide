@@ -265,10 +265,12 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("view.code_focus", "Full-Screen Code Focus", "Ctrl+Shift+C", "Window", "project open"),  # P2-16
     CommandSpec("view.presenter_view", "Back to Presenter View (while presenting)", "Ctrl+Alt+V", "Window", "project open"),
     CommandSpec("view.stage_mode", "Projector (ReplSlide Stage)", "F11", "Window", "project open"),
-    CommandSpec("projector.next_source", "Projector: Next View", "Ctrl+Alt+P", "Window", "project open"),
+    CommandSpec("projector.next_source", "Students See: Next View", "Ctrl+Alt+P", "Window", "project open"),
     CommandSpec("projector.show_follow", "Projector Shows: Follow Me", None, "Window", "project open"),
     CommandSpec("projector.show_slides", "Back to slides (students see slides)", "Ctrl+Alt+S", "Window", "project open"),  # v2.1 A3
     CommandSpec("projector.show_code", "Projector Shows: Code", None, "Window", "project open"),
+    CommandSpec("projector.code_larger", "Projector Code: Larger Text", "Ctrl+Alt+=", "Window", "project open"),
+    CommandSpec("projector.code_smaller", "Projector Code: Smaller Text", "Ctrl+Alt+-", "Window", "project open"),
     CommandSpec("projector.show_code_output", "Projector Shows: Code + Output", None, "Window", "project open"),
     CommandSpec("projector.show_output", "Projector Shows: Output", None, "Window", "project open"),
     CommandSpec("projector.show_whiteboard", "Projector Shows: Whiteboard", None, "Window", "project open"),
@@ -353,7 +355,6 @@ COMMAND_TABLE: Tuple[CommandSpec, ...] = (
     CommandSpec("tools.ai_studio", "AI Studio…", "Ctrl+Shift+A", "App", "always"),  # AI Studio
     CommandSpec("tools.skill_studio", "Skill Studio…", None, "App", "always"),  # AI Studio skills
     CommandSpec("help.focus_tip", "Tip: Silence Notifications Before Presenting", None, "App", "always"),  # P4-33
-    CommandSpec("tools.environment", "Environment Check", None, "App", "always"),
     CommandSpec("tools.preflight", "Rehearsal and Preflight…", None, "App", "always"),  # P1-4
     CommandSpec("tools.complexity_studio", "Empirical Complexity Studio…", None, "Project", "project open"),  # P2-10
     CommandSpec("tools.benchmark", "Benchmark…", None, "Project", "project open"),

@@ -90,7 +90,7 @@ def check_deck(f: PreflightFacts) -> CheckResult:
     mode = st.backend_mode
     if mode is BackendMode.NONE:
         return CheckResult("deck", title, Severity.RED, f"{st.deck_name} is attached but no backend can show it.",
-                           "Install PowerPoint or LibreOffice, or use Outline mode.", "tools.environment")
+                           "Install PowerPoint or LibreOffice, or use Outline mode.", "tools.machine_readiness")
     names = {
         BackendMode.COM_LIVE: "live PowerPoint (animations play)",
         BackendMode.COM_STILLS: "PowerPoint slide images (no animations)",

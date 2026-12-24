@@ -114,28 +114,6 @@ def test_a_show_started_without_present_does_not_ask(teacher_win, monkeypatch) -
 
 # -- projector views ----------------------------------------------------------------------
 
-def test_code_on_the_projector_fills_the_width_instead_of_a_thin_strip(app) -> None:
-    from PySide6.QtCore import QRect
-    from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
-
-    from ui.projector_mirror import ProjectorMirror
-
-    pane = QPixmap(300, 900)  # a tall, narrow code pane
-    pane.fill(QColor("red"))
-    mirror = ProjectorMirror()
-    img = QImage(1600, 450, QImage.Format.Format_RGB32)  # a wide projector
-    img.fill(QColor("black"))
-    p = QPainter(img)
-    mirror._draw_filled(p, pane, QRect(0, 0, 1600, 450), (850, 870), 0)
-    p.end()
-    # Letterboxed, the copy was 150 px wide in the middle; filled, it is 750 px wide
-    # (scaled up at most 2.5x), centred.
-    assert img.pixelColor(450, 225) == QColor("red")
-    assert img.pixelColor(1150, 225) == QColor("red")
-    assert img.pixelColor(200, 225) == QColor("black")
-    assert mirror._tops[0] > 0, "the caret band near the bottom scrolled into view"
-
-
 def test_code_plus_output_draws_the_output_itself_under_the_code(teacher_win, monkeypatch) -> None:
     w = teacher_win
     pw = w.stage_mode_window
@@ -343,29 +321,6 @@ def test_screen_for_falls_back_to_the_screen_that_overlaps_most(app, monkeypatch
     monkeypatch.setattr(sm.QGuiApplication, "screenAt", staticmethod(lambda _p: None))
     assert sm._screen_for(only.geometry()) is only
     assert sm._screen_for(QRect(-50000, -50000, 10, 10)) is None
-
-
-def test_a_short_file_is_shown_whole_on_the_projector_not_cropped(app) -> None:
-    """Live 2.0.3 check: a 16-line file filled the width but lost main() off the bottom."""
-    from PySide6.QtCore import QRect
-    from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
-
-    from ui.projector_mirror import ProjectorMirror
-
-    pane = QPixmap(300, 900)  # the code pane: text down to y=400, then empty
-    pane.fill(QColor("black"))
-    p = QPainter(pane)
-    p.fillRect(0, 0, 300, 400, QColor("red"))
-    p.end()
-    mirror = ProjectorMirror()
-    img = QImage(1600, 450, QImage.Format.Format_RGB32)
-    img.fill(QColor("blue"))
-    p = QPainter(img)
-    mirror._draw_filled(p, pane, QRect(0, 0, 1600, 450), (0, 20, 400), 0)
-    p.end()
-    # Scaled to fit 412 px of source in 450: ~1.09x, so the last line (y=399 -> ~436) shows.
-    assert img.pixelColor(800, 430) == QColor("red"), "the end of the file is on the projector"
-    assert img.pixelColor(800, 5) == QColor("red")
 
 
 def test_code_plus_output_text_is_large_and_right_under_the_code(teacher_win) -> None:

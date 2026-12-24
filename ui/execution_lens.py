@@ -42,7 +42,7 @@ class ExecutionLensPanel(QWidget):
     end_requested = Signal()
 
     VIEWS = ("Variables", "Call Stack", "Visualization", "Output")
-    EMPTY_TEXT = "Trace a Python, C or C++ file to step through it."
+    EMPTY_TEXT = "Runs a Python, C or C++ file line by line and shows every variable as it changes."
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -67,7 +67,10 @@ class ExecutionLensPanel(QWidget):
         self.btn_end = btn("skip-forward", "End", "Jump to the last step", self.end_requested)
         self.btn_continue = btn("play-circle", "Continue", "Continue to next breakpoint", self.continue_requested)
         self.btn_cursor = btn("corner-down-right", "To cursor", "Run to the editor's cursor line", self.run_to_cursor_requested)
-        bar.addSpacing(10)
+        bar.addStretch(1)
+        root.addLayout(bar)
+        bar = QHBoxLayout()  # a second row: the page is narrow beside the code
+        bar.setSpacing(8)
         self.view_combo = QComboBox(self)
         self.view_combo.setAccessibleName("Execution Lens view")
         self.view_combo.setToolTip("What to show at this step")
@@ -117,6 +120,21 @@ class ExecutionLensPanel(QWidget):
         root.addWidget(self.empty, 1)
         root.addWidget(self.views, 1)
         self.apply(LensViewState())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_buttons()
+
+    def _fit_buttons(self) -> None:
+        """Words beside the icons when they all fit; else the icons alone (the words are on hover)."""
+        buttons = (self.btn_trace, self.btn_stop, self.btn_reset, self.btn_back, self.btn_step,
+                   self.btn_over, self.btn_end, self.btn_continue, self.btn_cursor)
+        words = sum(b.fontMetrics().horizontalAdvance(b.text()) + 50 for b in buttons)
+        style = (Qt.ToolButtonStyle.ToolButtonTextBesideIcon if self.width() >= words
+                 else Qt.ToolButtonStyle.ToolButtonIconOnly)
+        for b in buttons:
+            if b.toolButtonStyle() != style:
+                b.setToolButtonStyle(style)
 
     def set_colors(self, colors) -> None:
         self.canvas.set_colors(colors)

@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional, Sequence, Union
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, QObject, QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QGuiApplication, QPalette, QPixmap
 from PySide6.QtWidgets import (
     QFrame,
@@ -35,11 +35,11 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QTabWidget,
-    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
 
+from application.classroom_share import ShareViewState
 from application.presenter_view import (
     PacingLevel,
     ScreenInfo,
@@ -54,15 +54,16 @@ from application.presenter_view import (
     slide_picture_peek,
     timer_readout,
 )
-from application.projector_layout import FOLLOW, normalize_source
+from application.projector_layout import FOLLOW, MIRROR_CODE, MIRROR_CODE_OUTPUT, normalize_source
 from application.projector_names import output_name
 from application.teaching_scenes import Scene, active_scene, load_scenes
-from contracts.enums import BlankKind, SessionState
-from contracts.view_states import PresentationViewState
+from contracts.enums import BlankKind, RunState, SessionState, WorkbenchMode
+from contracts.view_states import PresentationViewState, RunViewState
 from ui import chrome
 from ui.labels import presenter as L
 from ui.presenter_drawer import SlideDrawer
 from ui.presenter_preview import StudentsSeePreview
+from ui.widgets.notes_view import MathPreview
 
 if TYPE_CHECKING:  # pragma: no cover
     from ui.main_window import MainWindow
@@ -139,6 +140,22 @@ _SCENE_ICONS = {
 }
 
 
+def code_size_buttons(parent: QWidget, run: Callable[[str], None]) -> tuple[QPushButton, QPushButton]:
+    """A- and A+ for the code on the projector; shown only while code is there."""
+    out = []
+    for text, tip, command in (("A−", L.CODE_SMALLER, "projector.code_smaller"),
+                               ("A+", L.CODE_LARGER, "projector.code_larger")):
+        b = QPushButton(text, parent)
+        b.setObjectName("outlineButton")
+        b.setToolTip(tip)
+        b.setAccessibleName(tip)
+        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        b.clicked.connect(lambda _c=False, cid=command: run(cid))
+        b.hide()
+        out.append(b)
+    return out[0], out[1]
+
+
 class PresenterWindow(QWidget):
     prev_requested = Signal()
     next_requested = Signal()
@@ -155,6 +172,7 @@ class PresenterWindow(QWidget):
     scene_requested = Signal(str)
     activity_requested = Signal(str)  # "poll" / "predict"
     jump_requested = Signal(int)
+    command_requested = Signal(str)  # share.start, share.quiz, share.submissions, projector.code_*
     join_slide_requested = Signal()  # Classroom Share: show / hide the QR join slide
     timer_toggle_requested = Signal()
     timer_reset_requested = Signal()
@@ -243,7 +261,7 @@ class PresenterWindow(QWidget):
         self.btn_source = QPushButton(L.students_see(L.STUDENTS_SEE_CHOICES["slides"]), screens)
         self.btn_source.setObjectName("outlineButton")
         self.btn_source.setAccessibleName("Students see")
-        self.btn_source.setToolTip("What the projector shows (Ctrl+Alt+P for the next view)")
+        self.btn_source.setToolTip("Students see: what is on the projector (Ctrl+Alt+P for the next view)")
         sl.addWidget(self.btn_source)
         self.btn_back_slides = QPushButton(L.BACK_TO_SLIDES, screens)
         self.btn_back_slides.setObjectName("ghostButton")
@@ -252,7 +270,16 @@ class PresenterWindow(QWidget):
         self.btn_back_slides.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_back_slides.clicked.connect(self.back_to_slides_requested.emit)
         sl.addWidget(self.btn_back_slides)
+        self.btn_code_smaller, self.btn_code_larger = code_size_buttons(screens, self.command_requested.emit)
+        sl.addWidget(self.btn_code_smaller)
+        sl.addWidget(self.btn_code_larger)
         sl.addStretch(1)
+        self.btn_share = QPushButton(L.START_SHARING, screens)
+        self.btn_share.setObjectName("outlineButton")
+        self.btn_share.setToolTip("Classroom Share: students join on their phones with the QR code or the PIN")
+        self.btn_share.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.btn_share.clicked.connect(lambda: self.command_requested.emit("share.start"))
+        sl.addWidget(self.btn_share)
         self.btn_control = QPushButton(L.my_screen(CONTROL_LABELS[SLIDES]), screens)
         self.btn_control.setObjectName("outlineButton")
         self.btn_control.setAccessibleName(L.MY_SCREEN)
@@ -339,6 +366,15 @@ class PresenterWindow(QWidget):
         self.btn_predict = self.activity_buttons["predict"]
         self.btn_poll.setToolTip("Ask the class a question; they answer on their phones")
         self.btn_predict.setToolTip("Students predict the output before you run the code")
+        self.btn_quiz = QPushButton(L.QUIZ, self.activities_group)
+        self.btn_quiz.setToolTip("Class quiz: several questions, answered on phones")
+        self.btn_student_code = QPushButton(L.STUDENT_CODE, self.activities_group)
+        self.btn_student_code.setToolTip("Code the students sent in from their phones")
+        for b, command in ((self.btn_quiz, "share.quiz"), (self.btn_student_code, "share.submissions")):
+            b.setMinimumHeight(32)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            b.clicked.connect(lambda _c=False, cid=command: self.command_requested.emit(cid))
+            ag.addWidget(b)
         ml.addWidget(self.activities_group)
         ml.addStretch(1)
         root.addWidget(modes)
@@ -386,7 +422,7 @@ class PresenterWindow(QWidget):
         self.predict_host.setAccessibleName(L.ACTIVITIES["predict"])
         QVBoxLayout(self.predict_host).setContentsMargins(0, 0, 0, 0)
         self.predict_host.hide()
-        rl.addWidget(self.predict_host, 3)
+        rl.addWidget(self.predict_host, 4)
         self.side_tabs = QTabWidget(right)
         self.side_tabs.setObjectName("panelTabs")
         self.side_tabs.setDocumentMode(True)
@@ -407,7 +443,8 @@ class PresenterWindow(QWidget):
         self.btn_notes_larger.clicked.connect(lambda: self._zoom_notes(2))
         nh.addWidget(self.btn_notes_larger)
         ncl.addLayout(nh)
-        self.notes = QTextBrowser(notes_card)
+        self.notes = MathPreview(notes_card)
+        self._math: Callable[[], object] = lambda: None
         self.notes.setAccessibleName("Private notes for this slide")
         self.notes.setOpenLinks(False)
         self.notes.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -561,6 +598,20 @@ class PresenterWindow(QWidget):
         self.set_jump(self._jump)
 
     # -- notes and split
+    def set_math_renderer(self, renderer: Callable[[], object]) -> None:
+        """The formula renderer of the Notes pane (None when maths typesetting is off)."""
+        self._math = renderer
+
+    def _show_notes(self, text: str) -> None:
+        renderer = self._math()
+        color = chrome.current_colors().get("text", "")
+        shown = (text, self._notes_px, color, renderer is not None)
+        if shown == getattr(self, "_notes_shown", None):  # keep the lecturer's scroll position
+            return
+        self._notes_shown = shown
+        if self.notes.show_markdown(text, renderer, color) is None:
+            self.notes.setMarkdown(text)
+
     def _zoom_notes(self, delta: int) -> None:
         self.set_notes_px(self._notes_px + delta)
         self.notes_font_changed.emit(self._notes_px)
@@ -570,6 +621,9 @@ class PresenterWindow(QWidget):
         nf = QFont(self.notes.font())
         nf.setPixelSize(self._notes_px)
         self.notes.setFont(nf)
+        shown = getattr(self, "_notes_shown", None)
+        if shown is not None:
+            self._show_notes(shown[0])  # formulas are pictures: draw them at the new size
 
     def restore_splitter(self, state_b64: str) -> bool:
         if not state_b64:
@@ -620,6 +674,10 @@ class PresenterWindow(QWidget):
     def set_ink_armed(self, armed: Callable[[], bool]) -> None:
         self._ink_armed = armed
 
+    def set_pen_down(self, put_down: Callable[[], bool]) -> None:
+        """``put_down`` puts the pen or Spotlight away; True when there was one."""
+        self._put_pen_down = put_down
+
     def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt API
         key = event.key()
         if self.asking_end:
@@ -652,6 +710,9 @@ class PresenterWindow(QWidget):
                 event.accept()
                 return
         if key == Qt.Key.Key_Escape and not mods:
+            if getattr(self, "_put_pen_down", lambda: False)():
+                event.accept()
+                return
             self.ask_end()  # PowerPoint ends on Esc; here Esc only asks
             event.accept()
             return
@@ -684,9 +745,7 @@ class PresenterWindow(QWidget):
             self.lbl_position.setText("")
         self.lbl_position.setVisible(bool(st.slide_count) and not self._jump)
         text = private_notes(notes_markdown, st) or "_No notes for this slide._"
-        if text != getattr(self, "_notes_shown", None):  # keep the lecturer's scroll position
-            self._notes_shown = text
-            self.notes.setMarkdown(text)
+        self._show_notes(text)
         r = timer_readout(st.timer)
         self.lbl_elapsed.setText(f"{L.ELAPSED} {r.elapsed}")
         self.lbl_wall_clock.setText(datetime.now().strftime("%H:%M"))
@@ -739,8 +798,13 @@ class PresenterWindow(QWidget):
         for k, b in self.activity_buttons.items():
             self._set_checked(b, k == key)
 
-    def host_predict(self, panel: Optional[QWidget]) -> None:
-        """Show the Pause & Predict panel in place of Next up (None puts Next up back)."""
+    def release_activity(self, panel: QWidget) -> None:
+        """Put Next up back, if it is this panel that took its place."""
+        if panel.parent() is self.predict_host and not panel.isHidden():
+            self.host_activity(None)
+
+    def host_activity(self, panel: Optional[QWidget]) -> None:
+        """Show the poll's or Pause & Predict's panel in place of Next up (None puts Next up back)."""
         lay = self.predict_host.layout()
         while lay.count():
             w = lay.takeAt(0).widget()
@@ -759,8 +823,9 @@ class PresenterWindow(QWidget):
         if output is None and connected:
             self.chip_projector.hide()
             return
-        text = L.projector_chip(output or "") if connected else L.NO_PROJECTOR
-        name = "chipSuccess" if connected else "chipError"
+        found = connected and bool(output)  # one screen: there is no projector to be connected to
+        text = L.projector_chip(output or "") if found else L.NO_PROJECTOR
+        name = "chipSuccess" if found else "chip" if connected else "chipError"
         self.chip_projector.setText(text)
         if self.chip_projector.objectName() != name:
             self.chip_projector.setObjectName(name)
@@ -770,6 +835,13 @@ class PresenterWindow(QWidget):
 
     def set_disconnected(self, on: bool) -> None:
         self.banner.setVisible(on)
+
+    def set_sharing(self, phones: Optional[int]) -> None:
+        self.btn_share.setText(L.START_SHARING if phones is None else L.sharing(phones))
+
+    def set_code_size_visible(self, on: bool) -> None:
+        self.btn_code_smaller.setVisible(on)
+        self.btn_code_larger.setVisible(on)
 
     def _set_pacing_level(self, level: PacingLevel) -> None:
         self.pacing_level = level
@@ -820,8 +892,12 @@ class PresenterControlBar(QWidget):
 
     back_requested = Signal()
     end_show_requested = Signal()
+    scene_requested = Signal(str)
+    follow_requested = Signal(bool)  # True: follow me; False: fix what is there now
+    command_requested = Signal(str)
+    moved = Signal()  # dragged aside
 
-    def __init__(self, owner: Optional[QWidget] = None) -> None:
+    def __init__(self, owner: Optional[QWidget] = None, *, scenes: Sequence[Scene] = ()) -> None:
         super().__init__(
             owner,
             Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint,
@@ -843,9 +919,29 @@ class PresenterControlBar(QWidget):
         self.btn_back.setAccessibleName("Back to the Presenter View")
         self.btn_back.setToolTip("Back to the Presenter View (Ctrl+Alt+V)")
         self.btn_back.clicked.connect(self.back_requested.emit)
+        self.scene_buttons: dict[str, QPushButton] = {}
+        for scene in scenes:
+            b = QPushButton(L.SCENES.get(scene.id, scene.id), strip)
+            b.setCheckable(True)
+            b.setAccessibleName(f"Scene: {b.text()}")
+            b.setToolTip(f"{L.students_see(L.STUDENTS_SEE_CHOICES[scene.projector])}\n"
+                         f"{L.my_screen(CONTROL_LABELS[scene.laptop])}")
+            # Pressed state follows the real screens, not the click.
+            b.clicked.connect(lambda _c=False, s=scene.id, btn=b: (btn.setChecked(not btn.isChecked()),
+                                                                     self.scene_requested.emit(s)))
+            self.scene_buttons[scene.id] = b
         self.btn_source = QPushButton(L.students_see(L.STUDENTS_SEE_CHOICES["slides"]), strip)
         self.btn_source.setObjectName("outlineButton")
         self.btn_source.setAccessibleName(L.STUDENTS_SEE)
+        self.btn_follow = QPushButton(L.FIXED, strip)
+        self.btn_follow.setObjectName("outlineButton")
+        self.btn_follow.clicked.connect(lambda: self.follow_requested.emit(self.btn_follow.text() == L.FIXED))
+        self.btn_code_smaller, self.btn_code_larger = code_size_buttons(strip, self.command_requested.emit)
+        self.btn_run = QPushButton(L.RUN, strip)
+        self.btn_run.setToolTip("Run the program (Ctrl+F5)")
+        self.btn_run.clicked.connect(
+            lambda: self.command_requested.emit("run.stop" if self.btn_run.text() == L.STOP else "run.run"))
+        self._code_on_projector = False
         self.btn_end = QPushButton(L.END_SHOW, strip)
         self.btn_end.setAccessibleName(L.END_SHOW)
         self.btn_end.clicked.connect(self._ask)
@@ -856,7 +952,9 @@ class PresenterControlBar(QWidget):
         self.btn_end_confirm = QPushButton(L.END_SHOW, strip)
         self.btn_end_confirm.setObjectName("dangerButton")
         self.btn_end_confirm.clicked.connect(self._confirm)
-        for b in (self.btn_back, self.btn_source, self.btn_end, self.lbl_ask, self.btn_keep, self.btn_end_confirm):
+        self._controls = (self.btn_back, *self.scene_buttons.values(), self.btn_source, self.btn_follow,
+                          self.btn_code_smaller, self.btn_code_larger, self.btn_run, self.btn_end)
+        for b in (*self._controls, self.lbl_ask, self.btn_keep, self.btn_end_confirm):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # typing stays in the code
             row.addWidget(b)
         self._armed = False
@@ -867,11 +965,29 @@ class PresenterControlBar(QWidget):
         strip.setToolTip("Drag to move")
 
     def _show_question(self, on: bool) -> None:
-        for w in (self.btn_back, self.btn_source, self.btn_end):
-            w.setVisible(not on)
+        for w in self._controls:
+            code_only = w in (self.btn_code_smaller, self.btn_code_larger)
+            w.setVisible(not on and (self._code_on_projector or not code_only))
         for w in (self.lbl_ask, self.btn_keep, self.btn_end_confirm):
             w.setVisible(on)
         self.adjustSize()
+
+    def apply(self, *, source: str, following: bool, scene: Optional[str], running: bool, code: bool) -> None:
+        """What both screens show now, in words."""
+        before = (self.btn_source.text(), self.btn_follow.text(), self.btn_run.text(), self._code_on_projector)
+        self.btn_source.setText(source)
+        self.btn_follow.setText(L.FOLLOWING_YOU if following else L.FIXED)
+        self.btn_follow.setToolTip((L.FOLLOWING_YOU_TIP if following else L.FIXED_TIP) + "\nClick to change")
+        self.btn_run.setText(L.STOP if running else L.RUN)
+        for sid, b in self.scene_buttons.items():
+            b.setChecked(sid == scene)
+        self._code_on_projector = code
+        now = (self.btn_source.text(), self.btn_follow.text(), self.btn_run.text(), code)
+        if now != before:  # keep its middle where it is while the words change
+            middle = self.geometry().center().x()
+            self._show_question(self._armed)
+            if self.isVisible() and not self.moved_by_hand:
+                self.move(middle - self.width() // 2, self.y())
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         if event.button() == Qt.MouseButton.LeftButton:
@@ -881,7 +997,9 @@ class PresenterControlBar(QWidget):
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt API
         if self._drag_from is not None:
             self.move(event.globalPosition().toPoint() - self._drag_from)
-            self.moved_by_hand = True
+            if not self.moved_by_hand:
+                self.moved_by_hand = True
+                self.moved.emit()
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -921,6 +1039,7 @@ class PresenterCoordinator(QObject):
         output_names: Callable[[], dict[str, str]] = _qt_output_names,
     ) -> None:
         super().__init__(window)
+        self._row: Optional[QWidget] = None  # the row lent to the small bar
         self._w = window
         self._screens = screens
         self._stage_screen = stage_screen or self._qt_stage_screen
@@ -931,6 +1050,9 @@ class PresenterCoordinator(QObject):
         self.view = PresenterWindow(window, scenes=self.scenes)
         self.view.set_key_router(window._handle_routed_keypress)
         self.view.set_ink_armed(lambda: bool(getattr(self._w._stage_mode_overlay(), "armed", False)))
+        self.view.set_pen_down(self._put_pen_down)
+        self.view.set_math_renderer(lambda: window.workbench.notes_view.math_renderer)
+        self.view.command_requested.connect(lambda cid: window.execute_command(cid))
         self.view.set_notes_px(int(settings.get("presenter.notes_font_px") or 15))
         self.view.restore_splitter(str(settings.get("presenter.splitter_state") or ""))
         self.view.notes_font_changed.connect(lambda px: settings.set("presenter.notes_font_px", int(px)))
@@ -969,11 +1091,25 @@ class PresenterCoordinator(QObject):
         self.view.preview.set_covers(
             lambda: (
                 getattr(getattr(window, "predict_ui", None), "card", None),
+                getattr(getattr(window, "polls_ui", None), "card", None),
                 getattr(getattr(window, "share_ui", None), "join", None),
             )
         )
         smw.source_chosen.connect(lambda _k: QTimer.singleShot(0, self, self.sync_header))
-        self.control_bar = PresenterControlBar(window)
+        self._covers = [
+            (label, getattr(getattr(window, owner, None), attr, None))
+            for label, owner, attr in ((L.JOIN_SLIDE_SHOWN, "share_ui", "join"), (L.ACTIVITIES["predict"], "predict_ui", "card"),
+                                       (L.ACTIVITIES["poll"], "polls_ui", "card"))
+        ]
+        for _label, cover in self._covers:
+            if cover is not None:
+                cover.installEventFilter(self)
+        self._running = False
+        self.control_bar = PresenterControlBar(window, scenes=self.scenes)
+        self.control_bar.moved.connect(lambda: self._lend_row(0))
+        self.control_bar.scene_requested.connect(self.apply_scene)
+        self.control_bar.command_requested.connect(lambda cid: window.execute_command(cid))
+        self.control_bar.follow_requested.connect(self._set_following)
         self.control_bar.btn_source.setMenu(smw.source_menu)
         self.control_bar.back_requested.connect(lambda: self.set_mode(SLIDES))
         self.control_bar.end_show_requested.connect(
@@ -989,6 +1125,9 @@ class PresenterCoordinator(QObject):
         smw.installEventFilter(self)
         window.display_manager.screens_changed.connect(self._on_screens_changed)
         window.controller.bus.subscribe(PresentationViewState, self._on_state)
+        window.controller.bus.subscribe(RunViewState, self._on_run)
+        window.controller.bus.subscribe(ShareViewState, self._on_share)
+        self._on_share(window.controller.share.view_state())
         # The clock and pacing bar move even when no slide event is published (static decks).
         self._tick = QTimer(self)
         self._tick.setInterval(1000)
@@ -1035,6 +1174,48 @@ class PresenterCoordinator(QObject):
         self._w._toggle_stage_mode_annotation()
         self._sync_pill_controls()
 
+    def _put_pen_down(self) -> bool:
+        ov = self._w._stage_mode_overlay()
+        spotlight = ov.spotlight_view_state().active
+        if not ov.armed and not spotlight:
+            return False
+        if ov.armed:
+            self._toggle_annotation()
+        if spotlight:
+            ov.set_spotlight_active(False)
+        self.sync_header()
+        return True
+
+    def _on_run(self, st: RunViewState) -> None:
+        running = st.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
+        if running != self._running:
+            self._running = running
+            self.sync_header()
+
+    def _on_share(self, st: ShareViewState) -> None:
+        self.view.set_sharing(st.devices if st.active else None)
+
+    def _set_following(self, on: bool) -> None:
+        source = FOLLOW if on else self._w.stage_mode_window.projector_layout.source
+        self._w._set_projector_source(source)
+        self.sync_header()
+
+    def _students_see(self) -> str:
+        """What the room really sees: a join slide, card or blank screen hides the chosen view."""
+        smw = self._w.stage_mode_window
+        lay = smw.projector_layout
+        chosen = L.STUDENTS_SEE_CHOICES.get(lay.source, lay.source)
+        if self.disconnected:
+            return chosen  # what they get as soon as it is back
+        if not smw.isVisible():
+            return L.NO_PROJECTOR
+        for label, cover in self._covers:
+            if cover is not None and cover.isVisible():
+                return label
+        if lay.slides and lay.mirror is None and smw.canvas._state.blank is not BlankKind.NONE:
+            return L.BLANK_SHOWN
+        return chosen
+
     def _sync_pill_controls(self) -> None:
         self.sync_header()
 
@@ -1061,18 +1242,20 @@ class PresenterCoordinator(QObject):
         smw = w.stage_mode_window
         chosen = normalize_source(w.controller.settings.get("display.projector_source"))
         lay = smw.projector_layout
-        concrete = L.STUDENTS_SEE_CHOICES.get(lay.source, lay.source)
-        text = L.students_see(concrete)
+        text = L.students_see(self._students_see().replace("&", "&&"))  # a lone & is a shortcut mark
         view.btn_source.setText(text)
-        self.control_bar.btn_source.setText(text)
         badge = badge_for(chosen)
+        scene = active_scene(self.scenes, chosen, self.mode)
+        code = smw.isVisible() and lay.mirror in (MIRROR_CODE, MIRROR_CODE_OUTPUT)
+        view.set_code_size_visible(code)
+        self.control_bar.apply(source=text, following=badge == "following", scene=scene, running=self._running, code=code)
         view.preview.set_badge(badge)
         view.btn_source.setToolTip(
             f"{text} · {L.FOLLOWING_YOU if badge == 'following' else L.FIXED}\n"
-            "What the projector shows (Ctrl+Alt+P for the next view)"
+            "Students see: what is on the projector (Ctrl+Alt+P for the next view)"
         )
         view.btn_control.setText(L.my_screen(CONTROL_LABELS[self.mode]))
-        output = self.projector_output() if (self._shown or self.disconnected) else ""
+        output = self.projector_output() if (self._shown and smw.isVisible()) or self.disconnected else ""
         stage = getattr(w, "stage", None)  # A12: the Stage header says Preview or LIVE on Projector
         if stage is not None and hasattr(stage, "set_projection"):
             stage.set_projection((self.projector_output() or "") if smw.isVisible() and not self.disconnected else None)
@@ -1084,7 +1267,7 @@ class PresenterCoordinator(QObject):
         else:
             view.set_projector_status(None, connected=True)  # one screen: no chip
         view.set_disconnected(self.disconnected)
-        view.set_scene(active_scene(self.scenes, chosen, self.mode))
+        view.set_scene(scene)
         view.set_activity(self._activity())
         ov = w._stage_mode_overlay()
         view.set_tool_states(
@@ -1103,9 +1286,31 @@ class PresenterCoordinator(QObject):
             bar.place_on(area)
             bar.show()
             bar.raise_()
+            self._lend_row(bar.height() + 8 if self.mode == APP and not bar.moved_by_hand else 0)
         else:
+            self._lend_row(0)
             bar._disarm()
             bar.hide()
+
+    def _lend_row(self, height: int) -> None:
+        """Beside the whole app the bar sits on a row of its own instead of over the toolbar."""
+        chrome_ = getattr(self._w, "ribbon_chrome", None)
+        if chrome_ is None:
+            return
+        row = chrome_.lend_utility_row(height)
+        if height:
+            if self._row is None:
+                self._row = row
+                row.installEventFilter(self)  # the layout may settle after the bar was placed
+            QTimer.singleShot(0, self, lambda: self._sit_on(row))
+
+    def _sit_on(self, row: QWidget) -> None:
+        bar = self.control_bar
+        if not bar.isVisible() or bar.moved_by_hand or self.mode != APP or not row.isVisible():
+            return
+        at = QRect(row.mapToGlobal(QPoint(0, 0)), row.size())
+        if self._target is None or self._target.intersects(at):
+            bar.move(at.center() - QPoint(bar.width() // 2 - 1, bar.height() // 2 - 1))
 
     @property
     def dual(self) -> bool:
@@ -1135,6 +1340,8 @@ class PresenterCoordinator(QObject):
         scene = next((s for s in self.scenes if s.id == scene_id), None)
         if scene is None:
             return
+        if scene.projector == "whiteboard":
+            self._w.workbench.set_mode(WorkbenchMode.BOARD)  # the lecturer draws here
         self._w._set_projector_source(scene.projector)
         self.set_mode(scene.laptop)
         self.sync_header()
@@ -1200,12 +1407,17 @@ class PresenterCoordinator(QObject):
                           (g.x(), g.y(), g.width(), g.height()))
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt naming
+        if obj is self._row and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            QTimer.singleShot(0, self, lambda: self._sit_on(self._row))
+            return False
         if obj is self._w.stage_mode_window:
             if event.type() == QEvent.Type.Show:
                 self.refresh_placement()
             elif event.type() in (QEvent.Type.Hide, QEvent.Type.Close) and not self.disconnected:
                 self._set_shown(False)
                 QTimer.singleShot(0, self, self.sync_header)  # A12: the Stage is a preview again
+        elif event.type() in (QEvent.Type.Show, QEvent.Type.Hide) and any(obj is c for _l, c in self._covers):
+            QTimer.singleShot(0, self, self.sync_header)
         return False
 
     def open_for_present(self) -> None:

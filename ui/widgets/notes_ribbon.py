@@ -42,6 +42,10 @@ def apply_edit(editor: QPlainTextEdit, edit: md.Edit) -> None:
     editor.setFocus()
 
 
+# On the Notes page and in the toolbar alike.
+NOTES_MODES = (("Write", "edit"), ("Preview", "preview"), ("Both", "split"))
+
+
 class NotesRibbonControls(QWidget):
     """Style · Format · Paragraph · Insert · View controls for the Notes editor."""
 
@@ -113,14 +117,14 @@ class NotesRibbonControls(QWidget):
         add("link", "Insert link", "link", 0, 7, lambda: self._apply(md.insert_link))
         add("table", "Insert table", "table", 1, 6, lambda: self._apply(md.insert_table))
         add("link_slide", "Link these notes to the slide showing now", "presentation", 1, 7, link_to_slide)
-        # View: Edit / Split / Preview and text size (zoom only)
+        # View: Write / Preview / Both and text size (zoom only)
         self._mode_group = QButtonGroup(self)
         self._mode_group.setExclusive(True)
         self.mode_buttons: dict[str, QToolButton] = {}
         mode_btns = []
         from PySide6.QtWidgets import QSizePolicy
 
-        for label, mode in (("Edit", "edit"), ("Split", "split"), ("Preview", "preview")):
+        for label, mode in NOTES_MODES:
             b = QToolButton(self)
             b.setText(label)
             b.setCheckable(True)

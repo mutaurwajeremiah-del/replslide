@@ -352,7 +352,7 @@ def test_new_welcome_commands(boot) -> None:
     w.show()
     assert w.execute_command("file.new_from_template")
     assert w.home_view.pages.currentIndex() == w.home_view.PAGE_TEMPLATES
-    assert w.execute_command("tools.environment")
+    w.home_view.env_details_requested.emit()
     assert w.home_view.pages.currentIndex() == w.home_view.PAGE_DETAILS  # a page, not a popup
     assert w.execute_command("help.restore_samples")
     assert len([e for e in boot.controller.recent_projects() if is_sample_project_path(e.path)]) == 3

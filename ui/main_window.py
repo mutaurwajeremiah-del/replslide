@@ -70,6 +70,7 @@ from contracts.enums import (
     WorkbenchMode,
 )
 from contracts.errors import AppError
+from contracts.settings_schema import SETTINGS_BY_KEY
 from core.atomicio import atomic_write_text
 from core.pathsafe import resolve_inside
 from contracts.ports import Clock, Scheduler
@@ -239,6 +240,9 @@ def _reserve_button_label_widths(buttons) -> None:
         button.setMinimumWidth(text_width + 32)
 
 
+_PICTURES = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".svg")
+
+
 class MainWindow(QMainWindow):
     """Top-level ReplSlide desktop shell unifying Home, Workbench, Stage, and Panels."""
 
@@ -320,6 +324,7 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.slides_region_hidden.connect(self._park_live_show)
         self.stage_mode_window.source_chosen.connect(self._set_projector_source)
         self.stage_mode_window.mirror.set_provider(self._projector_surfaces)
+        self.stage_mode_window.mirror.code.set_source(self.workbench.editor, self.workbench.code_overlay)
         self.bottom_panel.bench_chart.color_for = self.file_colors.color
         # Projector "Output": the Terminal's lines and the Visualizer's frame, full size.
         self.stage_mode_window.output_view.set_sources(
@@ -381,6 +386,9 @@ class MainWindow(QMainWindow):
         self.bottom_panel.console.file_location_clicked.connect(
             lambda p, ln, col: self._open_project_file_at_line(p, ln, col)
         )
+        from ui.file_list import FileList
+
+        self.file_list = FileList(self)
         esb = self.workbench.explorer_sidebar
         esb.set_search_fn(lambda q: self.controller.search_project(q))
         esb.file_open_requested.connect(lambda p: self._open_project_file_at_line(p, 0))
@@ -982,6 +990,7 @@ class MainWindow(QMainWindow):
             and not getattr(self, "_bottom_panel_auto_opening", False)
             and not (getattr(self, "code_focus", None) is not None and self.code_focus.active)
             and key in ("compact", "expanded", "max")
+            and self.controller.settings.get("appearance.bottom_panel_state") != key  # a save waits for the disk
         ):
             self.controller.settings.set("appearance.bottom_panel_state", key)
 
@@ -1143,7 +1152,7 @@ class MainWindow(QMainWindow):
         self.home_view.recent_opened.connect(self._open_recent_path)
         self.home_view.recent_removed.connect(self._remove_recent_path)
         self.home_view.reprobe_requested.connect(self._reprobe_machine)
-        self.home_view.env_details_requested.connect(lambda: self.execute_command("tools.environment"))
+        self.home_view.env_details_requested.connect(self.home_view.show_details_page)
         self.home_view.settings_requested.connect(lambda: self.execute_command("file.settings"))
         self.home_view.extensions_requested.connect(lambda: self.execute_command("tools.extensions"))
         self.home_view.help_requested.connect(lambda: self.execute_command("help.help"))
@@ -1457,6 +1466,8 @@ class MainWindow(QMainWindow):
                 self._set_projector_source(
                     next_source(self.controller.settings.get("display.projector_source"))
                 )
+            elif cmd_id in ("projector.code_larger", "projector.code_smaller"):
+                self._resize_projected_code(1 if cmd_id.endswith("larger") else -1)
             elif cmd_id.startswith("projector.show_"):
                 self._set_projector_source(cmd_id[len("projector.show_"):])
             elif cmd_id == "view.zoom_in":
@@ -1639,11 +1650,6 @@ class MainWindow(QMainWindow):
                 self._open_ai_studio_page()
             elif cmd_id == "tools.skill_studio":
                 self._open_skill_studio()
-            elif cmd_id == "tools.environment":
-                if self.pages.currentIndex() == 0:
-                    self.home_view.show_details_page()  # a page in the content zone, never a popup
-                else:
-                    self._open_environment_dialog()
             elif cmd_id == "tools.preflight":
                 open_preflight(self)
             elif cmd_id == "tools.complexity_studio":
@@ -1684,14 +1690,11 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.command_palette":
                 self.command_palette.open_mode("")  # v2x-neon:
             elif cmd_id == "file.quick_open":
-                self.command_palette.open_mode("")
+                self.command_palette.open_files(self.workbench.explorer_sidebar.recent_files)
             elif cmd_id == "view.toggle_explorer":
-                esb = self.workbench.explorer_sidebar
-                esb.setVisible(not esb.isVisible())
-                if esb.isVisible():
-                    esb.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+                self.file_list.set_open(not self.workbench.explorer_sidebar.isVisible())
             elif cmd_id == "view.search_view":
-                self.workbench.explorer_sidebar.show()
+                self.file_list.set_open(True)
                 self.workbench.explorer_sidebar.show_view("search")
             elif cmd_id == "view.notifications":
                 self.notifications.open_centre(self.btn_notifications)
@@ -2294,6 +2297,8 @@ class MainWindow(QMainWindow):
                 if getattr(self, "_last_ribbon_display", None) != (r_layout, r_show):
                     self._last_ribbon_display = (r_layout, r_show)
                     self.ribbon_chrome.set_display(r_layout, r_show)
+            if hasattr(self, "file_list"):
+                self.file_list.on_settings_changed()
 
             chosen_fam = str(s.get("editor.code_font_family") or "").strip()
             stack = tuple(self.tokens.stack("code_stack"))
@@ -2355,6 +2360,7 @@ class MainWindow(QMainWindow):
             self.workbench.notes_view.set_math_renderer(  # P1-5
                 self.controller.math_renderer if bool(s.get("editor.notes_math_typesetting")) else None
             )
+            self.stage_mode_window.mirror.code.set_size_pct(int(_num("display.projector_code_size", 100)))
             self.stage_mode_window.fade_ms = 0 if self.display_manager.reduced_motion else self.tokens.motion_ms("panel")
             self.bottom_panel.viz_enabled = bool(s.get("run.visualizer"))  # P2-11
             for ov in self._all_overlays():
@@ -2631,46 +2637,33 @@ class MainWindow(QMainWindow):
 
     def _projector_surfaces(self, surface: str):
         wb = self.workbench
-        if surface in ("code", "code_output"):
-            # The output of "Code + Output" is drawn by the projector itself, under the code.
-            return [(wb.editor_host, 1.0, self._editor_caret_band)]
         if surface == "whiteboard":
+            wb.lay_out_hidden_page(wb.board_page)
             return [(wb.wb_host, 1.0)]
         if surface == "image":
+            wb.lay_out_hidden_page(wb.image_page)
             return [(wb.img_host, 1.0)]
         return []
 
-    def _editor_caret_band(self) -> Optional[tuple[int, int, int]]:
-        """The caret line in the code pane's pixels (the projector keeps it in view), and
-        where the text ends (a short file is shown whole)."""
-        ed = self.workbench.editor
-        host = self.workbench.editor_host
-        r = ed.cursorRect()
-        top = ed.viewport().mapTo(host, r.topLeft()).y()
-        last = ed.document().lastBlock()
-        bottom = ed.blockBoundingGeometry(last).translated(ed.contentOffset()).bottom()
-        end = ed.viewport().mapTo(host, QPoint(0, int(bottom))).y()
-        return (top, top + r.height(), end)
+    def _resize_projected_code(self, step: int) -> None:
+        """A- / A+: the projector's code only; the laptop keeps its own text size."""
+        settings = self.controller.settings
+        spec = SETTINGS_BY_KEY["display.projector_code_size"]
+        pct = max(spec.minimum, min(spec.maximum, int(settings.get(spec.key)) + step * 10))
+        settings.set(spec.key, pct)
+        self.stage_mode_window.mirror.code.set_size_pct(pct)
+        self.toast.show_toast(f"Code on the projector: {pct}%")
 
     def _set_projector_source(self, key: str) -> None:
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
         # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
-        # Students see never switches the laptop's active Workbench). Still ensure an unshown  # v2x-neon:
-        # target page has a non-zero size so live mirror grabs are not stretched.  # v2x-neon:
-        wb = self.workbench  # v2x-neon:
-        target_page = {  # v2x-neon:
-            "whiteboard": wb.board_page,  # v2x-neon:
-            "slides_whiteboard": wb.board_page,  # v2x-neon:
-            "image": wb.image_page,  # v2x-neon:
-        }.get(source)  # v2x-neon:
-        if target_page is not None and target_page.width() <= 0 and wb.stack.width() > 0:  # v2x-neon:
-            target_page.resize(wb.stack.size())  # v2x-neon:
+        # Students see never switches the laptop's active Workbench).
         self._refresh_projector_layout()
         if not self.stage_mode_window.isVisible():
             self._toggle_stage_mode()
         lay = self.stage_mode_window.projector_layout
-        self.toast.show_toast("Projector shows: " + SOURCE_LABELS.get(lay.source, lay.source))
+        self.toast.show_toast("Students see: " + SOURCE_LABELS.get(lay.source, lay.source))
 
     def _unblock_deck(self) -> None:  # v2x-claude A13: only on the lecturer's click
         import ui.labels.presenter as PL
@@ -3016,7 +3009,7 @@ class MainWindow(QMainWindow):
         if self.pages.currentIndex() == 0:
             self.home_view.toggle_readiness_popover()
         else:
-            self.execute_command("tools.environment")
+            self._open_environment_dialog()
 
     def _reveal_project_folder(self, path: str) -> None:
         from ui.context_menus import reveal_in_explorer
@@ -3712,10 +3705,35 @@ class MainWindow(QMainWindow):
                 break  # v2x-neon:
         return out  # v2x-neon:
 
+    def _open_in_its_own_place(self, path: str, line: int = 0) -> bool:
+        """The notes, a picture and the slides are not code: show them where they live."""
+        root = self.controller.projects.root
+        if root is None:
+            return False
+        full, suffix = (root / path).resolve(), Path(path).suffix.lower()
+        if suffix == ".md" and full == (root / "notes" / "notes.md").resolve():
+            self.workbench.set_mode(WorkbenchMode.NOTES)
+            if line > 0:
+                self.workbench.notes_view.goto_line(line)
+            return True
+        if suffix in _PICTURES:
+            images = self.controller.project_images()
+            if any(Path(p).resolve() == full for p in images):
+                self.workbench.set_images(images, select_path=full)
+                self.workbench.set_mode(WorkbenchMode.IMAGE)
+                return True
+        if suffix in (".pptx", ".pptm"):
+            if self.stage.isHidden():
+                self.execute_command("view.restore_split")
+            return True
+        return False
+
     def _open_project_file_at_line(self, path: str, line: int = 0, col: int = 1) -> None:
         if not path:
             return
-        self.workbench.set_mode(WorkbenchMode.CODE)
+        if self._open_in_its_own_place(path, line):
+            return
+        self.workbench.show_code()
         cur_active = (self.controller.tabs.active or "").replace("\\", "/")
         target_norm = path.replace("\\", "/")
         if cur_active != target_norm and not (
@@ -4235,6 +4253,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.workbench.flush_pending_notes()
+        self.file_list.save()
         if hasattr(self, "ai_studio_page"):
             self.ai_studio_page.wait_for_workers()
         self._save_window_placement()

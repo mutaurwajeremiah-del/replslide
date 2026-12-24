@@ -60,7 +60,8 @@ class MathtextRenderer:
         size_pt = max(6.0, size_px * (1.25 if display else 1.0) * 72.0 / 96.0)
         buf = io.BytesIO()
         try:
-            with mpl.rc_context({"mathtext.fontset": "dejavusans", "text.color": color or "#000000"}):
+            with mpl.rc_context({"mathtext.fontset": "dejavusans", "text.color": color or "#000000",
+                                 "savefig.transparent": True}):  # letters only: the page may be dark
                 math_to_image(
                     f"${source}$",
                     buf,

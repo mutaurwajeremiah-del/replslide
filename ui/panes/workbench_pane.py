@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QPoint, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QTimer, Qt, Signal
 from PySide6.QtGui import QActionGroup, QColor, QImage, QTextCursor
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -51,7 +51,7 @@ from ui import chrome
 from ui.overlays.annotation_overlay import AnnotationOverlay
 from ui.overlays.annotation_palette import AnnotationPalette
 from ui.widgets.lab_tabs import LabTabBar
-from ui.widgets.notes_ribbon import NotesRibbonControls
+from ui.widgets.notes_ribbon import NOTES_MODES, NotesRibbonControls
 from ui.overlays.touch_ink import TouchInkWatcher
 from ui.widgets.code_editor import CodeEditor
 from ui.widgets.explorer_sidebar import ExplorerSidebar
@@ -70,9 +70,14 @@ def _same_file(reported: str, active: str) -> bool:
     return a == b or a.endswith("/" + b) or b.endswith("/" + a)
 
 
+BESIDE_CODE = ("lens",)  # tools that point at lines of the code: both stay in sight
+SIDE_BY_SIDE_W = 560  # narrower than this the tool goes under the code
+
+
 class WorkbenchPane(QWidget):
     """Left workbench pane hosting Code, Notes, Whiteboard, and Image modes (D5)."""
 
+    tool_shown = Signal(str)  # the tool page in front, or empty for the code alone
     mode_changed = Signal(object)
     tab_selected = Signal(str)
     tab_close_requested = Signal(str)
@@ -233,6 +238,12 @@ class WorkbenchPane(QWidget):
         )
         self.btn_maximize.toggled.connect(self.maximize_toggled.emit)
         self.header.add_widget(self.btn_maximize)
+        self.btn_files = chrome.tool_button(
+            self.header, icon="panel-left", tip="Show or hide the file list (Ctrl+B)", checkable=True,
+        )
+        self.btn_files.setAccessibleName("File list")
+        self.header.row.insertWidget(0, self.btn_files)
+        self.header.row.setContentsMargins(6, 0, 6, 0)
         root.addWidget(self.header)
 
         # Sidebar + Stacked Modes (Slice I: collapsible Explorer / Search sidebar)
@@ -247,6 +258,9 @@ class WorkbenchPane(QWidget):
         self._build_image_page()
         self.body_splitter.addWidget(self.explorer_sidebar)
         self.body_splitter.addWidget(self.stack)
+        # The pages can be squeezed; without this the two sides needed more than the Lab's own
+        # smallest width, and the file list lay over the code.
+        self.stack.setMinimumWidth(100)
         self.body_splitter.setStretchFactor(0, 0)
         self.body_splitter.setStretchFactor(1, 1)
         root.addWidget(self.body_splitter, 1)
@@ -389,6 +403,7 @@ class WorkbenchPane(QWidget):
         self._checkpoints_menu.aboutToShow.connect(self._populate_checkpoints_menu)
         self.btn_checkpoints.setMenu(self._checkpoints_menu)
         self.tab_strip = tab_strip
+        tab_strip.installEventFilter(self)
 
         # Reference Bar (shown when references are attached or quick attach)
         self.ref_bar = QFrame(self.code_page)
@@ -496,12 +511,29 @@ class WorkbenchPane(QWidget):
         self.chk_word = self.find_overlay.chk_word
         self.btn_replace_all = self.find_overlay.btn_replace_all
 
-        cl.addWidget(self.editor_host, 1)
-        self.tool_stack = QStackedWidget(self.code_page)
+        # A tool page takes the place of the code, or sits beside it (BESIDE_CODE).
+        self.tool_split = QSplitter(Qt.Orientation.Horizontal, self.code_page)
+        self.tool_split.setChildrenCollapsible(False)
+        self.tool_split.addWidget(self.editor_host)
+        self.tool_stack = QStackedWidget(self.tool_split)
         self.tool_stack.setObjectName("labToolHost")
+        self.tool_stack.setMinimumSize(100, 60)
         self.tool_stack.hide()
-        cl.addWidget(self.tool_stack, 1)
+        self.tool_split.addWidget(self.tool_stack)
+        self.tool_split.installEventFilter(self)
+        self.editor_host.installEventFilter(self)
+        cl.addWidget(self.tool_split, 1)
         self.stack.addWidget(self.code_page)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Resize:
+            if obj is getattr(self, "tab_strip", None):
+                self._fit_tab_strip()
+            elif obj is getattr(self, "tool_split", None) and self._active_tool in BESIDE_CODE:
+                self._place_beside_code()
+            elif obj is getattr(self, "editor_host", None) and hasattr(self, "image_overlay"):
+                self._sync_overlay_geometries()
+        return super().eventFilter(obj, event)
 
     # -- Notes Page -------------------------------------------------------
 
@@ -520,12 +552,39 @@ class WorkbenchPane(QWidget):
         self.notes_view.slide_linked.connect(self.slide_link_requested.emit)
         self.notes_view.set_mode("split")  # matches the segmented control's default
         self.notes_find_overlay = FindOverlay(self.notes_view.editor, self.notes_view)
+        bar = QFrame(self.notes_page)
+        bar.setObjectName("tabStrip")
+        bar.setFixedHeight(36)
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(6, 0, 6, 0)
+        self.notes_mode_buttons: dict[str, QToolButton] = {}
+        for label, key in NOTES_MODES:
+            b = QToolButton(bar)
+            b.setText(label)
+            b.setCheckable(True)
+            b.setMinimumSize(b.fontMetrics().horizontalAdvance(label) + 24, 26)
+            b.setAccessibleName(f"Notes: {label}")
+            b.clicked.connect(lambda _c=False, m=key: self.notes_view.set_mode(m))
+            self.notes_mode_buttons[key] = b
+        bl.addWidget(chrome.segmented(bar, list(self.notes_mode_buttons.values())))
+        group = QButtonGroup(bar)  # one is always marked, also when it is clicked again
+        for b in self.notes_mode_buttons.values():
+            group.addButton(b)
+        bl.addStretch(1)
+        nl.addWidget(bar)
         nl.addWidget(self.notes_view, 1)
         # v2.0 (spec 2.5): the Markdown tools live in the ribbon's contextual Notes group.
         self.notes_tools = NotesRibbonControls(self.notes_view, link_to_slide=self._link_notes_to_current_slide, parent=self)
         self.notes_tools.hide()
         self._notes_mode_group = self.notes_tools._mode_group
+        self.notes_view.mode_changed.connect(self._sync_notes_mode)
+        self._sync_notes_mode("split")
         self.stack.addWidget(self.notes_page)
+
+    def _sync_notes_mode(self, mode: str) -> None:
+        for buttons in (self.notes_mode_buttons, self.notes_tools.mode_buttons):
+            for key, b in buttons.items():
+                b.setChecked(key == mode)
 
     def flush_pending_notes(self) -> None:
         """Immediately emit any debounced notes edit before closing or switching projects."""
@@ -641,6 +700,12 @@ class WorkbenchPane(QWidget):
         self.btn_wb_tidy.setToolTip(f"Tidy handwriting (auto-tidy {state}, {settings.size_px} px, {label})")
         if emit:
             self.ink_refine_changed.emit(bool(enabled), settings.size_px, settings.strength)
+
+    def lay_out_hidden_page(self, page: QWidget) -> None:
+        """Give a page that is not open here the size it would have. A stack only sizes its open
+        page, so the projector would otherwise get a tiny picture stretched over the wall."""
+        if page is not self.stack.currentWidget() and page.size() != self.stack.size():
+            page.resize(self.stack.size())
 
     def _build_board_page(self) -> None:
         self.board_page = QWidget(self)
@@ -1154,6 +1219,9 @@ class WorkbenchPane(QWidget):
             self.lbl_refs.setToolTip("No reference file attached (Attach Reference… in the Code group)")
             self.btn_compare_ref.setEnabled(False)
 
+        self._fit_tab_strip()
+        QTimer.singleShot(0, self, self._fit_tab_strip)  # again once the new tabs have their font
+
         has_tabs = len(state.open_files) > 0 and state.active_path is not None
         self.editor.setVisible(has_tabs)
         self.empty_code_card.setVisible(not has_tabs)
@@ -1342,12 +1410,36 @@ class WorkbenchPane(QWidget):
         page.setParent(None)  # the owner keeps the page; it can be opened again
         self.tool_tab_bar.removeTab(idx)
         self.tool_tab_bar.setVisible(bool(self._tool_keys))
+        self._fit_tab_strip()
         if self._active_tool == key:
             self._show_tool(None)
 
     def _on_tool_tab_clicked(self, idx: int) -> None:
         if 0 <= idx < len(self._tool_keys):
             self._show_tool(self._tool_keys[idx])
+
+    def show_code(self) -> None:
+        """Bring the code to the front, also over a tool page such as the Visualizer."""
+        if self._mode is not WorkbenchMode.CODE:
+            self.set_mode(WorkbenchMode.CODE)
+        if self._active_tool is not None:
+            self._show_tool(None)
+
+    def _fit_tab_strip(self) -> None:
+        """The names of open files come first: the reference label steps aside when it is tight
+        (the status bar and Attach Reference in the toolbar still say what is attached)."""
+        strip = self.tab_strip
+        widths = [self.tool_tab_bar.tabSizeHint(i).width() for i in range(self.tool_tab_bar.count())]
+        tools = sum(widths)
+        # One tool: its whole name. More: at least the widest, and the arrows to reach the others.
+        self.tool_tab_bar.setMinimumWidth(tools if len(widths) < 2 else min(tools, max(widths) + 40))
+        buttons = self.btn_new_file.sizeHint().width() + self.btn_overflow.sizeHint().width() + 24
+        files = sum(self.tab_bar.tabSizeHint(i).width() for i in range(self.tab_bar.count()))
+        shown = self.tab_bar.count()
+        if shown:  # the open file's tab is never pushed out by its neighbours
+            self.tab_bar.setMinimumWidth(min(120, self.tab_bar.tabSizeHint(max(0, self.tab_bar.currentIndex())).width()))
+        self.lbl_refs.setVisible(strip.width() - tools - buttons - files >= self.lbl_refs.sizeHint().width())
+        strip.layout().activate()
 
     def _show_tool(self, key: Optional[str]) -> None:
         self._active_tool = key if key in self._tool_pages else None
@@ -1357,11 +1449,29 @@ class WorkbenchPane(QWidget):
             i = self._tool_keys.index(self._active_tool)
             if self.tool_tab_bar.currentIndex() != i:
                 self.tool_tab_bar.setCurrentIndex(i)
+        beside = self._active_tool in BESIDE_CODE
+        split_anew = beside and (self.tool_stack.isHidden() or self.editor_host.isHidden())
         self.tool_stack.setVisible(on)
-        self.editor_host.setVisible(not on)
+        self.editor_host.setVisible(not on or beside)
+        if beside:
+            self._place_beside_code(split_anew)
+        self.tool_shown.emit(self._active_tool or "")
+        self._fit_tab_strip()
         self.tool_tab_bar.setProperty("toolActive", on)
         self.tool_tab_bar.style().unpolish(self.tool_tab_bar)
         self.tool_tab_bar.style().polish(self.tool_tab_bar)
+
+    def _place_beside_code(self, split_anew: bool = False) -> None:
+        """Next to the code when the Lab is wide enough for both, under it when it is not."""
+        split = self.tool_split
+        side = split.width() >= SIDE_BY_SIDE_W
+        want = Qt.Orientation.Horizontal if side else Qt.Orientation.Vertical
+        if split.orientation() != want:
+            split.setOrientation(want)
+            split_anew = True
+        if split_anew:
+            total = split.width() if side else split.height()
+            split.setSizes([total * 54 // 100, total - total * 54 // 100])
 
     def _on_tab_current_changed(self, idx: int) -> None:
         if self._syncing_tabs or not (0 <= idx < len(self._tab_paths)):
@@ -1422,7 +1532,8 @@ class WorkbenchPane(QWidget):
         self._overflow_menu.clear()
         for p in self._tab_paths:
             act = self._overflow_menu.addAction(Path(p).name)
-            act.triggered.connect(lambda _c=False, path=p: self.tab_selected.emit(path))
+            act.setToolTip(p)
+            act.triggered.connect(lambda _c=False, path=p: (self.show_code(), self.tab_selected.emit(path)))
 
     def _populate_snippets_menu(self) -> None:
         self._snippets_menu.clear()
@@ -1712,6 +1823,5 @@ class WorkbenchPane(QWidget):
 
         try:
             self.image_view.load(self._image_paths[idx])
-            self.image_view.fit()
         except ValidationError:
             return

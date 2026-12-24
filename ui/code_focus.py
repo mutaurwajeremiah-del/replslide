@@ -74,6 +74,7 @@ class CodeFocus:
         )
         w.workbench.set_mode(WorkbenchMode.CODE)
         w.stage.hide()
+        w.file_list.set_code_focus(True)
         w.bottom_panel.set_collapsed(True)
         w.command_bar.hide()
         w.statusBar().hide()
@@ -95,6 +96,7 @@ class CodeFocus:
         w.workbench.setVisible(saved.workbench_visible)
         w.bottom_panel.set_collapsed(saved.bottom_collapsed)
         w.workbench.set_mode(saved.mode)
+        w.file_list.set_code_focus(False)
         w.setWindowState(saved.window_state)
         if saved.window_state & Qt.WindowState.WindowFullScreen:
             w.showFullScreen()

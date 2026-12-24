@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QModelIndex, QSortFilterProxyModel, Qt, Signal
+from PySide6.QtCore import QModelIndex, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSplitter,
+    QStyledItemDelegate,
     QTabBar,
     QTabWidget,
     QTableView,
@@ -84,6 +85,19 @@ def problems_total(state: ProblemsViewState) -> int:
     if state.counts_by_category:
         return sum(state.counts_by_category.values())
     return sum(1 for it in state.items if not it.dismissed and not it.intentional)
+
+
+class WrappedText(QStyledItemDelegate):
+    """Rows of a tree as tall as their text needs when it wraps at the column's width."""
+
+    def sizeHint(self, option, index) -> QSize:  # noqa: N802
+        hint = super().sizeHint(option, index)
+        text = index.data()
+        if not isinstance(text, str) or not text:
+            return hint
+        width = max(60, self.parent().columnWidth(index.column()) - 16)
+        need = option.fontMetrics.boundingRect(0, 0, width, 9999, Qt.TextFlag.TextWordWrap, text)
+        return QSize(hint.width(), max(option.fontMetrics.height() + 8, need.height() + 8))
 
 
 class BottomPanel(QWidget):
@@ -223,7 +237,7 @@ class BottomPanel(QWidget):
         root.addWidget(self.tabs, 1)
         # Let the panel shrink to a compact strip: scroll views need not reserve tall minimums.
         # The console output keeps its own minimum of one whole line (ConsoleView follows its font).
-        for view in (self.build_log, self.problems_tree, self.bench_table, self.bench_chart):
+        for view in (self.build_log, self.bench_table, self.bench_chart):
             view.setMinimumHeight(28)
         self.tabs.setMinimumHeight(max(60, tokens.size("bottom_panel_min") - tokens.size("bottom_panel_collapsed")))
 
@@ -353,7 +367,7 @@ class BottomPanel(QWidget):
         for label in PROBLEM_SECTION_LABELS:
             cb = QToolButton(fbar)
             cb.setObjectName("filterChip")
-            cb.setText(PROBLEM_SECTION_COUNT_FORMAT.format(label=label, count=0))
+            cb.setText(PROBLEM_SECTION_COUNT_FORMAT.format(label=label.replace("&", "&&"), count=0))
             cb.setCheckable(True)
             cb.setChecked(True)
             cb.setAccessibleName(PROBLEM_SECTION_TOGGLE_NAME_FORMAT.format(label=label))
@@ -365,6 +379,7 @@ class BottomPanel(QWidget):
         self.chk_show_dismissed = QCheckBox("Show dismissed / intentional", fbar)
         self.chk_show_dismissed.toggled.connect(lambda on: self.problems_proxy.set_show_dismissed(on))
         fl.addWidget(self.chk_show_dismissed)
+        self.problem_chips = fbar
         pl.addWidget(fbar)
 
         self.problems_model = ProblemsSectionModel(self)
@@ -380,9 +395,15 @@ class BottomPanel(QWidget):
         self.problems_tree.header().setStretchLastSection(False)
         self.problems_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.problems_tree.setRootIsDecorated(True)
-        self.problems_tree.setUniformRowHeights(True)
+        self.problems_tree.setUniformRowHeights(False)  # a long message takes more lines
+        self.problems_tree.setWordWrap(True)
+        self.problems_tree.setItemDelegateForColumn(1, WrappedText(self.problems_tree))
+        self.problems_tree.header().sectionResized.connect(
+            lambda i, _old, _new: self.problems_tree.scheduleDelayedItemsLayout() if i == 1 else None)
         self.problems_tree.activated.connect(self._on_problem_activated)
         self.problems_tree.selectionModel().currentChanged.connect(self._on_problem_selected)
+        # The details of a message open below the list; the list keeps its heading and one row.
+        self.problems_tree.setMinimumHeight(66)
         pl.addWidget(self.problems_tree, 1)
 
         # Detail & Action strip
@@ -414,6 +435,8 @@ class BottomPanel(QWidget):
         self.problem_detail_bar = dbar
         dbar.setVisible(False)  # appears once a problem is selected
         self.tabs.addTab(page, "Problems (0)")
+        self.tabs.currentChanged.connect(
+            lambda i: QTimer.singleShot(0, self, self._show_first_problem) if self.tabs.widget(i) is page else None)
 
     def _build_benchmark_tab(self) -> None:
         page = QWidget(self)
@@ -560,6 +583,7 @@ class BottomPanel(QWidget):
         else:
             self.setMinimumHeight(self._tokens.size("bottom_panel_min"))
             self.setMaximumHeight(16777215)
+            self._make_room_for_details()
             self.resize(self.width(), self._expanded_height)
         self.collapsed_changed.emit(self._collapsed)
 
@@ -704,16 +728,34 @@ class BottomPanel(QWidget):
         self.problems_model.update_state(state)
         self.problems_proxy.invalidateFilter()
         self.problems_tree.expandAll()
+        for r in range(self.problems_proxy.rowCount()):  # headings use the whole width
+            section = self.problems_proxy.index(r, 0)
+            self.problems_tree.setFirstColumnSpanned(r, QModelIndex(), True)
+            for f in range(self.problems_proxy.rowCount(section)):
+                self.problems_tree.setFirstColumnSpanned(f, section, True)
+        self._on_problem_selected(self.problems_tree.currentIndex(), QModelIndex())  # its message may be gone
+        QTimer.singleShot(0, self, self._show_first_problem)
         total = problems_total(state)
         self.lbl_problems_badge.setText(f"Problems: {total}")
         self._set_tab_label(2, f"Problems  {total}" if total else "Problems")
         for label, btn in self._section_buttons.items():
             btn.setText(
                 PROBLEM_SECTION_COUNT_FORMAT.format(
-                    label=label,
+                    label=label.replace("&", "&&"),  # a lone & is a shortcut mark
                     count=self.problems_model.section_counts().get(label, 0),
                 )
             )
+
+    def _show_first_problem(self) -> None:
+        """The small panel has room for two or three rows: start at a message, not at headings."""
+        if self.problems_tree.currentIndex().isValid():
+            return  # the teacher is reading one
+        for r in range(self.problems_proxy.rowCount()):
+            files = self.problems_proxy.index(r, 0)
+            first = self.problems_proxy.index(0, 0, self.problems_proxy.index(0, 0, files))
+            if first.isValid():
+                self.problems_tree.scrollTo(first, QTreeView.ScrollHint.PositionAtTop)
+                return
 
     def set_benchmark_implementations(self, count: int) -> None:
         """Fewer than two: the page explains and offers Add implementation… instead of results."""
@@ -779,12 +821,14 @@ class BottomPanel(QWidget):
         if item is None:
             self.lbl_problem_why.setText("Select an item to see details.")
             self.problem_detail_bar.setVisible(False)
+            self._make_room_for_details()
             self.btn_open_ref_loc.setEnabled(False)
             self.btn_mark_intentional.setEnabled(False)
             self.btn_dismiss_prob.setEnabled(False)
             return
-        self.lbl_problem_why.setText(item.why or item.message)
+        self.lbl_problem_why.setText("  ·  ".join(t for t in (item.message, item.why) if t))
         self.problem_detail_bar.setVisible(True)
+        self._make_room_for_details()
         self.btn_open_ref_loc.setEnabled(item.reference_location is not None)
         self.btn_mark_intentional.setEnabled(
             item.category in (DiagnosticCategory.DIFFERS_FROM_REFERENCE, DiagnosticCategory.POSSIBLY_OMITTED)
@@ -792,6 +836,17 @@ class BottomPanel(QWidget):
         )
         self.btn_dismiss_prob.setEnabled(True)
         self.btn_dismiss_prob.setText("Restore" if (item.dismissed or item.intentional) else "Dismiss")
+
+    def _make_room_for_details(self) -> None:
+        """The details open below the list: a small panel grows a little, so the list stays."""
+        if self._collapsed:
+            return
+        low, bar = self._tokens.size("bottom_panel_min"), self.problem_detail_bar
+        if not bar.isHidden():
+            details = max(bar.sizeHint().height(), bar.layout().totalHeightForWidth(max(200, self.width())))
+            strip = self.height() - self.tabs.height()
+            low = max(low, strip + self.problem_chips.sizeHint().height() + self.problems_tree.minimumHeight() + details)
+        self.setMinimumHeight(low)
 
     def _on_problem_activated(self, proxy_index: QModelIndex) -> None:
         src_idx = self.problems_proxy.mapToSource(proxy_index)

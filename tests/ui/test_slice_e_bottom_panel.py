@@ -105,7 +105,9 @@ def test_tools_ribbon_opens_tool_tabs_in_the_lab(teacher_win) -> None:
     for cmd, key in (("tools.visualizer", "visualizer"), ("tools.execution_lens", "lens")):
         w.execute_command(cmd)
         _flush()
-        assert wb.active_tool == key and wb.tool_stack.isVisible() and not wb.editor_host.isVisible()
+        assert wb.active_tool == key and wb.tool_stack.isVisible()
+        # 2.9.0: the Execution Lens points at lines of the code, so the code stays beside it.
+        assert wb.editor_host.isVisible() == (key == "lens")
     assert wb.tool_tab_bar.count() == 2
     # A file tab click goes back to the editor; the tool tab stays open.
     wb.tab_bar.tabBarClicked.emit(0)
@@ -149,7 +151,7 @@ def test_execution_lens_has_one_view_dropdown_and_its_own_empty_state(teacher_wi
     ]
     lens.apply(LensViewState())
     assert not lens.empty.isHidden() and lens.views.isHidden()
-    assert "Trace a Python, C or C++ file" in lens.lbl_empty.text() and "@viz" not in lens.lbl_empty.text()
+    assert "Runs a Python, C or C++ file line by line" in lens.lbl_empty.text() and "@viz" not in lens.lbl_empty.text()
     for b, text in ((lens.btn_trace, "Run trace"), (lens.btn_stop, "Stop"), (lens.btn_reset, "Restart"),
                     (lens.btn_back, "Back"), (lens.btn_step, "Step"), (lens.btn_over, "Step over"),
                     (lens.btn_end, "End")):

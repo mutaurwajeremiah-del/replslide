@@ -64,6 +64,8 @@ def test_recent_section_keeps_only_the_five_most_recent_files(app) -> None:
 def test_default_explorer_visibility_uses_source_count_once_per_project(app) -> None:
     sidebar = ExplorerSidebar()
     paths = ("src/one.py", "src/two.c", "slides/deck.pptx")
+    sidebar.hide()
+    sidebar.default_open_requested.connect(sidebar.show)  # the window decides (2.9.0: the teacher's choice first)
 
     sidebar.set_files(paths, project_key="multi", source_file_count=2)
     assert not sidebar.isHidden()

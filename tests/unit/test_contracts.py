@@ -25,7 +25,7 @@ def test_commands_unique_op_ids_and_defaults():
 
 
 def test_command_table_is_consistent():
-    assert len(ALL_COMMAND_IDS) == len(COMMAND_TABLE) == 148  # +6 v2.8.1 (2 courses, F9 breakpoint, student code, quiz, updates); +1 v2.1 A11 share.predict; prior 141 (+9 Slice I Part 2B; 132)
+    assert len(ALL_COMMAND_IDS) == len(COMMAND_TABLE) == 149  # +2 v2.9.0 projector code size, -1 tools.environment (now Machine Readiness); +6 v2.8.1 (2 courses, F9 breakpoint, student code, quiz, updates); +1 v2.1 A11 share.predict; prior 141 (+9 Slice I Part 2B; 132)
     assert CommandId.PRESENT_NEXT == "present.next"
     assert CommandId.ANNOT_SPOTLIGHT_TOGGLE == "annot.spotlight_toggle"
     assert CommandId.TOOLS_EXTENSIONS == "tools.extensions"

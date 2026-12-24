@@ -11,7 +11,7 @@ import shutil
 import tempfile
 from typing import List, Optional
 
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -120,7 +120,7 @@ class ClipStudioDialog(QDialog):
         self.c = controller
         self.plan = ClipPlan(title=title, scenes=list(scenes))
         self.setWindowTitle("Lesson-to-Clip Studio")
-        self.resize(1080, 700)
+        self.fit_to((parent.screen() if parent is not None else self.screen()).availableGeometry())
         root = QVBoxLayout(self)
 
         top = QHBoxLayout()
@@ -217,6 +217,10 @@ class ClipStudioDialog(QDialog):
         self._sub = controller.bus.subscribe(ClipExportState, self.apply_export)
         self._refresh_tools()
         self._fill()
+
+    def fit_to(self, room: QRect) -> None:
+        """As large as it likes to be, but whole on a small laptop screen (with its title bar)."""
+        self.resize(min(1080, room.width() - 40), min(700, room.height() - 60))
 
     # -- list
     def _fill(self, select: int = 0) -> None:

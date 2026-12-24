@@ -160,20 +160,13 @@ def apply_workspace_profile(window, profile: WorkspaceProfile) -> float:
             window._sync_layout_buttons()
 
         # 3. Project Explorer sidebar
-        esb = window.workbench.explorer_sidebar
-        if bool(esb.isVisible()) != bool(profile.explorer_visible):
-            esb.setVisible(bool(profile.explorer_visible))
-            if profile.explorer_visible:
-                esb.set_files(window._project_rel_files(), window.controller.tabs.active or "")
+        window.file_list.set_open(bool(profile.explorer_visible))
 
         # 4. Bottom panel
-        bp = window.bottom_panel
-        if bool(bp.isVisible()) and bool(bp.is_collapsed) != bool(profile.bottom_panel_collapsed):
-            bp.set_collapsed(bool(profile.bottom_panel_collapsed))
-        elif bool(bp.is_collapsed) != bool(profile.bottom_panel_collapsed):
-            bp.set_collapsed(bool(profile.bottom_panel_collapsed))
-        if not profile.bottom_panel_collapsed and hasattr(window, "_apply_bottom_panel_size"):
-            window._apply_bottom_panel_size(profile.bottom_panel_size)
+        if profile.bottom_panel_collapsed:
+            window.bottom_panel.set_collapsed(True)
+        else:  # the same path as its size buttons: lights the button, opens the panel, sets the height
+            window.bottom_panel._request_size(profile.bottom_panel_size)
 
         # 5. Speaker notes drawer
         if bool(window.stage.btn_notes.isChecked()) != bool(profile.speaker_notes):
@@ -215,7 +208,7 @@ def capture_current_profile(window, profile_id: str, label: str) -> WorkspacePro
         workbench=wb.mode.value,
         layout=layout,
         workbench_share=round(share, 3),
-        explorer_visible=not wb.explorer_sidebar.isHidden(),
+        explorer_visible=window.file_list.wanted,
         bottom_panel_collapsed=bool(window.bottom_panel.is_collapsed),
         bottom_panel_size=bp_size,
         speaker_notes=bool(st.btn_notes.isChecked()),
