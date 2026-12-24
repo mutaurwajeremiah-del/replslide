@@ -226,9 +226,7 @@ class ProblemsSectionModel(QStandardItemModel):
         self.setHorizontalHeaderLabels(("Category", "Message", "Line"))
 
     def update_state(self, state: ProblemsViewState) -> None:
-        self.clear()
-        self.setColumnCount(3)
-        self.setHorizontalHeaderLabels(("Category", "Message", "Line"))
+        self.removeRows(0, self.rowCount())  # not clear(): that forgets the view's column widths too
 
         grouped: dict[str, list[ProblemItem]] = {label: [] for label in PROBLEM_SECTION_LABELS}
         counts = {label: 0 for label in PROBLEM_SECTION_LABELS}
@@ -270,7 +268,7 @@ class ProblemsSectionModel(QStandardItemModel):
                         STYLE_ROLE,
                     )
                     message_item = QStandardItem(problem.message)
-                    message_item.setToolTip(problem.why)
+                    message_item.setToolTip("\n\n".join(t for t in (problem.message, problem.why) if t))
                     line_item = QStandardItem(str(problem.line))
                     for item in (category_item, message_item, line_item):
                         item.setEditable(False)

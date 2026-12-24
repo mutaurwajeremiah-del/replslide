@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QAbstractAnimation, QPoint, Qt, QTimer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -75,6 +75,7 @@ class NotificationManager:
     ) -> None:
         self._w = window
         self.toast = toast_banner
+        toast_banner.place = self.toast_pos
         self._is_presenting = is_presenting
         self._dnd_enabled = dnd_enabled
         self._on_history_changed = on_history_changed
@@ -102,20 +103,24 @@ class NotificationManager:
         self.toast.show_toast(message, duration_ms=duration_ms, undo_callback=undo_callback)
         self.position_toast()
 
-    def position_toast(self) -> None:
-        """Keep the toast above bottom inputs (status bar / terminal input / AI composer)."""
-        if not self.toast.isVisible():
-            return
-        sb_h = self._w.statusBar().height() if hasattr(self._w, "statusBar") and self._w.statusBar().isVisible() else 24
-        extra_clear = sb_h + 18
-        bp = getattr(self._w, "bottom_panel", None)
+    def toast_pos(self) -> QPoint:
+        """Bottom right, above the status bar, the terminal's input and the slide buttons."""
+        w = self._w
+        sb_h = w.statusBar().height() if hasattr(w, "statusBar") and w.statusBar().isVisible() else 24
+        clear = sb_h + 18
+        bp = getattr(w, "bottom_panel", None)
         if bp is not None and bp.isVisible() and not getattr(bp, "is_collapsed", True):
-            # Stay clear of terminal console input row when bottom panel is open
-            extra_clear = max(extra_clear, bp.height() + sb_h + 10)
-        x = max(12, self._w.width() - self.toast.width() - 18)
-        y = max(12, self._w.height() - self.toast.height() - extra_clear)
-        self.toast.move(x, y)
-        self.toast.raise_()
+            clear = max(clear, bp.height() + sb_h + 10)
+        bar = getattr(getattr(w, "stage", None), "ctrl_bar", None)
+        if bar is not None and bar.isVisible():
+            clear = max(clear, w.height() - bar.mapTo(w, QPoint(0, 0)).y() + 10)
+        return QPoint(max(12, w.width() - self.toast.width() - 18), max(12, w.height() - self.toast.height() - clear))
+
+    def position_toast(self) -> None:
+        """Keep an open toast clear of them when the window changes."""
+        if self.toast.isVisible() and self.toast._slide_anim.state() != QAbstractAnimation.State.Running:
+            self.toast.move(self.toast_pos())
+            self.toast.raise_()
 
     def open_centre(self, anchor: QWidget) -> None:
         self.unread_count = 0

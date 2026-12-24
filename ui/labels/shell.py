@@ -45,6 +45,9 @@ STUDENTS_SEE_OPTIONS: tuple[str, ...] = (
 
 RUN_PROGRAM_LABEL: str = "Run program"
 PRESENT_LESSON_LABEL: str = "Present lesson"
+FILE_SEARCH_PLACEHOLDER: str = "Type part of a file name…"
+FILE_SEARCH_HINT: str = "Files in this lesson. Type > for commands, # for slides"
+SEARCH_HINT: str = "Commands, files, slides and names in your code. Type > for commands only, # for slides, @ for names"
 SEARCH_PLACEHOLDER: str = "Search files, commands, slides and tools… (Alt+Q)"
 NO_COMPILER_LABEL: str = "No compiler found"
 NO_JDK_LABEL: str = "No JDK found"

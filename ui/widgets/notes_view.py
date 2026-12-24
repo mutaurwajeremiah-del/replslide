@@ -117,6 +117,7 @@ class NotesView(QWidget):
 
     text_changed = Signal(int)
     slide_linked = Signal(int)
+    mode_changed = Signal(str)  # edit, preview or split
     jump_requested = Signal(int)  # P2-17: "Jump to slide N" chip clicked
 
     def __init__(self, parent=None, *, split_settings: Any = None) -> None:
@@ -326,6 +327,8 @@ class NotesView(QWidget):
         """Select edit, preview, or side-by-side split mode."""
         if mode not in {"edit", "preview", "split"}:
             raise ValueError("mode must be edit, preview, or split")
+        if mode != self._mode:
+            self.mode_changed.emit(mode)
         self._mode = mode
         self.editor.setVisible(mode in {"edit", "split"})
         self.preview.setVisible(mode in {"preview", "split"})

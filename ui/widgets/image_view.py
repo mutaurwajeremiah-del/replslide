@@ -41,6 +41,7 @@ class ImageView(QGraphicsView):
         self.setScene(self._scene)
         self._item: QGraphicsPixmapItem | None = None
         self._current_path: Path | None = None
+        self._auto_fit = True  # until the teacher zooms: the page may still be hidden when a picture loads
         self._navigation_provider: Callable[[], Sequence[Path]] | None = None
         self._projected_state_provider: Callable[[], bool] | None = None
         self._projected_label_provider: Callable[[], str] | None = None
@@ -182,7 +183,8 @@ class ImageView(QGraphicsView):
             self.image_size_label.show()
         self.refresh_navigation_controls()
         self.refresh_projected()
-        self.reset()
+        self._auto_fit = True
+        self._fit_to_page()
 
     def _path_index(self, paths: Sequence[Path]) -> int:
         if self._current_path is None:
@@ -215,10 +217,25 @@ class ImageView(QGraphicsView):
             return QRectF(self.rect())
         return rect
 
+    def _fit_to_page(self) -> None:
+        """The whole picture, as large as the page allows; a small one keeps its own size."""
+        if self._item is None:
+            return
+        self.resetTransform()
+        room, size = self.viewport().size(), self._item.boundingRect().size()
+        if size.width() > room.width() or size.height() > room.height():
+            self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
+        else:
+            self.centerOn(self._item)
+        self._update_sampling()
+        self.zoom_changed.emit(self.zoom)
+        self.view_changed.emit()
+
     def fit(self) -> None:
         """Fit the loaded image in the viewport while preserving its aspect ratio."""
         if self._item is None:
             return
+        self._auto_fit = False
         self.resetTransform()
         self.fitInView(self._item, Qt.AspectRatioMode.KeepAspectRatio)
         self._update_sampling()
@@ -229,6 +246,7 @@ class ImageView(QGraphicsView):
         """Restore 100 percent zoom and center the image."""
         if self._item is None:
             return
+        self._auto_fit = False
         self.resetTransform()
         self.centerOn(self._item)
         self._update_sampling()
@@ -239,6 +257,7 @@ class ImageView(QGraphicsView):
         """Scale around the current cursor point, clamped to 5 through 3200 percent."""
         if self._item is None or factor <= 0:
             return
+        self._auto_fit = False
         current = self.zoom
         target = min(32.0, max(0.05, current * float(factor)))
         ratio = target / current if current else 1.0
@@ -249,6 +268,8 @@ class ImageView(QGraphicsView):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        if self._auto_fit:
+            self._fit_to_page()
         self.view_changed.emit()
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:

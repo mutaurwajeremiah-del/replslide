@@ -1066,6 +1066,7 @@ class ToastBanner(QFrame):
         self.setObjectName("toast")
         self.setAccessibleName("Notification toast")
         self._undo_cb: Optional[Callable[[], None]] = None
+        self.place: Optional[Callable[[], QPoint]] = None  # set by the NotificationManager
 
         row = QHBoxLayout(self)
         row.setContentsMargins(14, 8, 14, 8)
@@ -1106,9 +1107,12 @@ class ToastBanner(QFrame):
         self.hide()
 
     def _target_pos(self) -> QPoint:
+        """Bottom right, above whatever ``place`` says must stay in reach."""
         p = self.parentWidget()
         if p is None:
             return self.pos()
+        if self.place is not None:
+            return self.place()
         x = max(12, p.width() - self.width() - 20)
         sb = p.statusBar() if hasattr(p, "statusBar") else None
         bottom_gap = (sb.height() if sb is not None and sb.isVisible() else 0) + 14

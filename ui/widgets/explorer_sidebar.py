@@ -5,7 +5,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -36,6 +36,8 @@ class ExplorerSidebar(QFrame):
     new_file_requested = Signal()
     rename_file_requested = Signal(str)
     delete_file_requested = Signal(str)
+    close_requested = Signal()
+    default_open_requested = Signal()  # a lesson with several source files was opened
 
     def __init__(
         self,
@@ -46,8 +48,6 @@ class ExplorerSidebar(QFrame):
         super().__init__(parent)
         self.setObjectName("explorerSidebar")
         self.setAccessibleName("Project Explorer and Search sidebar")
-        self.setMinimumWidth(190)
-        self.setMaximumWidth(340)
         self._search_fn = search_fn
         self._active_path = ""
         self._file_paths: tuple[str, ...] = ()
@@ -75,7 +75,12 @@ class ExplorerSidebar(QFrame):
         hdr.addWidget(self.btn_tab_search)
         hdr.addStretch(1)
         hdr.addWidget(self.btn_new)
+        self.btn_close = chrome.tool_button(self, icon="x", tip="Hide the file list (Ctrl+B)", size=14)
+        self.btn_close.setAccessibleName("Hide the file list")
+        self.btn_close.clicked.connect(self.close_requested.emit)
+        hdr.addWidget(self.btn_close)
         lay.addLayout(hdr)
+        self._header = hdr
 
         self.stack = QStackedWidget(self)
         lay.addWidget(self.stack, 1)
@@ -129,6 +134,17 @@ class ExplorerSidebar(QFrame):
         sl.addWidget(self.search_tree, 1)
         self.stack.addWidget(search_page)
 
+    def event(self, event) -> bool:
+        if event.type() in (QEvent.Type.Polish, QEvent.Type.StyleChange, QEvent.Type.FontChange):
+            QTimer.singleShot(0, self, self._fit_header)
+        return super().event(event)
+
+    def _fit_header(self) -> None:
+        """Never narrower than its own buttons, whatever the font."""
+        for b in (self.btn_tab_explorer, self.btn_tab_search):
+            b.setMinimumWidth(b.sizeHint().width())
+        self.setMinimumWidth(max(180, self._header.minimumSize().width() + 12))
+
     def show_view(self, which: str) -> None:
         is_search = which == "search"
         self.btn_tab_explorer.setChecked(not is_search)
@@ -169,8 +185,8 @@ class ExplorerSidebar(QFrame):
             and source_file_count > 1
             and not self._default_explorer_opened
         ):
-            self.show()
             self._default_explorer_opened = True
+            self.default_open_requested.emit()
 
     @staticmethod
     def _normalise_path(path: str) -> str:
@@ -180,6 +196,10 @@ class ExplorerSidebar(QFrame):
         self._recent_paths = [path for path in self._recent_paths if path != rel_path]
         self._recent_paths.insert(0, rel_path)
         del self._recent_paths[5:]
+
+    @property
+    def recent_files(self) -> tuple[str, ...]:
+        return tuple(self._recent_paths)
 
     def record_recent(self, rel_path: str) -> None:
         """Remember a file opened through Quick Open, search, or a location jump."""

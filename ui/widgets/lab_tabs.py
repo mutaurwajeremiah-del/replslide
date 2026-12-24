@@ -70,6 +70,9 @@ class TabCloseButton(QAbstractButton):
         p.end()
 
 
+LONGEST_TAB_W = 240  # a longer name is shortened in the middle; the full one is on hover
+
+
 class LabTabBar(QTabBar):
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -83,7 +86,11 @@ class LabTabBar(QTabBar):
         """Qt leaves out the gap around the close button, which cut every name ("m...c")."""
         hint = super().tabSizeHint(index)
         needed = self.fontMetrics().horizontalAdvance(self.tabText(index)) + 52  # padding, gaps and ×
-        return QSize(max(hint.width() + 8, needed), hint.height())
+        return QSize(min(LONGEST_TAB_W, max(hint.width() + 8, needed)), hint.height())
+
+    def minimumTabSizeHint(self, index: int) -> QSize:  # noqa: N802
+        """Never squeezed to "m...c": when they do not all fit, the strip scrolls instead."""
+        return self.tabSizeHint(index)
 
     # -- close / dirty buttons -----------------------------------------------------------------
 

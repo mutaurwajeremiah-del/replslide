@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMessageBox,
+    QSplitter,
     QStackedWidget,
     QToolButton,
     QVBoxLayout,
@@ -929,7 +930,13 @@ def crossfade_widget(
         old.hide()
         old.deleteLater()
         widget._crossfade_overlay = None  # type: ignore[attr-defined]
-    ov = _CrossfadeOverlay(widget, pix)
+    # A splitter takes any child for one more pane and makes room for it: lay it over from outside.
+    host = widget
+    while isinstance(host, QSplitter) and host.parentWidget() is not None:
+        host = host.parentWidget()
+    ov = _CrossfadeOverlay(host, pix)
+    if host is not widget:
+        ov.setGeometry(QRect(widget.mapTo(host, QPoint(0, 0)), widget.size()))
     widget._crossfade_overlay = ov  # type: ignore[attr-defined]
 
     def _done() -> None:

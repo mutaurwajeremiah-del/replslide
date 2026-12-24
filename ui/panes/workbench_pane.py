@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QPoint, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QTimer, Qt, Signal
 from PySide6.QtGui import QActionGroup, QColor, QImage, QTextCursor
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -51,7 +51,7 @@ from ui import chrome
 from ui.overlays.annotation_overlay import AnnotationOverlay
 from ui.overlays.annotation_palette import AnnotationPalette
 from ui.widgets.lab_tabs import LabTabBar
-from ui.widgets.notes_ribbon import NotesRibbonControls
+from ui.widgets.notes_ribbon import NOTES_MODES, NotesRibbonControls
 from ui.overlays.touch_ink import TouchInkWatcher
 from ui.widgets.code_editor import CodeEditor
 from ui.widgets.explorer_sidebar import ExplorerSidebar
@@ -233,6 +233,12 @@ class WorkbenchPane(QWidget):
         )
         self.btn_maximize.toggled.connect(self.maximize_toggled.emit)
         self.header.add_widget(self.btn_maximize)
+        self.btn_files = chrome.tool_button(
+            self.header, icon="panel-left", tip="Show or hide the file list (Ctrl+B)", checkable=True,
+        )
+        self.btn_files.setAccessibleName("File list")
+        self.header.row.insertWidget(0, self.btn_files)
+        self.header.row.setContentsMargins(6, 0, 6, 0)
         root.addWidget(self.header)
 
         # Sidebar + Stacked Modes (Slice I: collapsible Explorer / Search sidebar)
@@ -247,6 +253,9 @@ class WorkbenchPane(QWidget):
         self._build_image_page()
         self.body_splitter.addWidget(self.explorer_sidebar)
         self.body_splitter.addWidget(self.stack)
+        # The pages can be squeezed; without this the two sides needed more than the Lab's own
+        # smallest width, and the file list lay over the code.
+        self.stack.setMinimumWidth(100)
         self.body_splitter.setStretchFactor(0, 0)
         self.body_splitter.setStretchFactor(1, 1)
         root.addWidget(self.body_splitter, 1)
@@ -389,6 +398,7 @@ class WorkbenchPane(QWidget):
         self._checkpoints_menu.aboutToShow.connect(self._populate_checkpoints_menu)
         self.btn_checkpoints.setMenu(self._checkpoints_menu)
         self.tab_strip = tab_strip
+        tab_strip.installEventFilter(self)
 
         # Reference Bar (shown when references are attached or quick attach)
         self.ref_bar = QFrame(self.code_page)
@@ -503,6 +513,11 @@ class WorkbenchPane(QWidget):
         cl.addWidget(self.tool_stack, 1)
         self.stack.addWidget(self.code_page)
 
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if obj is getattr(self, "tab_strip", None) and event.type() == QEvent.Type.Resize:
+            self._fit_tab_strip()
+        return super().eventFilter(obj, event)
+
     # -- Notes Page -------------------------------------------------------
 
     def _build_notes_page(self) -> None:
@@ -520,12 +535,36 @@ class WorkbenchPane(QWidget):
         self.notes_view.slide_linked.connect(self.slide_link_requested.emit)
         self.notes_view.set_mode("split")  # matches the segmented control's default
         self.notes_find_overlay = FindOverlay(self.notes_view.editor, self.notes_view)
+        bar = QFrame(self.notes_page)
+        bar.setObjectName("tabStrip")
+        bar.setFixedHeight(36)
+        bl = QHBoxLayout(bar)
+        bl.setContentsMargins(6, 0, 6, 0)
+        self.notes_mode_buttons: dict[str, QToolButton] = {}
+        for label, key in NOTES_MODES:
+            b = QToolButton(bar)
+            b.setText(label)
+            b.setCheckable(True)
+            b.setMinimumSize(b.fontMetrics().horizontalAdvance(label) + 24, 26)
+            b.setAccessibleName(f"Notes: {label}")
+            b.clicked.connect(lambda _c=False, m=key: self.notes_view.set_mode(m))
+            self.notes_mode_buttons[key] = b
+        bl.addWidget(chrome.segmented(bar, list(self.notes_mode_buttons.values())))
+        bl.addStretch(1)
+        nl.addWidget(bar)
         nl.addWidget(self.notes_view, 1)
         # v2.0 (spec 2.5): the Markdown tools live in the ribbon's contextual Notes group.
         self.notes_tools = NotesRibbonControls(self.notes_view, link_to_slide=self._link_notes_to_current_slide, parent=self)
         self.notes_tools.hide()
         self._notes_mode_group = self.notes_tools._mode_group
+        self.notes_view.mode_changed.connect(self._sync_notes_mode)
+        self._sync_notes_mode("split")
         self.stack.addWidget(self.notes_page)
+
+    def _sync_notes_mode(self, mode: str) -> None:
+        for buttons in (self.notes_mode_buttons, self.notes_tools.mode_buttons):
+            for key, b in buttons.items():
+                b.setChecked(key == mode)
 
     def flush_pending_notes(self) -> None:
         """Immediately emit any debounced notes edit before closing or switching projects."""
@@ -1160,6 +1199,9 @@ class WorkbenchPane(QWidget):
             self.lbl_refs.setToolTip("No reference file attached (Attach Reference… in the Code group)")
             self.btn_compare_ref.setEnabled(False)
 
+        self._fit_tab_strip()
+        QTimer.singleShot(0, self, self._fit_tab_strip)  # again once the new tabs have their font
+
         has_tabs = len(state.open_files) > 0 and state.active_path is not None
         self.editor.setVisible(has_tabs)
         self.empty_code_card.setVisible(not has_tabs)
@@ -1348,12 +1390,36 @@ class WorkbenchPane(QWidget):
         page.setParent(None)  # the owner keeps the page; it can be opened again
         self.tool_tab_bar.removeTab(idx)
         self.tool_tab_bar.setVisible(bool(self._tool_keys))
+        self._fit_tab_strip()
         if self._active_tool == key:
             self._show_tool(None)
 
     def _on_tool_tab_clicked(self, idx: int) -> None:
         if 0 <= idx < len(self._tool_keys):
             self._show_tool(self._tool_keys[idx])
+
+    def show_code(self) -> None:
+        """Bring the code to the front, also over a tool page such as the Visualizer."""
+        if self._mode is not WorkbenchMode.CODE:
+            self.set_mode(WorkbenchMode.CODE)
+        if self._active_tool is not None:
+            self._show_tool(None)
+
+    def _fit_tab_strip(self) -> None:
+        """The names of open files come first: the reference label steps aside when it is tight
+        (the status bar and Attach Reference in the toolbar still say what is attached)."""
+        strip = self.tab_strip
+        widths = [self.tool_tab_bar.tabSizeHint(i).width() for i in range(self.tool_tab_bar.count())]
+        tools = sum(widths)
+        # One tool: its whole name. More: at least the widest, and the arrows to reach the others.
+        self.tool_tab_bar.setMinimumWidth(tools if len(widths) < 2 else min(tools, max(widths) + 40))
+        buttons = self.btn_new_file.sizeHint().width() + self.btn_overflow.sizeHint().width() + 24
+        files = sum(self.tab_bar.tabSizeHint(i).width() for i in range(self.tab_bar.count()))
+        shown = self.tab_bar.count()
+        if shown:  # the open file's tab is never pushed out by its neighbours
+            self.tab_bar.setMinimumWidth(min(120, self.tab_bar.tabSizeHint(max(0, self.tab_bar.currentIndex())).width()))
+        self.lbl_refs.setVisible(strip.width() - tools - buttons - files >= self.lbl_refs.sizeHint().width())
+        strip.layout().activate()
 
     def _show_tool(self, key: Optional[str]) -> None:
         self._active_tool = key if key in self._tool_pages else None
@@ -1365,6 +1431,7 @@ class WorkbenchPane(QWidget):
                 self.tool_tab_bar.setCurrentIndex(i)
         self.tool_stack.setVisible(on)
         self.editor_host.setVisible(not on)
+        self._fit_tab_strip()
         self.tool_tab_bar.setProperty("toolActive", on)
         self.tool_tab_bar.style().unpolish(self.tool_tab_bar)
         self.tool_tab_bar.style().polish(self.tool_tab_bar)
@@ -1428,7 +1495,8 @@ class WorkbenchPane(QWidget):
         self._overflow_menu.clear()
         for p in self._tab_paths:
             act = self._overflow_menu.addAction(Path(p).name)
-            act.triggered.connect(lambda _c=False, path=p: self.tab_selected.emit(path))
+            act.setToolTip(p)
+            act.triggered.connect(lambda _c=False, path=p: (self.show_code(), self.tab_selected.emit(path)))
 
     def _populate_snippets_menu(self) -> None:
         self._snippets_menu.clear()
@@ -1718,6 +1786,5 @@ class WorkbenchPane(QWidget):
 
         try:
             self.image_view.load(self._image_paths[idx])
-            self.image_view.fit()
         except ValidationError:
             return

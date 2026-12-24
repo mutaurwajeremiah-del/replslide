@@ -84,7 +84,7 @@ def test_sections_and_counts_match_compiler_reference_and_run_sources(teacher_wi
         PROBLEM_SECTION_COUNT_FORMAT.format(label=labels[1], count=2),
         PROBLEM_SECTION_COUNT_FORMAT.format(label=labels[2], count=1),
     ]
-    assert [panel._section_buttons[label].text() for label in labels] == [
+    assert [panel._section_buttons[label].text().replace("&&", "&") for label in labels] == [
         PROBLEM_SECTION_COUNT_FORMAT.format(label=labels[0], count=2),
         PROBLEM_SECTION_COUNT_FORMAT.format(label=labels[1], count=2),
         PROBLEM_SECTION_COUNT_FORMAT.format(label=labels[2], count=1),

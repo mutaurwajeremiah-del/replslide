@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QMessageBox,
     QPushButton,
@@ -64,22 +65,22 @@ class ExtensionsDialog(QDialog):
         self.table.setHorizontalHeaderLabels(["Enabled", "Extension", "Kind", "Contributions", "Description"])
         self.table.setAccessibleName("Installed classroom extensions")
         self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.verticalHeader().setMinimumSectionSize(38)
+        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.table.setShowGrid(False)
         self.table.setAlternatingRowColors(True)
-        self.table.setWordWrap(False)
+        self.table.setWordWrap(True)
         chrome.narrow_columns(self.table)
         hdr = self.table.horizontalHeader()
         hdr.setStretchLastSection(True)
-        from PySide6.QtWidgets import QHeaderView
         hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(0, 72)
         hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(1, 270)
+        self.table.setColumnWidth(1, 210)
         hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(2, 120)
+        self.table.setColumnWidth(2, 110)
         hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(3, 175)
+        self.table.setColumnWidth(3, 130)
         hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.table.itemChanged.connect(self._on_item_changed)
         root.addWidget(self.table, 1)

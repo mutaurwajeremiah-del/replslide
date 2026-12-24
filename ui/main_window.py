@@ -240,6 +240,9 @@ def _reserve_button_label_widths(buttons) -> None:
         button.setMinimumWidth(text_width + 32)
 
 
+_PICTURES = (".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".svg")
+
+
 class MainWindow(QMainWindow):
     """Top-level ReplSlide desktop shell unifying Home, Workbench, Stage, and Panels."""
 
@@ -383,6 +386,9 @@ class MainWindow(QMainWindow):
         self.bottom_panel.console.file_location_clicked.connect(
             lambda p, ln, col: self._open_project_file_at_line(p, ln, col)
         )
+        from ui.file_list import FileList
+
+        self.file_list = FileList(self)
         esb = self.workbench.explorer_sidebar
         esb.set_search_fn(lambda q: self.controller.search_project(q))
         esb.file_open_requested.connect(lambda p: self._open_project_file_at_line(p, 0))
@@ -1688,14 +1694,11 @@ class MainWindow(QMainWindow):
             elif cmd_id == "view.command_palette":
                 self.command_palette.open_mode("")  # v2x-neon:
             elif cmd_id == "file.quick_open":
-                self.command_palette.open_mode("")
+                self.command_palette.open_files(self.workbench.explorer_sidebar.recent_files)
             elif cmd_id == "view.toggle_explorer":
-                esb = self.workbench.explorer_sidebar
-                esb.setVisible(not esb.isVisible())
-                if esb.isVisible():
-                    esb.set_files(self._project_rel_files(), self.controller.tabs.active or "")
+                self.file_list.set_open(not self.workbench.explorer_sidebar.isVisible())
             elif cmd_id == "view.search_view":
-                self.workbench.explorer_sidebar.show()
+                self.file_list.set_open(True)
                 self.workbench.explorer_sidebar.show_view("search")
             elif cmd_id == "view.notifications":
                 self.notifications.open_centre(self.btn_notifications)
@@ -2298,6 +2301,8 @@ class MainWindow(QMainWindow):
                 if getattr(self, "_last_ribbon_display", None) != (r_layout, r_show):
                     self._last_ribbon_display = (r_layout, r_show)
                     self.ribbon_chrome.set_display(r_layout, r_show)
+            if hasattr(self, "file_list"):
+                self.file_list.on_settings_changed()
 
             chosen_fam = str(s.get("editor.code_font_family") or "").strip()
             stack = tuple(self.tokens.stack("code_stack"))
@@ -3703,10 +3708,33 @@ class MainWindow(QMainWindow):
                 break  # v2x-neon:
         return out  # v2x-neon:
 
+    def _open_in_its_own_place(self, path: str) -> bool:
+        """The notes, a picture and the slides are not code: show them where they live."""
+        root = self.controller.projects.root
+        if root is None:
+            return False
+        full, suffix = (root / path).resolve(), Path(path).suffix.lower()
+        if suffix == ".md" and full == (root / "notes" / "notes.md").resolve():
+            self.workbench.set_mode(WorkbenchMode.NOTES)
+            return True
+        if suffix in _PICTURES:
+            images = self.controller.project_images()
+            if any(Path(p).resolve() == full for p in images):
+                self.workbench.set_images(images, select_path=full)
+                self.workbench.set_mode(WorkbenchMode.IMAGE)
+                return True
+        if suffix in (".pptx", ".pptm"):
+            if self.stage.isHidden():
+                self.execute_command("view.restore_split")
+            return True
+        return False
+
     def _open_project_file_at_line(self, path: str, line: int = 0, col: int = 1) -> None:
         if not path:
             return
-        self.workbench.set_mode(WorkbenchMode.CODE)
+        if self._open_in_its_own_place(path):
+            return
+        self.workbench.show_code()
         cur_active = (self.controller.tabs.active or "").replace("\\", "/")
         target_norm = path.replace("\\", "/")
         if cur_active != target_norm and not (
@@ -4226,6 +4254,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.workbench.flush_pending_notes()
+        self.file_list.save()
         if hasattr(self, "ai_studio_page"):
             self.ai_studio_page.wait_for_workers()
         self._save_window_placement()
