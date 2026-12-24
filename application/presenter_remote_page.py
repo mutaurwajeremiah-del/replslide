@@ -30,9 +30,9 @@ header{display:flex;align-items:center;gap:8px;margin-bottom:10px}
 header .deck{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--card2);font-size:12px}
 .pill i{width:8px;height:8px;border-radius:50%;background:var(--ok)}.pill.re i{background:var(--warn)}.pill.end i{background:var(--bad)}
-#pos{font-variant-numeric:tabular-nums;font-weight:700}
+#pos{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
 .live{position:relative;padding:0;overflow:hidden}
-.live .tag{position:absolute;top:10px;left:10px;background:#c42b1c;color:#fff;font-size:11px;font-weight:800;letter-spacing:.08em;padding:3px 8px;border-radius:6px;z-index:1}
+.live .tag{background:#c42b1c;color:#fff;font-size:11px;font-weight:800;letter-spacing:.08em;padding:3px 8px;border-radius:6px}.live .now{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
 .thumb{position:relative;width:100%;aspect-ratio:16/9;background:#000;display:flex;align-items:center;justify-content:center;overflow:hidden}
 .thumb img{width:100%;height:100%;object-fit:contain;display:none}.thumb .ph{color:var(--mut);font-size:13px;padding:10px;text-align:center}
 .live .meta{padding:10px 14px 12px}.live .title{font-weight:700;font-size:17px}
@@ -75,9 +75,9 @@ details{margin-top:12px}summary{cursor:pointer;color:var(--mut)}#notes{white-spa
 <section class="screen" id="home">
  <header><span class="mark">R</span><span class="deck" id="deck">Presentation</span><span class="pill" id="conn"><i></i><span id="connTxt">Connected</span></span></header>
  <div class="layout"><div>
-  <div class="card live" id="liveCard"><span class="tag">LIVE NOW</span>
+  <div class="card live" id="liveCard">
    <div class="thumb" id="curThumb"><span class="ph">Loading preview…</span><img alt="Current slide preview"></div>
-   <div class="meta"><div style="display:flex;justify-content:space-between;gap:8px"><span class="title" id="curTitle">—</span><span id="pos">0 / 0</span></div>
+   <div class="meta"><div class="now"><span class="tag">LIVE NOW</span><span id="pos">0 / 0</span></div><div class="title" id="curTitle">—</div>
    <div class="mut" id="build"></div><div class="dots" id="dots"></div></div></div>
   <div class="nav"><button id="prev" aria-label="Previous step">&#9664; Prev</button><button id="next" aria-label="Next step">Next &#9654;</button></div>
  </div><div>

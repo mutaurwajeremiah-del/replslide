@@ -8,7 +8,7 @@ STUDENT_WORK_JS = r"""
 (()=>{
 const css=document.createElement('style');css.textContent=`
 #sendBtn{width:auto;padding:0 14px;border-radius:22px;font-size:14px;font-weight:600;background:var(--acc);border:0;display:none}
-.sending #chip{max-width:calc(100% - 232px)}.sending #pos{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (orientation:landscape){#sendBtn{width:52px;padding:0;border-radius:14px;font-size:12px;line-height:1.15}}
 #hand{position:absolute;inset:0;background:#1b1b1b;display:none;flex-direction:column;gap:8px;padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));overflow:auto;z-index:5}
 #hand h2{font-size:17px;margin:0;flex:1}#hand .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #hand label{font-size:13px;color:var(--mut);flex:1 1 150px}
@@ -77,7 +77,7 @@ function drawQuiz(q){const key=q.id+':'+q.index,mine=picked[key];quiz.textConten
 
 const before=window.renderExtra;
 window.renderExtra=x=>{if(before)before(x);
- submit=x.submit||null;sendBtn.style.display=submit?'flex':'none';app.classList.toggle('sending',!!submit);go.disabled=!submit;
+ submit=x.submit||null;sendBtn.style.display=submit?'flex':'none';go.disabled=!submit;
  if(!submit&&hand.style.display==='flex')say('The lecturer has stopped accepting code.',true);
  const q=x.quiz;if(!q||(x.poll&&x.poll.id)){quiz.style.display='none';if(!q)shown='';return;}
  quiz.style.display='block';const now=[q.id,q.index,q.open,q.revealed,q.revealed?q.counts:''].join('|');
