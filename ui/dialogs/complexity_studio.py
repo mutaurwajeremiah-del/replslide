@@ -107,7 +107,7 @@ class ComplexityChart(QWidget):
         super().__init__(parent)
         self.setObjectName("benchmarkChart")
         self.setAccessibleName("Runtime against input size chart")
-        self.setMinimumSize(420, 260)
+        self.setMinimumSize(300, 150)
         self.setMouseTracking(True)
         self.result: Optional[StudyResult] = None
         self.log_log = False
@@ -744,9 +744,9 @@ class ComplexityStudioWidget(QWidget):
         self.btn_back_setup.setObjectName("ghostButton")
         self.btn_back_setup.clicked.connect(lambda: self._show_page(0))
         row.addWidget(self.btn_back_setup)
-        lbl_hdr = QLabel("Empirical Complexity Studio", top_bar)
-        lbl_hdr.setObjectName("sectionTitle")
-        row.addWidget(lbl_hdr)
+        self.lbl_title = QLabel("Empirical Complexity Studio", top_bar)
+        self.lbl_title.setObjectName("sectionTitle")
+        row.addWidget(self.lbl_title)
         row.addSpacing(8)
         self.lbl_graph_hdr = QLabel("Graph:", top_bar)
         row.addWidget(self.lbl_graph_hdr)
@@ -789,7 +789,7 @@ class ComplexityStudioWidget(QWidget):
         gfl.setContentsMargins(10, 10, 10, 10)
         self.impl_list = QListWidget(grp_files)
         self.impl_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
-        self.impl_list.setMinimumHeight(140)
+        self.impl_list.setMinimumHeight(90)
         self.set_implementations(implementations)
         gfl.addWidget(self.impl_list)
 
@@ -802,38 +802,29 @@ class ComplexityStudioWidget(QWidget):
         grid = QGridLayout(grp_params)
         grid.setContentsMargins(10, 10, 10, 10)
         grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
+        grid.setVerticalSpacing(3)
         self.spin_from = QSpinBox(grp_params)
         self.spin_from.setRange(1, 10_000_000)
         self.spin_from.setValue(100)
         self.spin_from.setGroupSeparatorShown(True)
-        self.spin_from.setMinimumWidth(106)
         self.spin_to = QSpinBox(grp_params)
         self.spin_to.setRange(2, 10_000_000)
         self.spin_to.setValue(10_000)
         self.spin_to.setGroupSeparatorShown(True)
-        self.spin_to.setMinimumWidth(106)
         self.spin_count = QSpinBox(grp_params)
         self.spin_count.setRange(3, 30)
         self.spin_count.setValue(8)
-        self.spin_count.setMinimumWidth(106)
         self.spin_runs = QSpinBox(grp_params)
         self.spin_runs.setRange(2, 20)
         self.spin_runs.setValue(5)
-        self.spin_runs.setMinimumWidth(106)
         self.spin_runs.setToolTip(
             "Each size is timed this many times: the point is the median, the error bar the middle half"
         )
-        grid.addWidget(QLabel("N from", grp_params), 0, 0)
-        grid.addWidget(self.spin_from, 0, 1)
-        grid.addWidget(QLabel("N to", grp_params), 0, 2)
-        grid.addWidget(self.spin_to, 0, 3)
-        grid.addWidget(QLabel("Sizes", grp_params), 1, 0)
-        grid.addWidget(self.spin_count, 1, 1)
-        grid.addWidget(QLabel("Runs / size", grp_params), 1, 2)
-        grid.addWidget(self.spin_runs, 1, 3)
-        grid.setColumnStretch(1, 1)
-        grid.setColumnStretch(3, 1)
+        # Each name above its box: the files beside them keep room for their own names.
+        for k, (label, spin) in enumerate((("N from", self.spin_from), ("N to", self.spin_to),
+                                           ("Sizes", self.spin_count), ("Runs / size", self.spin_runs))):
+            grid.addWidget(QLabel(label, grp_params), k // 2 * 2, k % 2)
+            grid.addWidget(spin, k // 2 * 2 + 1, k % 2)
         left.addWidget(grp_params)
 
         grp_in = QGroupBox("Input (stdin)", setup_right)
@@ -858,7 +849,7 @@ class ComplexityStudioWidget(QWidget):
         self.input_preview = QPlainTextEdit(grp_in)
         self.input_preview.setReadOnly(True)
         self.input_preview.setFont(chrome.monospace_font())
-        self.input_preview.setMaximumHeight(80)
+        self.input_preview.setMaximumHeight(56)
         self.input_preview.setAccessibleName("Input preview for N = 10")
         gil.addWidget(self.input_preview)
         self.test_output = QPlainTextEdit(grp_in)
@@ -883,7 +874,7 @@ class ComplexityStudioWidget(QWidget):
         body.setStretchFactor(0, 1)
         body.setStretchFactor(1, 1)
         body.setSizes([460, 520])
-        self.view_stack.addWidget(body)
+        self.view_stack.addWidget(self._scrolled(body))
 
         # ---- Page 1: Full-width Results (chart + full-width measured table, zero horizontal scroll)
         right = QSplitter(Qt.Orientation.Vertical, self.view_stack)
@@ -909,7 +900,7 @@ class ComplexityStudioWidget(QWidget):
         tl.addWidget(lbl_res)
         self.table = QTableWidget(0, 8, table_box)
         self.table.setHorizontalHeaderLabels(
-            ["File", "Measured time", "R²", "Sure", "Expected time", "", "Memory", "Expected space"]
+            ["File", "Measured", "R²", "Sure", "Expected", "", "Memory", "Space"]
         )
         self.table.horizontalHeaderItem(1).setToolTip(
             "Measured from these runs: evidence for the N range tested, not a proof"
@@ -923,9 +914,8 @@ class ComplexityStudioWidget(QWidget):
         hh = self.table.horizontalHeader()
         hh.setMinimumSectionSize(28)
         hh.setStretchLastSection(False)
-        for col in (0, 1, 4, 6, 7):
-            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.Stretch)
-        for col in (2, 3):
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        for col in (1, 2, 3, 4, 6, 7):  # as wide as their words; the file name gets the rest
             hh.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(5, 28)
@@ -939,7 +929,7 @@ class ComplexityStudioWidget(QWidget):
         right.addWidget(table_box)
         right.setStretchFactor(0, 3)
         right.setStretchFactor(1, 2)
-        self.view_stack.addWidget(right)
+        self.view_stack.addWidget(self._scrolled(right))
 
         # Bottom pinned footer bar: export/projector utilities on left, primary Run CTA + Cancel on right.
         footer = QFrame(self)
@@ -978,6 +968,26 @@ class ComplexityStudioWidget(QWidget):
         lay.addWidget(footer)
         self._show_page(0)
 
+    def _set_running(self, on: bool) -> None:
+        self.btn_run.setEnabled(not on)
+        self.btn_cancel.setEnabled(on)
+        self._sync_footer()
+
+    def _sync_footer(self) -> None:
+        """Cancel while a study runs, the exports when there is something to export."""
+        running, on_results = self.btn_cancel.isEnabled(), self.view_stack.currentIndex() == 1
+        self.btn_cancel.setVisible(running)
+        self.btn_csv.setVisible(on_results and not running)
+        self.btn_r.setVisible(on_results and not running)
+
+    def _scrolled(self, page: QWidget) -> QScrollArea:
+        """In a window smaller than the page it scrolls; its controls are never squeezed."""
+        area = QScrollArea(self.view_stack)
+        area.setFrameShape(QFrame.Shape.NoFrame)
+        area.setWidgetResizable(True)
+        area.setWidget(page)
+        return area
+
     def _show_page(self, idx: int) -> None:
         self.view_stack.setCurrentIndex(idx)
         on_results = idx == 1
@@ -987,8 +997,8 @@ class ComplexityStudioWidget(QWidget):
         self.chk_log.setVisible(on_results)
         self.btn_view_results.setVisible((not on_results) and self.study_result is not None)
         self.btn_projector.setVisible(self._show_on_projector is not None and on_results)
-        self.btn_csv.setVisible(on_results)
-        self.btn_r.setVisible(on_results)
+        self.lbl_title.setVisible(not on_results)  # the graph's own controls need the room
+        self._sync_footer()
         self.btn_run.setText("Re-run Study" if on_results else "Run Study")
 
     def set_implementations(self, implementations: Sequence[str]) -> None:
@@ -1072,8 +1082,7 @@ class ComplexityStudioWidget(QWidget):
             self.lbl_setup_note.setText(msg)
             return
         self.lbl_setup_note.setText("")
-        self.btn_run.setEnabled(False)
-        self.btn_cancel.setEnabled(True)
+        self._set_running(True)
         self.progress.setRange(0, len(spec.sizes))
         self.progress.setValue(0)
         self.lbl_cross.setText("Running…")
@@ -1081,8 +1090,7 @@ class ComplexityStudioWidget(QWidget):
         try:
             self._start(spec, self._on_progress, self.show_result)
         except AppError as exc:  # e.g. a benchmark is already running: never leave Run disabled
-            self.btn_run.setEnabled(True)
-            self.btn_cancel.setEnabled(False)
+            self._set_running(False)
             self.progress.setValue(0)
             self.lbl_cross.setText(exc.info.safe_message)
 
@@ -1098,8 +1106,7 @@ class ComplexityStudioWidget(QWidget):
             self._project()  # keep the projector showing the same graph
 
     def show_result(self, result: Optional[StudyResult]) -> None:
-        self.btn_run.setEnabled(True)
-        self.btn_cancel.setEnabled(False)
+        self._set_running(False)
         self.study_result = result
         self._show_page(1)
         self.chart.set_result(result)

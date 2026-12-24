@@ -359,7 +359,8 @@ class VisualizerView(QWidget):
         el = QVBoxLayout(self.empty)
         el.setContentsMargins(24, 24, 24, 24)
         el.addStretch(1)
-        self.lbl_empty = QLabel("Print lines such as  @viz array [5,2,9,1]  to animate them here.", self.empty)
+        self.lbl_empty = QLabel(
+            "Shows your program's data as moving bars.\nPrint a line such as  @viz array [5,2,9,1]  and run the file.", self.empty)
         self.lbl_empty.setWordWrap(True)
         self.lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(self.lbl_empty)

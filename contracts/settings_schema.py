@@ -125,7 +125,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("keyboard.scopes", "Keyboard", "Shortcut scope overrides (command id -> global|presenter|editor)", {}, APP, "dict"),  # v2x-neon:
     # Display
     SettingSpec("display.stage_on_external", "Display", "Stage on external display when available", True, APP, "bool"),
-    SettingSpec("display.projector_source", "Display", "Projector shows (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "output", "whiteboard", "image", "slides_code", "slides_whiteboard")),
+    SettingSpec("display.projector_source", "Display", "Students see (Follow = whatever you are working in)", "follow", APP, "enum", choices=("follow", "slides", "code", "code_output", "output", "whiteboard", "image", "slides_code", "slides_whiteboard")),
     SettingSpec("display.projector_code_size", "Display", "Code size on the projector (%)", 100, APP, "int", minimum=60, maximum=200),
     SettingSpec("display.projector_on_present", "Display", "Open the projector view when a show starts and a second display is connected", True, APP, "bool"),
     SettingSpec("display.restore_window_placement", "Display", "Restore window placement", True, APP, "bool"),

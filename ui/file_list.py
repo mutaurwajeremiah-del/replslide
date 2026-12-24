@@ -15,6 +15,7 @@ if TYPE_CHECKING:  # pragma: no cover
 CHOICE = "appearance.file_list"  # auto: open for a lesson with several source files
 WIDTH = "appearance.file_list_width"
 MIN_CODE_W = 330  # about 30 letters of code and the line numbers
+TOOL_W = {"lens": 600, "complexity": 600}  # wider pages: the file list steps aside for these
 
 
 class FileList(QObject):
@@ -37,6 +38,7 @@ class FileList(QObject):
         self._save.timeout.connect(self.save)
         self.split.splitterMoved.connect(self._on_dragged)
         self.split.installEventFilter(self)
+        wb.tool_shown.connect(lambda _key: QTimer.singleShot(0, self, self._on_resized))
         self._choice = str(window.controller.settings.get(CHOICE) or "auto")
         self._width = int(window.controller.settings.get(WIDTH) or 230)
 
@@ -105,7 +107,8 @@ class FileList(QObject):
             self.split.setSizes([self._width, max(1, sum(self.split.sizes()) - self._width)])
 
     def _room(self) -> bool:
-        return self.split.width() - self.bar.minimumWidth() >= MIN_CODE_W
+        needs = TOOL_W.get(self._w.workbench.active_tool or "", MIN_CODE_W)
+        return self.split.width() - self.bar.minimumWidth() >= needs
 
     def _on_resized(self) -> None:
         if not self.wanted or self._focus or self._applying:

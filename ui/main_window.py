@@ -1151,7 +1151,7 @@ class MainWindow(QMainWindow):
         self.home_view.recent_opened.connect(self._open_recent_path)
         self.home_view.recent_removed.connect(self._remove_recent_path)
         self.home_view.reprobe_requested.connect(self._reprobe_machine)
-        self.home_view.env_details_requested.connect(lambda: self.execute_command("tools.environment"))
+        self.home_view.env_details_requested.connect(self.home_view.show_details_page)
         self.home_view.settings_requested.connect(lambda: self.execute_command("file.settings"))
         self.home_view.extensions_requested.connect(lambda: self.execute_command("tools.extensions"))
         self.home_view.help_requested.connect(lambda: self.execute_command("help.help"))
@@ -1649,11 +1649,6 @@ class MainWindow(QMainWindow):
                 self._open_ai_studio_page()
             elif cmd_id == "tools.skill_studio":
                 self._open_skill_studio()
-            elif cmd_id == "tools.environment":
-                if self.pages.currentIndex() == 0:
-                    self.home_view.show_details_page()  # a page in the content zone, never a popup
-                else:
-                    self._open_environment_dialog()
             elif cmd_id == "tools.preflight":
                 open_preflight(self)
             elif cmd_id == "tools.complexity_studio":
@@ -2656,6 +2651,7 @@ class MainWindow(QMainWindow):
         pct = max(spec.minimum, min(spec.maximum, int(settings.get(spec.key)) + step * 10))
         settings.set(spec.key, pct)
         self.stage_mode_window.mirror.code.set_size_pct(pct)
+        self.toast.show_toast(f"Code on the projector: {pct}%")
 
     def _set_projector_source(self, key: str) -> None:
         source = normalize_source(key)
@@ -2666,7 +2662,7 @@ class MainWindow(QMainWindow):
         if not self.stage_mode_window.isVisible():
             self._toggle_stage_mode()
         lay = self.stage_mode_window.projector_layout
-        self.toast.show_toast("Projector shows: " + SOURCE_LABELS.get(lay.source, lay.source))
+        self.toast.show_toast("Students see: " + SOURCE_LABELS.get(lay.source, lay.source))
 
     def _unblock_deck(self) -> None:  # v2x-claude A13: only on the lecturer's click
         import ui.labels.presenter as PL
@@ -3012,7 +3008,7 @@ class MainWindow(QMainWindow):
         if self.pages.currentIndex() == 0:
             self.home_view.toggle_readiness_popover()
         else:
-            self.execute_command("tools.environment")
+            self._open_environment_dialog()
 
     def _reveal_project_folder(self, path: str) -> None:
         from ui.context_menus import reveal_in_explorer

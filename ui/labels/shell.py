@@ -89,3 +89,20 @@ def navigation_label_collisions() -> list[tuple[str, str, str]]:
         for label in sorted(overlap):
             collisions.append((left, right, label))
     return collisions
+
+
+# What a tool does, in plain words: on its button and in Help.
+_LENS = "runs your file line by line and shows every variable as it changes"
+_CUE = "a cue is a reminder tied to a slide; it opens the file, line or view you planned for it"
+COMMAND_HELP: dict[str, str] = {
+    "tools.visualizer": "draws the data your program prints as moving bars (lines that start with @viz)",
+    "tools.execution_lens": _LENS,
+    "run.trace": _LENS,
+    "edit.pace_along": "types the next line of your prepared answer for you while you talk",
+    "cue.add_for_slide": _CUE,
+    "cue.add_here": _CUE,
+    "cue.apply": "do what this slide's reminder says",
+    "cue.dismiss": "skip this slide's reminder",
+    "cue.undo": "go back to how it was before the last reminder",
+    "cue.list": "see and change every reminder of this lesson",
+}

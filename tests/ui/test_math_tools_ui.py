@@ -1,4 +1,4 @@
-"""P3-31: maths tools show on Home's Machine readiness card and in Environment Check."""
+"""P3-31: maths tools show on Home's Machine readiness card and in Machine Readiness."""
 from __future__ import annotations
 
 import os

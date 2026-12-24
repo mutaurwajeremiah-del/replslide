@@ -70,9 +70,14 @@ def _same_file(reported: str, active: str) -> bool:
     return a == b or a.endswith("/" + b) or b.endswith("/" + a)
 
 
+BESIDE_CODE = ("lens",)  # tools that point at lines of the code: both stay in sight
+SIDE_BY_SIDE_W = 560  # narrower than this the tool goes under the code
+
+
 class WorkbenchPane(QWidget):
     """Left workbench pane hosting Code, Notes, Whiteboard, and Image modes (D5)."""
 
+    tool_shown = Signal(str)  # the tool page in front, or empty for the code alone
     mode_changed = Signal(object)
     tab_selected = Signal(str)
     tab_close_requested = Signal(str)
@@ -506,16 +511,28 @@ class WorkbenchPane(QWidget):
         self.chk_word = self.find_overlay.chk_word
         self.btn_replace_all = self.find_overlay.btn_replace_all
 
-        cl.addWidget(self.editor_host, 1)
-        self.tool_stack = QStackedWidget(self.code_page)
+        # A tool page takes the place of the code, or sits beside it (BESIDE_CODE).
+        self.tool_split = QSplitter(Qt.Orientation.Horizontal, self.code_page)
+        self.tool_split.setChildrenCollapsible(False)
+        self.tool_split.addWidget(self.editor_host)
+        self.tool_stack = QStackedWidget(self.tool_split)
         self.tool_stack.setObjectName("labToolHost")
+        self.tool_stack.setMinimumSize(100, 60)
         self.tool_stack.hide()
-        cl.addWidget(self.tool_stack, 1)
+        self.tool_split.addWidget(self.tool_stack)
+        self.tool_split.installEventFilter(self)
+        self.editor_host.installEventFilter(self)
+        cl.addWidget(self.tool_split, 1)
         self.stack.addWidget(self.code_page)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if obj is getattr(self, "tab_strip", None) and event.type() == QEvent.Type.Resize:
-            self._fit_tab_strip()
+        if event.type() == QEvent.Type.Resize:
+            if obj is getattr(self, "tab_strip", None):
+                self._fit_tab_strip()
+            elif obj is getattr(self, "tool_split", None) and self._active_tool in BESIDE_CODE:
+                self._place_beside_code()
+            elif obj is getattr(self, "editor_host", None) and hasattr(self, "image_overlay"):
+                self._sync_overlay_geometries()
         return super().eventFilter(obj, event)
 
     # -- Notes Page -------------------------------------------------------
@@ -1429,12 +1446,29 @@ class WorkbenchPane(QWidget):
             i = self._tool_keys.index(self._active_tool)
             if self.tool_tab_bar.currentIndex() != i:
                 self.tool_tab_bar.setCurrentIndex(i)
+        beside = self._active_tool in BESIDE_CODE
+        split_anew = beside and (self.tool_stack.isHidden() or self.editor_host.isHidden())
         self.tool_stack.setVisible(on)
-        self.editor_host.setVisible(not on)
+        self.editor_host.setVisible(not on or beside)
+        if beside:
+            self._place_beside_code(split_anew)
+        self.tool_shown.emit(self._active_tool or "")
         self._fit_tab_strip()
         self.tool_tab_bar.setProperty("toolActive", on)
         self.tool_tab_bar.style().unpolish(self.tool_tab_bar)
         self.tool_tab_bar.style().polish(self.tool_tab_bar)
+
+    def _place_beside_code(self, split_anew: bool = False) -> None:
+        """Next to the code when the Lab is wide enough for both, under it when it is not."""
+        split = self.tool_split
+        side = split.width() >= SIDE_BY_SIDE_W
+        want = Qt.Orientation.Horizontal if side else Qt.Orientation.Vertical
+        if split.orientation() != want:
+            split.setOrientation(want)
+            split_anew = True
+        if split_anew:
+            total = split.width() if side else split.height()
+            split.setSizes([total * 54 // 100, total - total * 54 // 100])
 
     def _on_tab_current_changed(self, idx: int) -> None:
         if self._syncing_tabs or not (0 <= idx < len(self._tab_paths)):

@@ -102,6 +102,9 @@ def format_projector_chip(descriptors: Sequence[object]) -> tuple[str, bool]:
 def command_tooltip(cmd_id: str, label: str, shortcut: str, *, enabled: bool = True, reason: str = "") -> str:
     """Tooltip text: the label with its shortcut, or the reason a disabled control is greyed out."""
     base = f"{label} ({shortcut})" if shortcut else label
+    if cmd_id in shell_labels.COMMAND_HELP:
+        what = shell_labels.COMMAND_HELP[cmd_id]
+        base = f"{base}\n{what[0].upper()}{what[1:]}"
     if not enabled and reason:
         return f"{base} — {reason}"
     return base

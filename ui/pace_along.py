@@ -47,7 +47,7 @@ class PaceAlong(QObject):
             return False
         refs = self._w.controller.reference_sources()
         if not refs:
-            self._w.toast.show_toast("Pace-Along needs a reference file. Attach one first (File → Attach → Reference…).")
+            self._w.toast.show_toast("Pace-Along types your prepared answer for you. Attach the finished file first: File → Attach → Reference…")
             return False
         nxt = next_statement(ed.toPlainText(), ed.textCursor().position(), refs)
         if nxt is None:

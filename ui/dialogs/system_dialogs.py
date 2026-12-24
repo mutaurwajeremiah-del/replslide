@@ -38,6 +38,7 @@ from application.find_in_project import SearchHit
 from contracts.commands import COMMAND_TABLE, BenchmarkSpec
 from contracts.view_states import EnvironmentViewState, RuntimeEnv
 from ui import chrome
+from ui.labels.shell import COMMAND_HELP
 
 
 
@@ -710,7 +711,7 @@ class EnvironmentDetailsDialog(QDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Machine Environment Check")
+        self.setWindowTitle("Machine Readiness")
         self.setModal(True)
         self.resize(620, 420)
 
@@ -849,12 +850,15 @@ class HelpShortcutsDialog(QDialog):
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         for row, spec in enumerate(COMMAND_TABLE):
             sc = self._overrides.get(spec.id, spec.shortcut or "—")
-            for col, txt in enumerate((spec.label, sc or "—", spec.scope)):
+            what = COMMAND_HELP.get(spec.id, "")
+            label = f"{spec.label}: {what}" if what else spec.label
+            for col, txt in enumerate((label, sc or "—", spec.scope)):
                 it = QTableWidgetItem(txt)
                 it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
                 self.table.setItem(row, col, it)
         self.table.setColumnWidth(1, 190)
         self.table.setColumnWidth(2, 170)
+        hh.sectionResized.connect(lambda i, _o, _n: self.table.resizeRowsToContents() if i == 0 else None)
         root.addWidget(self.table, 1)
 
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)

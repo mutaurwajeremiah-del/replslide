@@ -240,7 +240,9 @@ SLIDE_SHOW_TAB = RibbonTab(
             _i("view.stage_mode", "Stage mode", "monitor", "large"),
             _i("view.projector_preset", "Classroom sizing", "presentation", checkable=True),
             _i("view.presenter_view", "Presenter view", "layers"),
-            _i("projector.next_source", "Next source", "refresh"),
+            _i("projector.next_source", "Next view", "refresh"),
+            _i("projector.code_larger", "Larger code", "zoom-in"),
+            _i("projector.code_smaller", "Smaller code", "zoom-out"),
             _i("view.speaker_notes", "Speaker notes", "sticky-note", checkable=True),
             _i("view.slide_sorter", "Slide sorter", "layout-grid"),
         ), priority=2),
@@ -294,7 +296,6 @@ TOOLS_TAB = RibbonTab(
         ), priority=2),
         RibbonGroup("readiness", "Readiness", (
             _i("tools.machine_readiness", "Machine Readiness", "shield-check", "large"),
-            _i("tools.environment", "Environment", "monitor"),
             _i("tools.preflight", "Preflight", "list-checks"),
         ), priority=2),
         RibbonGroup("addins", "Add-ins", (

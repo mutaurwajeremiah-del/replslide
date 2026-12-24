@@ -200,7 +200,7 @@ class StageModeWindow(QWidget):
 
         # "Projector shows": slides, a live surface, or both side by side.
         self.btn_source = QToolButton(self.pill)
-        self.btn_source.setToolTip("What the projector shows (Ctrl+Alt+P for the next view)")
+        self.btn_source.setToolTip("Students see: what is on the projector (Ctrl+Alt+P for the next view)")
         self.btn_source.setAccessibleName(L.STUDENTS_SEE)
         self.btn_source.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.btn_source.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)

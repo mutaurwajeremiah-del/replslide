@@ -420,6 +420,10 @@ class CueListDialog(QDialog):
         self.resize(640, 380)
         self._ui = cue_ui
         lay = QVBoxLayout(self)
+        about = QLabel("A cue is a reminder tied to a slide: it opens the file, line or view you planned for it.", self)
+        about.setObjectName("captionLabel")
+        about.setWordWrap(True)
+        lay.addWidget(about)
         top = QHBoxLayout()
         top.addWidget(QLabel("When a cue's slide comes up:", self))
         self.combo_mode = QComboBox(self)

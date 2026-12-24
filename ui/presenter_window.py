@@ -261,7 +261,7 @@ class PresenterWindow(QWidget):
         self.btn_source = QPushButton(L.students_see(L.STUDENTS_SEE_CHOICES["slides"]), screens)
         self.btn_source.setObjectName("outlineButton")
         self.btn_source.setAccessibleName("Students see")
-        self.btn_source.setToolTip("What the projector shows (Ctrl+Alt+P for the next view)")
+        self.btn_source.setToolTip("Students see: what is on the projector (Ctrl+Alt+P for the next view)")
         sl.addWidget(self.btn_source)
         self.btn_back_slides = QPushButton(L.BACK_TO_SLIDES, screens)
         self.btn_back_slides.setObjectName("ghostButton")
@@ -1251,7 +1251,7 @@ class PresenterCoordinator(QObject):
         view.preview.set_badge(badge)
         view.btn_source.setToolTip(
             f"{text} · {L.FOLLOWING_YOU if badge == 'following' else L.FIXED}\n"
-            "What the projector shows (Ctrl+Alt+P for the next view)"
+            "Students see: what is on the projector (Ctrl+Alt+P for the next view)"
         )
         view.btn_control.setText(L.my_screen(CONTROL_LABELS[self.mode]))
         output = self.projector_output() if (self._shown and smw.isVisible()) or self.disconnected else ""
