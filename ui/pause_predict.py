@@ -429,7 +429,7 @@ class MainWindowPredict:
 
     def _sync_card(self, st: PredictViewState) -> None:
         if not st.active or not self._card_on:
-            self.card.hide()
+            self._card_host.hide()
             return
         self.card.apply(st)
         self._card_host.show()
@@ -477,7 +477,7 @@ class MainWindowPredict:
     def _hide_poll_panel(self, *_a) -> None:
         polls_ui = getattr(self.w, "polls_ui", None)
         if polls_ui is not None and self.active:
-            polls_ui.card.hide()
+            polls_ui._card_host.hide()
             polls_ui.panel.hide()  # the round's poll is shown in the Pause & Predict panel
 
     def _on_run(self, st: RunViewState) -> None:

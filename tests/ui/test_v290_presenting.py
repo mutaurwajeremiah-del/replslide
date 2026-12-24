@@ -317,6 +317,19 @@ def test_the_small_bar_has_its_own_row_and_covers_no_button_of_the_app(show) -> 
     assert rc.utility_row.height() < tall and win.workspace_picker.isVisibleTo(win)
 
 
+def test_the_small_bar_follows_its_row_when_the_window_settles_late(show) -> None:
+    win, coord = show
+    win.showNormal()
+    win.setGeometry(0, 0, 1280, 672)
+    coord.set_mode(APP)
+    _pump()
+    bar, row = coord.control_bar, win.ribbon_chrome.utility_row
+    row.setFixedHeight(row.height() + 40)  # the layout moves the row after the bar was placed
+    _pump()
+    at = QRect(row.mapToGlobal(QPoint(0, 0)), row.size())
+    assert at.contains(bar.geometry()) and abs(at.center().y() - bar.geometry().center().y()) <= 2
+
+
 def test_an_ampersand_shows_in_students_see(show) -> None:
     win, coord = show
     win.controller.predict.start("What prints?", ("1", "2"))

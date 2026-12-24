@@ -123,6 +123,21 @@ def test_the_card_leaves_when_the_projector_is_unplugged_and_comes_back_with_it(
     assert w.polls_ui.card.isVisible()
 
 
+def test_a_finished_question_never_comes_back_when_the_projector_view_reopens(class_win) -> None:
+    w = class_win
+    w.controller.predict.start("What prints?", ["1", "2"])
+    _pump()
+    card = w.predict_ui.card
+    assert card.isVisible()
+    w.controller.predict.end(save=False)
+    _pump()
+    assert not card.isVisible()
+    w.stage_mode_window.close()
+    w.stage_mode_window.enter_on_geometry(PROJECTOR)
+    _pump()
+    assert not card.isVisible() and not w.polls_ui.card.isVisible()
+
+
 def test_a_card_shown_before_the_projector_view_stays_in_front_of_it(shared_win, monkeypatch) -> None:
     w = shared_win
     w.stage_mode_window.close()

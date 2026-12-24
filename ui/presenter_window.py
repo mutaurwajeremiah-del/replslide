@@ -1039,6 +1039,7 @@ class PresenterCoordinator(QObject):
         output_names: Callable[[], dict[str, str]] = _qt_output_names,
     ) -> None:
         super().__init__(window)
+        self._row: Optional[QWidget] = None  # the row lent to the small bar
         self._w = window
         self._screens = screens
         self._stage_screen = stage_screen or self._qt_stage_screen
@@ -1298,6 +1299,9 @@ class PresenterCoordinator(QObject):
             return
         row = chrome_.lend_utility_row(height)
         if height:
+            if self._row is None:
+                self._row = row
+                row.installEventFilter(self)  # the layout may settle after the bar was placed
             QTimer.singleShot(0, self, lambda: self._sit_on(row))
 
     def _sit_on(self, row: QWidget) -> None:
@@ -1403,6 +1407,9 @@ class PresenterCoordinator(QObject):
                           (g.x(), g.y(), g.width(), g.height()))
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt naming
+        if obj is self._row and event.type() in (QEvent.Type.Move, QEvent.Type.Resize):
+            QTimer.singleShot(0, self, lambda: self._sit_on(self._row))
+            return False
         if obj is self._w.stage_mode_window:
             if event.type() == QEvent.Type.Show:
                 self.refresh_placement()
