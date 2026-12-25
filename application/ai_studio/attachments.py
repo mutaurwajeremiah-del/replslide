@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Iterable, List, Sequence
 from xml.etree import ElementTree
 
-from application.ai_studio.file_search import pick
+from application.ai_studio.file_search import passages, pick
 
 TEXT_SUFFIXES = {".txt", ".md", ".markdown", ".tex", ".csv", ".json", ".py", ".c", ".cpp", ".cc", ".h", ".hpp", ".java", ".js", ".ts", ".r", ".m", ".rst"}
 DOC_SUFFIXES = {".pdf", ".docx", ".pptx"}
@@ -231,6 +231,21 @@ def wrap_untrusted_data(text: str, *, source: str = "attachment", label: str = "
     return f'<untrusted_data source="{safe_source}"{attr_name}>\n{safe_text}\n</untrusted_data>'
 
 
+def _with_page_labels(a: AttachmentText) -> str:
+    if a.kind != "pdf":
+        return a.text
+    pages = enumerate(a.text.split("\f"), start=1)
+    return "\n".join(f"[{a.name}, page {n}]\n{page.strip()}" for n, page in pages if page.strip())
+
+
+def sent_passages(items: Sequence[AttachmentText], query: str = "") -> list:
+    """The passages ``prompt_excerpt`` puts in the prompt, to check citations against."""
+    usable = [a for a in items if a.ok]
+    if sum(len(a.text) for a in usable) <= PROMPT_CHARS_TOTAL:
+        return passages(usable)
+    return pick(usable, query, PROMPT_CHARS_TOTAL)
+
+
 def prompt_excerpt(items: Sequence[AttachmentText], query: str = "") -> str:
     """The exact attachment text a provider (or the copy-paste bridge) receives.
 
@@ -240,7 +255,7 @@ def prompt_excerpt(items: Sequence[AttachmentText], query: str = "") -> str:
     if not usable:
         return ""
     if sum(len(a.text) for a in usable) <= PROMPT_CHARS_TOTAL:
-        blocks = [f"--- {a.name} ---\n" + a.text.replace("\f", "\n") for a in usable]
+        blocks = [f"--- {a.name} ---\n" + _with_page_labels(a) for a in usable]
     else:
         blocks = [f"[{p.label}]\n{p.text}" for p in pick(usable, query, PROMPT_CHARS_TOTAL)]
     delimited = wrap_untrusted_data("\n".join(blocks), source="teacher_attachment", label=",".join(a.name for a in usable)[:120])

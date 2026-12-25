@@ -7,7 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from application.ai_studio.attachments import AttachmentText, prompt_excerpt, read_attachments
+from application.ai_studio.attachments import AttachmentText, prompt_excerpt, read_attachments, sent_passages
+from application.ai_studio.drafted import citation_ok, code_artifacts
 from application.ai_studio.bridge import BRIDGE_MODEL_ID, BRIDGE_PROVIDER_ID, bridge_prompt
 from application.ai_studio.capabilities import ADVISOR_SYSTEM_PROMPT, AppCapability, catalogue_prompt, parse_advice, recommend
 from application.ai_studio.builders import (
@@ -25,6 +26,7 @@ from application.ai_studio.consent import (
 )
 from application.ai_studio.outline import (
     OUTLINE_SYSTEM_PROMPT,
+    OutlineDraft,
     apply_outline,
     build_outline_user_prompt,
     parse_outline,
@@ -44,7 +46,9 @@ from domain.ai_studio.deck_spec import DeckSpec, ImageSpec, SlideSpec, validate_
 from domain.ai_studio.models import (
     ArtifactProvenance,
     ClaimRecord,
+    CodeArtifactSpec,
     IssueSeverity,
+    LessonPlanSpec,
     ResearchSource,
     StudioProjectState,
     StudioRequest,
@@ -626,6 +630,7 @@ class AIStudioService:
             lesson_settings = dataclasses.replace(request.settings, duration_min=int(plan.estimated_duration_min or request.settings.duration_min))
             lesson = build_lesson_plan(plan.title, lesson_settings, plan.objectives)
             outline_issues: List[ValidationIssue] = []
+            drafted_code: List[CodeArtifactSpec] = []
             model_used = "offline-scaffold"
             drafted_by = provider.provider_id
             if bridge_reply is not None:
@@ -640,23 +645,12 @@ class AIStudioService:
                     )
                 drafted_by, model_used = BRIDGE_PROVIDER_ID, BRIDGE_MODEL_ID
                 draft, outline_issues = parse_outline(payload)
-                if not (draft.objectives or draft.misconceptions or draft.polls):
+                if not draft.teaches:
                     raise ValueError(
-                        "The pasted answer has no objectives, misconceptions or polls, so nothing was built. "
+                        "The pasted answer has no objectives, slides, misconceptions or polls, so nothing was built. "
                         "Ask the chatbot to send the lesson again."
                     )
-                apply_outline(lesson, draft)
-                known = {s.id for s in self.state.sources}
-                self.state.sources.extend(s for s in draft.sources if s.id not in known)
-                self.state.extra["provider_outline"] = {
-                    "provider_id": BRIDGE_PROVIDER_ID,
-                    "model_id": BRIDGE_MODEL_ID,
-                    "objectives": len(draft.objectives),
-                    "misconceptions": len(draft.misconceptions),
-                    "polls": len(draft.polls),
-                    "sources": len(draft.sources),
-                    "issues": [i.to_dict() for i in outline_issues],
-                }
+                drafted_code, outline_issues = self._adopt_draft(request, lesson, draft, outline_issues, drafted_by, model_used)
             elif provider.requires_network:
                 manifest = self.prepare_transmission_manifest(request)
                 self._consent_gate.authorize(
@@ -678,21 +672,12 @@ class AIStudioService:
                     return self.state
                 model_used = result.model_id
                 draft, outline_issues = parse_outline(result.payload if "text" not in result.payload else {})
-                apply_outline(lesson, draft)
-                known = {s.id for s in self.state.sources}
-                self.state.sources.extend(s for s in draft.sources if s.id not in known)
-                self.state.extra["provider_outline"] = {
-                    "provider_id": result.provider_id,
-                    "model_id": result.model_id,
-                    "objectives": len(draft.objectives),
-                    "misconceptions": len(draft.misconceptions),
-                    "polls": len(draft.polls),
-                    "sources": len(draft.sources),
-                    "issues": [i.to_dict() for i in outline_issues],
-                }
+                drafted_code, outline_issues = self._adopt_draft(
+                    request, lesson, draft, outline_issues, result.provider_id, result.model_id
+                )
             else:
                 self.state.extra.pop("provider_outline", None)
-            code_arts = build_code_artifacts(plan.title) if "code" in mods else []
+            code_arts = (drafted_code or build_code_artifacts(plan.title)) if "code" in mods else []
             selection = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt)
             self.state.extra["skills"] = selection.to_dict()
             diagram = None
@@ -714,8 +699,26 @@ class AIStudioService:
             self.state.code_artifacts = code_arts
             self.state.diagrams = [diagram] if diagram else []
 
+            # the deck is laid out before the notes, so each note can sit under its own slide number
+            deck_spec = None
+            if "deck" in mods and diagram is not None:
+                deck_spec = build_deck_spec(
+                    lesson,
+                    code_arts,
+                    diagram,
+                    self.state.sources,
+                    self.state.video_references,
+                    request.settings,
+                )
+                self._augment_deck(deck_spec)
+                if selection.has(STORY_SKILL):
+                    changes = sb.apply_storytelling(
+                        deck_spec, lesson, sb.resolved_style(request.settings, plan.intent.value), self.skills.settings_for(STORY_SKILL)
+                    )
+                    self.state.extra["storytelling"] = changes
+
             if "notes" in mods or "assessment" in mods or "lesson_plan" in mods or "pedagogy" in mods:
-                notes_md = render_lesson_markdown(lesson, self.state.sources) + self._materials_markdown()
+                notes_md = render_lesson_markdown(lesson, self.state.sources, deck_spec) + self._materials_markdown()
                 notes_path = out_root / "notes" / "ai_studio_lesson.md"
                 notes_path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write_text(notes_path, notes_md)
@@ -756,10 +759,10 @@ class AIStudioService:
                         artifact_id="code_artifacts",
                         artifact_kind="source_code",
                         request_summary=request.prompt[:120],
-                        output_path=str(written_code.get("code_py", "")),
-                        # Code always comes from the built-in templates, never from the provider.
-                        provider_id="local_offline",
-                        model_id="offline-scaffold",
+                        output_path=str(next(iter(written_code.values()), "")),
+                        # the model's examples when it wrote some, else the built-in templates
+                        provider_id=drafted_by if drafted_code else "local_offline",
+                        model_id=model_used if drafted_code else "offline-scaffold",
                         created_utc=now,
                     )
                 )
@@ -772,21 +775,7 @@ class AIStudioService:
                 built["poll_spec"] = str(poll_path)
                 _checkpoint_partial()
 
-            if "deck" in mods and diagram is not None:
-                deck_spec = build_deck_spec(
-                    lesson,
-                    code_arts,
-                    diagram,
-                    self.state.sources,
-                    self.state.video_references,
-                    request.settings,
-                )
-                self._augment_deck(deck_spec)
-                if selection.has(STORY_SKILL):
-                    changes = sb.apply_storytelling(
-                        deck_spec, lesson, sb.resolved_style(request.settings, plan.intent.value), self.skills.settings_for(STORY_SKILL)
-                    )
-                    self.state.extra["storytelling"] = changes
+            if deck_spec is not None:
                 self.state.deck_spec_dict = deck_spec.to_dict()
                 pptx_path = out_root / "presentation" / "ai_studio_deck.pptx"
                 res = build_pptx_from_deck_spec(deck_spec, pptx_path)
@@ -824,6 +813,44 @@ class AIStudioService:
             self._set_stage_run("build", "failed", summary=f"Kept {len(built)} partial artifact(s)" if built else "", error=str(exc))
             self._persist()
             raise
+
+    def _adopt_draft(
+        self,
+        request: StudioRequest,
+        lesson: LessonPlanSpec,
+        draft: OutlineDraft,
+        issues: List[ValidationIssue],
+        provider_id: str,
+        model_id: str,
+    ) -> tuple[List[CodeArtifactSpec], List[ValidationIssue]]:
+        """Put a model's draft into the lesson; returns its code files and what was left out."""
+        sent = sent_passages(self.attachments(request), request.prompt)
+        for slide in draft.slides:
+            if slide.cite and not citation_ok(slide.cite, sent):
+                issues = issues + [
+                    ValidationIssue(
+                        code="PROVIDER_CITATION_REMOVED",
+                        message=f"Removed a citation of '{slide.cite}' from '{slide.title}': it was not in the material sent.",
+                        severity=IssueSeverity.WARNING,
+                        artifact_id="provider_outline",
+                    )
+                ]
+                slide.cite = ""
+        apply_outline(lesson, draft)
+        known = {s.id for s in self.state.sources}
+        self.state.sources.extend(s for s in draft.sources if s.id not in known)
+        self.state.extra["provider_outline"] = {
+            "provider_id": provider_id,
+            "model_id": model_id,
+            "objectives": len(draft.objectives),
+            "misconceptions": len(draft.misconceptions),
+            "polls": len(draft.polls),
+            "sources": len(draft.sources),
+            "slides": len(draft.slides),
+            "code": len(draft.code),
+            "issues": [i.to_dict() for i in issues],
+        }
+        return code_artifacts(lesson.topic, draft.code, model_id), issues
 
     def _build_skill_outputs(
         self, selection: SkillSelection, out_root: Path, built: Dict[str, str], drafted_by: str, model_used: str, now: str
@@ -935,7 +962,7 @@ class AIStudioService:
         """Teacher material and chosen pictures get their own slides (before the citations)."""
         pictures: List[SlideSpec] = []
         atts = [a for a in self.state.extra.get("attachments", []) if a.get("key_points")]
-        if atts:
+        if atts and not any(s.slide_id.startswith("s_ai_") for s in deck.slides):  # the model already used them
             points: List[str] = []
             for a in atts:
                 points.extend(a["key_points"][: max(2, 6 // len(atts))])

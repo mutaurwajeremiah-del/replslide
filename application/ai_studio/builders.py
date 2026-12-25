@@ -362,7 +362,22 @@ def build_deck_spec(
         )
     )
 
-    if lesson.worked_examples:
+    drafted = [d for d in lesson.extra.get("slides", []) if isinstance(d, dict)]
+    ai_code = any(c.extra.get("ai_written") for c in code_artifacts)
+    for i, d in enumerate(drafted, start=1):
+        cite = str(d.get("cite", ""))
+        slides.append(
+            SlideSpec(
+                slide_id=f"s_ai_{i}",
+                layout="bullets",
+                title=str(d.get("title", "")),
+                bullets=[str(b) for b in d.get("bullets", [])],
+                speaker_notes=str(d.get("notes", "")) + (f"\n\nSource: {cite}" if cite else ""),
+                citations=[cite] if cite else [],
+            )
+        )
+
+    if lesson.worked_examples and not drafted:
         we = lesson.worked_examples[0]
         left_case, _, right_case = we.contrasting_case.partition("|")
         slides.append(
@@ -378,7 +393,9 @@ def build_deck_spec(
             )
         )
 
-    slides.append(
+    # With the model's own slides, the general diagram is filler unless a skill drew it from the lesson.
+    notional = None if drafted and not diagram.extra.get("form") else True
+    if notional: slides.append(
         SlideSpec(
             slide_id="s3_notional",
             layout="shapes_diagram",
@@ -410,15 +427,16 @@ def build_deck_spec(
             SlideSpec(
                 slide_id="s4_code_compare",
                 layout="code_compare",
-                title="Live Code Comparison (Python vs C++)",
+                title=("Code" if len(blocks) == 1 else "Compare the code") if ai_code else "Live Code Comparison (Python vs C++)",
                 code_blocks=blocks,
-                speaker_notes="Pause for pre-execution prediction before running either implementation.",
-                shareable_notes="Both implementations share the exact same input/output contract for Complexity Studio.",
+                speaker_notes="Written by AI and not run: read it first, then ask for a prediction before running."
+                if ai_code else "Pause for pre-execution prediction before running either implementation.",
+                shareable_notes="" if ai_code else "Both implementations share the exact same input/output contract for Complexity Studio.",
                 presenter_cues=[PresenterCueSpec("switch_to_code", code_artifacts[0].project_rel_path, "Run minimal input")],
             )
         )
 
-    scaling = scaling_profile(lesson.topic)
+    scaling = None if drafted else scaling_profile(lesson.topic)
     if scaling:
         slides.append(
             SlideSpec(
@@ -439,11 +457,10 @@ def build_deck_spec(
             )
         )
 
-    if lesson.polls:
-        p = lesson.polls[0]
+    for number, p in enumerate(lesson.polls[: 2 if drafted else 1], start=1):
         slides.append(
             SlideSpec(
-                slide_id="s6_poll",
+                slide_id="s6_poll" if number == 1 else f"s6_poll_{number}",
                 layout="poll",
                 title="Misconception Check (ConcepTest)",
                 subtitle=p.question,
@@ -537,7 +554,7 @@ def build_deck_spec(
     )
 
 
-def render_lesson_markdown(lesson: LessonPlanSpec, sources: List[ResearchSource]) -> str:
+def render_lesson_markdown(lesson: LessonPlanSpec, sources: List[ResearchSource], deck: Optional[DeckSpec] = None) -> str:
     """Render LessonPlanSpec into slide-sectioned Markdown compatible with notes_sections.py."""
     lines = [
         f"# {lesson.title}",
@@ -552,8 +569,30 @@ def render_lesson_markdown(lesson: LessonPlanSpec, sources: List[ResearchSource]
     ]
     for obj in lesson.objectives:
         lines.append(f"- **{obj.id}**: {obj.statement} _(Evidence: {obj.evidence_tier})_")
-    lines.extend(["", "## Lesson Plan & Slide Cues", ""])
-    for idx, seg in enumerate(lesson.segments, start=1):
+    drafted = [d for d in lesson.extra.get("slides", []) if isinstance(d, dict)]
+    if drafted and deck is not None:  # one section per slide, numbered as the deck is
+        for idx, slide in enumerate(deck.slides, start=1):
+            lines.extend(["", f"## Slide {idx} — {slide.title}", ""])
+            lines.extend(f"- {b}" for b in slide.bullets)
+            if slide.speaker_notes:
+                lines.extend(["", slide.speaker_notes])
+    else:
+        for idx, d in enumerate(drafted, start=2):  # no deck in this plan: slide 1 would be the title
+            lines.extend(["", f"## Slide {idx} — {d.get('title', '')}", ""])
+            lines.extend(f"- {b}" for b in d.get("bullets", []))
+            if d.get("notes"):
+                lines.extend(["", str(d["notes"])])
+            if d.get("cite"):
+                lines.extend(["", f"_Source: {d['cite']}_"])
+    if drafted and lesson.polls:
+        lines.extend(["", "## Check for Understanding", ""])
+        for p in lesson.polls:
+            lines.extend([f"- {p.question}", f"  - Answer: {p.correct_option} {p.explanation}".rstrip()])
+    if not drafted:
+        lines.extend(["", "## Lesson Plan & Slide Cues", ""])
+    else:
+        lines.append("")
+    for idx, seg in enumerate([] if drafted else lesson.segments, start=1):
         lines.append(f"## Slide {idx} — {seg.title} ({seg.duration_min} min)")
         lines.append(f"- View Mode: `{seg.view_mode}` | Modalities: {', '.join(seg.modalities)}")
         lines.append(f"- Exit Gate: {seg.exit_gate}")
@@ -562,13 +601,13 @@ def render_lesson_markdown(lesson: LessonPlanSpec, sources: List[ResearchSource]
         if seg.scaffold_note:
             lines.append(f"- Scaffold: {seg.scaffold_note} (Removal: {seg.scaffold_removal})")
         lines.append("")
-    if lesson.worked_examples:
+    if lesson.worked_examples and not drafted:
         we = lesson.worked_examples[0]
         lines.extend([f"## Worked Example: {we.title}", f"- Contrasting Cases: {we.contrasting_case}", ""])
         for st in we.steps:
             lines.append(f"1. {st}")
         lines.extend(["", f"- Self-Explanation Prompt: {we.self_explanation_prompt}", ""])
-    if lesson.exercises:
+    if lesson.exercises and not drafted:
         lines.extend(["## Practice Exercises & Answer Key", ""])
         for ex in lesson.exercises:
             lines.append(f"### Rung {ex.rung}: {ex.kind}")
@@ -620,7 +659,8 @@ def write_code_artifacts(
 
 def build_complexity_study_spec(artifacts: List[CodeArtifactSpec]) -> Optional[StudySpec]:
     """Build a Complexity Studio StudySpec from generated code implementations."""
-    paths = tuple(a.project_rel_path for a in artifacts if a.project_rel_path)
+    # AI-written examples do not promise the input contract Complexity Studio measures with
+    paths = tuple(a.project_rel_path for a in artifacts if a.project_rel_path and not a.extra.get("ai_written"))
     if not paths:
         return None
     return StudySpec(
