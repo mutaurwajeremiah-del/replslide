@@ -184,7 +184,7 @@ class AIStudioService:
         bytes later sent. Active skills add their short "Brief for the AI" to the system prompt."""
         topic = _infer_topic_title(request.prompt)
         intent = classify_intent(request.prompt).value
-        excerpt = prompt_excerpt(self.attachments(request))
+        excerpt = prompt_excerpt(self.attachments(request), query=request.prompt)
         system = OUTLINE_SYSTEM_PROMPT + provider_brief(self.skills, self.skill_selection(request))
         return system, build_outline_user_prompt(request, topic, intent, excerpt)
 
