@@ -1120,7 +1120,7 @@ class AIStudioPage(QWidget):
 
     def _on_bridge_mode_clicked(self) -> None:
         self.set_mode("bridge")
-        self._insert_bridge_card()
+        self._insert_bridge_card(self.prompt_edit.toPlainText())
 
     def refresh_why_skills(self) -> None:
         text = self.prompt_edit.toPlainText().strip() or "Prepare a 50-minute lecture with slides"
@@ -1320,7 +1320,7 @@ class AIStudioPage(QWidget):
             return
 
         if self._mode == "bridge":
-            self._insert_bridge_card()
+            self._insert_bridge_card(text)
             return
 
         self._set_busy(True, "Planning, gathering research & building artifacts…")
@@ -1453,8 +1453,13 @@ class AIStudioPage(QWidget):
             self._worker.cancel()
             self.lbl_status.setText("Cancelling build…")
 
-    def _insert_bridge_card(self) -> None:
-        prompt_text = self.prompt_edit.toPlainText().strip() or "Prepare a 50-minute introductory lecture on eigenvalues"
+    def _insert_bridge_card(self, prompt_text: str) -> None:
+        """Offer the request to copy. Without a lesson there is nothing to ask for, so no card is made."""
+        prompt_text = prompt_text.strip()
+        if not prompt_text:
+            self.lbl_status.setText(ai_labels.BRIDGE_DESCRIBE_FIRST)
+            self.prompt_edit.setFocus()
+            return
         req = self._collect_request(prompt_text)
         bridge_txt = self._service.bridge_prompt(req)
         sess = self._current_chat()

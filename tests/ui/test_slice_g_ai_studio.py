@@ -103,7 +103,7 @@ def test_ai_studio_sidebar_ask_build_bridge_and_consent_gate(ai_win, monkeypatch
     assert page.preview_pane.isVisible() and "Slides:" in page.preview_text.toPlainText()
 
     # Bridge card can be inserted
-    page._insert_bridge_card()
+    page._insert_bridge_card("Binary search lecture")
     assert any(m.role == "bridge" for m in page._current_chat().messages)
 
     # External provider requires explicit ConsentToken QMessageBox confirmation

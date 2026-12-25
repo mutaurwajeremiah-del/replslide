@@ -41,6 +41,7 @@ PROVIDER_LINE_NETWORK: str = "Network permission"
 
 # Bridge card (R2-3)
 BRIDGE_TITLE: str = "Use a web AI account"
+BRIDGE_DESCRIBE_FIRST: str = "Describe the lesson first. Then you can copy the request."
 BRIDGE_STEP_1: str = "1. Copy prompt"
 BRIDGE_STEP_2: str = "2. Open provider"
 BRIDGE_STEP_3: str = "3. Paste reply"

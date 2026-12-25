@@ -130,8 +130,7 @@ def test_bridge_card_steps_privacy_hidden_json_and_single_active_card(tmp_path: 
     page = AIStudioPage(svc, output_dir=tmp_path)
     try:
         page.show()
-        page.prompt_edit.setPlainText("Eigenvalues lecture")
-        page._insert_bridge_card()
+        page._insert_bridge_card("Eigenvalues lecture")
         _flush()
 
         from ui.ai_studio_page import _BridgeCard
@@ -150,7 +149,7 @@ def test_bridge_card_steps_privacy_hidden_json_and_single_active_card(tmp_path: 
         assert card.btn_tech_details.text() == ai_labels.BRIDGE_HIDE_TECH
 
         # Insert a second Bridge card -> first collapses, only second is active
-        page._insert_bridge_card()
+        page._insert_bridge_card("Eigenvalues lecture")
         _flush()
         cards = [page.thread_items_layout.itemAt(i).widget() for i in range(page.thread_items_layout.count())]
         bcards = [w for w in cards if isinstance(w, _BridgeCard)]
