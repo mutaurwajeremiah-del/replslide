@@ -77,3 +77,24 @@ def test_the_bar_steps_aside_when_the_board_is_too_narrow(wb) -> None:
     wb.board_bar.place(QRect(0, 0, wb.board_bar.sizeHint().width(), area.height()))
     assert wb.board_bar.isHidden(), "the ribbon still has every tool"
     wb.board_bar.place(area)
+
+
+def test_notes_lie_on_the_panel_without_a_colour_of_their_own(shared_win) -> None:
+    """The panel's soft light runs on behind the text and its preview."""
+    from PySide6.QtCore import QPoint
+    from PySide6.QtGui import QImage, QRegion
+    from PySide6.QtWidgets import QWidget
+
+    w = shared_win
+    w.pages.setCurrentIndex(1)
+    w.workbench.set_mode(WorkbenchMode.NOTES)
+    notes = w.workbench.notes_view
+    notes.set_mode("split")
+    for _ in range(4):
+        QApplication.processEvents()
+    for part in (notes.editor, notes.preview):
+        im = QImage(part.size(), QImage.Format.Format_ARGB32)
+        im.fill(0)
+        part.render(im, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+        assert im.pixelColor(part.width() - 30, part.height() - 6).alpha() == 0, part.objectName()
+    w.workbench.set_mode(WorkbenchMode.CODE)

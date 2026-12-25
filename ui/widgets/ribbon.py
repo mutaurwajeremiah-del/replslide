@@ -621,6 +621,10 @@ class RibbonTabPage(QWidget):
                     w.set_caption(w.group.caption)
                 else:
                     w.set_caption(active[mode] or w.group.caption)
+        host = self.parentWidget()
+        if isinstance(host, QStackedWidget) and host.currentWidget() is not self:
+            self._last_fit_key = None  # fitted when its tab is opened: refitting all six took 0.3 s
+            return
         self.fit(force=True)
 
     def set_single_line(self, single: bool) -> None:

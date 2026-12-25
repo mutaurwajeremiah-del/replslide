@@ -257,8 +257,8 @@ QToolButton#filterChip, QPushButton#filterChip {{
 QToolButton#filterChip:hover, QPushButton#filterChip:hover {{ background: {hover_bg}; color: {c('text')}; }}
 QToolButton#filterChip:checked, QPushButton#filterChip:checked {{ color: {c('text')}; background: {selected_bg}; }}
 
-QPlainTextEdit#notesEditor {{ padding: 12px 16px; }}
-QTextBrowser#notesPreview {{ padding: 12px 20px; background: transparent; }}
+QPlainTextEdit#notesEditor {{ padding: 12px 16px; background: transparent; border: none; border-radius: 0; }}
+QTextBrowser#notesPreview {{ padding: 12px 20px; background: transparent; border: none; border-radius: 0; }}
 
 /* ---------- Home start tiles & Onboarding cards ---------- */
 QPushButton#actionTile, QPushButton#actionTilePrimary {{

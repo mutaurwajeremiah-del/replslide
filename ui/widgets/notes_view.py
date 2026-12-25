@@ -349,14 +349,6 @@ class NotesView(QWidget):
     def set_colors(self, colors: dict[str, str]) -> None:
         """Apply the editor and preview colors from active theme tokens."""
         self._colors = dict(colors)
-        editor_bg = self._colors.get("ed-bg", "")
-        text = self._colors.get("text", "")
-        surface = self._colors.get("surface", "")
-        border = self._colors.get("border", "")
-        self.setStyleSheet(
-            f"QPlainTextEdit {{ color: {text}; background: {editor_bg}; border: none; padding: 10px 14px; }}"
-            f"QTextBrowser {{ color: {text}; background: {surface}; border: none; border-left: 1px solid {border}; padding: 10px 18px; }}"
-        )
 
     def _on_text_changed(self) -> None:
         revision = self.revision()
