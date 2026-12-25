@@ -60,6 +60,7 @@ from application.teaching_scenes import Scene, active_scene, load_scenes
 from contracts.enums import BlankKind, RunState, SessionState, WorkbenchMode
 from contracts.view_states import PresentationViewState, RunViewState
 from ui import chrome
+from ui.foreground import come_forward
 from ui.labels import presenter as L
 from ui.presenter_drawer import SlideDrawer
 from ui.presenter_preview import StudentsSeePreview
@@ -1361,10 +1362,10 @@ class PresenterCoordinator(QObject):
         self.refresh_placement()
         if mode != SLIDES and self._shown:
             w.raise_()
-            w.activateWindow()
+            come_forward(w)
         elif mode == SLIDES and self.view.isVisible():
             self.view.raise_()
-            self.view.activateWindow()
+            come_forward(self.view)
         self.sync_header()
 
     def _set_shown(self, shown: bool) -> None:
@@ -1430,7 +1431,7 @@ class PresenterCoordinator(QObject):
         self.refresh_placement()
         if self.view.isVisible():
             self.view.raise_()
-            self.view.activateWindow()
+            come_forward(self.view)
 
     # -- projector lost and found (Build File 3.1.4)
     def _on_screens_changed(self) -> None:
@@ -1462,6 +1463,11 @@ class PresenterCoordinator(QObject):
         w.stage_mode_window.set_controls_elsewhere(False)
         self._shown = False
         self._target = self._laptop_rect()
+        # The message is no use in a minimised window, and Windows hides this view with a
+        # minimised main window, which owns it.
+        for window in (w, self.view):
+            if window.isMinimized():
+                window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
         if not self.view.isVisible():
             self.view.show()
         self._place_view()
