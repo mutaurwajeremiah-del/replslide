@@ -404,7 +404,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         form.addRow("If it fails, try:", self.cmb_fallback)
 
         self.ed_model = QLineEdit(self._settings.model_id, w)
-        self.ed_model.setPlaceholderText("Optional model name, e.g. gemini-2.5-flash (empty = provider default). Not your key.")
+        self.ed_model.setPlaceholderText("Optional model name, e.g. gemini-3.8-flash (empty = provider default). Not your key.")
         form.addRow("Model ID:", self.ed_model)
 
         self.chk_external = QCheckBox("Allow sending prompt/context to external provider (prompts before sending)", w)
