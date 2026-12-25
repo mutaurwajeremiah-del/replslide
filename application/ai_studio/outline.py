@@ -253,7 +253,7 @@ def parse_outline(payload: Mapping[str, Any]) -> Tuple[OutlineDraft, List[Valida
             draft.code.append(read)
     draft.takeaway = paragraphs(payload.get("takeaway"), 300)
     draft.transfer_question = paragraphs(payload.get("transfer_question"), 300)
-    if not (draft.teaches or draft.sources):
+    if not (draft.teaches or draft.sources or issues):  # otherwise what was dropped already says why
         issues.append(
             ValidationIssue(
                 code="PROVIDER_OUTLINE_INVALID",

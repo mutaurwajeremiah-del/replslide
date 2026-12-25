@@ -12,8 +12,19 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Protocol, Tuple, runtime_checkable
 
+from application.ai_studio.agent import ChatReply
 from application.ai_studio.consent import ConsentToken
 from contracts.errors import AppError, PermissionDeniedError, TimeoutOrCancelError, ValidationError
+from infrastructure.ai_studio.provider_chat import (
+    anthropic_body,
+    anthropic_chat,
+    gemini_body,
+    gemini_chat,
+    ollama_body,
+    ollama_chat,
+    openai_body,
+    openai_chat,
+)
 from infrastructure.ai_studio.provider_errors import error_body, http_error, retry_wait, wait
 from infrastructure.ai_studio.provider_replies import anthropic_reply, checked, gemini_reply, ollama_reply, openai_reply
 from infrastructure.ai_studio.secrets_store import SecretStore
@@ -265,6 +276,22 @@ def _post_json(
             raise AppError("PROVIDER_UNREACHABLE", "The connection to the AI provider dropped. Try again.") from exc
 
 
+def _confirmed(consent_token: Optional[ConsentToken], cancelled: Callable[[], bool]) -> None:
+    if cancelled():
+        raise ValidationError("AI_CANCELLED", "Operation cancelled.")
+    if consent_token is None or not consent_token.confirmed_by_user:
+        raise PermissionDeniedError("EXTERNAL_CONSENT_REQUIRED", "External transmission not confirmed.")
+
+
+def _allowed(consent_token: Optional[ConsentToken], cancelled: Callable[[], bool], secrets: SecretStore, name: str) -> str:
+    """The API key, once the teacher has confirmed the transmission."""
+    _confirmed(consent_token, cancelled)
+    api_key = secrets.get_secret(name)
+    if not api_key:
+        raise PermissionDeniedError("MISSING_API_KEY", f"Missing API key '{name}' in OS credential store.")
+    return api_key
+
+
 class OpenAICompatibleProvider:
     """Official OpenAI-compatible Chat Completions REST adapter."""
 
@@ -293,6 +320,28 @@ class OpenAICompatibleProvider:
         if not self._secrets.get_secret(self._secret_key):
             return False, f"No API key stored in OS credential store under '{self._secret_key}'."
         return True, f"Configured for {self.destination_host} ({self._model})."
+
+    def chat(self, *, system: str, messages: list, tools: list, consent_token: Optional[ConsentToken] = None,
+             timeout_s: float = 30.0, cancelled: Callable[[], bool] = lambda: False) -> ChatReply:
+        api_key = _allowed(consent_token, cancelled, self._secrets, self._secret_key)
+        body = openai_body(self._model, system, messages, tools)
+        if self.destination_host == "api.openai.com" and self._model.startswith("gpt-6"):
+            body["reasoning_effort"] = "none"  # these call functions on this endpoint only without reasoning
+
+        def send() -> Dict[str, Any]:
+            return _post_json(
+                self._endpoint, {"Authorization": f"Bearer {api_key}"}, body, timeout_s=timeout_s, opener=self._opener,
+                cancelled=cancelled, sleep=self._sleep, model=self._model, secret=api_key,
+            )
+
+        try:
+            data = send()
+        except AppError as exc:
+            if "reasoning_effort" not in str(exc) or body.get("reasoning_effort") == "none":
+                raise
+            body["reasoning_effort"] = "none"
+            data = send()
+        return openai_chat(data)
 
     def generate_structured(
         self,
@@ -365,6 +414,26 @@ class AnthropicProvider:
             return False, f"No API key stored in OS credential store under '{self._secret_key}'."
         return True, f"Configured for {self.destination_host} ({self._model})."
 
+    def chat(self, *, system: str, messages: list, tools: list, consent_token: Optional[ConsentToken] = None,
+             timeout_s: float = 30.0, cancelled: Callable[[], bool] = lambda: False) -> ChatReply:
+        api_key = _allowed(consent_token, cancelled, self._secrets, self._secret_key)
+        headers, body = self._headers(api_key), anthropic_body(self._model, system, messages, tools)
+        if "anthropic-beta" in headers:
+            body["fallbacks"] = "default"
+        return anthropic_chat(
+            _post_json(
+                self._endpoint, headers, body, timeout_s=timeout_s, opener=self._opener,
+                cancelled=cancelled, sleep=self._sleep, model=self._model, secret=api_key,
+            )
+        )
+
+    def _headers(self, api_key: str) -> Dict[str, str]:
+        headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+        if self._model in _ANTHROPIC_FALLBACK_MODELS:
+            # A policy decline is re-run on a fallback model inside the same call.
+            headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+        return headers
+
     def generate_structured(
         self,
         *,
@@ -381,16 +450,14 @@ class AnthropicProvider:
         api_key = self._secrets.get_secret(self._secret_key)
         if not api_key:
             raise PermissionDeniedError("MISSING_API_KEY", f"Missing API key '{self._secret_key}' in OS credential store.")
-        headers = {"x-api-key": api_key, "anthropic-version": "2023-06-01"}
+        headers = self._headers(api_key)
         body: Dict[str, Any] = {
             "model": self._model,
             "max_tokens": 16000,
             "system": system_prompt,
             "messages": [{"role": "user", "content": user_prompt}],
         }
-        if self._model in _ANTHROPIC_FALLBACK_MODELS:
-            # A policy decline is re-run on a fallback model inside the same call.
-            headers["anthropic-beta"] = "server-side-fallback-2026-07-01"
+        if "anthropic-beta" in headers:
             body["fallbacks"] = "default"
         data = _post_json(
             self._endpoint, headers, body, timeout_s=timeout_s, opener=self._opener,
@@ -429,6 +496,17 @@ class GeminiProvider:
         if not self._secrets.get_secret(self._secret_key):
             return False, f"No API key stored in OS credential store under '{self._secret_key}'."
         return True, f"Configured for {self.destination_host} ({self._model})."
+
+    def chat(self, *, system: str, messages: list, tools: list, consent_token: Optional[ConsentToken] = None,
+             timeout_s: float = 30.0, cancelled: Callable[[], bool] = lambda: False) -> ChatReply:
+        api_key = _allowed(consent_token, cancelled, self._secrets, self._secret_key)
+        return gemini_chat(
+            _post_json(
+                self._endpoint, {"x-goog-api-key": api_key}, gemini_body(self._model, system, messages, tools),
+                timeout_s=timeout_s, opener=self._opener, cancelled=cancelled, sleep=self._sleep,
+                model=self._model, secret=api_key,
+            )
+        )
 
     def generate_structured(
         self,
@@ -490,6 +568,16 @@ class OllamaLocalProvider:
 
     def health_check(self) -> Tuple[bool, str]:
         return True, f"Configured for local Ollama at {self.destination_host} ({self._model})."
+
+    def chat(self, *, system: str, messages: list, tools: list, consent_token: Optional[ConsentToken] = None,
+             timeout_s: float = 30.0, cancelled: Callable[[], bool] = lambda: False) -> ChatReply:
+        _confirmed(consent_token, cancelled)
+        return ollama_chat(
+            _post_json(
+                self._endpoint, {}, ollama_body(self._model, system, messages, tools), timeout_s=timeout_s,
+                opener=self._opener, cancelled=cancelled, sleep=self._sleep, model=self._model,
+            )
+        )
 
     def generate_structured(
         self,

@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from application.ai_studio.attachments import AttachmentText, prompt_excerpt, read_attachments, sent_passages
 from application.ai_studio.drafted import citation_ok, code_artifacts
+from application.ai_studio.follow_up import FollowUpMixin
 from application.ai_studio.bridge import BRIDGE_MODEL_ID, BRIDGE_PROVIDER_ID, bridge_prompt
 from application.ai_studio.capabilities import ADVISOR_SYSTEM_PROMPT, AppCapability, catalogue_prompt, parse_advice, recommend
 from application.ai_studio.builders import (
@@ -90,7 +91,7 @@ TEST_SYSTEM_PROMPT = 'Reply with ONE JSON object and nothing else: {"ok": true, 
 TEST_USER_PROMPT = "Connection test from the ReplSlide teaching app. No lesson content is included."
 
 
-class AIStudioService:
+class AIStudioService(FollowUpMixin):
     """Coordinates Create -> Plan -> Research -> Build -> Preview -> Validate -> Package."""
 
     def __init__(
@@ -611,6 +612,10 @@ class AIStudioService:
         plan = self.state.plan
         assert plan is not None
 
+        hand_edits = self.keep_teacher_edits()
+        previous = self.state.to_dict() if self.state.built_files else None
+        previous_files = {p: Path(p).read_bytes() for p in self.state.built_files.values() if Path(p).is_file()}
+        previous_code = {a.project_rel_path: a.source_code for a in self.state.code_artifacts}
         self._set_stage_run("build", "running", summary="Building lesson artifacts…")
         built: Dict[str, str] = {}
         prov: List[ArtifactProvenance] = []
@@ -739,7 +744,7 @@ class AIStudioService:
 
             if code_arts:
                 kept_files: List[str] = []
-                written_code = write_code_artifacts(out_root, code_arts, kept=kept_files)
+                written_code = write_code_artifacts(out_root, code_arts, kept=kept_files, previous=previous_code)
                 if kept_files:
                     outline_issues = list(outline_issues) + [
                         ValidationIssue(
@@ -802,7 +807,10 @@ class AIStudioService:
             prov.extend(p for p in self.state.provenance if p.artifact_kind == "image")
             self.state.provenance = prov
             self.state.stage = WorkspaceStage.BUILD
-            self._outline_issues = outline_issues
+            self._outline_issues = list(outline_issues) + hand_edits
+            self.remember_written()
+            if previous is not None:
+                self._history().push("Built the lesson again", previous, previous_files)
             self._set_stage_run("build", "done", summary=f"Built {len(built)} artifact(s)")
             self.validate_all(reset_content_approval=True)
             self._persist()
@@ -1012,9 +1020,11 @@ class AIStudioService:
         self.state.deck_spec_dict = spec.to_dict()
         pptx_str = self.state.built_files.get("pptx")
         dest = Path(pptx_str) if pptx_str else (Path(output_dir or self._project_root or Path.cwd()) / "presentation" / "ai_studio_deck.pptx")
+        self.keep_teacher_edits()
         res = build_pptx_from_deck_spec(spec, dest)
         self.state.built_files["pptx"] = str(res.pptx_path)
         self.state.built_files["deckspec"] = str(res.deckspec_path)
+        self.remember_written()
         for p in self.state.provenance:
             if p.artifact_id == "deck_pptx":
                 p.revision += 1

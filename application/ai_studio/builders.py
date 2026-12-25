@@ -30,6 +30,7 @@ from domain.ai_studio.models import (
     DiagramNode,
     DiagramSpec,
     LessonPlanSpec,
+    PollSpec,
     ResearchSource,
     StudioSettings,
     VideoReference,
@@ -339,6 +340,38 @@ def export_diagram_to_whiteboard(
     return target
 
 
+def code_slide(code_artifacts: List[CodeArtifactSpec]) -> SlideSpec:
+    ai_code = any(c.extra.get("ai_written") for c in code_artifacts)
+    blocks = [
+        CodeBlockSpec(language=c.language, code="\n".join(c.source_code.splitlines()[:14]), caption=f"{c.file_name} ({c.language})")
+        for c in code_artifacts[:2]
+    ]
+    return SlideSpec(
+        slide_id="s4_code_compare",
+        layout="code_compare",
+        title=("Code" if len(blocks) == 1 else "Compare the code") if ai_code else "Live Code Comparison (Python vs C++)",
+        code_blocks=blocks,
+        speaker_notes="Written by AI and not run: read it first, then ask for a prediction before running."
+        if ai_code else "Pause for pre-execution prediction before running either implementation.",
+        shareable_notes="" if ai_code else "Both implementations share the exact same input/output contract for Complexity Studio.",
+        presenter_cues=[PresenterCueSpec("switch_to_code", code_artifacts[0].project_rel_path, "Run minimal input")],
+    )
+
+
+def poll_slide(p: PollSpec, number: int = 1) -> SlideSpec:
+    return SlideSpec(
+        slide_id="s6_poll" if number == 1 else f"s6_poll_{number}",
+        layout="poll",
+        title="Misconception Check (ConcepTest)",
+        subtitle=p.question,
+        bullets=list(p.options[:4]),
+        builds=list(p.options[:4]),
+        speaker_notes=f"Mazur rule: <30% reteach lower tier; 30-70% peer defense + re-poll; >70% debrief ({p.correct_option}).",
+        shareable_notes=f"Question: {p.question}\nExplanation: {p.explanation}",
+        presenter_cues=[PresenterCueSpec("start_poll", p.id, "Open Classroom Share poll")],
+    )
+
+
 def build_deck_spec(
     lesson: LessonPlanSpec,
     code_artifacts: List[CodeArtifactSpec],
@@ -363,7 +396,6 @@ def build_deck_spec(
     )
 
     drafted = [d for d in lesson.extra.get("slides", []) if isinstance(d, dict)]
-    ai_code = any(c.extra.get("ai_written") for c in code_artifacts)
     for i, d in enumerate(drafted, start=1):
         cite = str(d.get("cite", ""))
         slides.append(
@@ -419,22 +451,7 @@ def build_deck_spec(
     )
 
     if code_artifacts:
-        blocks = [
-            CodeBlockSpec(language=c.language, code="\n".join(c.source_code.splitlines()[:14]), caption=f"{c.file_name} ({c.language})")
-            for c in code_artifacts[:2]
-        ]
-        slides.append(
-            SlideSpec(
-                slide_id="s4_code_compare",
-                layout="code_compare",
-                title=("Code" if len(blocks) == 1 else "Compare the code") if ai_code else "Live Code Comparison (Python vs C++)",
-                code_blocks=blocks,
-                speaker_notes="Written by AI and not run: read it first, then ask for a prediction before running."
-                if ai_code else "Pause for pre-execution prediction before running either implementation.",
-                shareable_notes="" if ai_code else "Both implementations share the exact same input/output contract for Complexity Studio.",
-                presenter_cues=[PresenterCueSpec("switch_to_code", code_artifacts[0].project_rel_path, "Run minimal input")],
-            )
-        )
+        slides.append(code_slide(code_artifacts))
 
     scaling = None if drafted else scaling_profile(lesson.topic)
     if scaling:
@@ -458,19 +475,7 @@ def build_deck_spec(
         )
 
     for number, p in enumerate(lesson.polls[: 2 if drafted else 1], start=1):
-        slides.append(
-            SlideSpec(
-                slide_id="s6_poll" if number == 1 else f"s6_poll_{number}",
-                layout="poll",
-                title="Misconception Check (ConcepTest)",
-                subtitle=p.question,
-                bullets=list(p.options[:4]),
-                builds=list(p.options[:4]),
-                speaker_notes=f"Mazur rule: <30% reteach lower tier; 30-70% peer defense + re-poll; >70% debrief ({p.correct_option}).",
-                shareable_notes=f"Question: {p.question}\nExplanation: {p.explanation}",
-                presenter_cues=[PresenterCueSpec("start_poll", p.id, "Open Classroom Share poll")],
-            )
-        )
+        slides.append(poll_slide(p, number))
 
     # Hidden instructor backup slide (Spec §4.6)
     slides.append(
@@ -625,12 +630,17 @@ def render_lesson_markdown(lesson: LessonPlanSpec, sources: List[ResearchSource]
 
 
 def write_code_artifacts(
-    project_root: Path, artifacts: List[CodeArtifactSpec], kept: Optional[List[str]] = None
+    project_root: Path,
+    artifacts: List[CodeArtifactSpec],
+    kept: Optional[List[str]] = None,
+    previous: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Path]:
     """Write generated code and tests atomically inside the project (never auto-executed).
 
     A file already in the project with different contents is the teacher's work (or an
     edited earlier demo): it is never overwritten. Its project path is added to ``kept``.
+    ``previous`` maps a path to what ReplSlide last wrote there, so its own untouched files
+    can be replaced.
     """
     written: Dict[str, Path] = {}
     root = Path(project_root)
@@ -642,7 +652,8 @@ def write_code_artifacts(
                 same = dest.read_text(encoding="utf-8") == text
             except (OSError, UnicodeDecodeError):
                 same = False
-            if not same:
+            ours = (previous or {}).get(rel)
+            if not same and (ours is None or dest.read_text(encoding="utf-8", errors="replace") != ours):
                 if kept is not None:
                     kept.append(rel)
                 return
