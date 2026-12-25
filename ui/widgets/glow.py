@@ -113,9 +113,11 @@ class SlideLight(QObject):
             self.enabled = bool(on)
             self.changed.emit()
 
-    def set_slide(self, path: str) -> None:
-        """Take the colour of this slide picture; an empty or unreadable path gives neutral light."""
+    def set_slide(self, path: str, colour: Optional[QColor] = None) -> None:
+        """Take the colour of this slide picture, or else ``colour``; with neither the light is neutral."""
         self._slide = self._colour_of(path)
+        if self._slide is None and colour is not None:
+            self._slide = (colour.red(), colour.green(), colour.blue())
         goal = self._look()
         if goal == self._goal:
             return

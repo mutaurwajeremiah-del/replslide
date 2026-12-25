@@ -36,7 +36,10 @@ def _double_click(widget, pos: QPointF) -> None:
 def _home() -> HomeView:
     home = HomeView(ThemeTokens.load(Path("design/design_tokens.json")))
     home.resize(1200, 800)
-    home.set_recents([RecentEntry(path="C:/lectures/algo", name="Algorithm Lab", last_opened_utc="2026-12-09")])
+    home.set_recents([
+        RecentEntry(path="C:/lectures/last", name="Last Lesson", last_opened_utc="2026-12-10"),  # shown large
+        RecentEntry(path="C:/lectures/algo", name="Algorithm Lab", last_opened_utc="2026-12-09"),
+    ])
     home.show()
     return home
 

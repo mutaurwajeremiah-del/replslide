@@ -277,11 +277,16 @@ def chip(parent: QWidget, text: str, kind: str = "chip") -> QLabel:
     return lbl
 
 
+def set_object_name(w: QWidget, name: str) -> None:
+    """Give a widget another style from the stylesheet, at once."""
+    if w.objectName() != name:
+        w.setObjectName(name)
+        w.style().unpolish(w)
+        w.style().polish(w)
+
+
 def set_chip_kind(lbl: QLabel, kind: str) -> None:
-    if lbl.objectName() != kind:
-        lbl.setObjectName(kind)
-        lbl.style().unpolish(lbl)
-        lbl.style().polish(lbl)
+    set_object_name(lbl, kind)
 
 
 def repolish(widgets: Iterable[QWidget]) -> None:

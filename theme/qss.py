@@ -103,7 +103,7 @@ def build_qss(
 QMainWindow, QDialog, QLabel, QPushButton, QToolButton, QMenuBar, QMenu,
 QTabBar, QComboBox, QSpinBox, QDoubleSpinBox, QCheckBox, QRadioButton,
 QGroupBox, QStatusBar, QToolTip, QListWidget, QListView, QTreeView,
-QTableView, QHeaderView, QLineEdit {{
+QTableView, QHeaderView, QLineEdit, QFrame#activityRail QAbstractButton {{
     {font_decl}
     font-size: {body}px;
 }}
@@ -119,7 +119,7 @@ QDialog {{ background: {c('bg')}; color: {c('text')}; }}
 QWidget#homeView, QWidget#workspacePage {{ background: transparent; }}  /* the window paints the backdrop */
 QWidget#workbenchPane, QWidget#stagePane, QWidget#bottomPanel {{ background: transparent; }}
 QFrame#chromeBar, QFrame#commandRow {{ background: transparent; border: none; }}
-QFrame#activityRail {{ background: {chrome_bg}; border: none; }}
+QFrame#activityRail {{ background: transparent; border: none; }}
 QFrame#studioSidebar {{ background: {c('bg')}; border: none; }}
 QFrame#explorerSidebar {{ background: transparent; border: none; }}
 QFrame#onboardingFormPane {{ background: {c('bg')}; border: none; }}
@@ -550,17 +550,20 @@ QPushButton:focus:!hover, QToolButton:focus:!hover {{ border: 2px solid {c('acce
 QTabBar:focus, QTableView:focus, QTreeView:focus {{ outline: none; }}
 
 /* ---------- v2.0 welcome screen (spec 2.1 / 2.2) ---------- */
-QWidget#welcomeZoneHolder {{ background: {chrome_bg}; }}
-QScrollArea#welcomeScroll, QWidget#welcomeBody, QScrollArea#newRowScroll, QWidget#newRow, QWidget#newRowViewport,
-QWidget#welcomeViewport, QWidget#templateGrid, QWidget#readinessDetails {{ background: transparent; border: none; }}
-QLabel#welcomeGreeting {{ color: {c('text')}; font-size: {greeting}px; font-weight: 600; }}
-QFrame#railDivider {{ background: {c('border')}; border: none; }}
-QToolButton#sectionToggle {{ color: {c('text')}; background: transparent; border: none; border-radius: {r_sm}px; padding: 2px 8px 2px 2px; font-size: {section}px; font-weight: 600; }}
-QToolButton#sectionToggle:hover {{ background: {hover_bg}; }}
-QListWidget#projectsList {{ background: transparent; border: none; outline: none; }}
-QListWidget#projectsList::item {{ border-radius: {r_sm}px; margin: 0 2px; padding: 0; min-height: 0; }}
-QListWidget#projectsList::item:hover {{ background: {hover_bg}; }}
-QListWidget#projectsList::item:selected {{ background: {selected_bg}; }}
+QScrollArea#welcomeScroll, QWidget#welcomeBody, QWidget#welcomeViewport, QWidget#homeColumn, QWidget#homePages,
+QWidget#templateGrid, QWidget#readinessDetails {{ background: transparent; border: none; }}
+QLineEdit#homeSearch {{ background: {c('surface')}; }}
+QLabel#homeLine {{ color: {c('text-muted')}; font-size: {section}px; }}
+QListWidget#projectsList {{ background: transparent; border: none; outline: none; padding: 0; font-size: {body}px; }}
+QListWidget#projectsList::item {{ margin: 0; padding: 0; min-height: 0; }}
+QPushButton[tall="true"] {{ min-height: {h + 2}px; border-radius: {h // 2 + 2}px; }}
+QFrame#templateCard {{ background: {c('surface')}; border: none; border-radius: 18px; }}
+QPushButton#templateRow {{ background: transparent; color: {c('text-muted')}; text-align: left; padding: 0 12px; }}
+QPushButton#templateRow:hover {{ background: {hover_bg}; color: {c('text')}; }}
+QPushButton#cardTitleButton, QPushButton#cardLineButton {{ background: transparent; border: none; border-radius: 4px; padding: 0; min-height: 0; text-align: left; }}
+QPushButton#cardTitleButton {{ color: {c('text')}; font-size: 14px; font-weight: 500; }}
+QPushButton#cardLineButton {{ color: {c('text-muted')}; font-size: 12px; font-weight: 400; }}
+QPushButton#cardTitleButton:hover, QPushButton#cardLineButton:hover {{ text-decoration: underline; color: {c('text')}; }}
 QLabel#resolvedPath {{ color: {c('text')}; font-size: {sub}px; }}
 QLabel#resolvedPath[state="error"] {{ color: {c('error')}; }}
 
@@ -664,8 +667,6 @@ QFrame#runSplit QToolButton#runSplitChevron:focus,
 QFrame#runSplit QToolButton#runSplitChevron:focus:hover,
 QFrame#segmented QToolButton:focus,
 QFrame#segmented QToolButton:focus:hover,
-QToolButton#sectionToggle:focus,
-QToolButton#sectionToggle:focus:hover,
 QToolButton#ribbonButton:focus,
 QToolButton#ribbonButton:focus:hover,
 QToolButton#ribbonButtonLarge:focus,

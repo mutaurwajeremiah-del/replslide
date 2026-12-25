@@ -11,6 +11,7 @@ import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
+from core.pathsafe import normalize_for_compare
 from core.xmltext import xml_escape
 
 from application.autosave_service import AutosaveService
@@ -54,6 +55,7 @@ from application.complexity_service import run_study, study_failure_reason
 from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode, looks_like_api_key
 from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
+from application.lesson_preview import LessonPreview, read_preview
 from application.lesson_packager import PackageOptions, SlideInfo
 from application.lesson_template_service import LessonTemplateService
 from application.student_work_page import STUDENT_WORK_JS
@@ -1263,6 +1265,16 @@ class WorkspaceController:
 
     def recent_projects(self) -> list[RecentEntry]:
         return self.recents.entries()
+
+    def lesson_previews(self, more: Sequence[RecentEntry] = ()) -> dict[str, LessonPreview]:
+        """What Home shows of each recent lesson and of ``more``, read without opening them."""
+        root = self.projects.root
+        out: dict[str, LessonPreview] = {}
+        for entry in (*self.recents.entries(), *more):
+            if not entry.missing and entry.path not in out:
+                is_open = root is not None and normalize_for_compare(entry.path) == normalize_for_compare(str(root))
+                out[entry.path] = read_preview(Path(entry.path), slide=self._last_slide_seen if is_open else None)
+        return out
 
     def remove_recent_project(self, path: str) -> None:
         self.recents.remove(path)

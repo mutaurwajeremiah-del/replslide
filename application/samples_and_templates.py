@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from contracts.commands import ProjectSpec
 from core.atomicio import atomic_write_text
+from core.recents import RecentEntry
 from domain.cues import Cue, CueKind
 from domain.whiteboard import ShapeItem, Stroke, TextItem, WhiteboardDoc, save_board
 from infrastructure.persistence.atomic_file_store import AtomicFileStore
@@ -775,6 +776,21 @@ def seed_samples_once(controller: "WorkspaceController", samples_dir: Path) -> l
             controller.recents.add(str(root), info.display_name)
     controller.settings.set("general.samples_seeded", True)
     return list(reversed(created))
+
+
+def sample_entries(samples_dir: Path) -> list[RecentEntry]:
+    """The three samples as Home lists them, also when their folders were deleted."""
+    return [RecentEntry(str(samples_dir / info.folder_name), info.display_name, "") for info in SAMPLE_PROJECTS]
+
+
+def restore_sample(controller: "WorkspaceController", path: Path) -> bool:
+    """Make one deleted sample again. Nothing that exists is touched."""
+    info = next((i for i in SAMPLE_PROJECTS if i.folder_name == path.name), None)
+    if info is None or path.exists():
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _populate_sample(info.id, path.parent, controller.projects._repo)
+    return True
 
 
 def restore_missing_samples(controller: "WorkspaceController", samples_dir: Path) -> list[Path]:

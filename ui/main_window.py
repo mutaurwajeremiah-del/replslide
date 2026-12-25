@@ -498,6 +498,8 @@ class MainWindow(QMainWindow):
 
     def _build_central_shell(self) -> None:
         self.slide_light = SlideLight(self)
+        self._samples_root: Optional[Path] = None  # another place for the samples than Documents
+        self._present_when_ready: Optional[Path] = None  # Home's Present, waiting for the slides
         self.backdrop = install_backdrop(self, self.slide_light, lights=ONE_CORNER)  # starts on Home
         container = QWidget(self)
         cl = QVBoxLayout(container)
@@ -1181,9 +1183,14 @@ class MainWindow(QMainWindow):
         self.home_view.template_requested.connect(self._open_new_project_from_template)
         self.home_view.reveal_requested.connect(self._reveal_project_folder)
         self.home_view.pin_toggled.connect(self._set_project_pinned)
-        self.home_view.new_collapsed_changed.connect(
-            lambda collapsed: self.controller.settings.set("general.welcome_new_collapsed", bool(collapsed))
+        self.home_view.menu_collapsed_changed.connect(
+            lambda collapsed: self.controller.settings.set("general.home_menu_collapsed", bool(collapsed))
         )
+        self.home_view.present_requested.connect(self._present_from_home)
+        self.home_view.new_course_requested.connect(lambda: self.execute_command("file.new_course"))
+        self.home_view.open_course_requested.connect(lambda: self.execute_command("file.open_course"))
+        self.home_view.shortcuts_requested.connect(lambda: self.execute_command("view.keyboard_shortcuts"))
+        self.home_view.cover_changed.connect(self._refresh_light)
         self.home_view.copy_report_requested.connect(lambda: self.execute_command("tools.diagnostic_report"))
 
         # Workbench signals
@@ -1829,8 +1836,9 @@ class MainWindow(QMainWindow):
 
     def _on_presentation_state(self, state: PresentationViewState) -> None:
         self.stage.apply_state(state)
-        shown = next((sl for sl in state.slides if sl.index == state.slide_index), None)
-        self.slide_light.set_slide((shown.thumbnail_path if shown else "") or "")
+        self._refresh_light()
+        if self._present_when_ready is not None:
+            self._present_if_ready()
         running = state.session_state is SessionState.RUNNING
         was_running = getattr(self, "_show_was_running", False)
         self._show_was_running = running
@@ -2990,13 +2998,16 @@ class MainWindow(QMainWindow):
     # -- Project, File, & Dialog Operations -------------------------------
 
     def _refresh_home_data(self) -> None:
-        from application.samples_and_templates import is_sample_project_path
+        from application.samples_and_templates import is_sample_project_path, sample_entries
 
         entries = self.controller.recent_projects()
+        samples = sample_entries(self._samples_dir()) if self.controller.settings.get("general.samples_seeded") else []
         settings = self.controller.settings
         self.home_view.set_pinned([str(p) for p in (settings.get("general.pinned_projects") or ())])
         self.home_view.set_sample_paths([e.path for e in entries if not e.missing and is_sample_project_path(e.path)])
-        self.home_view.set_new_collapsed(bool(settings.get("general.welcome_new_collapsed")))
+        self.home_view.set_menu_collapsed(bool(settings.get("general.home_menu_collapsed")))
+        self.home_view.set_previews(self.controller.lesson_previews(samples))
+        self.home_view.set_sample_lessons(samples)
         self.home_view.set_recents(entries)
         self.home_view.set_environment(self.controller.environment_view())
         self.home_view.set_math_tools(self.controller.math_tools_view())
@@ -3004,19 +3015,28 @@ class MainWindow(QMainWindow):
     # -- v2.0 welcome screen actions ---------------------------------------
 
     def _samples_dir(self) -> Path:
-        return Path.home() / "Documents" / "ReplSlide Projects" / "Samples"
+        return self._samples_root or Path.home() / "Documents" / "ReplSlide Projects" / "Samples"
 
     def seed_sample_projects(self, samples_dir: Optional[Path] = None) -> list[Path]:
         """First run only: copy the 3 sample projects in. Never overwrites, never re-creates."""
         from application.samples_and_templates import seed_samples_once
 
+        self._samples_root = samples_dir or self._samples_root
         try:
-            created = seed_samples_once(self.controller, samples_dir or self._samples_dir())
+            created = seed_samples_once(self.controller, self._samples_dir())
         except (OSError, AppError) as exc:
             logging.getLogger(__name__).warning("Could not seed sample projects: %s", exc)
             return []
         self._refresh_home_data()
         return created
+
+    def _restore_one_sample(self, path: Path) -> None:
+        from application.samples_and_templates import restore_sample
+
+        try:
+            restore_sample(self.controller, path)
+        except (OSError, AppError) as exc:
+            logging.getLogger(__name__).warning("Could not make the sample again: %s", exc)
 
     def _restore_sample_projects(self) -> None:
         from application.samples_and_templates import restore_missing_samples
@@ -3064,6 +3084,7 @@ class MainWindow(QMainWindow):
 
     def _on_page_changed(self, index: int) -> None:
         self.backdrop.set_lights(BACKDROP if index == 1 else ONE_CORNER)
+        self._refresh_light()
         on_home = index == 0
         on_workspace = index == 1
         # Spec 2.1 / 2.10: studio chrome status bar shows only in the Workspace (not Welcome or full-window AI Studio).
@@ -3184,6 +3205,8 @@ class MainWindow(QMainWindow):
 
     def _open_recent_path(self, path_str: str) -> None:
         p = Path(path_str)
+        if not p.exists() and p.parent == self._samples_dir():
+            self._restore_one_sample(p)
         if not p.is_dir():
             resp = QMessageBox.question(
                 self,
@@ -3194,6 +3217,33 @@ class MainWindow(QMainWindow):
                 self._remove_recent_path(path_str)
             return
         self._open_project_folder(p)
+
+    def _present_from_home(self, path_str: str) -> None:
+        """Home's Present: open the lesson, then start the show from the slide it was left on."""
+        self._open_recent_path(path_str)
+        root = self.controller.projects.root
+        if self.pages.currentIndex() == 1 and root is not None and Path(path_str).resolve() == root.resolve():
+            self._present_when_ready = root
+            self._present_if_ready()
+
+    def _present_if_ready(self) -> None:
+        if self.controller.projects.root != self._present_when_ready:
+            self._present_when_ready = None  # another lesson was opened meanwhile
+            return
+        state = self.controller.presentation.view_state()
+        if state.session_state is SessionState.READY and state.slide_count > 0:
+            self._present_when_ready = None
+            # After this event, so the lesson has gone back to its last slide first.
+            QTimer.singleShot(0, lambda: self.execute_command("present.start_current"))
+
+    def _refresh_light(self) -> None:
+        """The soft light follows the slide on screen, or on Home the lesson shown large."""
+        if self.pages.currentIndex() == 0:
+            self.slide_light.set_slide(*self.home_view.cover_light())
+            return
+        state = self.controller.presentation.view_state()
+        shown = next((sl for sl in state.slides if sl.index == state.slide_index), None)
+        self.slide_light.set_slide((shown.thumbnail_path if shown else "") or "")
 
     def _remove_recent_path(self, path_str: str) -> None:
         self.controller.remove_recent_project(path_str)

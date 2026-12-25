@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 import logging
 import threading
 from contextlib import contextmanager
@@ -11,6 +10,7 @@ from typing import Callable, Mapping, Optional, Tuple
 from application.backend_selector import plan_mode_switch
 from application.keep_awake import KeepAwake
 from application.presenter_timer import PresenterTimer
+from application.slide_cache import slide_folder
 from contracts.enums import (
     BackendMode,
     BlankKind,
@@ -733,8 +733,7 @@ class PresentationService:
             or not self._supports(CapabilityName.SLIDE_THUMBNAILS)
         ):
             return None
-        deck_key = hashlib.sha256(str(self._deck_path.resolve()).encode("utf-8")).hexdigest()[:12]
-        dest = self._cache_dir / "thumbs" / deck_key / f"slide_{slide:03d}.png"
+        dest = slide_folder(self._cache_dir, self._deck_path) / f"slide_{slide:03d}.png"
         try:
             if not dest.is_file():
                 self._backend.thumbnail(slide, 640, 360, dest)
@@ -918,8 +917,7 @@ class PresentationService:
             except Exception:
                 titles = ()
 
-        deck_key = hashlib.sha256(str(deck_path.resolve()).encode("utf-8")).hexdigest()[:12]
-        thumbs_root = (cache_dir / "thumbs" / deck_key) if cache_dir is not None else None
+        thumbs_root = slide_folder(cache_dir, deck_path) if cache_dir is not None else None
 
         built: list[SlideSummary] = []
         for idx in range(1, info.slide_count + 1):
@@ -981,12 +979,8 @@ class PresentationService:
         idx = self._snap.slide
         cur = self._slides[idx - 1]
         if self._backend.mode in (BackendMode.COM_STILLS, BackendMode.LIBREOFFICE_PDF):
-            deck_key = (
-                hashlib.sha256(str(self._deck_path.resolve()).encode("utf-8")).hexdigest()[:12]
-                if self._deck_path is not None
-                else "deck"
-            )
-            hi_dest = self._cache_dir / "stills" / deck_key / f"slide_{idx:03d}_hd.png"
+            deck = self._deck_path or Path("deck")
+            hi_dest = slide_folder(self._cache_dir, deck, "stills") / f"slide_{idx:03d}_hd.png"
             try:
                 if not hi_dest.is_file():
                     self._backend.thumbnail(idx, 1280, 720, hi_dest)

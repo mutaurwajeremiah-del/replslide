@@ -268,6 +268,27 @@ def show_slide_pictures(win, folder: Path, current: int = 2) -> None:
     win.slide_light.finish()
 
 
+def show_lessons_on_home(win, slides: Path | None) -> None:
+    """Fill Home with made-up lessons, the first one with a slide picture."""
+    from datetime import datetime, timedelta, timezone
+
+    from application.lesson_preview import LessonPreview
+    from core.recents import RecentEntry
+
+    names = (("Sorting_Algorithms", "C", 0), ("Searching and Hashing", "C", 1), ("Recursion with Trees", "Python", 8), ("Limits and Continuity", "Notes", 14))
+    now = datetime.now(timezone.utc)
+    pictures = sorted(slides.glob("*.png")) if slides is not None else []
+    previews = {f"C:/lessons/{n}": LessonPreview(0, "", kind, kind != "Notes") for n, kind, _d in names}
+    if pictures:
+        previews["C:/lessons/Sorting_Algorithms"] = LessonPreview(2, str(pictures[min(1, len(pictures) - 1)]), "C", True)
+    win.home_view.set_sample_lessons(())
+    win.home_view.set_sample_paths(())
+    win.home_view.set_previews(previews)
+    win.home_view.set_recents([RecentEntry(f"C:/lessons/{n}", n, (now - timedelta(days=d)).isoformat()) for n, _k, d in names])
+    win.home_view.recents_list.stagger(())
+    win.slide_light.finish()
+
+
 def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...] = (), size: tuple[int, int] = (1366, 768),
                     settings: dict[str, object] | None = None, slides: Path | None = None) -> list[Path]:
     """Picture every window of the app, each opened by the command a teacher would use."""
@@ -334,8 +355,28 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
             wait(300)
             win.seed_sample_projects(base / "Samples")
             wait(300)
-            if wanted("home"):
-                save(win, "home")
+            if any(wanted(n) for n in ("home", "home_first_start", "home_menu_closed", "home_templates", "home_empty")):
+                if wanted("home_first_start"):
+                    win.home_view.recents_list.stagger(())
+                    save(win, "home_first_start")
+                show_lessons_on_home(win, slides)
+                wait(400)
+                if wanted("home"):
+                    save(win, "home")
+                if wanted("home_menu_closed"):
+                    win.home_view.set_menu_collapsed(True)
+                    wait(100)
+                    save(win, "home_menu_closed")
+                    win.home_view.set_menu_collapsed(False)
+                if wanted("home_templates"):
+                    win.home_view.pages.setCurrentIndex(1)
+                    wait(100)
+                    save(win, "home_templates")
+                    win.home_view.pages.setCurrentIndex(0)
+                if wanted("home_empty"):
+                    win.home_view.set_recents([])
+                    wait(100)
+                    save(win, "home_empty")
             if wanted("welcome"):
                 open_and_save("welcome", lambda: FirstRunNoticeDialog(boot.controller.environment_view(), parent=win).exec())
             win._open_sample_project()

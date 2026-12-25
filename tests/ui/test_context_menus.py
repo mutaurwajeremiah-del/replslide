@@ -168,16 +168,17 @@ def test_problems_row_menu(sample) -> None:
 def test_recent_item_menu(sample) -> None:
     boot, win = sample
     win._refresh_home_data()
+    win.home_view.search_edit.setText("sorting")  # the last lesson is shown large; searching lists it too
     lst = win.home_view.recents_list
     assert lst.count() >= 1
     pos = lst.visualItemRect(lst.item(0)).center()
     menu = win.context_menus.recent_menu(pos)
     labels = _labels(menu)
-    assert labels[0] == "Open" and labels[-1] == "Remove from Recent"
+    assert labels[0] == "Open" and labels[-1] == "Remove from list"
     removed: list[str] = []
     win.home_view.recent_removed.disconnect()
     win.home_view.recent_removed.connect(removed.append)
-    _action(menu, "Remove from Recent").trigger()
+    _action(menu, "Remove from list").trigger()
     assert removed == [lst.item(0).data(Qt.ItemDataRole.UserRole)]
 
 

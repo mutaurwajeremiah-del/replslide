@@ -48,7 +48,6 @@ def test_v2_tokens_radii_typography_motion_and_wcag_contrast() -> None:
     assert tokens.motion_ms("t-fast") == 120
     assert tokens.motion_ms("t-med") == 180
     assert tokens.motion_ms("t-slow") == 220
-    assert tokens.motion_ms("rail-hover-delay") == 2000
     assert tokens.effective_motion_ms("t-slow", reduced_motion=False) == 220
     assert tokens.effective_motion_ms("t-slow", reduced_motion=True) == 0
     assert tokens.press_scale() == 0.97

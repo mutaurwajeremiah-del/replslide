@@ -251,6 +251,11 @@
       }
     }
   },
+  "covers": {
+    "fills": ["#2347D9", "#0E6B57", "#6B2C7A", "#B8431C", "#0B5F7A", "#98224F", "#80560A", "#4A3AA8"],
+    "ink": "#FFFFFF",
+    "bright": "#FFD166"
+  },
   "annotation": {
     "red": "#E5252A",
     "green": "#1FA855",
@@ -364,8 +369,8 @@
     "ribbon_classic": 112,
     "ribbon_single": 44,
     "ribbon_auto_min_height": 860,
-    "rail_collapsed": 48,
-    "rail_expanded": 220,
+    "rail_collapsed": 72,
+    "rail_expanded": 200,
     "popover_row": 34,
     "explorer_default": 240,
     "toolbar": 46,
@@ -405,7 +410,6 @@
     "reduced-fade": 80,
     "shimmer": 1400,
     "spin": 700,
-    "rail-hover-delay": 2000,
     "press-scale-pct": 97,
     "panel": 180,
     "menu": 140,

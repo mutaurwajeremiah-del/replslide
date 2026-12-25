@@ -442,7 +442,7 @@ def test_motion_recipes_icon_swap_success_check_shake_skeleton_shimmer_wizard_st
     hv = HomeView(ThemeTokens.load(REPO_ROOT / "design" / "design_tokens.json"), parent=host)
     entries = [
         RecentEntry(path=str(tmp_path / f"p{i}"), name=f"Project {i}", last_opened_utc="2026-12-20T10:00:00Z")
-        for i in range(15)
+        for i in range(16)  # the first one is shown large, above the list
     ]
     hv.set_recents(entries)
     hv.show()

@@ -243,10 +243,4 @@ class ContextMenus:
         if not isinstance(path, str) or not path:
             return None
         hv.recents_list.setCurrentItem(item)
-        menu = QMenu(hv.recents_list)
-        self._local(menu, "Open", lambda: hv.recent_opened.emit(path))
-        if IS_WINDOWS:
-            self._local(menu, "Reveal in Explorer", lambda: self._reveal(path), enabled=Path(path).exists())
-        menu.addSeparator()
-        self._local(menu, "Remove from Recent", lambda: hv.recent_removed.emit(path))
-        return menu
+        return hv.project_menu(path)

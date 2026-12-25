@@ -234,6 +234,10 @@ class ThemeTokens:
                     issues.append(ContrastIssue(foreground, background, ratio, required, mode))
         return issues
 
+    def covers(self) -> dict[str, object]:
+        """Fill colours for a lesson without a slide picture, and the ink on them."""
+        return copy.deepcopy(dict(_mapping(self._data.get("covers"), "covers")))
+
     def projector(self) -> dict[str, int]:
         """Return projector code and console sizes for display callers."""
         return {

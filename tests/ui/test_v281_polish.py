@@ -205,16 +205,16 @@ def test_template_descriptions_get_two_lines() -> None:
 
 
 def test_home_icons_start_at_the_top(app) -> None:
-    from ui.home_view import ActivityRail
+    from ui.widgets.home_menu import HomeMenu
     from PySide6.QtWidgets import QWidget
 
     host = QWidget()
-    host.resize(60, 900)
-    rail = ActivityRail(host)
-    rail.resize(48, 900)
+    host.resize(200, 900)
+    rail = HomeMenu(host)
+    rail.resize(200, 900)
     host.show()
     _pump()
-    assert rail.avatar.y() < 40
+    assert rail.items["home"].y() < 60
     host.close()
     host.deleteLater()
 

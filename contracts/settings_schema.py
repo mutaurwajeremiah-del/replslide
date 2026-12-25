@@ -32,7 +32,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("general.language", "General", "Language", "en", APP, "enum", choices=("en",)),
     SettingSpec("general.samples_seeded", "General", "Built-in sample projects seeded on first run", False, APP, "bool"),
     SettingSpec("general.pinned_projects", "General", "Pinned project paths on Welcome screen", (), APP, "str_list"),
-    SettingSpec("general.welcome_new_collapsed", "General", "Collapse the New templates strip on Welcome screen", False, APP, "bool"),
+    SettingSpec("general.home_menu_collapsed", "General", "Home menu shows icons only", False, APP, "bool"),
     # Appearance
     SettingSpec("appearance.theme", "Appearance", "Theme", "system", APP, "enum", choices=("system", "light", "dark")),
     SettingSpec("appearance.accent", "Appearance", "Accent colour", "blue", APP, "enum", choices=("blue", "purple", "green", "amber", "coral", "ivory")),
