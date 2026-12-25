@@ -1,6 +1,6 @@
 """Lab editor tab strip (spec 2.6): VS Code-style tabs.
 
-* The active tab has an accent top bar and a raised surface; inactive tabs are muted (QSS).
+* Tabs are pills: grey when open, muted text when not (QSS).
 * The close × shows on hover or on the active tab; a dirty dot takes its place when the file
   has unsaved changes (and turns back into × under the pointer, as in VS Code).
 * Long names truncate in the middle; the full path is the tooltip.
@@ -85,8 +85,11 @@ class LabTabBar(QTabBar):
     def tabSizeHint(self, index: int) -> QSize:  # noqa: N802
         """Qt leaves out the gap around the close button, which cut every name ("m...c")."""
         hint = super().tabSizeHint(index)
-        needed = self.fontMetrics().horizontalAdvance(self.tabText(index)) + 52  # padding, gaps and ×
-        return QSize(min(LONGEST_TAB_W, max(hint.width() + 8, needed)), hint.height())
+        needed = self.fontMetrics().horizontalAdvance(self.tabText(index)) + 36  # padding, and the gaps Qt adds
+        button = self.close_button(index)
+        if button is not None and not button.isHidden():
+            needed += 16  # the ×
+        return QSize(min(LONGEST_TAB_W, needed), hint.height())
 
     def minimumTabSizeHint(self, index: int) -> QSize:  # noqa: N802
         """Never squeezed to "m...c": when they do not all fit, the strip scrolls instead."""
@@ -132,7 +135,12 @@ class LabTabBar(QTabBar):
             b = self.close_button(i)
             if b is None:
                 continue
-            b.setVisible(i == cur or i == self._hovered or b.dirty)
+            show = i == cur or b.dirty
+            if b.isHidden() == show:
+                b.setVisible(show)
+                b.setFixedWidth(16 if show else 0)  # Qt keeps room for a hidden button too
+                self.updateGeometry()
+                self.setIconSize(self.iconSize())  # a QTabBar lays its tabs out again only when told
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802
         idx = self.tabAt(event.position().toPoint())

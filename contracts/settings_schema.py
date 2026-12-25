@@ -42,7 +42,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("appearance.ribbon_show", "Appearance", "Show ribbon", "auto", APP, "enum", choices=("always", "tabs_only", "auto")),
     SettingSpec("appearance.bottom_panel_state", "Appearance", "Terminal panel on start", "minimised", APP, "enum", choices=("minimised", "compact", "expanded", "max")),
     SettingSpec("appearance.file_list", "Appearance", "File list beside the code", "auto", APP, "enum", choices=("auto", "open", "closed")),
-    SettingSpec("appearance.file_list_width", "Appearance", "File list width (px)", 230, APP, "int", minimum=180, maximum=700),
+    SettingSpec("appearance.file_list_width", "Appearance", "File list width (px)", 196, APP, "int", minimum=180, maximum=700),
     SettingSpec("appearance.ui_scale", "Appearance", "UI scale override", "system", APP, "str"),
     SettingSpec("appearance.projector_preset", "Appearance", "Projector preset (apply/revert)", None, APP, "action"),
     # Editor

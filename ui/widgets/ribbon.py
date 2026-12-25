@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from typing import Callable, Mapping, Optional, Sequence
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -803,8 +803,50 @@ class _TabLabel(QToolButton):
         event.accept()
 
 
+class _SearchButton(QToolButton):
+    """Looks like a search field: icon, "Search", and its key at the right end."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("searchButton")
+        self.setText("Search")
+        self.setMinimumWidth(98)
+        self.setMaximumWidth(200)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.setAccessibleName("Open Command Palette")
+        chrome.bind_icon(self, "search", size=15)
+        self._key = QLabel(self)
+        self._key.setObjectName("searchKey")
+        self._key.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.set_shortcut("Alt+Q")
+
+    @property
+    def key_label(self) -> str:
+        return self._key.text()
+
+    def set_shortcut(self, shortcut: str) -> None:
+        self._key.setText(shortcut.replace("+", " "))
+        tip = "Search files, commands, slides and tools"
+        self.setToolTip(f"{tip} ({shortcut})" if shortcut else tip)
+        self._place_key()
+
+    def sizeHint(self) -> QSize:  # noqa: N802
+        return QSize(200, super().sizeHint().height())
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._place_key()
+
+    def _place_key(self) -> None:
+        """At the right end; it steps aside when the button is too narrow for both."""
+        self._key.adjustSize()
+        self._key.move(self.width() - self._key.width() - 13, (self.height() - self._key.height()) // 2)
+        self._key.setVisible(self.width() >= super().sizeHint().width() + self._key.width() + 13)
+
+
 class CommandRow(QFrame):
-    """File · Run ▾ · Home | Edit & View | Presentation | Tools · project name · Present · ?"""
+    """Files panel · File · tabs · Search · layout · Help · Run ▾ · Present"""
 
     tab_clicked = Signal(str)
     tab_double_clicked = Signal(str)
@@ -816,8 +858,14 @@ class CommandRow(QFrame):
         self._invoke = invoke
         btn_h = 36
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(8, 5, 8, 5)
-        lay.setSpacing(3)
+        lay.setContentsMargins(8, 7, 8, 7)
+        lay.setSpacing(1)
+        middle = Qt.AlignmentFlag.AlignVCenter
+
+        self.btn_files = self._round_button("panel-left", "File list", "Show or hide the file list (Ctrl+B)")
+        self.btn_files.setCheckable(True)
+        lay.addWidget(self.btn_files, 0, middle)
+        lay.addSpacing(7)
 
         self.btn_file = QToolButton(self)
         self.btn_file.setObjectName("commandRowFile")
@@ -825,37 +873,7 @@ class CommandRow(QFrame):
         self.btn_file.setFixedHeight(30)
         self.btn_file.setAccessibleName("File menu")
         self.btn_file.setToolTip("File")
-        lay.addWidget(self.btn_file, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        run_box = QFrame(self)
-        run_box.setObjectName("runSplit")
-        run_box.setFixedHeight(btn_h)
-        rl = QHBoxLayout(run_box)
-        rl.setContentsMargins(0, 0, 0, 0)
-        rl.setSpacing(0)
-        self._run_shortcut = "Ctrl+F5"
-        self._present_shortcut = "F5"
-        self._presenting = False
-        self.btn_run = QToolButton(run_box)
-        self.btn_run.setObjectName("runSplitMain")
-        self.btn_run.setText(f"{shell_labels.RUN_PROGRAM_LABEL} ({self._run_shortcut})")
-        self.btn_run.setFixedHeight(btn_h)
-        self.btn_run.setAccessibleName(shell_labels.RUN_PROGRAM_LABEL)
-        self.btn_run.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        chrome.bind_icon(self.btn_run, "play", role="success", size=14)
-        self._run_active = False
-        self.btn_run.clicked.connect(lambda: self._invoke("run.stop" if self._run_active else "run.run"))
-        self.btn_run_menu = QToolButton(run_box)
-        self.btn_run_menu.setObjectName("runSplitChevron")
-        self.btn_run_menu.setFixedHeight(btn_h)
-        self.btn_run_menu.setMinimumWidth(26)
-        self.btn_run_menu.setAccessibleName("Run options")
-        self.btn_run_menu.setToolTip("Run options")
-        chrome.bind_icon(self.btn_run_menu, "chevron-down", size=12)
-        rl.addWidget(self.btn_run, 0, Qt.AlignmentFlag.AlignVCenter)
-        rl.addWidget(self.btn_run_menu, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addWidget(run_box, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addSpacing(8)
+        lay.addWidget(self.btn_file, 0, middle)
 
         self.tab_group = QButtonGroup(self)
         self.tab_group.setExclusive(True)
@@ -872,55 +890,85 @@ class CommandRow(QFrame):
             b.double_clicked.connect(lambda t=tab.id: self.tab_double_clicked.emit(t))
             self.tab_group.addButton(b)
             self.tab_buttons[tab.id] = b
-            lay.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
+            lay.addWidget(b, 0, middle)
         lay.addStretch(1)
 
         self.lbl_project = QLabel("", self)
         self.lbl_project.setObjectName("commandRowProject")
-        self.lbl_project.hide()  # Project name is displayed beside LAB / Code
+        self.lbl_project.hide()  # the project name is in the window's title
 
-        self.btn_command_palette = QToolButton(self)
-        self.btn_command_palette.setObjectName("outlineButton")
-        self._palette_full_text = "Search files, commands, slides and tools… (Alt+Q)"
-        self.btn_command_palette.setText(self._palette_full_text)
+        self.btn_command_palette = _SearchButton(self)
         self.btn_command_palette.setFixedHeight(btn_h)
-        self.btn_command_palette.setMinimumWidth(98)
-        self.btn_command_palette.setMaximumWidth(340)
-        self.btn_command_palette.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.btn_command_palette.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        chrome.bind_icon(self.btn_command_palette, "search", size=13)
-        self.btn_command_palette.setAccessibleName("Open Command Palette")
-        self.btn_command_palette.setToolTip("Search files, commands, slides and tools… (Alt+Q)")
         self.btn_command_palette.clicked.connect(lambda: self._invoke("view.command_palette"))
-        lay.addWidget(self.btn_command_palette, 1, Qt.AlignmentFlag.AlignVCenter)
-        lay.addStretch(0)
+        lay.addWidget(self.btn_command_palette, 1000, middle)
+        lay.addSpacing(5)
 
-        self.btn_present = QPushButton(f"{shell_labels.PRESENT_LESSON_LABEL} ({self._present_shortcut})", self)
+        self.btn_layout = self._round_button("layout-grid", "Layout", "Layout: which panels show, and how wide")
+        self.btn_layout.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        lay.addWidget(self.btn_layout, 0, middle)
+        lay.addSpacing(5)
+
+        self.btn_help = self._round_button("help-circle", "Help menu", "Help")
+        lay.addWidget(self.btn_help, 0, middle)
+        lay.addSpacing(5)
+
+        run_box = QFrame(self)
+        run_box.setObjectName("runSplit")
+        run_box.setFixedHeight(btn_h)
+        rl = QHBoxLayout(run_box)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(0)
+        self._run_shortcut = "Ctrl+F5"
+        self._present_shortcut = "F5"
+        self._presenting = False
+        self.btn_run = QToolButton(run_box)
+        self.btn_run.setObjectName("runSplitMain")
+        self.btn_run.setText(shell_labels.RUN_LABEL)
+        self.btn_run.setFixedHeight(btn_h)
+        self.btn_run.setAccessibleName(shell_labels.RUN_PROGRAM_LABEL)
+        self.btn_run.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        chrome.bind_icon(self.btn_run, "play", role="success", size=14)
+        self._run_active = False
+        self.btn_run.clicked.connect(lambda: self._invoke("run.stop" if self._run_active else "run.run"))
+        self.btn_run_menu = QToolButton(run_box)
+        self.btn_run_menu.setObjectName("runSplitChevron")
+        self.btn_run_menu.setFixedHeight(btn_h)
+        self.btn_run_menu.setMinimumWidth(26)
+        self.btn_run_menu.setAccessibleName("Run options")
+        self.btn_run_menu.setToolTip("Run options")
+        chrome.bind_icon(self.btn_run_menu, "chevron-down", size=12)
+        rl.addWidget(self.btn_run, 0, middle)
+        rl.addWidget(chrome.divider(run_box))
+        rl.addWidget(self.btn_run_menu, 0, middle)
+        lay.addWidget(run_box, 0, middle)
+        lay.addSpacing(7)
+
+        self.btn_present = QPushButton(shell_labels.PRESENT_LABEL, self)
         self.btn_present.setObjectName("primaryButton")
         self.btn_present.setFixedHeight(btn_h)
         self.btn_present.setToolTip("Start slide show from the current slide (F5) · End with Esc")
         self.btn_present.setAccessibleName(shell_labels.PRESENT_LESSON_LABEL)
         self.btn_present.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         chrome.decorate(self.btn_present, "presentation", role="on-accent")
-        lay.addWidget(self.btn_present, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addSpacing(4)
-
-        self.btn_help = QToolButton(self)
-        self.btn_help.setObjectName("commandRowHelp")
-        self.btn_help.setFixedSize(32, 32)
-        self.btn_help.setAccessibleName("Help menu")
-        self.btn_help.setToolTip("Help")
-        chrome.bind_icon(self.btn_help, "help-circle", size=16)
-        lay.addWidget(self.btn_help, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addWidget(self.btn_present, 0, middle)
         from ui.widgets.shared_chrome import install_press_feedback
 
         for _b in (self.btn_file, self.btn_run, self.btn_run_menu, self.btn_present, self.btn_help):
             install_press_feedback(_b)
 
+    def _round_button(self, icon: str, name: str, tip: str) -> QToolButton:
+        b = QToolButton(self)
+        b.setObjectName("commandRowHelp")
+        b.setFixedSize(32, 32)
+        b.setAccessibleName(name)
+        b.setToolTip(tip)
+        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        chrome.bind_icon(b, icon, size=16)
+        return b
+
     def set_run_label(self, shortcut: str) -> None:
         self._run_shortcut = shortcut.strip()
-        text = f"{shell_labels.RUN_PROGRAM_LABEL} ({self._run_shortcut})" if self._run_shortcut else shell_labels.RUN_PROGRAM_LABEL
-        self.btn_run.setText(text)
+        self.btn_run.setText(shell_labels.RUN_LABEL)
         self.btn_run.setAccessibleName(shell_labels.RUN_PROGRAM_LABEL)
 
     def set_run_active(self, running: bool) -> None:
@@ -946,38 +994,21 @@ class CommandRow(QFrame):
             self.btn_present.setText("End Show")
             self.btn_present.setAccessibleName("End slide show")
         else:
-            text = (
-                f"{shell_labels.PRESENT_LESSON_LABEL} ({self._present_shortcut})"
-                if self._present_shortcut
-                else shell_labels.PRESENT_LESSON_LABEL
-            )
-            self.btn_present.setText(text)
+            self.btn_present.setText(shell_labels.PRESENT_LABEL)
             self.btn_present.setAccessibleName(shell_labels.PRESENT_LESSON_LABEL)
 
     def focusable_order(self) -> list[QWidget]:
         return [
+            self.btn_files,
             self.btn_file,
-            self.btn_run,
             *self.tab_buttons.values(),
             self.btn_command_palette,
-            self.btn_present,
+            self.btn_layout,
             self.btn_help,
+            self.btn_run,
+            self.btn_run_menu,
+            self.btn_present,
         ]
-
-    def resizeEvent(self, event) -> None:  # noqa: N802
-        super().resizeEvent(event)
-        self._fit_palette_text()
-
-    def _fit_palette_text(self) -> None:
-        """The longest wording that fits; Qt would cut a long one in the middle ("co…ands")."""
-        btn = self.btn_command_palette
-        fm = btn.fontMetrics()
-        around = btn.sizeHint().width() - fm.horizontalAdvance(btn.text())  # icon, gap and padding
-        avail = btn.width() - around
-        texts = (self._palette_full_text, "Search files and commands (Alt+Q)", "Search (Alt+Q)", "Search")
-        fitting = next((t for t in texts if fm.horizontalAdvance(t) <= avail), texts[-1])
-        if btn.text() != fitting:
-            btn.setText(fitting)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802
         """Left/Right move between the command row's controls once F10 has put focus here."""
@@ -1054,40 +1085,8 @@ class WorkspaceChrome(QWidget):
         self.utility_row = QFrame(self)
         self.utility_row.setObjectName("utilityRow")
         self.utility_row.setFixedHeight(30)
-        ul = QHBoxLayout(self.utility_row)
-        ul.setContentsMargins(10, 2, 10, 2)
-        ul.setSpacing(8)
-        self._utility_left = QHBoxLayout()
-        self._utility_left.setContentsMargins(0, 0, 0, 0)
-        self._utility_left.setSpacing(6)
-        self._utility_right = QHBoxLayout()
-        self._utility_right.setContentsMargins(0, 0, 0, 0)
-        self._utility_right.setSpacing(8)
-        ul.addLayout(self._utility_left)
-        ul.addStretch(1)
-        ul.addLayout(self._utility_right)
         self.utility_row.hide()
         lay.addWidget(self.utility_row)
-
-        self.btn_toolchain_chip = QToolButton(self.utility_row)
-        self.btn_toolchain_chip.setObjectName("chip")
-        self.btn_toolchain_chip.setAutoRaise(True)
-        self.btn_toolchain_chip.setFixedHeight(24)
-        self.btn_toolchain_chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.btn_toolchain_chip.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.btn_toolchain_chip.setText(shell_labels.NO_COMPILER_LABEL)
-        self.btn_toolchain_chip.setAccessibleName("Active compiler or interpreter")
-        self.btn_toolchain_chip.setToolTip("Select C/C++ compiler or Python interpreter")
-        chrome.bind_icon(self.btn_toolchain_chip, "cpu", size=12)
-        self.btn_toolchain_chip.clicked.connect(lambda: self._invoke("run.select_toolchain"))
-        self.mount_utility_right(self.btn_toolchain_chip)
-
-        self.lbl_projector_chip = QLabel(shell_labels.NO_PROJECTOR_LABEL, self.utility_row)
-        self.lbl_projector_chip.setObjectName("chip")
-        self.lbl_projector_chip.setFixedHeight(24)
-        self.lbl_projector_chip.setAccessibleName("Projector connection status")
-        self.lbl_projector_chip.setToolTip("External display / projector status")
-        self.mount_utility_right(self.lbl_projector_chip)
 
         self.card_holder = QWidget(self)
         self.card_holder.setObjectName("ribbonCardHolder")
@@ -1184,6 +1183,7 @@ class WorkspaceChrome(QWidget):
             b.set_shortcut_text(self._shortcuts.get(b.command_id, ""))
         run_sc = self._shortcuts.get("run.run", "Ctrl+F5")
         present_sc = self._shortcuts.get("present.start", "F5")
+        self.command_row.btn_command_palette.set_shortcut(self._shortcuts.get("view.command_palette", "Alt+Q"))
         if not getattr(self, "_key_tips_on", False):
             self.command_row.set_run_label(run_sc)
             self.command_row.set_present_label(self.command_row._presenting, present_sc)
@@ -1191,53 +1191,11 @@ class WorkspaceChrome(QWidget):
             command_tooltip("run.run", shell_labels.RUN_PROGRAM_LABEL, run_sc)
         )
 
-    def set_toolchain_chip(self, text: str, ok: bool, tooltip: str = "") -> None:
-        """Update the live compiler/interpreter status chip on the utility row."""
-        obj = "chipSuccess" if ok else "chipWarning"
-        if self.btn_toolchain_chip.text() != text:
-            self.btn_toolchain_chip.setText(text)
-        self.btn_toolchain_chip.setToolTip(tooltip or f"{text} — click to change compiler or interpreter")
-        chrome.bind_icon(
-            self.btn_toolchain_chip,
-            "check" if ok else "alert-triangle",
-            role="success" if ok else "warning",
-            size=12,
-        )
-        if self.btn_toolchain_chip.objectName() != obj:
-            self.btn_toolchain_chip.setObjectName(obj)
-            self.btn_toolchain_chip.style().unpolish(self.btn_toolchain_chip)
-            self.btn_toolchain_chip.style().polish(self.btn_toolchain_chip)
-            self.btn_toolchain_chip.update()
-
-    def set_projector_chip(self, text: str, connected: bool, tooltip: str = "") -> None:
-        """Update the live projector connection chip on the utility row."""
-        obj = "chipLive" if connected else "chip"
-        if self.lbl_projector_chip.text() != text:
-            self.lbl_projector_chip.setText(text)
-        self.lbl_projector_chip.setToolTip(tooltip or text)
-        if self.lbl_projector_chip.objectName() != obj:
-            self.lbl_projector_chip.setObjectName(obj)
-            self.lbl_projector_chip.style().unpolish(self.lbl_projector_chip)
-            self.lbl_projector_chip.style().polish(self.lbl_projector_chip)
-            self.lbl_projector_chip.update()
-
     def set_key_tips(self, on: bool) -> None:
         """Toggle Office-style Alt key-tip labels on command row buttons."""
         self._key_tips_on = bool(on)
-        run_plain = (
-            f"{shell_labels.RUN_PROGRAM_LABEL} ({self.command_row._run_shortcut})"
-            if self.command_row._run_shortcut
-            else shell_labels.RUN_PROGRAM_LABEL
-        )
-        present_plain = (
-            "End Show"
-            if self.command_row._presenting
-            else (
-                f"{shell_labels.PRESENT_LESSON_LABEL} ({self.command_row._present_shortcut})"
-                if self.command_row._present_shortcut
-                else shell_labels.PRESENT_LESSON_LABEL
-            )
-        )
+        run_plain = shell_labels.RUN_LABEL
+        present_plain = "End Show" if self.command_row._presenting else shell_labels.PRESENT_LABEL
         tips = (
             (self.command_row.btn_file, "File", "[F] File"),
             (self.command_row.btn_run, run_plain, "[R] Run"),
@@ -1262,38 +1220,11 @@ class WorkspaceChrome(QWidget):
             b.setText(f"[{tab_hints.get(tid, '')}] {label}" if on else label)
 
     def lend_utility_row(self, height: int) -> QWidget:
-        """Empty the row under the tabs and make it ``height`` tall, for the show's small bar to
-        sit on without covering a button; 0 puts the row back as it was."""
-        lent = getattr(self, "_utility_lent", None)
-        if height and lent is None:
-            shown = [w for w in self.utility_row.findChildren(QWidget, options=Qt.FindChildOption.FindDirectChildrenOnly)
-                     if not w.isHidden()]
-            self._utility_lent = (self.utility_row.isHidden(), self.utility_row.height(), shown)
-            for w in shown:
-                w.hide()
-            self.utility_row.show()
-        if height:
-            self.utility_row.setFixedHeight(height)
-        elif lent is not None:
-            was_hidden, old, shown = lent
-            self._utility_lent = None
-            for w in shown:
-                w.show()
-            self.utility_row.setFixedHeight(old)
-            self.utility_row.setVisible(not was_hidden)
+        """Open an empty row under the tabs, ``height`` tall, for the show's small bar to sit on
+        without covering a button; 0 closes it."""
+        self.utility_row.setFixedHeight(height or 30)
+        self.utility_row.setVisible(bool(height))
         return self.utility_row
-
-    def mount_utility_left(self, widget: QWidget) -> None:
-        """Place a compact control on the left side of the workspace utility row."""
-        widget.setParent(self.utility_row)
-        self._utility_left.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.utility_row.show()
-
-    def mount_utility_right(self, widget: QWidget) -> None:
-        """Place a compact chip/control on the right side of the workspace utility row."""
-        widget.setParent(self.utility_row)
-        self._utility_right.addWidget(widget, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.utility_row.show()
 
     def host_in_group(self, tab_id: str, group_id: str, widget: QWidget, *, replace_buttons: bool = False) -> None:
         self.pages[tab_id].groups[group_id].host(widget, replace_buttons=replace_buttons)

@@ -247,8 +247,29 @@ COMMAND_WINDOWS: tuple[tuple[str, str], ...] = (
 )
 
 
+def show_slide_pictures(win, folder: Path, current: int = 2) -> None:
+    """Give the window a deck made of the pictures in ``folder`` (1.png, 2.png, ...), and a cue,
+    so slides can be pictured without starting PowerPoint."""
+    from dataclasses import replace
+
+    from contracts.enums import BackendMode, SessionState
+    from contracts.view_states import SlideSummary, TimerState
+    from domain.cues import Cue, CueKind
+
+    pictures = sorted(folder.glob("*.png"), key=lambda p: int(p.stem))
+    slides = tuple(SlideSummary(i, f"Slide {i}", thumbnail_path=str(p)) for i, p in enumerate(pictures, 1))
+    state = replace(
+        win.controller.presentation.view_state(), backend_mode=BackendMode.COM_LIVE,
+        session_state=SessionState.READY, slides=slides, slide_count=len(slides), slide_index=current,
+        current_still_path=str(pictures[current - 1]), badges=(), error=None, timer=TimerState(elapsed_s=760),
+    )
+    win.controller.cues.add(Cue(id="run", slide=current, kind=CueKind.RUN_FILE, file="src/main.c"))
+    win._on_presentation_state(state)
+    win.slide_light.finish()
+
+
 def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...] = (), size: tuple[int, int] = (1366, 768),
-                    settings: dict[str, object] | None = None) -> list[Path]:
+                    settings: dict[str, object] | None = None, slides: Path | None = None) -> list[Path]:
     """Picture every window of the app, each opened by the command a teacher would use."""
     out_dir.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
@@ -276,7 +297,8 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
         win = boot.window
         win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
         store = boot.controller.settings
-        for key, value in {"appearance.theme": theme, **(settings or {})}.items():
+        plain = {"presentation.backend_order": "outline_only"} if slides is not None else {}
+        for key, value in {"appearance.theme": theme, **plain, **(settings or {})}.items():
             store.set(key, value)
         win._apply_all_settings_and_theme()
         win.resize(*size)
@@ -313,6 +335,9 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
             win._open_sample_project()
             wait(900)
             win.toast.hide()
+            if slides is not None:
+                show_slide_pictures(win, slides)
+                wait(100)
             if wanted("main"):
                 save(win, "main")
             for name, tab in (("terminal", "terminal"), ("output", "output"), ("problems", "problems")):
@@ -360,6 +385,7 @@ def main() -> int:
     ap.add_argument("--only", default="", help="With --windows: comma-separated picture names")
     ap.add_argument("--theme", default="dark", choices=("dark", "light"))
     ap.add_argument("--size", default="1366x768", help="With --windows: main window size, such as 1024x640")
+    ap.add_argument("--slides", type=Path, help="With --windows: a folder of slide pictures (1.png, 2.png, ...) to show")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="With --windows: a setting, as JSON")
     args = ap.parse_args()
     if args.windows:
@@ -368,7 +394,8 @@ def main() -> int:
         width, height = (int(v) for v in args.size.split("x"))
         settings = {k: json.loads(v) for k, v in (item.split("=", 1) for item in args.set)}
         only = tuple(n for n in args.only.split(",") if n)
-        paths = capture_windows(Path(args.out), theme=args.theme, only=only, size=(width, height), settings=settings)
+        paths = capture_windows(Path(args.out), theme=args.theme, only=only, size=(width, height),
+                                settings=settings, slides=args.slides)
     else:
         paths = capture_all(Path(args.out))
     for p in paths:

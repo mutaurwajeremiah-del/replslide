@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QEasingCurve, QPoint, QPointF, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QFrame,
@@ -262,11 +262,16 @@ class _StageCanvas(QWidget):
         self._refresh_card()
         self.update()
 
+    @property
+    def see_through(self) -> bool:
+        """The laptop's panel shows around the slide; the students' copy has its own solid surround."""
+        return not self.on_projector
+
     def slide_viewport_rect(self) -> QRect:
         """Compute centered 16:9 letterbox rectangle in widget-local logical coordinates."""
         w = max(1, self.width())
         h = max(1, self.height())
-        margin = 0 if self.on_projector else 18 if w > 360 else 8
+        margin = 0 if self.on_projector else 14 if w > 360 else 8
         aw = max(1, w - 2 * margin)
         ah = max(1, h - 2 * margin)
         tw = aw
@@ -346,8 +351,10 @@ class _StageCanvas(QWidget):
     def _paint_temp_slide(self) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        painter.fillRect(self.rect(), self._letterbox_color)
+        if self.on_projector:
+            painter.fillRect(self.rect(), self._letterbox_color)
         target = self.slide_viewport_rect()
+        self._round_corners(painter, target)
         painter.fillRect(target, QColor(255, 255, 255))
         pm = self._temp_slide.scaled(target.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         painter.drawPixmap(target.x() + (target.width() - pm.width()) // 2, target.y() + (target.height() - pm.height()) // 2, pm)
@@ -372,14 +379,8 @@ class _StageCanvas(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        painter.fillRect(self.rect(), self._letterbox_color)
-        glow = QRadialGradient(QPointF(self.width() / 2, self.height() * 0.44), max(self.width(), self.height()) * 0.62)
-        lift = QColor(self._accent_color)
-        lift.setAlpha(34)
-        glow.setColorAt(0.0, lift)
-        glow.setColorAt(0.55, QColor(self._accent_color.red(), self._accent_color.green(), self._accent_color.blue(), 10))
-        glow.setColorAt(1.0, QColor(0, 0, 0, 0))
-        painter.fillRect(self.rect(), glow)
+        if self.on_projector:
+            painter.fillRect(self.rect(), self._letterbox_color)
 
         st = self._state
         if not st.deck_name or st.session_state is SessionState.ERROR:
@@ -431,19 +432,16 @@ class _StageCanvas(QWidget):
             )
             px = target.x() + (target.width() - scaled.width()) // 2
             py = target.y() + (target.height() - scaled.height()) // 2
-            self._paint_slide_frame(painter, QRect(px, py, scaled.width(), scaled.height()))
+            self._round_corners(painter, QRect(px, py, scaled.width(), scaled.height()))
             painter.drawPixmap(px, py, scaled)
             painter.end()
             return
 
         # Structured Slide Outline Card (Mode D or READY without exported thumbnail)
-        self._paint_slide_frame(painter, target)
         if self._prev_frame is not None and self._trans_t < 1.0:
             painter.translate(self._trans_dir * 28.0 * (1.0 - self._trans_t), 0.0)
         painter.save()
-        clip = QPainterPath()
-        clip.addRoundedRect(QRectF(target), 7, 7)
-        painter.setClipPath(clip)
+        self._round_corners(painter, target)
         painter.fillRect(target, self._surface_color)
         summary: Optional[SlideSummary] = None
         if 1 <= st.slide_index <= len(st.slides):
@@ -551,23 +549,13 @@ class _StageCanvas(QWidget):
         painter.restore()
         painter.end()
 
-    def _paint_slide_frame(self, painter: QPainter, target: QRect) -> None:
-        """Soft drop shadow and hairline border around the slide, like a projected sheet."""
+    def _round_corners(self, painter: QPainter, target: QRect) -> None:
+        """On the laptop the slide is a rounded card (as drawn); the projector shows it whole."""
         if self.on_projector:
             return
-        painter.save()
-        painter.setPen(Qt.PenStyle.NoPen)
-        for i, alpha in enumerate((34, 22, 14, 8)):
-            grow = 2 + i * 4
-            shadow = QRectF(target).adjusted(-grow, -grow + 6, grow, grow + 10)
-            painter.setBrush(QColor(0, 0, 0, alpha))
-            painter.drawRoundedRect(shadow, 9 + grow, 9 + grow)
-        border = QColor(self._text_color)
-        border.setAlpha(46)
-        painter.setPen(border)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(QRectF(target).adjusted(-0.5, -0.5, 0.5, 0.5), 7, 7)
-        painter.restore()
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(target), 16, 16)
+        painter.setClipPath(clip)
 
 
 class StagePane(QWidget):
@@ -619,16 +607,18 @@ class StagePane(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Header: STAGE / deck.pptx  [backend]  ...  sorter notes | annotate spotlight | full screen
-        self.header = chrome.PaneHeader("Stage", "No presentation", self)
+        # Header: deck name, how the slides are shown (a pill with the choices), three buttons
+        self.header = chrome.PaneHeader("No presentation", self)
         hdr = self.header
         self.lbl_deck = QLabel("Presentation Stage", hdr)
         self.lbl_deck.hide()  # accessible mirror of the full deck name (header title is elided)
 
-        # v2.1 A12 (Build File 3.2.14): say whether this is only a preview or live on the projector.
+        # v2.1 A12 (Build File 3.2.14): a red pill while students see the slides; the tooltip of the
+        # name says "only you see this" the rest of the time.
         self.lbl_projection = chrome.chip(hdr, L.STAGE_PREVIEW, "chip")
         self.lbl_projection.setToolTip(L.STAGE_PREVIEW_TIP)
         self.lbl_projection.setAccessibleName("Stage: " + L.STAGE_PREVIEW)
+        self.lbl_projection.hide()
         hdr.insert_after_title(self.lbl_projection)
         self.lbl_badges = chrome.chip(hdr, "", "chipAccent")
         self.lbl_badges.hide()
@@ -644,8 +634,8 @@ class StagePane(QWidget):
         hdr.insert_after_title(self.btn_close_temp)
 
         self.mode_combo = QComboBox(hdr)
-        self.mode_combo.setObjectName("headerCombo")
-        self.mode_combo.setFixedHeight(26)
+        self.mode_combo.setObjectName("backendPill")
+        self.mode_combo.setFixedHeight(24)
         self.mode_combo.setAccessibleName("Presentation backend mode")
         self.mode_combo.setToolTip("How slides are shown: live PowerPoint, exported slide images, or text outline")
         for text, mode, tip in (  # v2.1 A12: backend in words; Outline is approximate
@@ -657,29 +647,24 @@ class StagePane(QWidget):
             self.mode_combo.addItem(text, mode)
             self.mode_combo.setItemData(self.mode_combo.count() - 1, tip, Qt.ItemDataRole.ToolTipRole)
         self.mode_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.mode_combo.setMinimumContentsLength(10)
         self.mode_combo.currentIndexChanged.connect(self._on_mode_combo_changed)
-        hdr.add_widget(self.mode_combo)
-
-        self.btn_annot = chrome.tool_button(hdr, icon="highlighter", tip="Annotate Stage (Ctrl+Shift+M)", checkable=True)
-        self.btn_annot.setAccessibleName("Annotate stage")
-        self.btn_annot.toggled.connect(self._on_stage_annot_toggled)
-        hdr.add_widget(self.btn_annot)
+        self.mode_combo.currentIndexChanged.connect(self._fit_mode_pill)
+        hdr.insert_after_title(self.mode_combo)
 
         self.btn_spot = chrome.tool_button(hdr, icon="spotlight", tip="Stage Spotlight (Ctrl+Shift+L)", checkable=True)
         self.btn_spot.setAccessibleName("Toggle stage Spotlight")
         self.btn_spot.toggled.connect(self._on_stage_spot_toggled)
         hdr.add_widget(self.btn_spot)
 
-        self.btn_max_stage = chrome.tool_button(hdr, icon="expand", tip="Maximise Stage (Ctrl+Shift+2)")
+        self.btn_annot = chrome.tool_button(hdr, icon="highlighter", tip="Annotate Stage (Ctrl+Shift+M)", checkable=True)
+        self.btn_annot.setAccessibleName("Annotate stage")
+        self.btn_annot.toggled.connect(self._on_stage_annot_toggled)
+        hdr.add_widget(self.btn_annot)
+
+        self.btn_max_stage = chrome.tool_button(hdr, icon="maximize", tip="Maximise Stage (Ctrl+Shift+2)")
         self.btn_max_stage.setAccessibleName("Maximise Stage")
         self.btn_max_stage.clicked.connect(self.maximise_toggled.emit)
         hdr.add_widget(self.btn_max_stage)
-
-        self.btn_full_stage = chrome.tool_button(hdr, icon="maximize", tip="Open the projector, ReplSlide Stage (F11)")
-        self.btn_full_stage.setAccessibleName("Open the projector (ReplSlide Stage)")
-        self.btn_full_stage.clicked.connect(self.stage_mode_requested.emit)
-        hdr.add_widget(self.btn_full_stage)
 
         root.addWidget(hdr)
 
@@ -712,7 +697,7 @@ class StagePane(QWidget):
         self.btn_cap_close.clicked.connect(self._dismiss_cap_banner)
         cbl.addWidget(self.btn_cap_close)
         self.cap_banner.hide()
-        root.addWidget(self.cap_banner)
+        self._add_banner(root, self.cap_banner)
         # v2.1 A13 (3.1.10): why PowerPoint isn't showing the deck, and the fix.
         self.open_banner = QFrame(self)
         self.open_banner.setObjectName("bannerWarning")
@@ -733,7 +718,7 @@ class StagePane(QWidget):
         self.btn_open_close.clicked.connect(self.open_banner.hide)
         obl.addWidget(self.btn_open_close)
         self.open_banner.hide()
-        root.addWidget(self.open_banner)
+        self._add_banner(root, self.open_banner)
 
         # Canvas Host + In-Pane AnnotationOverlay
         self.canvas_host = QWidget(self)
@@ -792,28 +777,36 @@ class StagePane(QWidget):
         self.ctrl_bar.setObjectName("stageControlBar")
         self.ctrl_bar.setFixedHeight(tokens.size("stage_bar"))
         bar = QHBoxLayout(self.ctrl_bar)
-        bar.setContentsMargins(8, 0, 8, 0)
-        bar.setSpacing(4)
+        bar.setContentsMargins(7, 0, 14, 0)
+        bar.setSpacing(3)
 
-        nav_sz = max(32, tokens.size("stage_nav_button") - 4)
-        self.btn_prev = QPushButton("", self.ctrl_bar)
+        nav_sz = 32
+        self.btn_prev = QToolButton(self.ctrl_bar)
+        self.btn_prev.setObjectName("iconButton")
         self.btn_prev.setFixedSize(nav_sz, nav_sz)
         self.btn_prev.setAccessibleName("Previous animation step or slide")
         self.btn_prev.setToolTip("Previous Step (Alt+Left)")
         self.btn_prev.clicked.connect(self.prev_requested.emit)
-        chrome.decorate(self.btn_prev, "chevron-left", role="text", size=18)
+        chrome.bind_icon(self.btn_prev, "chevron-left", role="text", size=16)
         bar.addWidget(self.btn_prev)
 
         self.lbl_position = QLabel("No deck", self.ctrl_bar)
         self.lbl_position.setObjectName("positionLabel")
         self.lbl_position.setAccessibleName("Slide and animation step indicator")
-        self.lbl_position.setContentsMargins(8, 0, 4, 0)
         self.lbl_position.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Preferred)
         bar.addWidget(self.lbl_position)
+        self.btn_next = QToolButton(self.ctrl_bar)
+        self.btn_next.setObjectName("iconButton")
+        self.btn_next.setFixedSize(nav_sz, nav_sz)
+        self.btn_next.setAccessibleName("Next animation step or slide")
+        self.btn_next.setToolTip("Next Step (Alt+Right)")
+        self.btn_next.clicked.connect(self.next_requested.emit)
+        chrome.bind_icon(self.btn_next, "chevron-right", role="text", size=16)
+        bar.addWidget(self.btn_next)
         self.step_dots = StepDots(self.ctrl_bar)
         self.step_dots.step_clicked.connect(self.goto_step_requested.emit)
         bar.addWidget(self.step_dots)
-        bar.addStretch(1)
+        bar.addWidget(chrome.divider(self.ctrl_bar))
 
         self.btn_sorter = chrome.tool_button(self.ctrl_bar, icon="layout-grid", tip="Slide Sorter (Alt+S)", checkable=True)
         self.btn_sorter.setAccessibleName("Toggle slide sorter")
@@ -868,16 +861,9 @@ class StagePane(QWidget):
         self.btn_start_end.setVisible(False)
         bar.addWidget(self.btn_start_end)
 
-        self.btn_next = QPushButton("", self.ctrl_bar)
-        self.btn_next.setObjectName("primaryButton")
-        self.btn_next.setFixedSize(nav_sz, nav_sz)
-        self.btn_next.setAccessibleName("Next animation step or slide")
-        self.btn_next.setToolTip("Next Step (Alt+Right)")
-        self.btn_next.clicked.connect(self.next_requested.emit)
-        chrome.decorate(self.btn_next, "chevron-right", role="on-accent", size=18)
-        bar.addWidget(self.btn_next)
-
-        root.addWidget(self.ctrl_bar)
+        root.addSpacing(8)
+        root.addWidget(self.ctrl_bar, 0, Qt.AlignmentFlag.AlignHCenter)
+        root.addSpacing(12)
 
         # Floating Stage Annotation Palette
         self.palette_overlay = AnnotationPalette(icons, self)
@@ -885,6 +871,19 @@ class StagePane(QWidget):
         self.palette_overlay.set_anchor(self)
         self._wire_palette()
         self.stage_touch = TouchInkWatcher(self.stage_overlay, [self.canvas])
+
+    @staticmethod
+    def _add_banner(root: QVBoxLayout, banner: QFrame) -> None:
+        """In line with the slide, not across the whole panel."""
+        row = QHBoxLayout()
+        row.setContentsMargins(14, 0, 14, 0)
+        row.addWidget(banner)
+        root.addLayout(row)
+
+    def _fit_mode_pill(self, *_args) -> None:
+        """As wide as the choice shown, not as the longest one in the list."""
+        words = self.mode_combo.fontMetrics().horizontalAdvance(self.mode_combo.currentText())
+        self.mode_combo.setFixedWidth(words + 54)
 
     def _wire_palette(self) -> None:
         self.palette_overlay.tool_selected.connect(self._on_palette_tool)
@@ -972,6 +971,8 @@ class StagePane(QWidget):
         live = output is not None
         text = L.stage_live(output or "") if live else L.STAGE_PREVIEW
         self.lbl_projection.setText(text)
+        self.lbl_projection.setVisible(live)
+        self.header.lbl_title.setAccessibleDescription(text if live else L.STAGE_PREVIEW_TIP)
         self.lbl_projection.setToolTip(text if live else L.STAGE_PREVIEW_TIP)
         self.lbl_projection.setAccessibleName("Stage: " + text)
         name = "chipLive" if live else "chip"
@@ -982,7 +983,7 @@ class StagePane(QWidget):
 
     def set_maximised(self, on: bool) -> None:
         """P3-29: header button shows Restore when the Stage fills the window."""
-        chrome.set_icon_name(self.btn_max_stage, "shrink" if on else "expand")
+        chrome.set_icon_name(self.btn_max_stage, "shrink" if on else "maximize")
         self.btn_max_stage.setToolTip("Restore Split (Ctrl+Shift+2)" if on else "Maximise Stage (Ctrl+Shift+2)")
         self.btn_max_stage.setAccessibleName("Restore split layout" if on else "Maximise Stage")
 
@@ -1068,7 +1069,7 @@ class StagePane(QWidget):
                 else None
             )
             if has_deck and not running and state.slide_count > 0:
-                pos_text = f"Preview · {max(1, state.slide_index)} / {state.slide_count}"
+                pos_text = f"{max(1, state.slide_index)} of {state.slide_count}"
             else:
                 pos_text = step_label(snap, steps_supported=steps_sup, no_response=state.no_response) or (
                     "Ready" if has_deck else "No presentation"
@@ -1081,6 +1082,8 @@ class StagePane(QWidget):
                 enabled=can_nav and state.blank is BlankKind.NONE and not state.end_of_show,
             )
 
+            self.btn_black.setVisible(running)
+            self.btn_white.setVisible(running)
             self.btn_black.setEnabled(running)
             self.btn_white.setEnabled(running)
             self.btn_black.setChecked(state.blank is BlankKind.BLACK)
@@ -1120,7 +1123,7 @@ class StagePane(QWidget):
             self.cap_banner.setObjectName("bannerSuccess")
             self.lbl_cap.setText("Live PowerPoint — animations and builds play here.")
         elif st.backend_mode is BackendMode.COM_LIVE:
-            self.cap_banner.setObjectName("bannerInfo")
+            self.cap_banner.setObjectName("bannerSuccess")
             self.lbl_cap.setText("Live PowerPoint · Separate Slide Show Window")
         elif st.backend_mode is BackendMode.COM_STILLS:
             self.cap_banner.setObjectName("bannerWarning")
@@ -1144,7 +1147,7 @@ class StagePane(QWidget):
         key = {"error": "error", "warning": "warning", "success": "success"}.get(role, "accent")
         if self._icons is not None and colors.get(key):
             self.lbl_cap_icon.setPixmap(self._icons.pixmap(icon_name, colors[key], 16, self.devicePixelRatioF()))
-        dismissed = (
+        dismissed = kind == "bannerSuccess" or (  # good news is already in the header's pill
             self.lbl_cap.text() == self._cap_dismissed_text
             and kind != "bannerError"
             and not st.deck_changed_on_disk

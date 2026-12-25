@@ -23,14 +23,13 @@ class FileList(QObject):
         super().__init__(window)
         self._w = window
         wb = window.workbench
-        self.bar, self.split, self.button = wb.explorer_sidebar, wb.body_splitter, wb.btn_files
+        self.bar, self.split, self.button = wb.explorer_sidebar, wb.body_splitter, window.command_row.btn_files
         self._no_room = False  # hidden for now, the code needs the width
         self._insisted = False  # opened by hand although it is narrow: leave it open
         self._focus = False
         self._default_open = False
         self._applying = False
         self.bar.default_open_requested.connect(self._on_default_open)
-        self.bar.close_requested.connect(lambda: self.set_open(False))
         self.button.clicked.connect(lambda: self.set_open(not self.bar.isVisible()))
         self._save = QTimer(self)
         self._save.setSingleShot(True)

@@ -43,7 +43,9 @@ STUDENTS_SEE_OPTIONS: tuple[str, ...] = (
     "Slides + Whiteboard",
 )
 
+RUN_LABEL: str = "Run"
 RUN_PROGRAM_LABEL: str = "Run program"
+PRESENT_LABEL: str = "Present"
 PRESENT_LESSON_LABEL: str = "Present lesson"
 FILE_SEARCH_PLACEHOLDER: str = "Type part of a file name…"
 FILE_SEARCH_HINT: str = "Files in this lesson. Type > for commands, # for slides"
@@ -54,7 +56,7 @@ NO_JDK_LABEL: str = "No JDK found"
 NO_NODE_LABEL: str = "No Node.js found"
 CHECKING_JDK_LABEL: str = "Looking for Java…"
 CHECKING_NODE_LABEL: str = "Looking for Node.js…"
-NO_PROJECTOR_LABEL: str = "No projector"
+NO_PROJECTOR_LABEL: str = "Projector not connected"
 PAUSE_AND_PREDICT_LABEL: str = "Pause & Predict"
 WB_GROUP_DRAWING: str = "Drawing tools"
 WB_GROUP_CANVAS: str = "Canvas tools"

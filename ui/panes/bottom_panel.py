@@ -9,6 +9,7 @@ from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import QModelIndex, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QFileDialog,
     QFrame,
@@ -45,8 +46,11 @@ from domain.viz import is_viz_line
 from ui import chrome
 from ui.models.benchmark_model import SORT_ROLE, BenchmarkTableModel
 from ui.labels.workflow import (
+    PROBLEM_QUICK_FILTERS,
     PROBLEM_SECTION_COUNT_FORMAT,
+    PROBLEM_SECTION_ERRORS_WARNINGS,
     PROBLEM_SECTION_LABELS,
+    PROBLEM_SECTION_REFERENCE_DIFFERENCES,
     PROBLEM_SECTION_TOGGLE_NAME_FORMAT,
 )
 from ui.models.problems_model import ProblemsFilterProxy, ProblemsSectionModel
@@ -146,7 +150,7 @@ class BottomPanel(QWidget):
         self.header.setObjectName("tabStrip")
         self.header.setFixedHeight(tokens.size("bottom_panel_collapsed"))
         hl = QHBoxLayout(self.header)
-        hl.setContentsMargins(4, 0, 6, 0)
+        hl.setContentsMargins(8, 0, 8, 0)
         hl.setSpacing(6)
 
         self.tab_strip = QTabBar(self.header)
@@ -164,6 +168,7 @@ class BottomPanel(QWidget):
 
         self.lbl_status_chip = chrome.chip(self.header, "Idle", "chip")
         self.lbl_status_chip.setAccessibleName("Run status")
+        self.lbl_status_chip.hide()  # says something only while there is something to say
         hl.addWidget(self.lbl_status_chip)
 
         self.lbl_success_check = SuccessCheckBadge(self.header, size=16)
@@ -197,6 +202,26 @@ class BottomPanel(QWidget):
         self.lbl_problems_badge.hide()  # count is shown on the Problems tab itself
         hl.addStretch(1)
 
+        # All · Errors · Differences: one press each, over the exact choices in the Problems tab.
+        self.filter_buttons: dict[str, QToolButton] = {}
+        self._filter_group = QButtonGroup(self)
+        for key, text in PROBLEM_QUICK_FILTERS.items():
+            b = chrome.tool_button(self.header, text=text, tip=f"Problems: {text}", checkable=True)
+            b.setObjectName("panelTab")
+            b.setAccessibleName(f"Problems: {text}")
+            b.clicked.connect(lambda _c=False, k=key: self._quick_filter(k))
+            b.hide()
+            self._filter_group.addButton(b)
+            self.filter_buttons[key] = b
+            hl.addWidget(b)
+        self.filter_buttons["all"].setChecked(True)
+        self.btn_problem_options = chrome.tool_button(
+            self.header, icon="sliders", tip="More choices for the problems list", checkable=True)
+        self.btn_problem_options.setAccessibleName("More choices for the problems list")
+        self.btn_problem_options.toggled.connect(lambda on: self.problem_chips.setVisible(on))
+        self.btn_problem_options.hide()
+        hl.addWidget(self.btn_problem_options)
+
         self.btn_size_compact = chrome.tool_button(self.header, text="Compact", tip="Compact panel height", checkable=True)
         self.btn_size_expanded = chrome.tool_button(self.header, text="Expanded", tip="Taller panel", checkable=True)
         self.btn_size_max = chrome.tool_button(self.header, text="Max", tip="Panel fills most of the window", checkable=True)
@@ -208,7 +233,8 @@ class BottomPanel(QWidget):
         for key, btn in self._size_buttons.items():
             btn.clicked.connect(lambda _c=False, k=key: self._request_size(k))
         self.btn_size_compact.setChecked(True)
-        hl.addWidget(chrome.segmented(self.header, tuple(self._size_buttons.values())))
+        self.size_switch = chrome.segmented(self.header, tuple(self._size_buttons.values()))
+        hl.addWidget(self.size_switch)
 
         self.btn_toggle = chrome.tool_button(self.header, icon="chevron-down", tip="Hide panel (Ctrl+J)")
         self.btn_toggle.setAccessibleName("Toggle bottom panel (Ctrl+J)")
@@ -259,6 +285,20 @@ class BottomPanel(QWidget):
             self.tab_strip.blockSignals(True)
             self.tab_strip.setCurrentIndex(idx)
             self.tab_strip.blockSignals(False)
+        for b in (*self.filter_buttons.values(), self.btn_problem_options):
+            b.setVisible(idx == 2)
+
+    @staticmethod
+    def sections_for(key: str) -> list[str]:
+        return {
+            "errors": [PROBLEM_SECTION_ERRORS_WARNINGS],
+            "differences": [PROBLEM_SECTION_REFERENCE_DIFFERENCES],
+        }.get(key, list(PROBLEM_SECTION_LABELS))
+
+    def _quick_filter(self, key: str) -> None:
+        wanted = self.sections_for(key)
+        for label, b in self._section_buttons.items():
+            b.setChecked(label in wanted)
 
     def _set_tab_label(self, idx: int, text: str) -> None:
         self.tabs.setTabText(idx, text)
@@ -380,6 +420,7 @@ class BottomPanel(QWidget):
         self.chk_show_dismissed.toggled.connect(lambda on: self.problems_proxy.set_show_dismissed(on))
         fl.addWidget(self.chk_show_dismissed)
         self.problem_chips = fbar
+        fbar.hide()
         pl.addWidget(fbar)
 
         self.problems_model = ProblemsSectionModel(self)
@@ -395,6 +436,7 @@ class BottomPanel(QWidget):
         self.problems_tree.header().setStretchLastSection(False)
         self.problems_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.problems_tree.setRootIsDecorated(True)
+        self.problems_tree.setHeaderHidden(True)
         self.problems_tree.setUniformRowHeights(False)  # a long message takes more lines
         self.problems_tree.setWordWrap(True)
         self.problems_tree.setItemDelegateForColumn(1, WrappedText(self.problems_tree))
@@ -405,6 +447,14 @@ class BottomPanel(QWidget):
         # The details of a message open below the list; the list keeps its heading and one row.
         self.problems_tree.setMinimumHeight(66)
         pl.addWidget(self.problems_tree, 1)
+        self.lbl_no_problems = QLabel("No problems to show.", page)
+        self.lbl_no_problems.setObjectName("mutedLabel")
+        self.lbl_no_problems.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pl.addWidget(self.lbl_no_problems, 1)
+        self.problems_proxy.rowsInserted.connect(self._sync_no_problems)
+        self.problems_proxy.rowsRemoved.connect(self._sync_no_problems)
+        self.problems_proxy.modelReset.connect(self._sync_no_problems)
+        self._sync_no_problems()
 
         # Detail & Action strip
         dbar = QFrame(page)
@@ -621,6 +671,7 @@ class BottomPanel(QWidget):
         if self._run_active:
             return
         self.lbl_status_chip.setText("Idle")
+        self.lbl_status_chip.hide()
         chrome.set_chip_kind(self.lbl_status_chip, "chip")
         self.console.waiting_label.hide()
         self.lbl_cmd_preview.setText(self.READY_TEXT)
@@ -675,6 +726,7 @@ class BottomPanel(QWidget):
             kind = "chipWarning"
             self.console.focus_input()
         chrome.set_chip_kind(self.lbl_status_chip, kind)
+        self.lbl_status_chip.setVisible(self.lbl_status_chip.text() != "Idle")
         from ui import motion
 
         if state.state is RunState.FINISHED and state.summary is not None:
@@ -803,6 +855,11 @@ class BottomPanel(QWidget):
         m = _FILE_LINE_RE.search(line_txt)
         if m:
             self.location_activated.emit(m.group(1), int(m.group(2)))
+
+    def _sync_no_problems(self, *_args) -> None:
+        empty = self.problems_proxy.rowCount() == 0
+        self.lbl_no_problems.setVisible(empty)
+        self.problems_tree.setVisible(not empty)
 
     def _sync_problem_filters(self) -> None:
         selected = {label for label, btn in self._section_buttons.items() if btn.isChecked()}

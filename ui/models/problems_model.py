@@ -368,8 +368,6 @@ class ProblemsFilterProxy(QSortFilterProxyModel):
     ) -> bool:
         if source.item_at(source_index) is not None:
             return self._accept_item(source_index)
-        if source.is_section(source_index):
-            return True
         return any(
             self._sectioned_node_is_visible(source, source.index(row, 0, source_index))
             for row in range(source.rowCount(source_index))

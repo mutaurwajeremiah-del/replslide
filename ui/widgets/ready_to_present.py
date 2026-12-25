@@ -280,8 +280,8 @@ class ReadyToPresentChip(QToolButton):
         )
         self._dialog: ReadyToPresentDialog | None = None
         self.results: tuple[CheckResult, ...] = ()
-        self.setObjectName("outlineButton")
-        self.setFixedHeight(28)
+        self.setObjectName("readyChip")
+        self.setFixedHeight(22)
         self.setMaximumWidth(190)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName(READY_TO_PRESENT_ACCESSIBLE_NAME)

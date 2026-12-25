@@ -12,8 +12,8 @@ STATUS_ERROR = "error"
 STATUS_ERRORS = "errors"
 STATUS_WARNING = "warning"
 STATUS_WARNINGS = "warnings"
-STATUS_REFERENCE_DIFFERENCE = "reference difference"
-STATUS_REFERENCE_DIFFERENCES = "reference differences"
+STATUS_REFERENCE_DIFFERENCE = "difference"
+STATUS_REFERENCE_DIFFERENCES = "differences"
 STATUS_OTHER_PROBLEM = "other problem"
 STATUS_OTHER_PROBLEMS = "other problems"
 STATUS_COUNT_FORMAT = "{count} {label}"
@@ -35,11 +35,12 @@ PROBLEM_SECTION_LABELS = (
     PROBLEM_SECTION_REFERENCE_DIFFERENCES,
     PROBLEM_SECTION_RUN_RESULTS,
 )
+PROBLEM_QUICK_FILTERS = {"all": "All", "errors": "Errors", "differences": "Differences"}
 PROBLEM_SECTION_COUNT_FORMAT = "{label} ({count})"
 PROBLEM_SECTION_TOGGLE_NAME_FORMAT = "Show or hide {label}"
 PROBLEM_FILE_COUNT_FORMAT = "{name} ({count})"
 
-EXPLORER_FILTER_PLACEHOLDER = "Filter files…"
+EXPLORER_FILTER_PLACEHOLDER = "Filter files"
 EXPLORER_FILTER_ACCESSIBLE_NAME = "Filter project files"
 EXPLORER_RECENT_SECTION = "Recent"
 

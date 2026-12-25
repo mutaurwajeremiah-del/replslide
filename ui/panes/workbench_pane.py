@@ -58,6 +58,7 @@ from ui.widgets.explorer_sidebar import ExplorerSidebar
 from ui.widgets.find_overlay import FindOverlay
 from ui.widgets.image_view import ImageView
 from ui.widgets.notes_view import NotesView
+from ui.widgets.panel_splitter import PanelSplitter
 from ui.widgets.whiteboard_view import MATH_STAMPS, WhiteboardView
 
 
@@ -103,7 +104,6 @@ class WorkbenchPane(QWidget):
     run_requested = Signal()
     build_requested = Signal()
     stop_requested = Signal()
-    maximize_toggled = Signal(bool)
 
     def __init__(
         self,
@@ -151,14 +151,13 @@ class WorkbenchPane(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
 
-        # Mode switcher (segmented) + run/annotate cluster.  These live in the pane
-        # header by default; MainWindow lifts them into the global command bar.
+        # View switch (in the header) + run/annotate cluster (MainWindow shows it in the ribbon).
         self._mode_group = QButtonGroup(self)
         self._mode_group.setExclusive(True)
-        self.btn_mode_code = self._make_mode_btn("Code", "Code mode (Alt+1)", WorkbenchMode.CODE, "code")
-        self.btn_mode_notes = self._make_mode_btn("Notes", "Notes mode (Alt+2)", WorkbenchMode.NOTES, "notebook")
-        self.btn_mode_board = self._make_mode_btn("Whiteboard", "Whiteboard mode (Alt+3)", WorkbenchMode.BOARD, "pen-tool")
-        self.btn_mode_image = self._make_mode_btn("Image", "Image mode (Alt+4)", WorkbenchMode.IMAGE, "image")
+        self.btn_mode_code = self._make_mode_btn("Code", "Code mode (Alt+1)", WorkbenchMode.CODE)
+        self.btn_mode_notes = self._make_mode_btn("Notes", "Notes mode (Alt+2)", WorkbenchMode.NOTES)
+        self.btn_mode_board = self._make_mode_btn("Board", "Whiteboard mode (Alt+3)", WorkbenchMode.BOARD)
+        self.btn_mode_image = self._make_mode_btn("Image", "Image mode (Alt+4)", WorkbenchMode.IMAGE)
         self.btn_mode_code.setChecked(True)
         self.mode_switcher = chrome.segmented(
             self, (self.btn_mode_code, self.btn_mode_notes, self.btn_mode_board, self.btn_mode_image)
@@ -215,52 +214,41 @@ class WorkbenchPane(QWidget):
         self.btn_spot.toggled.connect(self._on_workbench_spotlight_toggled)
         al.addWidget(self.btn_spot)
 
-        # Pane header: WORKBENCH / <mode>
-        self.header = chrome.PaneHeader("Lab", "Code", self)
-        self.lbl_project_sep = QLabel("·", self.header)
-        self.lbl_project_sep.setObjectName("crumbSep")
-        self.lbl_project_sep.hide()
-        self.lbl_project = QLabel("", self.header)
-        self.lbl_project.setObjectName("commandRowProject")
-        self.lbl_project.hide()
-        self.lbl_header_chip = chrome.chip(self.header, "", "chipAccent")
-        self.lbl_header_chip.hide()
-        self.header.insert_after_title(self.lbl_header_chip)
-        self.header.insert_after_title(self.lbl_project)
-        self.header.insert_after_title(self.lbl_project_sep)
-        self._header_cmd_slot = QHBoxLayout()
-        self._header_cmd_slot.setSpacing(6)
-        self._header_cmd_slot.addWidget(self.mode_switcher)
-        self._header_cmd_slot.addWidget(self.action_cluster)
-        self.header.row.addLayout(self._header_cmd_slot)
-        self.btn_maximize = chrome.tool_button(
-            self.header, icon="maximize", tip="Maximise Lab (Ctrl+Shift+1)", checkable=True,
-        )
-        self.btn_maximize.toggled.connect(self.maximize_toggled.emit)
-        self.header.add_widget(self.btn_maximize)
-        self.btn_files = chrome.tool_button(
-            self.header, icon="panel-left", tip="Show or hide the file list (Ctrl+B)", checkable=True,
-        )
-        self.btn_files.setAccessibleName("File list")
-        self.header.row.insertWidget(0, self.btn_files)
-        self.header.row.setContentsMargins(6, 0, 6, 0)
-        root.addWidget(self.header)
-
-        # Sidebar + Stacked Modes (Slice I: collapsible Explorer / Search sidebar)
-        self.body_splitter = QSplitter(Qt.Orientation.Horizontal, self)
-        self.body_splitter.setChildrenCollapsible(False)
+        # Files | code panel: one header (open files, view switch) over the four views.
+        self.body_splitter = PanelSplitter(Qt.Orientation.Horizontal, self)
         self.explorer_sidebar = ExplorerSidebar(parent=self.body_splitter)
         self.explorer_sidebar.hide()
-        self.stack = QStackedWidget(self.body_splitter)
+        self.code_panel = QWidget(self.body_splitter)
+        self.header = QFrame(self.code_panel)
+        self.header.setObjectName("paneHeader")
+        self.header.setFixedHeight(48)
+        self.stack = QStackedWidget(self.code_panel)
         self._build_code_page(suggestion_machine, has_references, reference_version)
         self._build_notes_page()
         self._build_board_page()
         self._build_image_page()
+        self.lbl_open_name = QLabel("", self.header)
+        self.lbl_open_name.setObjectName("openName")
+        self.lbl_open_name.hide()
+        hl = QHBoxLayout(self.header)
+        hl.setContentsMargins(8, 0, 8, 0)
+        hl.setSpacing(8)
+        hl.addWidget(self.tab_strip, 1000)
+        hl.addWidget(self.lbl_open_name)
+        hl.addStretch(1)
+        hl.addWidget(self.mode_switcher)
+        self._sync_header()
+        cp = QVBoxLayout(self.code_panel)
+        cp.setContentsMargins(0, 0, 0, 8)
+        cp.setSpacing(0)
+        cp.addWidget(self.header)
+        cp.addWidget(self.stack, 1)
         self.body_splitter.addWidget(self.explorer_sidebar)
-        self.body_splitter.addWidget(self.stack)
+        self.body_splitter.addWidget(self.code_panel)
         # The pages can be squeezed; without this the two sides needed more than the Lab's own
         # smallest width, and the file list lay over the code.
         self.stack.setMinimumWidth(100)
+        self.header.setMinimumWidth(100)
         self.body_splitter.setStretchFactor(0, 0)
         self.body_splitter.setStretchFactor(1, 1)
         root.addWidget(self.body_splitter, 1)
@@ -275,38 +263,24 @@ class WorkbenchPane(QWidget):
         self.code_touch = TouchInkWatcher(self.code_overlay, [self.editor])
         self.image_touch = TouchInkWatcher(self.image_overlay, [self.image_view])
 
-    def detach_commands(self) -> tuple[QWidget, QWidget]:
-        """Remove the mode switcher and action cluster from the header so a host can place them."""
-        for w in (self.mode_switcher, self.action_cluster):
-            self._header_cmd_slot.removeWidget(w)
-        return self.mode_switcher, self.action_cluster
+    def _sync_header(self) -> None:
+        """Open files with the code; the name of what is open with the other views."""
+        mode = self._mode
+        self.tab_strip.setVisible(mode is WorkbenchMode.CODE)
+        name = {
+            WorkbenchMode.NOTES: "notes.md",
+            WorkbenchMode.BOARD: "Whiteboard",
+            WorkbenchMode.IMAGE: self.image_combo.currentText() or "No picture",
+        }.get(mode, "")
+        self.lbl_open_name.setText(name)
+        self.lbl_open_name.setVisible(bool(name))
+        self.btn_mode_image.setVisible(mode is WorkbenchMode.IMAGE or self.image_combo.count() > 0)
 
-    def set_header_chip(self, text: str) -> None:
-        self.lbl_header_chip.setText(text)
-        self.lbl_header_chip.setVisible(bool(text))
-
-    def set_project_name(self, name: str) -> None:
-        clean = (name or "").strip()
-        if not clean:
-            self.lbl_project.setText("")
-            self.lbl_project.setToolTip("")
-            self.lbl_project.hide()
-            self.lbl_project_sep.hide()
-            return
-        elided = self.lbl_project.fontMetrics().elidedText(clean, Qt.TextElideMode.ElideRight, 180)
-        self.lbl_project.setText(elided)
-        self.lbl_project.setToolTip(clean)
-        self.lbl_project_sep.show()
-        self.lbl_project.show()
-
-    def _make_mode_btn(self, text: str, tip: str, mode: WorkbenchMode, icon: str = "") -> QToolButton:
+    def _make_mode_btn(self, text: str, tip: str, mode: WorkbenchMode) -> QToolButton:
         btn = QToolButton(self)
         btn.setObjectName("modeTabButton")
         btn.setText(text)
         btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        if icon:
-            chrome.decorate(btn, icon)
-            btn.setObjectName("modeTabButton")
         btn.setToolTip(tip)
         btn.setAccessibleName(tip)
         btn.setCheckable(True)
@@ -412,7 +386,7 @@ class WorkbenchPane(QWidget):
         rl = QHBoxLayout(self.ref_bar)
         rl.setContentsMargins(12, 0, 6, 0)
         rl.setSpacing(6)
-        self.lbl_refs = QLabel("No reference", tab_strip)
+        self.lbl_refs = QLabel("", tab_strip)
         self.lbl_refs.setObjectName("referenceChip")
         self.lbl_refs.setToolTip("Reference files attached to this project")
         tl.insertWidget(tl.indexOf(self.btn_new_file), self.lbl_refs)
@@ -442,8 +416,6 @@ class WorkbenchPane(QWidget):
         # v2.0 (spec 2.6): Snippets / Checkpoints / Compare / Attach / Differences live in the
         # ribbon's Code group; the window re-hosts them. The strip is one clean row of tabs.
         self.ref_bar.hide()
-        cl.addWidget(tab_strip)
-
         # Read-Only Reference Banner (shown when viewing a read-only reference buffer)
         self.ro_banner = QFrame(self.code_page)
         self.ro_banner.setObjectName("bannerInfo")
@@ -1106,7 +1078,7 @@ class WorkbenchPane(QWidget):
         }[self._mode]
         if not btn.isChecked():
             btn.setChecked(True)
-        self.header.set_title(btn.text())
+        self._sync_header()
         self._sync_overlay_geometries()
         self.mode_changed.emit(self._mode)
 
@@ -1215,7 +1187,7 @@ class WorkbenchPane(QWidget):
             self.lbl_refs.setToolTip("\n".join(state.reference_files))
             self.btn_compare_ref.setEnabled(state.active_path is not None)
         else:
-            self.lbl_refs.setText("No reference")
+            self.lbl_refs.setText("")
             self.lbl_refs.setToolTip("No reference file attached (Attach Reference… in the Code group)")
             self.btn_compare_ref.setEnabled(False)
 
@@ -1438,7 +1410,9 @@ class WorkbenchPane(QWidget):
         shown = self.tab_bar.count()
         if shown:  # the open file's tab is never pushed out by its neighbours
             self.tab_bar.setMinimumWidth(min(120, self.tab_bar.tabSizeHint(max(0, self.tab_bar.currentIndex())).width()))
-        self.lbl_refs.setVisible(strip.width() - tools - buttons - files >= self.lbl_refs.sizeHint().width())
+        room = strip.width() - tools - buttons - files
+        self.lbl_refs.setVisible(bool(self.lbl_refs.text()) and room >= self.lbl_refs.sizeHint().width())
+        self.btn_overflow.setVisible(room < 0)
         strip.layout().activate()
 
     def _show_tool(self, key: Optional[str]) -> None:

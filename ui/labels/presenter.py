@@ -214,7 +214,7 @@ def stage_live(output: str) -> str:
 
 BACKEND_OUTLINE = "Outline preview"
 BACKEND_OUTLINE_TIP = "An approximate drawing of the slide text; the real slide may look different."
-BACKEND_POWERPOINT = "PowerPoint render"
+BACKEND_POWERPOINT = "Live PowerPoint"
 BACKEND_PICTURES = "Slide pictures"
 BACKEND_PDF = "Slide pictures (PDF)"
 BACKEND_POWERPOINT_TIP = "PowerPoint draws the slides, with its animations."

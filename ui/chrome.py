@@ -35,6 +35,14 @@ _ROLES: dict[str, tuple[str, str, str]] = {
     "error": ("error", "error", "error"),
     "warning": ("warning", "warning", "warning"),
     "live": ("live", "live", "live"),
+    # File kinds in the Files panel, the same whether the row is chosen or not.
+    "file-c": ("ed-keyword", "ed-keyword", "ed-keyword"),
+    "file-python": ("warning", "warning", "warning"),
+    "file-java": ("ed-control", "ed-control", "ed-control"),
+    "file-js": ("ed-function", "ed-function", "ed-function"),
+    "file-slides": ("error", "error", "error"),
+    "file-notes": ("success", "success", "success"),
+    "file-picture": ("live", "live", "live"),
 }
 
 _BOUND: "weakref.WeakKeyDictionary[QAbstractButton, tuple[str, str, int]]" = weakref.WeakKeyDictionary()
@@ -239,12 +247,12 @@ def decorate(button: QAbstractButton, icon: str, *, role: str = "muted", size: i
     return button
 
 
-def segmented(parent: QWidget, buttons: Sequence[QAbstractButton], *, spacing: int = 2) -> QFrame:
+def segmented(parent: QWidget, buttons: Sequence[QAbstractButton], *, spacing: int = 0) -> QFrame:
     """Wrap buttons into a pill-shaped segmented control frame."""
     frame = QFrame(parent)
     frame.setObjectName("segmented")
     lay = QHBoxLayout(frame)
-    lay.setContentsMargins(2, 2, 2, 2)
+    lay.setContentsMargins(3, 3, 3, 3)
     lay.setSpacing(spacing)
     for b in buttons:
         b.setParent(frame)
@@ -285,24 +293,18 @@ def repolish(widgets: Iterable[QWidget]) -> None:
 class PaneHeader(QFrame):
     """36 px "SECTION / Title" header strip used above the workbench and stage."""
 
-    def __init__(self, section: str, title: str = "", parent: Optional[QWidget] = None) -> None:
+    def __init__(self, title: str = "", parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("paneHeader")
-        self.setFixedHeight(36)
+        self.setFixedHeight(48)
         self.row = QHBoxLayout(self)
-        self.row.setContentsMargins(12, 0, 6, 0)
-        self.row.setSpacing(8)
-        self.lbl_section = QLabel(section.upper(), self)
-        self.lbl_section.setObjectName("crumbSection")
-        self.lbl_sep = QLabel("/", self)
-        self.lbl_sep.setObjectName("crumbSep")
+        self.row.setContentsMargins(16, 0, 10, 0)
+        self.row.setSpacing(10)
         self.lbl_title = QLabel(title, self)
         self.lbl_title.setObjectName("crumbTitle")
         self.lbl_title.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         self.lbl_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_title.setMinimumWidth(40)
-        self.row.addWidget(self.lbl_section)
-        self.row.addWidget(self.lbl_sep)
         self.row.addWidget(self.lbl_title, 1000)
         self.row.addStretch(1)  # room the title does not need, so what follows it stays beside it
         self._full_title = title

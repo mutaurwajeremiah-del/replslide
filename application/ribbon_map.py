@@ -66,6 +66,12 @@ def _i(cid: str, label: str = "", icon: str = "", size: str = "small", **kw) -> 
     return RibbonItem(cid, label, icon, size, **kw)
 
 
+LAYOUT_VIEWS = (
+    _i("view.restore_split", "Split", "columns", "large", checkable=True),
+    _i("view.max_workbench", "Lab only", "panel-left", "large", checkable=True),
+    _i("view.max_stage", "Stage only", "panel-right", "large", checkable=True),
+)
+
 LAYOUT_PRESETS = (
     _i("view.layout_presentation_focus", "Presentation focus"),
     _i("view.layout_balanced", "Balanced"),
@@ -103,9 +109,7 @@ HOME_TAB = RibbonTab(
             _i("bench.mode_image", "Image", "image", "large", checkable=True),
         ), priority=3),
         RibbonGroup("layout", "Layout", (
-            _i("view.restore_split", "Split", "columns", "large", checkable=True),
-            _i("view.max_workbench", "Lab only", "panel-left", "large", checkable=True),
-            _i("view.max_stage", "Stage only", "panel-right", "large", checkable=True),
+            *LAYOUT_VIEWS,
             RibbonItem("", "Custom", "layout-grid", "large", children=LAYOUT_PRESETS),
         ), priority=2),
         RibbonGroup("students_see", shell_labels.STUDENTS_SEE_LABEL, (

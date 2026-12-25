@@ -19,7 +19,7 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QMainWindow, QWidget
 
 # The dark theme of design_tokens.json, for painting before a theme is known (a test keeps them equal).
 _FALLBACK_RGB: dict[str, tuple[int, int, int]] = {
@@ -152,6 +152,20 @@ class _TitlebarKeeper(QObject):
         return False
 
 
+def caption_colorref(colour: str) -> int:
+    """"#RRGGBB" as Windows writes it: 0x00BBGGRR."""
+    c = QColor(colour)
+    return c.blue() << 16 | c.green() << 8 | c.red()
+
+
+def _window_caption(widget: QWidget) -> Optional[int]:
+    """The title bar runs into the window below it (v2.9.1)."""
+    from ui import chrome
+
+    colour = chrome.current_colors().get("chrome-bg" if isinstance(widget, QMainWindow) else "bg")
+    return caption_colorref(colour) if colour else None
+
+
 def _apply_titlebar_now(widget: QWidget, is_dark: bool) -> None:
     try:
         if widget.testAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen):
@@ -163,8 +177,9 @@ def _apply_titlebar_now(widget: QWidget, is_dark: bool) -> None:
         if _dwm_set(hwnd, _DWMWA_USE_IMMERSIVE_DARK_MODE, flag) != 0:
             _dwm_set(hwnd, _DWMWA_USE_IMMERSIVE_DARK_MODE_OLD, flag)
         accent = titlebar_accent_colorref()
-        if accent is not None:
-            _dwm_set(hwnd, _DWMWA_CAPTION_COLOR, accent)
+        colour = accent if accent is not None else _window_caption(widget)
+        if colour is not None:
+            _dwm_set(hwnd, _DWMWA_CAPTION_COLOR, colour)
     except Exception as exc:  # cosmetic only: an unthemed title bar is harmless
         logging.getLogger(__name__).debug("Title bar theming skipped: %s", exc)
 
