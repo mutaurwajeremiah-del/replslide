@@ -194,7 +194,7 @@ class FollowUpMixin:
             extra[f"passages of attached files the model asks for (up to {FILE_CHAR_CAP:,} characters)"] = [
                 [a.name, digest(Path(a.path))] for a in files
             ]
-        return build_transmission_manifest(
+        manifest = build_transmission_manifest(
             request,
             provider_id=provider.provider_id,
             destination_host=provider.destination_host,
@@ -204,6 +204,7 @@ class FollowUpMixin:
             file_names=[a.name for a in files],
             categories=categories,
         )
+        return self.say_if_cloud(manifest, request)
 
     # -- asking -------------------------------------------------------------------
 
@@ -253,12 +254,14 @@ class FollowUpMixin:
             if cancelled():
                 return ChangeResult(stopped="cancelled", requests=2)
             payload = reply.payload if "text" not in reply.payload else {}
+            self.note_usage(provider)
             return self._apply_whole(payload, instruction, reply.provider_id, reply.model_id, requests=2)
 
         outcome = ChangeResult(
             answer=run.text, stopped=run.stopped, requests=run.requests,
             input_tokens=run.input_tokens, output_tokens=run.output_tokens,
         )
+        self.note_usage(provider)
         if run.stopped == "cancelled":
             return outcome  # half a change is never applied
         outcome.suggestions = workspace.suggestions

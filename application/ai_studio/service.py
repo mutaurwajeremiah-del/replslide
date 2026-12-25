@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, List, Optional
 from application.ai_studio.attachments import AttachmentText, prompt_excerpt, read_attachments, sent_passages
 from application.ai_studio.drafted import citation_ok, code_artifacts
 from application.ai_studio.follow_up import FollowUpMixin
+from application.ai_studio.local_models import LocalModel, is_cloud_model, speed_note
 from application.ai_studio.bridge import BRIDGE_MODEL_ID, BRIDGE_PROVIDER_ID, bridge_prompt
 from application.ai_studio.capabilities import ADVISOR_SYSTEM_PROMPT, AppCapability, catalogue_prompt, parse_advice, recommend
 from application.ai_studio.builders import (
@@ -58,7 +59,7 @@ from domain.ai_studio.models import (
     VideoReference,
     WorkspaceStage,
 )
-from infrastructure.ai_studio import media_search, source_search
+from infrastructure.ai_studio import media_search, ollama, source_search
 from infrastructure.ai_studio.image_gen import generate_image as _generate_image
 from infrastructure.ai_studio.image_gen import CLOUDFLARE_ACCOUNT_KEY, CLOUDFLARE_TOKEN_KEY, POLLINATIONS_KEY, image_support
 from infrastructure.ai_studio.provider_http import AIProviderAdapter, build_provider_adapter
@@ -130,6 +131,20 @@ class AIStudioService(FollowUpMixin):
         if self._storage is not None:
             self._storage.save_state(self.state)
 
+    def local_models(self, endpoint: str = "") -> List[LocalModel]:
+        """The models Ollama has on this computer (an error says when it is not running)."""
+        return ollama.list_models(endpoint)
+
+    def local_speed_note(self, model: LocalModel) -> str:
+        speed = self.state.extra.get("local_speed", {}).get(model.name)
+        return speed_note(model, speed)
+
+    def note_usage(self, provider: Any) -> None:
+        """Keep the measured speed of a model on this computer, for an honest estimate next time."""
+        usage = getattr(provider, "last_usage", None)
+        if usage and usage.get("tps"):
+            self.state.extra.setdefault("local_speed", {})[provider.model_id] = usage["tps"]
+
     def get_provider(self, request: StudioRequest) -> AIProviderAdapter:
         return build_provider_adapter(
             request.settings.provider_id,
@@ -196,13 +211,23 @@ class AIStudioService(FollowUpMixin):
     def prepare_transmission_manifest(self, request: StudioRequest) -> TransmissionManifest:
         provider = self.get_provider(request)
         system, user = self.outbound_prompts(request)
-        return build_transmission_manifest(
+        manifest = build_transmission_manifest(
             request,
             provider_id=provider.provider_id,
             destination_host=provider.destination_host,
             system_prompt=system,
             user_prompt=user,
             file_names=[a.name for a in self.attachments(request) if a.ok],
+        )
+        return self.say_if_cloud(manifest, request)
+
+    def say_if_cloud(self, manifest: TransmissionManifest, request: StudioRequest) -> TransmissionManifest:
+        """An Ollama "cloud" model is reached through this computer but runs elsewhere: say so."""
+        if manifest.provider_id != "ollama_local" or not is_cloud_model(request.settings.model_id):
+            return manifest
+        warning = "this is an Ollama cloud model: the text leaves this computer"
+        return dataclasses.replace(
+            manifest, data_categories=[*manifest.data_categories, warning], summary=f"{manifest.summary} Note: {warning}."
         )
 
     def bridge_prompt(self, request: StudioRequest) -> str:
@@ -671,6 +696,7 @@ class AIStudioService(FollowUpMixin):
                     cancelled=cancelled,
                     timeout_s=PROVIDER_TIMEOUT_S,
                 )
+                self.note_usage(provider)
                 if cancelled():
                     self._set_stage_run("build", "cancelled", summary="Build cancelled.")
                     self._persist()

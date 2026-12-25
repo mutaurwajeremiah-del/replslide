@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, Optional, Protocol, Tuple, runtime_check
 from application.ai_studio.agent import ChatReply
 from application.ai_studio.consent import ConsentToken
 from contracts.errors import AppError, PermissionDeniedError, TimeoutOrCancelError, ValidationError
+from infrastructure.ai_studio.ollama import IDLE_TIMEOUT_S, num_ctx_for, read_stream, usage_of
 from infrastructure.ai_studio.provider_chat import (
     anthropic_body,
     anthropic_chat,
@@ -233,6 +234,7 @@ def _post_json(
     sleep: Callable[[float], None] = time.sleep,
     model: str = "",
     secret: str = "",
+    read: Optional[Callable[[Any], Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("https", "http"):
@@ -250,8 +252,7 @@ def _post_json(
         req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", **headers}, method="POST")
         try:
             with urlopen_with_connect_timeout(req, read_timeout_s=timeout_s, opener=opener) as resp:
-                raw = resp.read().decode("utf-8", errors="replace")
-            data = json.loads(raw)
+                data = read(resp) if read is not None else json.loads(resp.read().decode("utf-8", errors="replace"))
             if not isinstance(data, dict):
                 raise ValueError("not a JSON object")
             return data
@@ -561,10 +562,11 @@ class OllamaLocalProvider:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._sleep = sleep
-        self._model = model_id or "llama3.1"
+        self._model = self.model_id = model_id or "llama3.1"
         self._endpoint = endpoint or "http://127.0.0.1:11434/api/chat"
         self._opener = opener
         self.destination_host = urllib.parse.urlparse(self._endpoint).netloc or "127.0.0.1:11434"
+        self.last_usage: Dict[str, Any] = {}
 
     def health_check(self) -> Tuple[bool, str]:
         return True, f"Configured for local Ollama at {self.destination_host} ({self._model})."
@@ -572,12 +574,20 @@ class OllamaLocalProvider:
     def chat(self, *, system: str, messages: list, tools: list, consent_token: Optional[ConsentToken] = None,
              timeout_s: float = 30.0, cancelled: Callable[[], bool] = lambda: False) -> ChatReply:
         _confirmed(consent_token, cancelled)
-        return ollama_chat(
-            _post_json(
-                self._endpoint, {}, ollama_body(self._model, system, messages, tools), timeout_s=timeout_s,
-                opener=self._opener, cancelled=cancelled, sleep=self._sleep, model=self._model,
-            )
+        return ollama_chat(self._stream(ollama_body(self._model, system, messages, tools), timeout_s, cancelled))
+
+    def _stream(self, body: Dict[str, Any], timeout_s: float, cancelled: Callable[[], bool]) -> Dict[str, Any]:
+        """Send and read a streamed reply: a window big enough for the prompt, patient between words."""
+        body["stream"] = True
+        body["keep_alive"] = "10m"  # so the next change does not wait for the model to load again
+        body["options"] = {"num_ctx": num_ctx_for(len(json.dumps(body)))}
+        data = _post_json(
+            self._endpoint, {}, body, timeout_s=max(timeout_s, IDLE_TIMEOUT_S), opener=self._opener,
+            cancelled=cancelled, sleep=self._sleep, model=self._model,
+            read=lambda resp: read_stream(resp, cancelled),
         )
+        self.last_usage = usage_of(data)
+        return data
 
     def generate_structured(
         self,
@@ -602,17 +612,7 @@ class OllamaLocalProvider:
         }
         if _wants_json(system_prompt, user_prompt):
             body["format"] = "json"
-        data = _post_json(
-            self._endpoint,
-            {},
-            body,
-            timeout_s=timeout_s,
-            opener=self._opener,
-            cancelled=cancelled,
-            sleep=self._sleep,
-            model=self._model,
-        )
-        content = checked(ollama_reply(data))
+        content = checked(ollama_reply(self._stream(body, timeout_s, cancelled)))
         return ProviderResult(self.provider_id, self._model, _payload_of(content), content, used_network=True)
 
 
