@@ -439,3 +439,25 @@ def test_the_search_icon_is_level_with_the_words(win) -> None:
     assert isinstance(box, SearchField) and isinstance(win.workbench.explorer_sidebar.ed_search, SearchField)
     assert abs(box.icon_rect().center().y() - box.rect().center().y()) <= 1
     assert box.textMargins().left() >= 20
+
+
+@pytest.mark.parametrize("width", [1024, 1366])
+def test_the_view_switch_and_the_open_file_are_never_cut(win, width) -> None:
+    win.setGeometry(0, 0, width, 640)
+    _pump()
+    wb = win.workbench
+    for b in (wb.btn_mode_code, wb.btn_mode_notes, wb.btn_mode_board):
+        assert b.width() >= b.sizeHint().width(), b.text()
+    bar = wb.tab_bar
+    tab = bar.tabRect(bar.currentIndex())
+    assert bar.rect().contains(tab), (bar.rect(), tab)
+    assert not [c for c in bar.findChildren(QToolButton) if c.isVisible() and c.width() > 2 and c.arrowType() != Qt.ArrowType.NoArrow]
+    assert all(bar.count() < 2 or wb.btn_overflow.isVisible() or bar.rect().contains(bar.tabRect(i)) for i in range(bar.count()))
+
+
+def test_new_file_stands_right_after_the_last_open_file(win) -> None:
+    win.setGeometry(0, 0, 1366, 736)
+    _pump()
+    wb = win.workbench
+    last = wb.tab_bar.mapTo(wb, wb.tab_bar.tabRect(wb.tab_bar.count() - 1).topRight()).x()
+    assert 0 <= wb.btn_new_file.mapTo(wb, QPoint(0, 0)).x() - last <= 16

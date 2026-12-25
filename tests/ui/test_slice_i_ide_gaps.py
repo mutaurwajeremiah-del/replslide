@@ -140,7 +140,7 @@ def test_floating_find_overlay_on_code_and_notes(ide_win) -> None:
 def test_status_bar_squiggles_problem_nav_clickable_console_and_editor_options(ide_win) -> None:
     w = ide_win
     sb = w.statusBar()
-    assert 24 <= sb.height() <= 26
+    assert 24 <= sb.height() <= 28  # drawn 28 px high in v2.9.1
     assert sb.property("presenting") != "true"
     w._on_presentation_state(PresentationViewState(deck_name="d.pptx", session_state=SessionState.RUNNING))
     assert sb.property("presenting") == "true"

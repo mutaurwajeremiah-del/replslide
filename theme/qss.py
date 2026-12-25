@@ -425,6 +425,7 @@ QTabBar::tab:disabled {{ color: {c('text-disabled')}; }}
 QTabBar::close-button {{ image: {u('close-muted')}; subcontrol-position: right; width: 14px; height: 14px; margin: 2px; border-radius: 7px; }}
 QTabBar::close-button:hover {{ image: {u('close-text')}; background: {hover_bg}; }}
 QTabBar::scroller {{ width: 22px; }}
+QTabBar#labTabs::scroller {{ width: 0px; }}  /* the wheel and "All open tabs" reach the others */
 QTabBar QToolButton {{ background: {control_bg}; border: none; min-height: 0; padding: 0; border-radius: {r_sm}px; }}
 
 /* ---------- Inputs ---------- */
@@ -520,8 +521,8 @@ QAbstractScrollArea::corner {{ background: transparent; border: none; }}
 QSplitter {{ background: transparent; }}
 QSplitter::handle {{ background: transparent; }}
 QSplitter::handle:hover, QSplitter::handle:pressed {{ background: {c('border-strong')}; }}
-QSplitter::handle:horizontal {{ width: 2px; margin: 24px 4px; border-radius: 1px; }}
-QSplitter::handle:vertical {{ height: 2px; margin: 4px 24px; border-radius: 1px; }}
+QSplitter::handle:horizontal {{ width: 2px; margin: 0 4px; border-radius: 1px; }}
+QSplitter::handle:vertical {{ height: 2px; margin: 4px 0; border-radius: 1px; }}
 
 /* ---------- Status bar & tooltips ---------- */
 QStatusBar {{ color: {c('text-muted')}; background: transparent; border: none; padding: 0 8px; font-size: {sub}px; max-height: 28px; }}

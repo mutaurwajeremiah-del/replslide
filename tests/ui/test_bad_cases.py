@@ -371,7 +371,7 @@ def test_step_label_drops_the_step_once_the_show_ends(win) -> None:
     w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.RUNNING))
     assert w.stage.lbl_position.text().startswith("Step 3 of 4")
     w._on_presentation_state(dataclasses.replace(base, session_state=SessionState.READY))
-    assert w.stage.lbl_position.text() == "Preview · 2 / 4"
+    assert w.stage.lbl_position.text() == "2 of 4"
     assert "Step" not in w.lbl_slide_status.text()
 
 

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import QEvent, QPoint, QTimer, Qt, Signal
-from PySide6.QtGui import QActionGroup, QColor, QImage, QTextCursor
+from PySide6.QtGui import QActionGroup, QColor, QImage
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -15,13 +15,13 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QInputDialog,
     QLabel,
-    QLineEdit,
+    QSizePolicy,
+    QLayout,
     QMenu,
     QPushButton,
     QSlider,
     QSplitter,
     QStackedWidget,
-    QTabBar,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -165,6 +165,7 @@ class WorkbenchPane(QWidget):
             self, (self.btn_mode_code, self.btn_mode_notes, self.btn_mode_board, self.btn_mode_image)
         )
         self.mode_switcher.setAccessibleName("Lab mode")
+        self.mode_switcher.layout().setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)  # "Notes", never "N…s"
 
         self.action_cluster = QWidget(self)
         al = QHBoxLayout(self.action_cluster)
@@ -323,7 +324,8 @@ class WorkbenchPane(QWidget):
         self.tab_bar.currentChanged.connect(self._on_tab_current_changed)
         self.tab_bar.tabCloseRequested.connect(self._on_tab_close_clicked)
         self.tab_bar.tabMoved.connect(self._on_tab_moved)
-        tl.addWidget(self.tab_bar, 1)
+        self.tab_bar.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        tl.addWidget(self.tab_bar)
 
         # v2.0 (spec 2.6/2.7): tool pages (Benchmark, Visualizer, Execution Lens, Machine
         # Readiness) open as closable tabs with their own icon, beside the file tabs.
@@ -391,7 +393,8 @@ class WorkbenchPane(QWidget):
         self.lbl_refs = QLabel("", tab_strip)
         self.lbl_refs.setObjectName("referenceChip")
         self.lbl_refs.setToolTip("Reference files attached to this project")
-        tl.insertWidget(tl.indexOf(self.btn_new_file), self.lbl_refs)
+        tl.addStretch(1)  # "+" stands right after the last file
+        tl.addWidget(self.lbl_refs)
 
         self.chk_ref_diffs = QCheckBox("Differences", self.ref_bar)
         self.chk_ref_diffs.setToolTip("Show structural differences against the reference")
@@ -1419,6 +1422,8 @@ class WorkbenchPane(QWidget):
         room = strip.width() - tools - buttons - files
         self.lbl_refs.setVisible(bool(self.lbl_refs.text()) and room >= self.lbl_refs.sizeHint().width())
         self.btn_overflow.setVisible(room < 0)
+        # Tightest: "+" steps aside for the open file's name (Files has the same button).
+        self.btn_new_file.setVisible(strip.width() - tools - buttons >= self.tab_bar.minimumWidth())
         strip.layout().activate()
 
     def _show_tool(self, key: Optional[str]) -> None:

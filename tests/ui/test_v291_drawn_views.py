@@ -186,3 +186,23 @@ def test_the_program_input_line_is_round(shared_win) -> None:
     field.render(picture, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
     assert picture.pixelColor(3, 3).alpha() < 40  # a round end leaves the corner empty
     assert picture.pixelColor(field.width() // 2, 4).alpha() == 255
+
+
+def test_notes_halves_stand_close_together_and_a_heading_has_room_under_it(shared_win) -> None:
+    w = shared_win
+    w.pages.setCurrentIndex(1)
+    w.workbench.set_mode(WorkbenchMode.NOTES)
+    notes = w.workbench.notes_view
+    before = notes.text()
+    try:
+        notes.set_text("# Big\n\n1. one\n2. two\n")
+        notes.set_mode("split")
+        notes._refresh_preview()
+        _pump()
+        left = notes.editor.viewport().mapTo(notes, QPoint(notes.editor.viewport().width(), 0)).x()
+        right = notes.preview.viewport().mapTo(notes, QPoint(0, 0)).x()
+        assert 0 < right - left <= 40
+        assert notes.preview.document().begin().blockFormat().bottomMargin() >= 6
+    finally:
+        notes.set_text(before)
+        w.workbench.set_mode(WorkbenchMode.CODE)

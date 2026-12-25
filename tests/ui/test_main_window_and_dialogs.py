@@ -262,7 +262,11 @@ def test_stage_pane_all_six_capability_banner_variants(isolated_paths: Workspace
         ]
         for st, expected_substr in variants:
             stage.apply_state(st)
-            assert not stage.cap_banner.isHidden()
+            # v2.9.1: good news is the pill in the header; only what needs attention is a banner
+            good_news = stage.cap_banner.objectName() == "bannerSuccess"
+            assert good_news == (st.backend_mode is BackendMode.COM_LIVE and st.error is None)
+            assert stage.cap_banner.isHidden() == good_news
+            assert not good_news or "Live PowerPoint" in stage.mode_combo.currentText()
             assert expected_substr in stage.lbl_cap.text()
     finally:
         win.close()

@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import shiboken6
 from PySide6.QtCore import QEvent, QSettings, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QFont, QImage, QPalette, QTextCharFormat, QTextCursor, QTextFormat
+from PySide6.QtGui import QFont, QImage, QPalette, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QPlainTextEdit,
@@ -99,10 +99,12 @@ class MathPreview(QTextBrowser):
         if body <= 0:
             return
         code = monospace_font().family()
-        changes = []
+        changes, headings = [], []
         block = self.document().begin()
         while block.isValid():
             level = block.blockFormat().headingLevel()
+            if level:
+                headings.append(block.position())
             it = block.begin()
             while not it.atEnd():
                 part = it.fragment()
@@ -123,6 +125,11 @@ class MathPreview(QTextBrowser):
             cursor.setPosition(start)
             cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
             cursor.setCharFormat(fmt)
+        room = QTextBlockFormat()
+        room.setBottomMargin(8)
+        for start in headings:
+            cursor.setPosition(start)
+            cursor.mergeBlockFormat(room)
         cursor.endEditBlock()
 
     def changeEvent(self, event) -> None:  # noqa: N802
