@@ -10,7 +10,7 @@ import time
 import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Mapping, Optional, Sequence, Tuple
 from core.pathsafe import normalize_for_compare
 from core.xmltext import xml_escape
 
@@ -747,6 +747,7 @@ class WorkspaceController:
         self.checkpoints = CheckpointService(clock)
 
         self._buffers: dict[str, _MemBuffer] = {}
+        self._last_slide_seen: Optional[int] = None
         self._buffer_epoch = 0
         self._analysis_timers: dict[str, TimerHandle] = {}
         self._autosave: Optional[AutosaveService] = None
@@ -1787,7 +1788,7 @@ class WorkspaceController:
         if manifest is None or root is None or self.projects.read_only:
             return
         changed = False
-        slide = getattr(self, "_last_slide_seen", None)
+        slide = self._last_slide_seen
         if slide is not None and manifest.ui.last_slide != slide:
             manifest.ui.last_slide = slide
             changed = True
@@ -2276,9 +2277,9 @@ class WorkspaceController:
             return []
         return self.projects.pending_recovery_candidates()
 
-    def recover_project(self, choice: str) -> list[str]:
+    def recover_project(self, choice: str, only: Optional[Collection[str]] = None) -> list[str]:
         """Execute crash recovery ('restore_all' or 'discard') and reload open buffers."""
-        restored = self.projects.recover(choice)
+        restored = self.projects.recover(choice, only=only)
         if choice == "restore_all" and self.projects.root is not None:
             root = self.projects.root
             self._buffer_epoch += 1

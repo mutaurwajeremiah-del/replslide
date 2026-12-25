@@ -538,7 +538,7 @@ class CueUi:
         self.pill.btn_apply.clicked.connect(lambda: self.execute("cue.apply"))
         self.pill.btn_dismiss.clicked.connect(lambda: self.execute("cue.dismiss"))
         window.controller.bus.subscribe(CueViewState, self._on_state)
-        window.stage.filmstrip.cue_clicked.connect(self._apply_from_strip)
+        window.stage.filmstrip.cue_clicked.connect(self.apply_from_strip)
         window.stage.filmstrip.set_cues(self.service.rows())
         self._dialog_factory = CueEditDialog  # swapped in tests
         for host in (window.stage, window.stage_mode_window):
@@ -621,7 +621,7 @@ class CueUi:
             return False
         return True
 
-    def _apply_from_strip(self, cue_id: str) -> None:
+    def apply_from_strip(self, cue_id: str) -> None:
         row = next((r for r in self.service.rows() if r.cue.id == cue_id), None)
         if row is not None and row.broken:
             self._w.toast.show_toast(f"This cue does not work: {row.broken}")

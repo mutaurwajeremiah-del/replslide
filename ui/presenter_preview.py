@@ -18,13 +18,15 @@ from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter, QPixmap
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from ui.labels import presenter as L
+from ui.widgets.next_card import rounded
 
 _log = logging.getLogger(__name__)
 
 REFRESH_MS = 250  # ~4 times a second
+_RADIUS = 19
 
 
 def render_widget_image(source: QWidget, size: QSize, overlay: Optional[QWidget] = None) -> QImage:
@@ -71,24 +73,15 @@ class StudentsSeePreview(QFrame):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setObjectName("toolbarStrip")
+        self.setObjectName("studentsSee")
         self.setAccessibleName(L.STUDENTS_SEE_NOW)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 8)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
-        head = QHBoxLayout()
-        head.setSpacing(6)
-        self.lbl_heading = QLabel(L.preview_heading(""), self)
-        self.lbl_heading.setObjectName("crumbSection")
-        self.lbl_heading.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        head.addWidget(self.lbl_heading, 1)
-        self.badge = QLabel(L.FIXED, self)
-        self.badge.setObjectName("chip")
-        self.badge.setAccessibleName("Projector state")
-        head.addWidget(self.badge)
-        lay.addLayout(head)
+        self.heading = L.preview_heading("")  # said to screen readers and in the tooltip
+        self._badge = L.FIXED
         self.image = QLabel(self)
-        self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         self.image.setMinimumSize(160, 90)
         self.image.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.image.setAccessibleName("Picture of what the projector shows")
@@ -131,18 +124,16 @@ class StudentsSeePreview(QFrame):
         self._covers = covers
 
     def set_heading(self, output: str) -> None:
-        self.lbl_heading.setText(L.preview_heading(output))
-        self.lbl_heading.setToolTip(self.lbl_heading.text())
+        self.heading = L.preview_heading(output)
+        self._say()
 
     def set_badge(self, badge: str) -> None:
-        following = badge == "following"
-        text = L.FOLLOWING_YOU if following else L.FIXED
-        if self.badge.text() != text:
-            self.badge.setText(text)
-            self.badge.setObjectName("chipAccent" if following else "chip")
-            self.badge.style().unpolish(self.badge)
-            self.badge.style().polish(self.badge)
-        self.badge.setToolTip(L.FOLLOWING_YOU_TIP if following else L.FIXED_TIP)
+        self._badge = L.FOLLOWING_YOU if badge == "following" else L.FIXED
+        self._say()
+
+    def _say(self) -> None:
+        self.setToolTip(f"{self.heading}\n{L.FOLLOWING_YOU_TIP if self._badge == L.FOLLOWING_YOU else L.FIXED_TIP}")
+        self.setAccessibleDescription(f"{self.heading}. {self._badge}")
 
     # -- refresh loop: only while the preview is on screen
     def showEvent(self, event) -> None:  # noqa: N802 - Qt API
@@ -162,7 +153,7 @@ class StudentsSeePreview(QFrame):
         if not self.isVisible():
             return
         t0 = time.perf_counter()
-        img, note = self.capture(self.image.size())
+        img, note = self.capture(self.image.size() * self.devicePixelRatioF())
         self.last_cost_ms = (time.perf_counter() - t0) * 1000.0
         self._show(img, note)
 
@@ -170,7 +161,10 @@ class StudentsSeePreview(QFrame):
         """The picture and, when it is not the projector itself, a note saying what it is."""
         proj = self._projector
         if proj is None or not proj.isVisible():
-            return QImage(), L.PREVIEW_NO_PROJECTOR
+            picture = QImage(self._fallback() or "")  # one screen: the slide itself
+            if not picture.isNull():
+                picture = picture.scaled(size, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            return picture, L.PREVIEW_NO_PROJECTOR
         for cover in self._covers():
             if cover is not None and cover.isVisible():
                 return render_widget_image(cover, size), ""
@@ -229,5 +223,7 @@ class StudentsSeePreview(QFrame):
             return
         self.last_hash = h
         self.image.setText("")
-        self.image.setPixmap(QPixmap.fromImage(img))
-        self.image.setAccessibleDescription(note or self.lbl_heading.text())
+        pix = QPixmap.fromImage(img)
+        pix.setDevicePixelRatio(self.devicePixelRatioF())
+        self.image.setPixmap(rounded(pix, _RADIUS))
+        self.image.setAccessibleDescription(note or self.heading)

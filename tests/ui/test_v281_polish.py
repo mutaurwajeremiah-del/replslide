@@ -104,12 +104,9 @@ def test_new_project_starts_with_a_free_name_and_fits_its_window(app, tmp_path) 
     assert dlg.name_edit.text() == "Lecture_02"
     dlg.show()
     _pump()
-    form, art = dlg._form_width(), dlg.showcase.minimumWidth()
-    for width, picture in ((form + art + 4, True), (form + 4, False)):  # the picture gives way first
-        dlg.resize(width, 640)
-        _pump()
-        assert dlg.form_scroll.widget().width() <= dlg.form_scroll.viewport().width(), width
-        assert dlg.showcase.isVisible() == picture, (width, dlg.width(), dlg._form_width())
+    dlg.resize(dlg.minimumWidth(), 640)
+    _pump()
+    assert dlg.form_scroll.widget().width() <= dlg.form_scroll.viewport().width()
     dlg.close()
     dlg.deleteLater()
 

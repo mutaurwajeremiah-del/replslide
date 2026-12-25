@@ -559,6 +559,9 @@ class _StageCanvas(QWidget):
 
 
 class StagePane(QWidget):
+    _live = False
+    _said_above = False
+
     """Right presentation stage pane with capability banner, sorter, notes, and 48 px control bar (D6)."""
 
     attach_presentation_requested = Signal()
@@ -969,9 +972,10 @@ class StagePane(QWidget):
     def set_projection(self, output: Optional[str]) -> None:
         """None: only a preview here. A name (or ""): live on the projector of that output."""
         live = output is not None
+        self._live = live
         text = L.stage_live(output or "") if live else L.STAGE_PREVIEW
         self.lbl_projection.setText(text)
-        self.lbl_projection.setVisible(live)
+        self.lbl_projection.setVisible(live and not self._said_above)
         self.header.lbl_title.setAccessibleDescription(text if live else L.STAGE_PREVIEW_TIP)
         self.lbl_projection.setToolTip(text if live else L.STAGE_PREVIEW_TIP)
         self.lbl_projection.setAccessibleName("Stage: " + text)
@@ -980,6 +984,11 @@ class StagePane(QWidget):
             self.lbl_projection.setObjectName(name)
             self.lbl_projection.style().unpolish(self.lbl_projection)
             self.lbl_projection.style().polish(self.lbl_projection)
+
+    def set_live_said_above(self, on: bool) -> None:
+        """The show bar over this pane says Live already."""
+        self._said_above = on
+        self.lbl_projection.setVisible(self._live and not on)
 
     def set_maximised(self, on: bool) -> None:
         """P3-29: header button shows Restore when the Stage fills the window."""

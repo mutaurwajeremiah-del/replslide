@@ -84,18 +84,15 @@ def test_the_laptop_pane_shows_the_slide_while_powerpoint_is_on_the_projector(te
     assert middle(teacher_win.stage_mode_window.canvas) != "#ff0000"
 
 
-def test_the_welcome_tip_names_something_that_is_on_the_home_screen(app) -> None:
+def test_the_welcome_window_leads_to_a_sample_that_exists(app) -> None:
     """It said to click 'Try Sample Project': that button only exists when there are no projects at all."""
-    from PySide6.QtWidgets import QLabel
-
     from contracts.view_states import EnvironmentViewState
-    from ui.dialogs.system_dialogs import FirstRunNoticeDialog
+    from ui.dialogs import FirstRunNoticeDialog
 
     dlg = FirstRunNoticeDialog(EnvironmentViewState())
-    text = " ".join(lab.text() for lab in dlg.findChildren(QLabel))
+    dlg.btn_sample.click()
+    assert dlg.wants_sample
     dlg.deleteLater()
-    assert "Try Sample Project" not in text
-    assert "Samples" in text, "the Home screen's filter for the ready-made lessons"
 
 
 def test_the_first_run_opens_the_terminal_tall_enough_to_use(teacher_win) -> None:

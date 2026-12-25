@@ -86,12 +86,12 @@ class DialogShell(RoundWindow):
         self.setWindowTitle(title)
         root = QVBoxLayout(self)
         root.setContentsMargins(MARGIN, 18, MARGIN, 14)
-        root.setSpacing(14)
+        root.setSpacing(16)
 
         head = QHBoxLayout()
         head.setSpacing(12)
         words = QVBoxLayout()
-        words.setSpacing(2)
+        words.setSpacing(4)
         self.lbl_title = QLabel(title, self)
         self.lbl_title.setObjectName("shellTitle")
         self.lbl_purpose = QLabel(purpose, self)
@@ -115,6 +115,7 @@ class DialogShell(RoundWindow):
         root.addLayout(self.body, 1)
         self.buttons = QHBoxLayout()
         self.buttons.setSpacing(8)
+        root.addSpacing(4)
         root.addLayout(self.buttons)
         self.set_purpose(purpose)
 

@@ -86,7 +86,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("whiteboard.ink_refine_size", "Appearance", "Whiteboard: tidied writing size (px)", 24, APP, "enum", choices=(16, 20, 24, 32, 40)),
     SettingSpec("whiteboard.ink_refine_strength", "Appearance", "Whiteboard: tidy strength", "balanced", APP, "enum", choices=("conservative", "balanced", "enhanced")),
     SettingSpec("presentation.stage_display", "Presentation", "Stage display preference", "primary", APP, "str"),
-    SettingSpec("presenter.notes_font_px", "Presentation", "Presenter View notes text size (px)", 15, APP, "int", minimum=11, maximum=28),  # v2.1 A7
+    SettingSpec("presenter.notes_font_px", "Presentation", "Presenter View notes text size (px)", 16, APP, "int", minimum=11, maximum=28),  # v2.1 A7
     SettingSpec("presenter.splitter_state", "Presentation", "Presenter View preview / notes split", "", APP, "str"),  # v2.1 A7
     SettingSpec("cues.mode", "Presentation", "Lecture cues (Prompt / Auto-Sync / Off)", "prompt", APP, "enum", choices=("prompt", "auto", "off")),
     # Annotation

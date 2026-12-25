@@ -273,8 +273,9 @@ class MainWindowShare:
         self.indicator.btn_join.setText(text)
         view = getattr(getattr(self.w, "presenter", None), "view", None)
         if view is not None and hasattr(view, "btn_join"):
-            view.btn_join.setText(text)
+            view.btn_join.setChecked(self.join.isVisible())
             view.btn_join.setVisible(active)
+            view.tools_bar.refit()
 
     def show_info(self) -> Optional[ShareInfoDialog]:
         st = self.c.share.view_state()
