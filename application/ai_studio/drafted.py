@@ -9,6 +9,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, List, Mapping, Sequence
 
+from application.ai_studio.guardrails import visible
 from domain.ai_studio.models import CodeArtifactSpec
 
 MAX_SLIDES = 12
@@ -40,14 +41,14 @@ class DraftCode:
 
 
 def one_line(value: Any, limit: int = 400) -> str:
-    return " ".join(str(value).split())[:limit] if isinstance(value, (str, int, float)) else ""
+    return " ".join(visible(str(value)).split())[:limit] if isinstance(value, (str, int, float)) else ""
 
 
 def paragraphs(value: Any, limit: int = 1500) -> str:
     """Speaker notes: line breaks kept, but no line may read as a Markdown slide heading."""
     if not isinstance(value, str):
         return ""
-    lines = [" ".join(line.split()).lstrip("#").strip() for line in value.splitlines()]
+    lines = [" ".join(visible(line).split()).lstrip("#").strip() for line in value.splitlines()]
     return "\n".join(line for line in lines if line)[:limit]
 
 

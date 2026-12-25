@@ -61,6 +61,8 @@ class ProviderResult:
     payload: Dict[str, Any]
     raw_text: str = ""
     used_network: bool = False
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 @runtime_checkable
@@ -223,6 +225,18 @@ def urlopen_with_connect_timeout(
     return url_opener.open(req, timeout=read_timeout_s)
 
 
+def _tokens(data: Dict[str, Any]) -> Tuple[int, int]:
+    """(input, output) token counts, whichever way the provider names them; 0 when unsaid."""
+    used = data.get("usage") or data.get("usageMetadata") or data
+
+    def first(*names: str) -> int:
+        return next((int(used[n]) for n in names if isinstance(used.get(n), int)), 0)
+
+    return first("prompt_tokens", "input_tokens", "promptTokenCount", "prompt_eval_count"), first(
+        "completion_tokens", "output_tokens", "candidatesTokenCount", "eval_count"
+    )
+
+
 def _post_json(
     url: str,
     headers: Dict[str, str],
@@ -382,8 +396,9 @@ class OpenAICompatibleProvider:
             secret=api_key,
         )
         content = checked(openai_reply(data))
+        used = _tokens(data)
         payload = _payload_of(content)
-        return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
+        return ProviderResult(self.provider_id, self._model, payload, content, True, *used)
 
 
 class AnthropicProvider:
@@ -465,8 +480,9 @@ class AnthropicProvider:
             cancelled=cancelled, sleep=self._sleep, model=self._model, secret=api_key,
         )
         content = checked(anthropic_reply(data))
+        used = _tokens(data)
         payload = _payload_of(content)
-        return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
+        return ProviderResult(self.provider_id, self._model, payload, content, True, *used)
 
 
 class GeminiProvider:
@@ -543,8 +559,9 @@ class GeminiProvider:
             secret=api_key,
         )
         content = checked(gemini_reply(data))
+        used = _tokens(data)
         payload = _payload_of(content)
-        return ProviderResult(self.provider_id, self._model, payload, content, used_network=True)
+        return ProviderResult(self.provider_id, self._model, payload, content, True, *used)
 
 
 class OllamaLocalProvider:
@@ -612,8 +629,9 @@ class OllamaLocalProvider:
         }
         if _wants_json(system_prompt, user_prompt):
             body["format"] = "json"
-        content = checked(ollama_reply(self._stream(body, timeout_s, cancelled)))
-        return ProviderResult(self.provider_id, self._model, _payload_of(content), content, used_network=True)
+        data = self._stream(body, timeout_s, cancelled)
+        content = checked(ollama_reply(data))
+        return ProviderResult(self.provider_id, self._model, _payload_of(content), content, True, *_tokens(data))
 
 
 def build_provider_adapter(

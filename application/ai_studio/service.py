@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -10,6 +11,8 @@ from typing import Any, Callable, Dict, List, Optional
 from application.ai_studio.attachments import AttachmentText, prompt_excerpt, read_attachments, sent_passages
 from application.ai_studio.drafted import citation_ok, code_artifacts
 from application.ai_studio.follow_up import FollowUpMixin
+from application.ai_studio.call_log import CallLog
+from application.ai_studio.guardrails import review
 from application.ai_studio.local_models import LocalModel, is_cloud_model, speed_note
 from application.ai_studio.bridge import BRIDGE_MODEL_ID, BRIDGE_PROVIDER_ID, bridge_prompt
 from application.ai_studio.capabilities import ADVISOR_SYSTEM_PROMPT, AppCapability, catalogue_prompt, parse_advice, recommend
@@ -42,7 +45,7 @@ from application.ai_studio import skill_builders as sb
 from application.ai_studio.skill_orchestrator import SkillSelection, provider_brief, select_skills, selection_for
 from application.ai_studio.skill_validators import SkillCheckContext, run_validators
 from application.ai_studio.skills import SkillLibrary
-from contracts.errors import ValidationError
+from contracts.errors import AppError, ValidationError
 from core.atomicio import atomic_write_text
 from domain.ai_studio.deck_spec import DeckSpec, ImageSpec, SlideSpec, validate_deck_spec
 from domain.ai_studio.models import (
@@ -112,6 +115,9 @@ class AIStudioService(FollowUpMixin):
         self._storage: Optional[AIStudioStorage] = None
         self._last_qa: Optional[PptxQaReport] = None
         self._att_cache: Dict[tuple, AttachmentText] = {}
+        self._stamp = 0  # of the saved state last read or written
+        self._paid_reply: Optional[tuple] = None  # an answer not yet saved to files
+        self._memory_calls: Optional[CallLog] = None
 
     @property
     def last_pptx_qa(self) -> Optional[PptxQaReport]:
@@ -151,6 +157,36 @@ class AIStudioService(FollowUpMixin):
         if self._storage is not None:
             self._storage.save_state(self.state)
             self._stamp = self._state_stamp()
+
+    def _calls(self) -> CallLog:
+        if self._storage is not None:
+            return CallLog(self._storage.studio_dir / "calls.jsonl")
+        if self._memory_calls is None:
+            self._memory_calls = CallLog()
+        return self._memory_calls
+
+    def call_log(self) -> List[Dict[str, Any]]:
+        """Every text request made to a model from this project: size, time and outcome only."""
+        return self._calls().read()
+
+    def logged_call(self, kind: str, provider: Any, model: str, call: Callable[[], Any]) -> Any:
+        started = time.monotonic()
+        outcome, result = "ok", None
+        try:
+            result = call()
+            return result
+        except AppError as exc:
+            outcome = exc.info.code
+            raise
+        except Exception as exc:
+            outcome = type(exc).__name__.upper()
+            raise
+        finally:
+            self._calls().add(
+                kind=kind, provider=provider.provider_id, model=getattr(result, "model_id", "") or model or "default",
+                seconds=time.monotonic() - started, outcome=outcome,
+                input_tokens=getattr(result, "input_tokens", 0), output_tokens=getattr(result, "output_tokens", 0),
+            )
 
     def local_models(self, endpoint: str = "") -> List[LocalModel]:
         """The models Ollama has on this computer (an error says when it is not running)."""
@@ -326,7 +362,8 @@ class AIStudioService(FollowUpMixin):
             return report
         self._authorize(request, self.test_manifest(request), consent_token)
         try:
-            res = provider.generate_structured(system_prompt=TEST_SYSTEM_PROMPT, user_prompt=TEST_USER_PROMPT, consent_token=consent_token, timeout_s=60.0)
+            res = self.logged_call("test", provider, request.settings.model_id, lambda: provider.generate_structured(
+                system_prompt=TEST_SYSTEM_PROMPT, user_prompt=TEST_USER_PROMPT, consent_token=consent_token, timeout_s=60.0))
         except Exception as exc:  # report, do not crash the dialog
             report["message"] = f"The connection test failed: {exc}"
             return report
@@ -351,7 +388,8 @@ class AIStudioService(FollowUpMixin):
         if not provider.requires_network:
             return recommend(text), "ReplSlide's built-in advisor (offline)"
         self._authorize(request, self.advisor_manifest(request, text), consent_token)
-        res = provider.generate_structured(system_prompt=ADVISOR_SYSTEM_PROMPT, user_prompt=catalogue_prompt(text), consent_token=consent_token, timeout_s=PROVIDER_TIMEOUT_S)
+        res = self.logged_call("advice", provider, request.settings.model_id, lambda: provider.generate_structured(
+            system_prompt=ADVISOR_SYSTEM_PROMPT, user_prompt=catalogue_prompt(text), consent_token=consent_token, timeout_s=PROVIDER_TIMEOUT_S))
         advice = parse_advice(res.payload)
         if not advice:  # the model ignored the format: fall back, and say so
             return recommend(text), f"{res.model_id} gave no usable answer; showing the offline advice"
@@ -710,13 +748,21 @@ class AIStudioService(FollowUpMixin):
                     token=consent_token,
                 )
                 system, user = self.outbound_prompts(request)
-                result = provider.generate_structured(
-                    system_prompt=system,
-                    user_prompt=user,
-                    consent_token=consent_token,
-                    cancelled=cancelled,
-                    timeout_s=PROVIDER_TIMEOUT_S,
-                )
+                paid = self._paid_reply
+                if paid is not None and paid[0] == (manifest.digest, provider.provider_id, request.settings.model_id):
+                    result = paid[1]  # an earlier build got this answer but failed to save it
+                else:
+                    result = self.logged_call(
+                        "build", provider, request.settings.model_id,
+                        lambda: provider.generate_structured(
+                            system_prompt=system,
+                            user_prompt=user,
+                            consent_token=consent_token,
+                            cancelled=cancelled,
+                            timeout_s=PROVIDER_TIMEOUT_S,
+                        ),
+                    )
+                    self._paid_reply = ((manifest.digest, provider.provider_id, request.settings.model_id), result)
                 self.note_usage(provider)
                 if cancelled():
                     self._set_stage_run("build", "cancelled", summary="Build cancelled.")
@@ -858,6 +904,7 @@ class AIStudioService(FollowUpMixin):
             self.remember_written()
             if previous is not None:
                 self._history().push("Built the lesson again", previous, previous_files)
+            self._paid_reply = None  # saved: the next build is a new request
             self._set_stage_run("build", "done", summary=f"Built {len(built)} artifact(s)")
             self.validate_all(reset_content_approval=True)
             self._persist()
@@ -1081,11 +1128,21 @@ class AIStudioService(FollowUpMixin):
         self._persist()
         return self.state
 
+    def _text_to_check(self) -> List[ValidationIssue]:
+        """Invented links and order-like sentences in the lesson as it is now."""
+        request = self.state.request
+        if request is None or self.state.lesson_plan is None:
+            return []
+        given = [request.prompt, request.settings.class_notes, *(s.url for s in self.state.sources)]
+        given += [a.text for a in self.attachments(request) if a.ok]
+        return review(self.lesson_document(), " ".join(given))
+
     def validate_all(self, *, reset_content_approval: bool = False) -> ValidationReport:
         prev = self.state.validation
         approved = False if reset_content_approval else bool(prev and prev.content_approved)
         approved_utc = "" if reset_content_approval or not approved else (prev.content_approved_utc if prev else "")
         issues: List[ValidationIssue] = list(getattr(self, "_outline_issues", []))
+        issues += self._text_to_check()
         unverified = [s.id for s in self.state.sources if not s.fact_checked]
         if unverified:
             issues.append(

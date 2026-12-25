@@ -241,16 +241,22 @@ class FollowUpMixin:
             )
 
         try:
-            run = run_agent(ask, self._change_message(instruction), workspace.run, cancelled=cancelled, on_step=on_step)
+            run = self.logged_call(
+                "change", provider, request.settings.model_id,
+                lambda: run_agent(ask, self._change_message(instruction), workspace.run, cancelled=cancelled, on_step=on_step),
+            )
         except AppError as exc:
             said = str(exc).lower()
             if exc.info.code != "PROVIDER_HTTP_ERROR" or not ("tool" in said or "function" in said):
                 raise
             on_step("This model cannot use tools: asking it for the whole lesson instead")
-            reply = provider.generate_structured(
-                system_prompt=OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX,
-                user_prompt=self._rewrite_message(instruction),
-                consent_token=consent_token, timeout_s=timeout_s, cancelled=cancelled,
+            reply = self.logged_call(
+                "change", provider, request.settings.model_id,
+                lambda: provider.generate_structured(
+                    system_prompt=OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX,
+                    user_prompt=self._rewrite_message(instruction),
+                    consent_token=consent_token, timeout_s=timeout_s, cancelled=cancelled,
+                ),
             )
             if cancelled():
                 return ChangeResult(stopped="cancelled", requests=2)

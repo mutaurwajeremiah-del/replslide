@@ -199,7 +199,8 @@ _STYLE_LABELS = {
 
 def preference_lines(settings: StudioSettings) -> List[str]:
     """The teacher's style choices, in words (sent with the request; also shown in the plan)."""
-    return [
+    notes = " ".join(settings.class_notes.split())[:600]
+    return ([f"About this class, in the teacher's words: {notes}"] if notes else []) + [
         f"Technical depth: {settings.technical_depth}",
         f"Tone: {settings.tone.replace('_', ' ')}",
         f"Interactivity: {settings.interactivity_level}",

@@ -219,6 +219,8 @@ class StudioSettings:
     interactivity_level: str = "high"
     #: auto | academic_lecture | technical | product | research | tutorial | workshop | demonstration | concise_reference
     presentation_style: str = "auto"
+    #: the teacher's own words about their class; sent with requests, and shown in the consent box
+    class_notes: str = ""
     output_artifacts: List[str] = field(
         default_factory=lambda: [
             "deck",
@@ -256,6 +258,7 @@ class StudioSettings:
                 "teaching_mode": self.teaching_mode.value,
                 "interactivity_level": self.interactivity_level,
                 "presentation_style": self.presentation_style,
+                "class_notes": self.class_notes,
                 "output_artifacts": list(self.output_artifacts),
                 "require_citations": bool(self.require_citations),
                 "provider_id": self.provider_id,
@@ -284,6 +287,7 @@ class StudioSettings:
             "teaching_mode",
             "interactivity_level",
             "presentation_style",
+            "class_notes",
             "output_artifacts",
             "require_citations",
             "provider_id",
@@ -321,6 +325,7 @@ class StudioSettings:
             teaching_mode=mode,
             interactivity_level=str(raw.get("interactivity_level", "high")),
             presentation_style=str(raw.get("presentation_style", "auto")),
+            class_notes=str(raw.get("class_notes", "")),
             output_artifacts=out_arts,
             require_citations=bool(raw.get("require_citations", True)),
             provider_id=str(raw.get("provider_id", "local_offline")),

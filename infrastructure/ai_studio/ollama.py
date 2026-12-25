@@ -47,7 +47,7 @@ def read_stream(resp: Any, cancelled: Callable[[], bool] = lambda: False) -> Dic
         last = chunk
         if chunk.get("done"):
             break
-    if not last.get("done"):
+    if not last or last.get("done") is False:  # a whole, unstreamed reply has no "done" at all
         raise AppError("PROVIDER_CUT_OFF", "The model on this computer stopped part-way. Try a smaller model or a shorter lesson.")
     message = {"role": "assistant", "content": "".join(text)}
     if calls:

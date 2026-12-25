@@ -226,3 +226,13 @@ def test_a_retitled_slide_stays_the_same_slide_when_the_model_drops_the_ids(tmp_
     svc.apply_pasted_change(json.dumps(reply), "rename slide 2")
     deck = _deck(svc)
     assert deck["s_ai_2"]["title"] == "Cut it in half" and "s_new_1" not in deck
+
+
+def test_a_change_is_recorded_with_its_size(tmp_path):
+    svc = _lesson(tmp_path)
+    reply = _says("Nothing to change.")
+    reply["usage"] = {"prompt_tokens": 900, "completion_tokens": 12}
+    _wire_up(svc, reply)
+    _change(svc)
+    entry = svc.call_log()[-1]
+    assert entry["kind"] == "change" and entry["input_tokens"] == 900 and entry["output_tokens"] == 12
