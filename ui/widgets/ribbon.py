@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 from typing import Callable, Mapping, Optional, Sequence
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QKeyEvent, QMouseEvent, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -35,7 +35,7 @@ from application.projector_names import plain_name
 from contracts.commands import COMMAND_BY_ID
 from ui import chrome
 from ui.labels import shell as shell_labels
-from ui.widgets.shared_chrome import PopoverItem, RibbonCardShell, StudioPopover, motion_duration, token_qcolor
+from ui.widgets.shared_chrome import PopoverItem, RibbonCardShell, StudioPopover, token_qcolor
 
 Invoke = Callable[[str], object]
 
@@ -955,6 +955,17 @@ class CommandRow(QFrame):
 
         for _b in (self.btn_file, self.btn_run, self.btn_run_menu, self.btn_present, self.btn_help):
             install_press_feedback(_b)
+
+    def set_touch(self, on: bool) -> None:
+        """Touch-friendly sizing: every button in the row at least 40 high."""
+        self.setFixedHeight(56 if on else 50)
+        for b in (self.btn_file, *self.tab_buttons.values()):
+            b.setFixedHeight(40 if on else 30)
+        for b in (self.btn_files, self.btn_layout, self.btn_help):
+            b.setFixedSize(*((40, 40) if on else (32, 32)))
+        run_box = self.btn_run.parentWidget()
+        for b in (self.btn_command_palette, run_box, self.btn_run, self.btn_run_menu, self.btn_present):
+            b.setFixedHeight(42 if on else 36)
 
     def _round_button(self, icon: str, name: str, tip: str) -> QToolButton:
         b = QToolButton(self)

@@ -26,9 +26,9 @@ def test_target_sizes_and_icon_only_accessible_names(teacher_win) -> None:
 
     row = w.ribbon_chrome.command_row
     for b in (row.btn_file, row.btn_run, *row.tab_buttons.values(), row.btn_command_palette, row.btn_present, row.btn_help):
-        assert b.height() >= 38, f"Frequent control {b.objectName()} too short: {b.height()}"
+        assert b.height() >= 30, f"Frequent control {b.objectName()} too short: {b.height()}"
         assert b.width() >= 24, f"Control {b.objectName()} too narrow: {b.width()}"
-    assert row.btn_run_menu.width() >= 24 and row.btn_run_menu.height() >= 38
+    assert row.btn_run_menu.width() >= 24 and row.btn_run_menu.height() >= 30
 
     w.execute_command("bench.mode_board")
     QApplication.processEvents()
@@ -68,9 +68,28 @@ def test_dark_focus_rings_and_non_color_status_chips(teacher_win) -> None:
     assert "QToolButton#outlineButton:focus" in qss
     assert "QToolButton#chipSuccess:focus" in qss
 
-    rc = teacher_win.ribbon_chrome
-    assert rc.btn_toolchain_chip.text().strip()
-    assert rc.lbl_projector_chip.text().strip()
+    assert teacher_win.btn_toolchain.text().strip()
+    assert teacher_win.lbl_projector_status.text().strip()
+
+
+def test_touch_friendly_sizing_makes_the_top_row_bigger(teacher_win) -> None:
+    w = teacher_win
+    w.resize(1366, 768)
+    w.show()
+    row, settings = w.ribbon_chrome.command_row, w.controller.settings
+    buttons = (row.btn_files, row.btn_file, *row.tab_buttons.values(), row.btn_command_palette, row.btn_layout,
+               row.btn_help, row.btn_run, row.btn_run_menu, row.btn_present)
+    before = [b.height() for b in buttons]
+    settings.set("appearance.touch_friendly", True)
+    w._apply_all_settings_and_theme()
+    QApplication.processEvents()
+    for b in buttons:
+        assert b.height() >= 40, f"{b.objectName()}: {b.height()}"
+        assert b.geometry().bottom() < b.parentWidget().height()
+    settings.set("appearance.touch_friendly", False)
+    w._apply_all_settings_and_theme()
+    QApplication.processEvents()
+    assert [b.height() for b in buttons] == before
 
 
 def test_focus_zone_cycle_lab_stage_bottom_and_skips_hidden(teacher_win) -> None:

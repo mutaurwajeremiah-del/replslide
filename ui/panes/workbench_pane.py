@@ -50,6 +50,7 @@ from theme.tokens import ThemeTokens
 from ui import chrome
 from ui.overlays.annotation_overlay import AnnotationOverlay
 from ui.overlays.annotation_palette import AnnotationPalette
+from ui.widgets.board_bar import BoardBar
 from ui.widgets.lab_tabs import LabTabBar
 from ui.widgets.notes_ribbon import NOTES_MODES, NotesRibbonControls
 from ui.overlays.touch_ink import TouchInkWatcher
@@ -577,7 +578,7 @@ class WorkbenchPane(QWidget):
         )
         self.btn_wb_tidy.setAccessibleName("Tidy handwriting")
         self.btn_wb_tidy.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.btn_wb_tidy.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
+        self.btn_wb_tidy.setProperty("noArrow", True)
         menu = QMenu(self.btn_wb_tidy)
         self.wb_tidy_menu = menu
         self.act_tidy_auto = menu.addAction("Auto-tidy handwriting")
@@ -729,7 +730,7 @@ class WorkbenchPane(QWidget):
         self.stamp_menu = self._build_stamp_palette(self.btn_wb_stamp_pick)
         self.btn_wb_stamp_pick.setMenu(self.stamp_menu)
         self.btn_wb_stamp_pick.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.btn_wb_stamp_pick.setStyleSheet("QToolButton::menu-indicator { image: none; width: 0px; }")
+        self.btn_wb_stamp_pick.setProperty("noArrow", True)
         wbl.addWidget(self.btn_wb_stamp_pick)
         wbl.addWidget(chrome.divider(wb_bar))
 
@@ -872,6 +873,10 @@ class WorkbenchPane(QWidget):
         )
         self.board_overlay.raise_()
         bl.addWidget(self.wb_host, 1)
+        self.board_bar = BoardBar(
+            self.wb_host, self._wb_tool_buttons, [sw for sw, _tok in self._wb_swatches],
+            self.btn_wb_undo, self.btn_wb_redo, self.board_page,
+        )
         self.stack.addWidget(self.board_page)
 
     # -- Image Page -------------------------------------------------------
@@ -1761,7 +1766,10 @@ class WorkbenchPane(QWidget):
         app = dict(getattr(self, "_colors", {}) or {})
         ring = app.get("surface", "")
         sel = app.get("text", "")
-        for sw, tok in getattr(self, "_wb_swatches", ()):
+        pairs = list(getattr(self, "_wb_swatches", ()))
+        if hasattr(self, "board_bar"):
+            pairs += [(b, tok) for b, (_sw, tok) in zip(self.board_bar.inks, self._wb_swatches)]
+        for sw, tok in pairs:
             fill = board_colors.get(tok, "") or app.get(tok, "")
             sw.setStyleSheet(
                 f"QToolButton#swatch {{ background: {fill}; border: 2px solid {ring}; border-radius: 12px; min-width: 20px; min-height: 20px; padding: 0; }}"

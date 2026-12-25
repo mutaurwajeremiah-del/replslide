@@ -79,6 +79,7 @@ def build_qss(
     r_pop = sizes.get("radius_popover", rl)
     row = 40 if touch else 28  # list, tree and menu rows
     r_row = row // 2
+    big, tab_pill, round_btn = (40, 38, 38) if touch else (34, 28, 30)  # the command row, without borders
     tab_h = sizes["tab"]
     pad_x = 16 if touch else 13
     u = lambda name: _url(icon_dir, name)  # noqa: E731
@@ -359,6 +360,12 @@ QLabel#heroSubtitle {{ color: {c('text-muted')}; font-size: {body}px; }}
 
 QFrame#toolbarStrip, QFrame#tabStrip, QFrame#subStrip {{ background: transparent; border: none; }}
 QFrame#stageControlBar {{ background: {control_bg}; border: none; border-radius: {r_xl}px; }}
+QFrame#floatingBar {{ background: {c('surface-elevated')}; border: none; border-radius: 22px; }}
+QToolButton#floatingBarButton {{ min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 16px; }}
+QToolButton#floatingBarButton:hover {{ background: {hover_bg}; }}
+QToolButton#floatingBarButton:checked {{ background: {active_bg}; }}
+QToolButton#floatingBarButton:focus {{ border-color: {c('accent')}; }}
+QToolButton[noArrow="true"]::menu-indicator {{ image: none; width: 0px; }}
 QFrame#annotationPalette {{ background: {c('surface-elevated')}; border: none; border-radius: {r_pop}px; }}
 QLabel#metricChip {{ color: {c('text')}; background: {control_bg}; border: none; border-radius: {r_sm}px; padding: 2px 9px; font-size: {caption}px; font-weight: 600; }}
 QFrame#paletteSeparator {{ background: {c('border')}; border: none; }}
@@ -539,23 +546,23 @@ QLabel#resolvedPath[state="error"] {{ color: {c('error')}; }}
 /* ---------- v2.0 workspace chrome: command row + ribbon card (spec 2.4) ---------- */
 QWidget#workspaceChrome, QWidget#ribbonCardHolder {{ background: transparent; }}
 QFrame#commandRow, QFrame#utilityRow {{ background: transparent; border: none; }}
-QFrame#commandRow QToolButton {{ min-height: 30px; max-height: 30px; color: {c('text')}; background: transparent; border: 1px solid transparent; border-radius: 16px; padding: 0 8px; font-size: {body}px; }}
+QFrame#commandRow QToolButton {{ min-height: {round_btn}px; max-height: {round_btn}px; color: {c('text')}; background: transparent; border: 1px solid transparent; border-radius: {round_btn // 2 + 1}px; padding: 0 8px; font-size: {body}px; }}
 QFrame#commandRow QToolButton:hover {{ background: {hover_bg}; }}
 QFrame#commandRow QToolButton#commandRowHelp {{ padding: 0; }}
 QFrame#commandRow QToolButton#commandRowHelp:checked {{ background: {selected_bg}; }}
 QFrame#commandRow QToolButton#commandRowHelp::menu-indicator {{ image: none; width: 0px; }}
-QFrame#commandRow QToolButton#searchButton {{ min-height: 34px; max-height: 34px; border-radius: 18px; background: {control_bg}; color: {c('text-muted')}; padding: 0 12px; text-align: left; }}
+QFrame#commandRow QToolButton#searchButton {{ min-height: {big}px; max-height: {big}px; border-radius: {big // 2 + 1}px; background: {control_bg}; color: {c('text-muted')}; padding: 0 12px; text-align: left; }}
 QFrame#commandRow QToolButton#searchButton:hover {{ background: {hover_bg}; color: {c('text')}; }}
 QLabel#searchKey {{ color: {c('text-muted')}; font-size: {sub}px; background: transparent; }}
-QFrame#commandRow QToolButton#outlineButton {{ min-height: 34px; max-height: 34px; border-radius: 18px; background: {control_bg}; color: {c('text-muted')}; padding: 0 13px; }}
+QFrame#commandRow QToolButton#outlineButton {{ min-height: {big}px; max-height: {big}px; border-radius: {big // 2 + 1}px; background: {control_bg}; color: {c('text-muted')}; padding: 0 13px; }}
 QFrame#commandRow QToolButton#outlineButton:hover {{ background: {hover_bg}; color: {c('text')}; }}
-QFrame#commandRow QToolButton#ribbonTab, QFrame#commandRow QToolButton#commandRowFile {{ min-height: 28px; max-height: 28px; border-radius: 15px; padding: 0 8px; color: {c('text-muted')}; font-weight: 500; }}
+QFrame#commandRow QToolButton#ribbonTab, QFrame#commandRow QToolButton#commandRowFile {{ min-height: {tab_pill}px; max-height: {tab_pill}px; border-radius: {tab_pill // 2 + 1}px; padding: 0 8px; color: {c('text-muted')}; font-weight: 500; }}
 QFrame#commandRow QToolButton#ribbonTab:checked {{ color: {c('text')}; background: {selected_bg}; }}
 QFrame#commandRow QToolButton#ribbonTab:hover, QFrame#commandRow QToolButton#commandRowFile:hover {{ color: {c('text')}; background: {hover_bg}; }}
-QFrame#commandRow QPushButton#primaryButton {{ min-height: 34px; max-height: 34px; border-radius: 18px; padding: 0 13px; font-weight: 500; }}
-QFrame#runSplit {{ background: {control_bg}; border: none; border-radius: 18px; }}
-QFrame#runSplit QToolButton#runSplitMain {{ min-height: 34px; max-height: 34px; border: 1px solid transparent; border-radius: 18px; border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 0 9px 0 13px; font-weight: 500; }}
-QFrame#runSplit QToolButton#runSplitChevron {{ min-height: 34px; max-height: 34px; border: 1px solid transparent; border-radius: 18px; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 9px 0 6px; }}
+QFrame#commandRow QPushButton#primaryButton {{ min-height: {big}px; max-height: {big}px; border-radius: {big // 2 + 1}px; padding: 0 13px; font-weight: 500; }}
+QFrame#runSplit {{ background: {control_bg}; border: none; border-radius: {big // 2 + 1}px; }}
+QFrame#runSplit QToolButton#runSplitMain {{ min-height: {big}px; max-height: {big}px; border: 1px solid transparent; border-radius: {big // 2 + 1}px; border-top-right-radius: 0; border-bottom-right-radius: 0; padding: 0 9px 0 13px; font-weight: 500; }}
+QFrame#runSplit QToolButton#runSplitChevron {{ min-height: {big}px; max-height: {big}px; border: 1px solid transparent; border-radius: {big // 2 + 1}px; border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 9px 0 6px; }}
 QFrame#runSplit QToolButton#runSplitChevron::menu-indicator {{ image: none; width: 0px; }}
 QFrame#ribbonCard QComboBox {{ min-height: 24px; max-height: 24px; border-radius: 13px; padding: 0 22px 0 10px; font-size: {sub}px; }}
 QFrame#ribbonCard QComboBox:focus {{ padding: 0 21px 0 9px; }}

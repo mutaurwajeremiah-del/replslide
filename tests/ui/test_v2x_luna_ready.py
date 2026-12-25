@@ -152,12 +152,9 @@ def test_click_shows_a_modeless_checklist_and_leaves_present_enabled(app) -> Non
     host.close()
 
 
-def test_main_window_places_the_chip_beside_present(teacher_win) -> None:
+def test_main_window_keeps_the_chip_in_the_status_bar(teacher_win) -> None:
     window = teacher_win
-    layout = window.command_row.layout()
 
-    chip_index = layout.indexOf(window.ready_to_present_chip)
-    present_index = layout.indexOf(window.btn_present)
-    assert chip_index + 1 == present_index
+    assert window.ready_to_present_chip.parentWidget() is window.statusBar()
     assert len(window.ready_to_present_chip.results) == 5
     assert window.btn_present.isEnabled() == window.stage.btn_start_end.isEnabled()

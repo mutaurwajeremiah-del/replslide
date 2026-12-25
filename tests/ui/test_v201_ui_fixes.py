@@ -93,8 +93,8 @@ def test_u2_u3_u4_command_row_alignment_clearance_and_placement(teacher_win) -> 
         assert b_rect.bottom() < lab_rect.top()
         assert b_rect.bottom() < stage_rect.top()
 
-    # U4: project name in LAB header, Search centred between tabs and Present, Present not clipped
-    assert w.workbench.lbl_project.isVisible() and w.workbench.lbl_project.text()
+    # U4: the lesson's name is in the title bar (v2.9.1), Search sits between the tabs and Present
+    assert w.controller.projects.view_state().name in w.windowTitle()
     assert row.lbl_project.isHidden()
     last_tab_right = max(b.geometry().right() for b in row.tab_buttons.values())
     assert row.btn_command_palette.geometry().left() > last_tab_right
@@ -237,7 +237,7 @@ def test_problems_tab_and_status_bar_counts_agree(teacher_win) -> None:
     w._on_problems_state(st)
     _pump()
     assert w.bottom_panel.tab_strip.tabText(2) == "Problems  1"
-    assert w.btn_problems.text() == "1 reference difference"  # v2.x C1: says which kind; same count as the tab
+    assert w.btn_problems.text() == "1 difference"  # v2.x C1: says which kind; same count as the tab
 
     w.btn_problems.click()
     _pump()

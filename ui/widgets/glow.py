@@ -194,6 +194,15 @@ class _Surface(QObject):
         widget.installEventFilter(self)
         light.changed.connect(widget.update)
 
+    @property
+    def lights(self) -> tuple[Light, ...]:
+        return self._lights
+
+    def set_lights(self, lights: tuple[Light, ...]) -> None:
+        if lights != self._lights:
+            self._lights = lights
+            self._widget.update()
+
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt API
         if event.type() == QEvent.Type.Paint and watched is self._widget:
             self._paint(event.region().boundingRect())  # type: ignore[attr-defined]
@@ -222,7 +231,7 @@ class _Surface(QObject):
         dpr = w.devicePixelRatioF()
         base = light.base(self._base)
         key = (w.width(), w.height(), at.x(), at.y(), window.width(), window.height(), dpr,
-               light.colour.rgb(), round(light.strength, 3), base.rgb())
+               light.colour.rgb(), round(light.strength, 3), base.rgb(), self._lights)
         if key == self._key and self._picture is not None:
             return self._picture
         small = QImage(max(2, w.width() // _SHRINK), max(2, w.height() // _SHRINK), QImage.Format.Format_RGB32)
@@ -243,9 +252,9 @@ class _Surface(QObject):
         return self._picture
 
 
-def install_backdrop(widget: QWidget, light: SlideLight, *, lights: tuple[Light, ...] = BACKDROP) -> None:
+def install_backdrop(widget: QWidget, light: SlideLight, *, lights: tuple[Light, ...] = BACKDROP) -> _Surface:
     """Paint the window colour and its light behind everything in ``widget``."""
-    _Surface(widget, light, lights, "chrome-bg", 0)
+    return _Surface(widget, light, lights, "chrome-bg", 0)
 
 
 def install_panel(widget: QWidget, light: SlideLight, *, radius: int) -> None:

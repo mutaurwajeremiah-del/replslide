@@ -46,12 +46,10 @@ def app(tmp_path: Path):
         boot.uninstall_crash_hook()
 
 
-def test_preview_until_the_projector_is_live_then_named_by_its_output(app) -> None:
+def test_the_slides_header_says_live_and_names_the_projector(app) -> None:
     boot, win = app
     stage = win.stage
-    assert stage.lbl_projection.isVisible()
-    assert stage.lbl_projection.text() == L.STAGE_PREVIEW and stage.lbl_projection.objectName() == "chip"
-    assert stage.lbl_projection.toolTip() == L.STAGE_PREVIEW_TIP
+    assert not stage.lbl_projection.isVisible(), "v2.9.1: only said while students can see the slides"
 
     win.presenter.view.close()
     coord = PresenterCoordinator(win, screens=lambda: [LAPTOP, PROJ], stage_screen=lambda: "proj",
@@ -59,12 +57,13 @@ def test_preview_until_the_projector_is_live_then_named_by_its_output(app) -> No
     win.presenter = coord
     win.stage_mode_window.enter_on_geometry(QRect(1366, 0, 1280, 720))
     _pump()
+    assert stage.lbl_projection.isVisible()
     assert stage.lbl_projection.text() == "LIVE on Projector - HDMI-1"
     assert stage.lbl_projection.objectName() == "chipLive"
 
     win.stage_mode_window.close()
     _pump()
-    assert stage.lbl_projection.text() == L.STAGE_PREVIEW
+    assert not stage.lbl_projection.isVisible()
 
 
 def test_backend_is_named_in_words_and_outline_says_approximate(app) -> None:

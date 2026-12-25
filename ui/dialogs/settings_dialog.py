@@ -38,6 +38,7 @@ from contracts.errors import ValidationError
 from contracts.settings_schema import SETTINGS_TABLE, SettingSpec
 from core.settings import SettingsStore
 from ui import chrome
+from ui.widgets.controls import AccentPicker, SearchField, Switch
 
 
 def _format_readonly_setting_value(val: object) -> str:
@@ -95,7 +96,8 @@ def _place(tab: str, keys: str, fold: str = "") -> dict[str, tuple[str, str]]:
 # category that is not listed here (a new one) goes on that category's last tab, so none is lost.
 _PLACEMENT: dict[str, dict[str, tuple[str, str]]] = {
     "Appearance": {
-        **_place("Window", "appearance.theme appearance.touch_friendly appearance.ribbon_layout appearance.ribbon_show "
+        **_place("Window", "appearance.theme appearance.accent appearance.background_glow "
+                           "appearance.touch_friendly appearance.ribbon_layout appearance.ribbon_show "
                            "appearance.file_list appearance.file_list_width appearance.bottom_panel_state view.layout_preset appearance.projector_preset"),
         **_place("Whiteboard", "whiteboard.board_theme whiteboard.ink_refine whiteboard.ink_refine_size "
                                "whiteboard.ink_refine_strength"),
@@ -294,7 +296,7 @@ class SettingsDialog(QDialog):
 
         # Search Filter
         search_row = QHBoxLayout()
-        self.search_input = QLineEdit(self)
+        self.search_input = SearchField(self)
         self.search_input.setPlaceholderText("Filter settings by name or key…")
         self.search_input.setAccessibleName("Filter settings")
         self.search_input.setMinimumHeight(36)
@@ -574,6 +576,8 @@ class SettingsDialog(QDialog):
         try:
             if isinstance(ctrl, QCheckBox):
                 ctrl.setChecked(bool(val))
+            elif isinstance(ctrl, AccentPicker):
+                ctrl.set_value(str(val))
             elif isinstance(ctrl, QDoubleSpinBox):
                 ctrl.setValue(0.0 if val is None else float(val))
             elif isinstance(ctrl, QSpinBox):
@@ -659,7 +663,7 @@ class SettingsDialog(QDialog):
     def _make_control(self, spec: SettingSpec, parent: QWidget) -> QWidget:
         val = self._store.get(spec.key)
         if spec.kind == "bool":
-            chk = QCheckBox(parent)
+            chk = Switch(parent)
             chk.setChecked(bool(val))
             chk.setAccessibleName(spec.label)
             chk.toggled.connect(lambda v, k=spec.key: self._apply_val(k, bool(v)))
@@ -695,6 +699,13 @@ class SettingsDialog(QDialog):
                 dsp.valueChanged.connect(lambda v, k=spec.key: self._apply_val(k, float(v)))
             dsp.setAccessibleName(spec.label)
             return dsp
+
+        if spec.key == "appearance.accent":
+            pick = AccentPicker(parent)
+            pick.set_value(str(val))
+            pick.setAccessibleName(spec.label)
+            pick.chosen.connect(lambda name, k=spec.key: self._apply_val(k, name))
+            return pick
 
         if spec.kind == "enum" and spec.choices:
             cb = QComboBox(parent)

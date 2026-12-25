@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from types import SimpleNamespace
 
-from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton
+from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton, QToolButton
 
 
 def _pump() -> None:
@@ -34,15 +34,16 @@ def test_no_style_makes_text_bolder_only_while_selected(teacher_win) -> None:
     assert bolder == []
 
 
-def test_the_set_up_row_shows_its_boxes_whole(teacher_win) -> None:
+def test_the_status_bar_shows_its_words_whole(teacher_win) -> None:
     w = teacher_win
     w.resize(1366, 768)
     w.show()
     _pump()
-    row = w.ribbon_chrome.utility_row
-    for box in (w.ribbon_chrome.btn_toolchain_chip, w.ribbon_chrome.lbl_projector_chip, w.workspace_picker.btn_picker):
-        top = box.mapTo(row, box.rect().topLeft()).y()
-        assert top >= 0 and top + box.height() <= row.height(), box.text()
+    bar = w.statusBar()
+    for box in (w.btn_toolchain, w.lbl_projector_status, w.ready_to_present_chip):
+        top = box.mapTo(bar, box.rect().topLeft()).y()
+        assert top >= 0 and top + box.height() <= bar.height(), box.text()
+        assert box.width() >= box.fontMetrics().horizontalAdvance(box.text()), box.text()
         assert box.height() >= box.fontMetrics().height() + 4, box.text()  # text, border and a little air
 
 
@@ -71,18 +72,6 @@ def test_making_the_window_bigger_does_not_grow_the_terminal(teacher_win) -> Non
     w.resize(1536, 1000)
     _pump()
     assert abs(w.v_splitter.sizes()[1] - before) <= 2, "the slide and code should get the new room"
-
-
-def test_no_stray_dot_beside_the_lesson_name(teacher_win) -> None:
-    """"LAB / Code      · Sorting Showdown": the title took all the room and pushed the rest away."""
-    pane = teacher_win.workbench
-    teacher_win.show()
-    pane.set_project_name("Sorting Showdown")
-    pane.header.set_title("Code")
-    _pump()
-    title = pane.header.lbl_title
-    assert title.text() == "Code"
-    assert pane.lbl_project_sep.x() - title.x() <= title.fontMetrics().horizontalAdvance("Code") + 20
 
 
 def test_ribbon_icons_are_not_used_twice_on_one_tab() -> None:
@@ -172,7 +161,7 @@ def test_every_icon_the_app_asks_for_has_a_picture(app) -> None:
 def test_icon_and_text_have_room_between_them(teacher_win) -> None:
     b = teacher_win.ribbon_chrome.command_row.btn_present
     assert b.iconSize().width() >= b.iconSize().height() + 3
-    under = next(x for x in teacher_win.ribbon_chrome.pages["home"].findChildren(type(teacher_win.ribbon_chrome.btn_toolchain_chip))
+    under = next(x for x in teacher_win.ribbon_chrome.pages["home"].findChildren(QToolButton)
                  if x.property("display") == "large")
     assert under.iconSize().width() == under.iconSize().height(), "icons above their text stay centred"
 
@@ -191,15 +180,14 @@ def test_narrow_table_columns_can_be_narrow(teacher_win) -> None:
     dlg.deleteLater()
 
 
-def test_the_search_box_shortens_its_words_at_the_end(teacher_win) -> None:
+def test_the_search_box_drops_its_key_before_its_word(teacher_win) -> None:
     row = teacher_win.ribbon_chrome.command_row
     teacher_win.show()
-    for width in (300, 236, 150, 98):
-        row.btn_command_palette.setFixedWidth(width)
+    box = row.btn_command_palette
+    for width, key in ((200, True), (98, False)):
+        box.setFixedWidth(width)
         _pump()
-        row._fit_palette_text()
-        text = row.btn_command_palette.text()
-        assert text.startswith("Search") and row.btn_command_palette.sizeHint().width() <= width, (width, text)
+        assert box.text() == "Search" and box._key.isVisible() is key, width
 
 
 def test_template_descriptions_get_two_lines() -> None:

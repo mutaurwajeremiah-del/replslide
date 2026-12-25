@@ -136,7 +136,7 @@ from ui.overlays.stage_overlay_window import StageOverlayWindow, set_window_topm
 from ui.live_show_host import EmbedTarget
 from ui.studio_art import apply_windows_titlebar_theme
 from ui.panes.bottom_panel import BottomPanel
-from ui.widgets.glow import SlideLight, glow_allowed, install_backdrop, install_panel
+from ui.widgets.glow import BACKDROP, ONE_CORNER, SlideLight, glow_allowed, install_backdrop, install_panel
 from ui.widgets.panel_splitter import GAP, PanelSplitter
 from ui.widgets.viz_view import VisualizerView
 from ui.panes.stage_pane import StagePane
@@ -498,7 +498,7 @@ class MainWindow(QMainWindow):
 
     def _build_central_shell(self) -> None:
         self.slide_light = SlideLight(self)
-        install_backdrop(self, self.slide_light)
+        self.backdrop = install_backdrop(self, self.slide_light, lights=ONE_CORNER)  # starts on Home
         container = QWidget(self)
         cl = QVBoxLayout(container)
         cl.setContentsMargins(0, 0, 0, 0)
@@ -2309,6 +2309,7 @@ class MainWindow(QMainWindow):
                 battery_saver=battery_saver_on(),
             ))
             if hasattr(self, "ribbon_chrome"):
+                self.ribbon_chrome.command_row.set_touch(touch_ui)
                 r_layout = str(s.get("appearance.ribbon_layout") or "classic")
                 r_show = str(s.get("appearance.ribbon_show") or "auto")
                 if getattr(self, "_last_ribbon_display", None) != (r_layout, r_show):
@@ -3062,6 +3063,7 @@ class MainWindow(QMainWindow):
         self._open_new_project_dialog(template_id=template_id)
 
     def _on_page_changed(self, index: int) -> None:
+        self.backdrop.set_lights(BACKDROP if index == 1 else ONE_CORNER)
         on_home = index == 0
         on_workspace = index == 1
         # Spec 2.1 / 2.10: studio chrome status bar shows only in the Workspace (not Welcome or full-window AI Studio).

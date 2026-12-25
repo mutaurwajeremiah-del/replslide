@@ -64,7 +64,7 @@ def test_stage_has_mini_filmstrip_without_spin_goto_and_renders_preshow_label(st
     st_pane.apply_state(st)
     _flush()
     assert st_pane.filmstrip.isVisible() and st_pane.filmstrip.count() == 3
-    assert st_pane.lbl_position.text() == "Preview · 2 / 3"
+    assert st_pane.lbl_position.text() == "2 of 3"
     assert st_pane.btn_prev.isEnabled() and st_pane.btn_next.isEnabled()
 
     # Paints without error and caches thumbnails (before triggering real controller goto_slide)

@@ -247,3 +247,14 @@ def test_projector_windows_are_never_lit(shared_win) -> None:
 
     for module in (projector_code, projector_mirror, projector_output, stage_mode):
         assert "SlideLight" not in inspect.getsource(module) and "install_panel" not in inspect.getsource(module)
+
+
+def test_home_has_one_light_and_the_workspace_has_two(shared_win) -> None:
+    from ui.widgets.glow import BACKDROP, ONE_CORNER
+
+    was = shared_win.pages.currentIndex()
+    shared_win.pages.setCurrentIndex(0)
+    assert shared_win.backdrop.lights == ONE_CORNER and len(ONE_CORNER) == 1
+    shared_win.pages.setCurrentIndex(1)
+    assert shared_win.backdrop.lights == BACKDROP
+    shared_win.pages.setCurrentIndex(was)

@@ -304,17 +304,16 @@ def test_the_small_bar_has_its_own_row_and_covers_no_button_of_the_app(show) -> 
     bar, rc = coord.control_bar, win.ribbon_chrome
     row = QRect(rc.utility_row.mapToGlobal(QPoint(0, 0)), rc.utility_row.size())
     assert row.contains(bar.geometry())
-    tall = rc.utility_row.height()
     coord.set_mode(SLIDES)
     _pump()
-    assert rc.utility_row.height() < tall and win.workspace_picker.isVisibleTo(win), "the row is as before"
+    assert not rc.utility_row.isVisible(), "the row goes away with the bar"
     # Dragged aside: the app gets its row back and the bar stays where it was put.
     coord.set_mode(APP)
     _pump()
     bar.moved_by_hand = True
     bar.moved.emit()
     _pump()
-    assert rc.utility_row.height() < tall and win.workspace_picker.isVisibleTo(win)
+    assert not rc.utility_row.isVisible()
 
 
 def test_the_small_bar_follows_its_row_when_the_window_settles_late(show) -> None:

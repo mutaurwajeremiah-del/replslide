@@ -112,7 +112,7 @@ def test_main_window_chrome_panes_and_regressions(tmp_path: Path) -> None:
 
         # 6. Status bar height 24-26 px and [presenting="true"] during live show
         sb = w.statusBar()
-        assert 24 <= sb.height() <= 26
+        assert 24 <= sb.height() <= 28
         w._on_presentation_state(PresentationViewState(deck_name="d.pptx", session_state=SessionState.RUNNING))
         assert sb.property("presenting") == "true"
 
