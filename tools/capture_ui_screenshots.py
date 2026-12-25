@@ -15,8 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QEvent, QEventLoop, QObject, QPointF, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from application.workspace_controller import WorkspacePaths
 from bootstrap import create_application
@@ -206,11 +206,171 @@ def capture_all(out_dir: Path) -> list[Path]:
     return saved
 
 
+class _OffScreen(QObject):
+    """Keep every window the app opens off the real screen while it is being pictured."""
+
+    def eventFilter(self, obj, event):  # noqa: N802 (Qt name)
+        if event.type() == QEvent.Type.Polish and isinstance(obj, QWidget) and obj.isWindow():
+            obj.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        return False
+
+
+# Windows opened by a command, by picture name. The app's own command opens each one.
+COMMAND_WINDOWS: tuple[tuple[str, str], ...] = (
+    ("settings", "file.settings"),
+    ("new_project", "file.new_project"),
+    ("shortcut_editor", "view.keyboard_shortcuts"),
+    ("help", "help.help"),
+    ("about", "help.about"),
+    ("updates", "help.check_updates"),
+    ("readiness", "tools.machine_readiness"),
+    ("compiler", "run.select_toolchain"),
+    ("problem_report", "tools.diagnostic_report"),
+    ("extensions", "tools.extensions"),
+    ("language_services", "tools.language_services"),
+    ("lesson_pack", "file.export_lesson"),
+    ("benchmark_setup", "tools.benchmark"),
+    ("rehearsal_check", "tools.preflight"),
+    ("clip_studio", "tools.clip_studio"),
+    ("skills", "tools.skill_studio"),
+    ("equation", "edit.insert_equation"),
+    ("equation_history", "notes.equation_history"),
+    ("formula_import", "edit.formula_from_image"),
+    ("math_ink", "edit.math_ink"),
+    ("find_in_project", "edit.find_in_project"),
+    ("go_to_slide", "present.goto"),
+    ("search_everything", "view.command_palette"),
+    ("poll", "share.poll"),
+    ("student_work", "share.submissions"),
+    ("quiz", "share.quiz"),
+    ("replay", "session.replay"),
+)
+
+
+def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...] = (), size: tuple[int, int] = (1366, 768),
+                    settings: dict[str, object] | None = None) -> list[Path]:
+    """Picture every window of the app, each opened by the command a teacher would use."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    saved: list[Path] = []
+
+    def wanted(name: str) -> bool:
+        return not only or name in only
+
+    def wait(ms: int) -> None:
+        loop = QEventLoop()
+        QTimer.singleShot(ms, loop.quit)
+        loop.exec()
+
+    def save(widget: QWidget, name: str) -> None:
+        target = out_dir / f"{name}.png"
+        widget.grab().save(str(target), "PNG")
+        saved.append(target)
+
+    with tempfile.TemporaryDirectory(prefix="pw_shots_", ignore_cleanup_errors=True) as tmp:
+        base = Path(tmp)
+        paths = WorkspacePaths(base / "cfg", base / "data", base / "cache", base / "logs")
+        boot = create_application([], paths=paths, run_com_probe=False)
+        app = QApplication.instance()
+        off_screen = _OffScreen()
+        app.installEventFilter(off_screen)
+        win = boot.window
+        win.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen, True)
+        store = boot.controller.settings
+        for key, value in {"appearance.theme": theme, **(settings or {})}.items():
+            store.set(key, value)
+        win._apply_all_settings_and_theme()
+        win.resize(*size)
+        win.show()
+
+        def open_and_save(name: str, opener) -> None:
+            """Run ``opener``; picture the windows it opens; close them again."""
+            before = {id(w) for w in QApplication.topLevelWidgets() if w.isVisible()}
+
+            def grab() -> None:
+                fresh = [w for w in QApplication.topLevelWidgets()
+                         if w.isVisible() and id(w) not in before and w is not win and w.width() > 60]
+                for i, w in enumerate(fresh):
+                    save(w, name if i == 0 else f"{name}_{i + 1}")
+                if not fresh:
+                    print(f"no window for {name}")
+                for w in reversed(fresh):
+                    if isinstance(w, QMessageBox):
+                        print(f"message for {name}: {w.text()}")
+                    w.reject() if isinstance(w, QDialog) else w.close()
+
+            QTimer.singleShot(350, grab)
+            opener()
+            wait(400)
+
+        try:
+            wait(300)
+            win.seed_sample_projects(base / "Samples")
+            wait(300)
+            if wanted("home"):
+                save(win, "home")
+            if wanted("welcome"):
+                open_and_save("welcome", lambda: FirstRunNoticeDialog(boot.controller.environment_view(), parent=win).exec())
+            win._open_sample_project()
+            wait(900)
+            win.toast.hide()
+            if wanted("main"):
+                save(win, "main")
+            for name, tab in (("terminal", "terminal"), ("output", "output"), ("problems", "problems")):
+                if wanted(f"main_{name}"):
+                    win.bottom_panel.select_tab(tab)
+                    wait(250)
+                    save(win, f"main_{name}")
+            for name in ("compact", "expanded", "max"):
+                if wanted(f"bottom_{name}"):
+                    win._apply_bottom_preset(name)
+                    wait(450)
+                    save(win, f"bottom_{name}")
+            win._apply_bottom_preset("compact")
+            for name in ("notes", "board", "image", "code"):
+                win.execute_command(f"bench.mode_{name}")
+                wait(300)
+                if wanted(f"main_{name}"):
+                    save(win, f"main_{name}")
+            for name, cid in COMMAND_WINDOWS:
+                if wanted(name):
+                    open_and_save(name, lambda c=cid: win.execute_command(c))
+            if wanted("compare"):
+                open_and_save("compare", win._open_compare_dialog)
+            if wanted("recover"):
+                open_and_save("recover", win._prompt_recovery_dialog)
+            if wanted("complexity"):
+                win.execute_command("tools.complexity_studio")
+                wait(500)
+                save(win, "complexity")
+            if wanted("ai_studio"):
+                win.execute_command("tools.ai_studio")
+                wait(500)
+                save(win, "ai_studio")
+        finally:
+            app.removeEventFilter(off_screen)
+            win.close()
+            boot.uninstall_crash_hook()
+    return saved
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", required=True, help="Output directory for PNG screenshots")
+    ap.add_argument("--windows", action="store_true", help="Picture every window, opened by its own command")
+    ap.add_argument("--only", default="", help="With --windows: comma-separated picture names")
+    ap.add_argument("--theme", default="dark", choices=("dark", "light"))
+    ap.add_argument("--size", default="1366x768", help="With --windows: main window size, such as 1024x640")
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="With --windows: a setting, as JSON")
     args = ap.parse_args()
-    paths = capture_all(Path(args.out))
+    if args.windows:
+        import json
+
+        width, height = (int(v) for v in args.size.split("x"))
+        settings = {k: json.loads(v) for k, v in (item.split("=", 1) for item in args.set)}
+        only = tuple(n for n in args.only.split(",") if n)
+        paths = capture_windows(Path(args.out), theme=args.theme, only=only, size=(width, height), settings=settings)
+    else:
+        paths = capture_all(Path(args.out))
     for p in paths:
         print(f"Saved: {p}")
     return 0
