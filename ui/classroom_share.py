@@ -23,6 +23,7 @@ from application.classroom_share import ShareViewState
 from domain.classroom_share import ShareOptions
 from ui import chrome
 from ui.classroom_frames import ClassroomFramePump
+from ui.foreground import come_forward
 from ui.share_join_slide import JoinSlideWindow
 
 LOOPBACK = "127.0.0.1"
@@ -245,7 +246,7 @@ class MainWindowShare:
         self.join.show_on(rect, follow)
         own = self.w.screen()
         if own is not None and not own.geometry().intersects(rect):
-            self.w.activateWindow()  # the projector is elsewhere: keep typing on the laptop
+            come_forward(self.w)  # the projector is elsewhere: keep typing on the laptop
         self._sync_join_buttons()
         return True
 

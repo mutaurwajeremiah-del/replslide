@@ -545,12 +545,14 @@ class CueUi:
     def _resize_watcher(self):
         from PySide6.QtCore import QEvent, QObject
 
-        pill = self.pill
+        pill, stage_window, rehost = self.pill, self._w.stage_mode_window, self._rehost
 
         class _Watcher(QObject):
             def eventFilter(self, obj, event):  # noqa: N802 - Qt naming
                 if event.type() == QEvent.Type.Resize and pill.parentWidget() is obj and pill.isVisible():
                     pill.reposition()
+                elif obj is stage_window and event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+                    QTimer.singleShot(0, pill, rehost)  # once the window is where it belongs
                 return False
 
         if not hasattr(self, "_watcher"):
@@ -571,11 +573,18 @@ class CueUi:
             return smw
         return w.stage
 
+    def _rehost(self) -> None:
+        """With one screen, F11 covers the main window: a waiting cue goes with the slide."""
+        if self.pending:
+            self._show_offer(self.service.pending)
+
     def _on_state(self, st: CueViewState) -> None:
-        offer = st.offer
-        if offer is None:
+        if st.offer is None:
             self.pill.hide()
             return
+        self._show_offer(st.offer)
+
+    def _show_offer(self, offer) -> None:
         host = self._host()
         if self.pill.parentWidget() is not host:
             self.pill.setParent(host)

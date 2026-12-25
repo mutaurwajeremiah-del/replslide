@@ -108,6 +108,7 @@ from ui.labels.workflow import (
     problem_summary_tooltip,
 )
 from ui.file_colors import FileColors
+from ui.foreground import come_forward
 from domain.workspace_types import workspace_type
 from ui.dialogs import course_view
 from ui.dialogs import (
@@ -2631,7 +2632,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._reactivate_after_projector)
 
     def _reactivate_after_projector(self) -> None:
-        self.activateWindow()
+        come_forward(self)
         self.raise_()
 
     # -- Projector (ReplSlide Stage) ------------------------------------------

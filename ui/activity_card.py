@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QLabel, QLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from domain.polls import PollResults
 from ui import chrome
+from ui.foreground import come_forward
 from ui.chart_style import gradient_pair, horizontal_bar_gradient, is_dark_surface, rounded_right_bar_path, token_color
 from ui.file_colors import palette_gradient_hex
 
@@ -303,7 +304,7 @@ class CardHost(QObject):
             own = self._w.screen()
             if own is not None and not own.geometry().intersects(rect):
                 view = getattr(getattr(self._w, "presenter", None), "view", None)
-                (view if view is not None and view.isVisible() else self._w).activateWindow()
+                come_forward(view if view is not None and view.isVisible() else self._w)
         return True
 
     def hide(self) -> None:

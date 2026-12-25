@@ -90,13 +90,23 @@ class MainWindowFocusTip:
             host.destroyed.connect(lambda *_a, k=id(host): self._hosted.pop(k, None))
         return b
 
+    def _covered(self, banner: FocusTipBanner) -> bool:
+        """The projector is full screen on the banner's own screen (one screen, F11)."""
+        smw = getattr(self.w, "stage_mode_window", None)
+        window = banner.window()
+        return smw is not None and smw.isVisible() and smw.screen() is window.screen()
+
     def maybe_show(self, host: Optional[QWidget] = None) -> bool:
-        """Show once. Never places the tip on StageModeWindow (spec 2.18)."""
+        """Show once. Never places the tip on StageModeWindow (spec 2.18): when that covers the
+        only screen, the tip waits for the next show instead of being used up unseen."""
         s = self.w.controller.settings
         if not should_show(s.get, safe_mode=self.safe_mode):
             return False
+        banner = self._banner_for(host)
+        if self._covered(banner):
+            return False
         s.set(SETTING, True)  # one-time: never again unless reset in Settings
-        self._banner_for(host).show_tip()
+        banner.show_tip()
         return True
 
     def show_now(self) -> None:
