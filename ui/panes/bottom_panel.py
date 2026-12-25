@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QModelIndex, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
+from PySide6.QtCore import QModelIndex, QSortFilterProxyModel, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -21,7 +21,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSplitter,
-    QStyledItemDelegate,
     QTabBar,
     QTabWidget,
     QTableView,
@@ -42,6 +41,7 @@ from contracts.view_states import (
     RunViewState,
 )
 from theme.tokens import ThemeTokens
+from ui.widgets.problem_rows import ProblemRows
 from domain.viz import is_viz_line
 from ui import chrome
 from ui.models.benchmark_model import SORT_ROLE, BenchmarkTableModel
@@ -89,19 +89,6 @@ def problems_total(state: ProblemsViewState) -> int:
     if state.counts_by_category:
         return sum(state.counts_by_category.values())
     return sum(1 for it in state.items if not it.dismissed and not it.intentional)
-
-
-class WrappedText(QStyledItemDelegate):
-    """Rows of a tree as tall as their text needs when it wraps at the column's width."""
-
-    def sizeHint(self, option, index) -> QSize:  # noqa: N802
-        hint = super().sizeHint(option, index)
-        text = index.data()
-        if not isinstance(text, str) or not text:
-            return hint
-        width = max(60, self.parent().columnWidth(index.column()) - 16)
-        need = option.fontMetrics.boundingRect(0, 0, width, 9999, Qt.TextFlag.TextWordWrap, text)
-        return QSize(hint.width(), max(option.fontMetrics.height() + 8, need.height() + 8))
 
 
 class BottomPanel(QWidget):
@@ -427,21 +414,9 @@ class BottomPanel(QWidget):
         self.problems_proxy = ProblemsFilterProxy(self)
         self.problems_proxy.setSourceModel(self.problems_model)
 
-        self.problems_tree = QTreeView(page)
+        self.problems_tree = ProblemRows(page)
         self.problems_tree.setModel(self.problems_proxy)
-        chrome.narrow_columns(self.problems_tree)
         self.problems_tree.setAccessibleName("Problems tree")
-        self.problems_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.problems_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.problems_tree.header().setStretchLastSection(False)
-        self.problems_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.problems_tree.setRootIsDecorated(True)
-        self.problems_tree.setHeaderHidden(True)
-        self.problems_tree.setUniformRowHeights(False)  # a long message takes more lines
-        self.problems_tree.setWordWrap(True)
-        self.problems_tree.setItemDelegateForColumn(1, WrappedText(self.problems_tree))
-        self.problems_tree.header().sectionResized.connect(
-            lambda i, _old, _new: self.problems_tree.scheduleDelayedItemsLayout() if i == 1 else None)
         self.problems_tree.activated.connect(self._on_problem_activated)
         self.problems_tree.selectionModel().currentChanged.connect(self._on_problem_selected)
         # The details of a message open below the list; the list keeps its heading and one row.
@@ -780,11 +755,6 @@ class BottomPanel(QWidget):
         self.problems_model.update_state(state)
         self.problems_proxy.invalidateFilter()
         self.problems_tree.expandAll()
-        for r in range(self.problems_proxy.rowCount()):  # headings use the whole width
-            section = self.problems_proxy.index(r, 0)
-            self.problems_tree.setFirstColumnSpanned(r, QModelIndex(), True)
-            for f in range(self.problems_proxy.rowCount(section)):
-                self.problems_tree.setFirstColumnSpanned(f, section, True)
         self._on_problem_selected(self.problems_tree.currentIndex(), QModelIndex())  # its message may be gone
         QTimer.singleShot(0, self, self._show_first_problem)
         total = problems_total(state)

@@ -257,6 +257,8 @@ QToolButton#filterChip, QPushButton#filterChip {{
 QToolButton#filterChip:hover, QPushButton#filterChip:hover {{ background: {hover_bg}; color: {c('text')}; }}
 QToolButton#filterChip:checked, QPushButton#filterChip:checked {{ color: {c('text')}; background: {selected_bg}; }}
 
+QGraphicsView#whiteboardView {{ background: transparent; border: none; }}
+QPlainTextEdit#notesEditor, QTextBrowser#notesPreview {{ {font_decl} font-size: {body + 2}px; }}
 QPlainTextEdit#notesEditor {{ padding: 12px 16px; background: transparent; border: none; border-radius: 0; }}
 QTextBrowser#notesPreview {{ padding: 12px 20px; background: transparent; border: none; border-radius: 0; }}
 
@@ -480,6 +482,7 @@ QTreeView, QTableView, QListView, QListWidget, QTreeWidget, QTableWidget {{
 }}
 QDialog QTreeView, QDialog QTableView, QDialog QListView, QDialog QListWidget, QDialog QTreeWidget {{ background: {c('surface')}; border: 1px solid transparent; border-radius: {rl}px; padding: 6px; }}
 QTreeView::item, QListView::item, QListWidget::item {{ padding: 0 10px; min-height: {row}px; border-radius: {r_row}px; }}
+QTreeView#problemRows::item, QTreeView#problemRows::item:hover, QTreeView#problemRows::item:selected {{ background: transparent; }}
 QTreeView::item:hover, QListView::item:hover, QListWidget::item:hover, QTableView::item:hover {{ background: {hover_bg}; }}
 QTreeView::item:selected, QListView::item:selected, QListWidget::item:selected, QTableView::item:selected {{ background: {selected_bg}; color: {c('text')}; }}
 QTreeView {{ show-decoration-selected: 0; }}

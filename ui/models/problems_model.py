@@ -11,6 +11,7 @@ from contracts.enums import DiagnosticCategory
 from contracts.view_states import ProblemItem, ProblemsViewState
 from ui.labels.workflow import (
     PROBLEM_FILE_COUNT_FORMAT,
+    PROBLEM_LINE_FORMAT,
     PROBLEM_SECTION_ERRORS_WARNINGS,
     PROBLEM_SECTION_LABELS,
     PROBLEM_SECTION_REFERENCE_DIFFERENCES,
@@ -213,6 +214,15 @@ def _category_style(category: DiagnosticCategory) -> str:
     return "neutral"
 
 
+def problem_place(file: str, line: int) -> str:
+    """Where to look: "main.c, line 9"."""
+    name = os.path.basename(file or "")
+    parts = [name] if name else []
+    if line > 0:
+        parts.append(PROBLEM_LINE_FORMAT.format(line=line))
+    return ", ".join(parts)
+
+
 SECTION_ROLE = int(Qt.ItemDataRole.UserRole) + 3
 
 
@@ -242,6 +252,7 @@ class ProblemsSectionModel(QStandardItemModel):
             )
             section.setData(label, SECTION_ROLE)
             section.setEditable(False)
+            section.setEnabled(False)
             self.appendRow([section, QStandardItem(), QStandardItem()])
 
             files: dict[str, list[ProblemItem]] = {}
@@ -255,6 +266,7 @@ class ProblemsSectionModel(QStandardItemModel):
                 )
                 file_item.setToolTip(file_name)
                 file_item.setEditable(False)
+                file_item.setEnabled(False)  # the arrow keys go from problem to problem
                 section.appendRow([file_item, QStandardItem(), QStandardItem()])
                 for problem in items:
                     category_item = QStandardItem(
@@ -269,7 +281,8 @@ class ProblemsSectionModel(QStandardItemModel):
                     )
                     message_item = QStandardItem(problem.message)
                     message_item.setToolTip("\n\n".join(t for t in (problem.message, problem.why) if t))
-                    line_item = QStandardItem(str(problem.line))
+                    line_item = QStandardItem(problem_place(problem.file, problem.line))
+                    category_item.setToolTip(category_item.text())
                     for item in (category_item, message_item, line_item):
                         item.setEditable(False)
                     file_item.appendRow([category_item, message_item, line_item])

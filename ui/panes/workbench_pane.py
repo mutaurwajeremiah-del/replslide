@@ -60,6 +60,7 @@ from ui.widgets.find_overlay import FindOverlay
 from ui.widgets.image_view import ImageView
 from ui.widgets.notes_view import NotesView
 from ui.widgets.panel_splitter import PanelSplitter
+from ui.widgets.board_paper import BoardPaper
 from ui.widgets.whiteboard_view import MATH_STAMPS, WhiteboardView
 
 
@@ -853,7 +854,7 @@ class WorkbenchPane(QWidget):
         wb_bar.hide()
         bl.addWidget(self.wb_tidy_bar)
 
-        self.wb_host = QWidget(self.board_page)
+        self.wb_host = BoardPaper(self.board_page)
         wbhl = QVBoxLayout(self.wb_host)
         wbhl.setContentsMargins(0, 0, 0, 0)
         self.whiteboard = WhiteboardView(WhiteboardDoc(), {}, self.wb_host)
@@ -1752,6 +1753,7 @@ class WorkbenchPane(QWidget):
         if self._board_theme in self._board_palettes:
             colors.update(self._board_palettes[self._board_theme])
         self.whiteboard.set_colors(colors)
+        self.wb_host.set_paper(self.whiteboard.paper(), sheet=self._board_theme != "auto")
         self._style_swatches(colors)
         dark = self.effective_board_theme() == "dark"
         if hasattr(self, "btn_wb_theme"):

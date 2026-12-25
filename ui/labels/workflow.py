@@ -39,6 +39,7 @@ PROBLEM_QUICK_FILTERS = {"all": "All", "errors": "Errors", "differences": "Diffe
 PROBLEM_SECTION_COUNT_FORMAT = "{label} ({count})"
 PROBLEM_SECTION_TOGGLE_NAME_FORMAT = "Show or hide {label}"
 PROBLEM_FILE_COUNT_FORMAT = "{name} ({count})"
+PROBLEM_LINE_FORMAT = "line {line}"
 
 EXPLORER_FILTER_PLACEHOLDER = "Filter files"
 EXPLORER_FILTER_ACCESSIBLE_NAME = "Filter project files"
