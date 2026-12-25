@@ -224,7 +224,7 @@ class McpServer:
             raise ValueError("there is no lesson in this folder yet: write one with create_lesson")
         before = self.service.lesson_document()
         attachments = self.service.attachments(state.request)
-        workspace = LessonWorkspace(before, passages(attachments))
+        workspace = LessonWorkspace(before, passages(attachments), order=self.service.deck_order())
         workspace.seen = self._seen or list(sent_passages(attachments, state.request.prompt))
         told, step = workspace.run(name, args)
         self._seen = workspace.seen

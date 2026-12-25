@@ -1226,6 +1226,7 @@ class AIStudioService(FollowUpMixin):
             settings=request.settings,
             intent=plan.intent.value,
             schema_dirs={p.id: p.folder for p in self.skills.packages()},
+            files=tuple(a.name for a in self.attachments(request) if a.ok),
         )
         issues: List[ValidationIssue] = []
         skills_checked: List[str] = []

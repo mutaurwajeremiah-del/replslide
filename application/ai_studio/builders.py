@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from application.ai_studio.diagram_layouts import diagram_for, shapes_for
+from application.ai_studio.drafted import MAX_POLLS, without_header
 from application.ai_studio.sorting_demo import SORT_CPP, SORT_PY, SORT_TEST_PY
 from application.ai_studio.topics import SEARCH, SORTING, equations_for, scaling_profile, topic_family
 
@@ -343,7 +344,7 @@ def export_diagram_to_whiteboard(
 def code_slide(code_artifacts: List[CodeArtifactSpec]) -> SlideSpec:
     ai_code = any(c.extra.get("ai_written") for c in code_artifacts)
     blocks = [
-        CodeBlockSpec(language=c.language, code="\n".join(c.source_code.splitlines()[:14]), caption=f"{c.file_name} ({c.language})")
+        CodeBlockSpec(language=c.language, code="\n".join(without_header(c.source_code).splitlines()[:14]), caption=f"{c.file_name} ({c.language})")
         for c in code_artifacts[:2]
     ]
     return SlideSpec(
@@ -474,7 +475,7 @@ def build_deck_spec(
             )
         )
 
-    for number, p in enumerate(lesson.polls[: 2 if drafted else 1], start=1):
+    for number, p in enumerate(lesson.polls[: MAX_POLLS if drafted else 1], start=1):
         slides.append(poll_slide(p, number))
 
     # Hidden instructor backup slide (Spec §4.6)

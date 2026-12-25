@@ -224,7 +224,9 @@ def provider_brief(library, selection: SkillSelection) -> str:
         return ""
     return (
         "\n\nTeaching and design skills active for this request. Follow their rules inside the JSON "
-        "you return; the reply must still be the single JSON object described above.\n" + "\n".join(parts)
+        "you return; the reply must still be the single JSON object described above. Where a rule asks "
+        "for something that shape has no field for (timed blocks, an extension task, which objective "
+        "a question checks), say it in a slide's notes.\n" + "\n".join(parts)
     )
 
 

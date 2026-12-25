@@ -27,6 +27,7 @@ from domain.ai_studio.models import (
 
 from application.ai_studio.drafted import MAX_CODE, MAX_SLIDES, DraftCode, DraftSlide, paragraphs, read_code, read_slide
 from application.ai_studio.reply_repair import read_pasted, repair_copied_json  # noqa: F401  (re-exported)
+from application.ai_studio.router import asked_minutes
 from application.ai_studio.skill_orchestrator import preference_lines
 
 OUTLINE_SCHEMA_VERSION = 1
@@ -45,10 +46,10 @@ OUTLINE_SYSTEM_PROMPT = (
     '"sources": [{"title": string, "author_or_institution": string, "year": string, '
     '"url": string}, ...], "takeaway": string, "transfer_question": string}\n'
     "Rules: 2-4 measurable objectives. 4-10 slides that teach the topic itself, in teaching "
-    "order, each with 2-5 bullets of under 15 words and notes saying what to say and ask; no "
+    "order, each with 2-5 bullets of at most 12 words and notes saying what to say and ask; no "
     "title, poll or references slide (those are added for you). Code only when the topic is "
     "about programming: at most 2 short complete programs that use no files or network. "
-    "1-3 misconceptions; 1-2 polls with 3-5 options where correct_option is one of the "
+    "1-3 misconceptions; 1-2 polls with 3-4 options where correct_option is one of the "
     "options. takeaway: the lesson in one sentence. transfer_question: the idea in a new "
     "setting. cite: the label in [square brackets] or the file name of the teacher's material "
     "a slide uses, otherwise \"\"; never invent one. Only list sources you are confident "
@@ -66,9 +67,9 @@ def build_outline_user_prompt(request: StudioRequest, topic: str, intent: str, a
         [
             f"Teacher request: {request.prompt.strip()}",
             f"Topic: {topic}",
-            f"Intent: {intent}",
+            f"Wanted: {intent.replace('_', ' ')}",
             f"Audience: {s.audience} (level: {s.learner_band.value})",
-            f"Duration: {int(s.duration_min)} minutes",
+            f"Duration: {asked_minutes(request)} minutes",
             f"Teaching approach: {s.teaching_mode.value}",
             f"Language: {s.language}",
             *preference_lines(s),
@@ -265,6 +266,13 @@ def parse_outline(payload: Mapping[str, Any]) -> Tuple[OutlineDraft, List[Valida
     return draft, issues
 
 
+def link_objectives(lesson: LessonPlanSpec) -> None:
+    """Every timed block serves the lesson's own objectives, not the ones they replaced."""
+    ids = [o.id for o in lesson.objectives]
+    for segment in lesson.segments:
+        segment.objective_ids = list(ids)
+
+
 def apply_outline(lesson: LessonPlanSpec, draft: OutlineDraft) -> None:
     """Replace the offline scaffold's objectives, misconceptions and polls with the draft's."""
     if draft.objectives:
@@ -272,6 +280,7 @@ def apply_outline(lesson: LessonPlanSpec, draft: OutlineDraft) -> None:
             LearningObjective(id=f"obj_{i + 1}", statement=t, evidence_tier="provider_draft")
             for i, t in enumerate(draft.objectives)
         ]
+        link_objectives(lesson)
     if draft.misconceptions:
         lesson.misconceptions = list(draft.misconceptions)
     if draft.polls:

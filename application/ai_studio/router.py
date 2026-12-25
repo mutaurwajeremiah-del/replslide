@@ -177,14 +177,19 @@ def _infer_topic_title(prompt: str) -> str:
     return first[:72].rsplit(" ", 1)[0].rstrip(" ,-") + "…"
 
 
+def asked_minutes(request: StudioRequest) -> int:
+    """The lesson length: what the teacher typed, else the setting."""
+    typed = _DURATION_RE.search(request.prompt)
+    if typed:
+        return max(5, min(240, int(typed.group(1))))
+    return int(request.settings.duration_min)
+
+
 def plan_from_request(request: StudioRequest, *, auto_route: bool = True) -> StudioPlan:
     """Translate a StudioRequest into an inspectable StudioPlan."""
     intent = classify_intent(request.prompt, explicit_intent=None if auto_route else request.intent)
     modules = _modules_for_intent(intent, request.prompt)
-    duration = request.settings.duration_min
-    m_dur = _DURATION_RE.search(request.prompt)
-    if m_dur:
-        duration = max(5, min(240, int(m_dur.group(1))))
+    duration = asked_minutes(request)
     topic_title = _infer_topic_title(request.prompt)
     requires_research = "research" in modules or "video_reference" in modules or request.settings.require_citations
     requires_network = request.settings.provider_id != "local_offline" or request.settings.allow_external_research

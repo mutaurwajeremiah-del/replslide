@@ -14,6 +14,7 @@ from domain.ai_studio.models import CodeArtifactSpec
 
 MAX_SLIDES = 12
 MAX_CODE = 3
+MAX_POLLS = 4  # each question a lesson holds gets a slide
 MAX_CODE_CHARS = 8000
 #: language -> (file extension, comment marker)
 LANGUAGES = {"python": (".py", "#"), "cpp": (".cpp", "//"), "c": (".c", "//"), "java": (".java", "//"), "javascript": (".js", "//")}
@@ -123,6 +124,12 @@ def code_artifacts(topic: str, drafts: Sequence[DraftCode], model: str) -> List[
             )
         )
     return out
+
+
+def without_header(source: str) -> str:
+    """A code file's text without the line ReplSlide puts on top of what a model wrote."""
+    first, _, rest = source.partition("\n")
+    return rest if "Written by AI (" in first else source
 
 
 def citation_ok(cite: str, sent: Sequence[Any]) -> bool:

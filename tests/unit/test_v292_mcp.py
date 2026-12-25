@@ -73,7 +73,7 @@ def test_an_assistant_builds_a_lesson_changes_it_and_takes_the_change_back(tmp_p
     assert (tmp_path / "presentation" / "ai_studio_deck.pptx").is_file()
     text, _ = _call(server, "read_lesson")
     assert "Halve the window" in text
-    said, failed = _call(server, "update_slide", number=1, title="Think of a number")
+    said, failed = _call(server, "update_slide", number=3, title="Think of a number")
     assert not failed and "Think of a number" in (tmp_path / "notes" / "ai_studio_lesson.md").read_text(encoding="utf-8")
     said, failed = _call(server, "undo_last_change")
     assert not failed and "Think of a number" not in _call(server, "read_lesson")[0]
@@ -107,7 +107,7 @@ def test_the_app_sees_what_the_assistant_did(tmp_path):
     _lesson(server)
     app = AIStudioService(secrets=MemorySecretStore({}))
     app.bind_project(tmp_path)
-    _call(server, "update_slide", number=1, title="Changed outside the app")
+    _call(server, "update_slide", number=3, title="Changed outside the app")
     assert app.refresh() is True
     assert "Changed outside the app" in json.dumps(app.lesson_document())
     assert app.refresh() is False

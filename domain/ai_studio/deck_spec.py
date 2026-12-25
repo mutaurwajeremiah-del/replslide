@@ -657,11 +657,11 @@ def validate_deck_spec(spec: DeckSpec) -> List[ValidationIssue]:
             )
         if s.layout == prev_layout:
             layout_run += 1
-            if layout_run >= 4:
+            if layout_run == 4:  # once per run, not again for every slide after it
                 issues.append(
                     ValidationIssue(
                         "SLIDE_LAYOUT_MONOTONY",
-                        f"Slide {idx} repeats layout '{s.layout}' {layout_run} times consecutively.",
+                        f"Slide {idx} is the 4th '{s.layout}' slide in a row; consider a different layout.",
                         IssueSeverity.WARNING,
                         sid,
                     )

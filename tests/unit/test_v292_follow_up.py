@@ -67,7 +67,7 @@ def test_a_change_touches_only_the_slide_asked_about(tmp_path):
     svc = _lesson(tmp_path)
     before = _deck(svc)
     pptx = Path(svc.state.built_files["pptx"]).read_bytes()
-    _wire_up(svc, _calls(("update_slide", {"number": 1, "title": "A guessing game"})), _says("Retitled it."))
+    _wire_up(svc, _calls(("update_slide", {"number": 3, "title": "A guessing game"})), _says("Retitled it."))
     lines = []
     result = _change(svc, on_step=lines.append)
     after = _deck(svc)
@@ -75,7 +75,7 @@ def test_a_change_touches_only_the_slide_asked_about(tmp_path):
     assert {k: v for k, v in after.items() if k != "s_ai_1"} == {k: v for k, v in before.items() if k != "s_ai_1"}
     assert Path(svc.state.built_files["pptx"]).read_bytes() != pptx
     assert "A guessing game" in _notes(svc)
-    assert result.answer == "Retitled it." and result.requests == 2 and lines == ["Changed slide 1 “A guessing game”"]
+    assert result.answer == "Retitled it." and result.requests == 2 and lines == ["Changed slide 3 “A guessing game”"]
     assert any("A guessing game" in c for c in result.changes)
 
 
@@ -114,7 +114,7 @@ def test_undo_puts_back_the_slides_notes_and_code_exactly(tmp_path):
     deck, notes, code = _deck(svc), _notes(svc), (tmp_path / "src" / "ai" / "bubble.py").read_bytes()
     _wire_up(
         svc,
-        _calls(("remove_slide", {"number": 2}), ("write_code", {"language": "python", "filename": "bubble.py", "source": "print(1)"}),
+        _calls(("remove_slide", {"number": 4}), ("write_code", {"language": "python", "filename": "bubble.py", "source": "print(1)"}),
                ("write_code", {"language": "python", "filename": "extra.py", "source": "print(2)"})),
         _says("Done."),
     )
@@ -131,7 +131,7 @@ def test_undo_puts_back_the_slides_notes_and_code_exactly(tmp_path):
 def test_undo_still_works_after_the_app_is_restarted(tmp_path):
     svc = _lesson(tmp_path)
     deck = _deck(svc)
-    _wire_up(svc, _calls(("remove_slide", {"number": 1})), _says("ok"))
+    _wire_up(svc, _calls(("remove_slide", {"number": 3})), _says("ok"))
     _change(svc)
     again = AIStudioService(secrets=MemorySecretStore({}))
     again.bind_project(tmp_path)
@@ -143,7 +143,7 @@ def test_edits_made_by_hand_are_kept_beside_the_new_version(tmp_path):
     svc = _lesson(tmp_path)
     notes = Path(svc.state.built_files["lesson_notes"])
     notes.write_text("my own words", encoding="utf-8")
-    _wire_up(svc, _calls(("update_slide", {"number": 1, "title": "New"})), _says("ok"))
+    _wire_up(svc, _calls(("update_slide", {"number": 3, "title": "New"})), _says("ok"))
     result = _change(svc)
     kept = notes.with_name("ai_studio_lesson (your edits).md")
     assert kept.read_text(encoding="utf-8") == "my own words"
@@ -172,7 +172,7 @@ def test_a_question_is_answered_and_nothing_changes(tmp_path):
 def test_cancelling_changes_nothing(tmp_path):
     svc = _lesson(tmp_path)
     deck = _deck(svc)
-    wire = _wire_up(svc, _calls(("remove_slide", {"number": 1})), _says("ok"))
+    wire = _wire_up(svc, _calls(("remove_slide", {"number": 3})), _says("ok"))
     result = _change(svc, cancelled=lambda: len(wire.sent) >= 1)
     assert result.stopped == "cancelled" and result.changes == [] and _deck(svc) == deck
 
