@@ -28,8 +28,8 @@ from application.ai_studio.outline import (
     apply_outline,
     build_outline_user_prompt,
     parse_outline,
-    payload_from_text,
 )
+from application.ai_studio.reply_repair import read_pasted
 from application.ai_studio.pedagogy_engine import build_lesson_plan, lint_pedagogy
 from application.ai_studio.provider_status import ProviderStatusSummary, describe_provider_status
 from application.ai_studio.research_library import library_sources, videos_from_prompt
@@ -629,17 +629,22 @@ class AIStudioService:
             model_used = "offline-scaffold"
             drafted_by = provider.provider_id
             if bridge_reply is not None:
-                payload = payload_from_text(bridge_reply)
-                if not payload:
-                    if "{" in bridge_reply:
-                        raise ValueError(
-                            "ReplSlide couldn't read the JSON in the pasted reply; part of it may be missing or "
-                            "changed. Copy the chatbot's whole answer again, or ask it to put the JSON in a code "
-                            "block and copy that block."
-                        )
+                payload, problem = read_pasted(bridge_reply)
+                if problem == "no_json":
                     raise ValueError("The pasted reply has no JSON object in it. Paste the chatbot's whole answer (it should start with '{').")
+                if problem:
+                    raise ValueError(
+                        "ReplSlide couldn't read the JSON in the pasted reply; part of it may be missing or "
+                        "changed. Copy the chatbot's whole answer again, or ask it to put the JSON in a code "
+                        "block and copy that block."
+                    )
                 drafted_by, model_used = BRIDGE_PROVIDER_ID, BRIDGE_MODEL_ID
                 draft, outline_issues = parse_outline(payload)
+                if not (draft.objectives or draft.misconceptions or draft.polls):
+                    raise ValueError(
+                        "The pasted answer has no objectives, misconceptions or polls, so nothing was built. "
+                        "Ask the chatbot to send the lesson again."
+                    )
                 apply_outline(lesson, draft)
                 known = {s.id for s in self.state.sources}
                 self.state.sources.extend(s for s in draft.sources if s.id not in known)

@@ -10,8 +10,6 @@ bytes that are sent (no project data).
 """
 from __future__ import annotations
 
-import html
-import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Tuple
@@ -27,6 +25,7 @@ from domain.ai_studio.models import (
     ValidationIssue,
 )
 
+from application.ai_studio.reply_repair import read_pasted, repair_copied_json  # noqa: F401  (re-exported)
 from application.ai_studio.skill_orchestrator import preference_lines
 
 OUTLINE_SCHEMA_VERSION = 1
@@ -82,47 +81,27 @@ class OutlineDraft:
         return not (self.objectives or self.misconceptions or self.polls or self.sources)
 
 
-_JSON_ESCAPES = set('"\\/bfnrtu')
-
-
-def repair_copied_json(text: str) -> str:
-    """Undo what a chatbot's Copy button does to JSON shown as rich text (live round-trip with
-    ChatGPT, 2026-12-10): indents copied as ``&#x20;``, a Markdown line break (a backslash) at the
-    end of every line, and Markdown escapes such as ``https\\://``. Valid JSON has none of these
-    (no raw newline can follow a backslash, and only ``"\\/bfnrtu`` may), so a reply that already
-    parses never reaches this."""
-    try:
-        json.loads(text)
-        return text  # already valid JSON: never touch its strings (HPB-010)
-    except (ValueError, RecursionError):
-        pass
-    t = html.unescape(text).replace("\u00a0", " ")
-    t = re.sub(r"\\[ \t]*(\r?\n)", r"\1", t)
-    # Walk escape pairs left to right so an escaped backslash (two backslashes) is kept whole.
-    return re.sub(r"\\(.)", lambda m: m.group(0) if m.group(1) in _JSON_ESCAPES else m.group(1), t, flags=re.DOTALL)
-
-
-def _json_object(t: str) -> Dict[str, Any]:
-    fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", t, re.DOTALL)
-    if fence:
-        t = fence.group(1)
-    if not t.startswith("{"):
-        start, end = t.find("{"), t.rfind("}")
-        if start < 0 or end <= start:
-            return {}
-        t = t[start : end + 1]
-    try:
-        data = json.loads(t)
-    except (json.JSONDecodeError, RecursionError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 def payload_from_text(text: str) -> Dict[str, Any]:
-    """The JSON object in a provider reply (tolerates a ```json fence, and the damage a chatbot's
-    Copy button does to it); {} if there is none."""
-    t = text.strip()
-    return _json_object(t) or _json_object(repair_copied_json(t).strip())
+    """The JSON object in a provider reply (tolerates a ```json fence and copy damage); {} if none."""
+    return read_pasted(text)[0]
+
+
+def _match_option(answer: str, options: List[str]) -> str:
+    """The one option an answer names ("Search right", "search RIGHT", "B", "B) Search right"), else ""."""
+    if answer in options:
+        return answer
+    same = [o for o in options if o.casefold() == answer.casefold()]
+    if same:
+        return same[0] if len(same) == 1 else ""
+    lettered = re.fullmatch(r"\(?\s*([A-Fa-f])\s*(?:[).:\]-]\s*(.*))?", answer.strip())
+    if not lettered:
+        return ""
+    letter, rest = lettered.group(1), (lettered.group(2) or "").strip()
+    if rest:
+        named = [o for o in options if o.casefold() == rest.casefold()]
+        return named[0] if len(named) == 1 else ""
+    index = ord(letter.lower()) - ord("a")
+    return options[index] if index < len(options) else ""
 
 
 def _text(v: Any, limit: int = 400) -> str:
@@ -195,9 +174,11 @@ def parse_outline(payload: Mapping[str, Any]) -> Tuple[OutlineDraft, List[Valida
         if not q or not 2 <= len(opts) <= 6:
             bad(f"poll {i + 1}", "needs a question and 2-6 options")
             continue
-        if correct and correct not in opts:
-            bad(f"poll {i + 1}", "correct_option is not one of the options")
-            continue
+        if correct:
+            correct = _match_option(correct, opts)
+            if not correct:
+                bad(f"poll {i + 1}", "correct_option is not one of the options")
+                continue
         raw_tags = p.get("distractor_tags")
         tags = (
             {_text(k, 120): _text(v, 160) for k, v in raw_tags.items() if _text(k, 120) in opts and _text(v, 160)}
