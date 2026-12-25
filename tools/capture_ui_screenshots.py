@@ -309,6 +309,12 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
             before = {id(w) for w in QApplication.topLevelWidgets() if w.isVisible()}
 
             def grab() -> None:
+                if name == "find_in_project":
+                    win._find_in_project_dlg.query_edit.setText("sort_array")
+                    win._find_in_project_dlg.run_search()
+                elif name == "search_everything":
+                    win.command_palette.ed_query.setText("sort")
+                QApplication.processEvents()
                 fresh = [w for w in QApplication.topLevelWidgets()
                          if w.isVisible() and id(w) not in before and w is not win and w.width() > 60]
                 for i, w in enumerate(fresh):
@@ -347,10 +353,10 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
                     save(win, f"main_{name}")
             for name in ("compact", "expanded", "max"):
                 if wanted(f"bottom_{name}"):
-                    win._apply_bottom_preset(name)
+                    win.bottom_panel._request_size(name)
                     wait(450)
                     save(win, f"bottom_{name}")
-            win._apply_bottom_preset("compact")
+            win.bottom_panel._request_size("compact")
             for name in ("notes", "board", "image", "code"):
                 win.execute_command(f"bench.mode_{name}")
                 wait(300)

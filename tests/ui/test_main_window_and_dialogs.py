@@ -312,14 +312,14 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         assert len(b_dlg.benchmark_spec.implementations) == 2
         b_dlg.close()
 
-        # 5. CompareDialog shows unified diff
+        # 5. CompareDialog marks what differs
         c_dlg = CompareDialog(
             active_name="main.c",
             active_text="int a = 1;\n",
             references=[("ref.c", "int a = 2;\n")],
             parent=win,
         )
-        assert "-int a = 2;" in c_dlg.diff_edit.toPlainText()
+        assert c_dlg.right_edit.toPlainText() == "int a = 2;" and c_dlg.right_edit.marked_lines() == [0]
         c_dlg.close()
 
         # 6. FindInProjectDialog searches project files
@@ -329,7 +329,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         )
         f_dlg.query_edit.setText("sort_array")
         f_dlg.run_search()
-        assert f_dlg.table.rowCount() >= 2
+        assert f_dlg.hit_count() >= 2
         f_dlg.close()
 
         # 7. Recovery, Toolchain, Environment, DiagnosticReport, Help, About

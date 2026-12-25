@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence, Tuple
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
-    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTextEdit,
@@ -39,6 +38,9 @@ from contracts.commands import COMMAND_TABLE, BenchmarkSpec
 from contracts.view_states import EnvironmentViewState, RuntimeEnv
 from ui import chrome
 from ui.labels.shell import COMMAND_HELP
+from ui.widgets.controls import SearchField
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.find_results import FindResults
 
 
 
@@ -55,33 +57,6 @@ def _monospace_font(point_size: float = 0.0) -> QFont:
         font.setPointSizeF(point_size)
     font.setStyleHint(QFont.StyleHint.Monospace)
     return font
-
-
-class _DiffHighlighter(QSyntaxHighlighter):
-    """Colour unified-diff lines: additions, removals and hunk headers."""
-
-    def highlightBlock(self, text: str) -> None:  # noqa: N802
-        from ui import chrome
-
-        colors = chrome.current_colors()
-        key = None
-        if text.startswith("+++") or text.startswith("---"):
-            key = "text-muted"
-        elif text.startswith("@@"):
-            key = "accent"
-        elif text.startswith("+"):
-            key = "success"
-        elif text.startswith("-"):
-            key = "error"
-        if key and colors.get(key):
-            fmt = QTextCharFormat()
-            fmt.setForeground(QColor(colors[key]))
-            if key in ("success", "error"):
-                bg = QColor(colors[key])
-                bg.setAlpha(28)
-                fmt.setBackground(bg)
-            self.setFormat(0, len(text), fmt)
-
 
 
 def _runtime_line(tool: Optional[RuntimeEnv]) -> str:
@@ -297,8 +272,64 @@ class BenchmarkDialog(QDialog):
         self.accept()
 
 
-class CompareDialog(QDialog):
-    """Side-by-side read-only Reference vs Active Code comparison with unified diff."""
+class _CodeSide(QPlainTextEdit):
+    """One side of Compare: read-only code with the lines that differ marked across the whole width."""
+
+    def __init__(self, name: str, ink: str, paper: str, parent: QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("codeSide")
+        self.document().setDocumentMargin(10)
+        self.setReadOnly(True)
+        self.setAccessibleName(name)
+        self.setFont(_monospace_font(self.font().pointSizeF()))
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)  # so both sides stay level
+        self._ink, self._paper = ink, paper
+        self._marked: list[int] = []
+
+    def marked_lines(self) -> list[int]:
+        return list(self._marked)
+
+    def show_lines(self, lines: Sequence[str], marked: Sequence[int]) -> None:
+        self.setPlainText("\n".join(lines))
+        self._marked = list(marked)
+        colors, marks = chrome.current_colors(), []
+        for number in self._marked:
+            mark = QTextEdit.ExtraSelection()
+            mark.cursor = QTextCursor(self.document().findBlockByNumber(number))
+            mark.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+            mark.format.setBackground(QColor(colors.get(self._paper, "transparent")))
+            marks.append(mark)
+            words = QTextEdit.ExtraSelection()
+            words.cursor = QTextCursor(mark.cursor)
+            words.cursor.select(QTextCursor.SelectionType.LineUnderCursor)
+            words.format.setForeground(QColor(colors.get(self._ink, "gray")))
+            marks.append(words)
+        self.setExtraSelections(marks)
+
+
+def side_by_side(mine: Sequence[str], theirs: Sequence[str]) -> tuple[list[str], list[int], list[str], list[int], int]:
+    """Both texts with empty lines added so that equal lines are level, the line numbers that
+    differ on each side, and in how many places they do."""
+    left: list[str] = []
+    right: list[str] = []
+    left_marks: list[int] = []
+    right_marks: list[int] = []
+    places = 0
+    for kind, a0, a1, b0, b1 in difflib.SequenceMatcher(None, mine, theirs).get_opcodes():
+        if kind != "equal":
+            places += 1
+            left_marks += range(len(left), len(left) + a1 - a0)
+            right_marks += range(len(right), len(right) + b1 - b0)
+        left += mine[a0:a1]
+        right += theirs[b0:b1]
+        longest = max(len(left), len(right))
+        left += [""] * (longest - len(left))
+        right += [""] * (longest - len(right))
+    return left, left_marks, right, right_marks, places
+
+
+class CompareDialog(DialogShell):
+    """The teacher's file and a reference side by side, with the lines that differ marked."""
 
     copy_reference_requested = Signal(str)
 
@@ -310,101 +341,62 @@ class CompareDialog(QDialog):
         references: Sequence[Tuple[str, str]],
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(f"Compare with Reference — {active_name}")
+        super().__init__("Compare with reference", " ", parent=parent)
         self.setModal(True)
-        self.resize(920, 580)
+        self.resize(900, 560)
         self._active_name = active_name
         self._active_text = active_text
         self._references = list(references)
 
-        root = QVBoxLayout(self)
-        root.setSpacing(8)
+        sides = QHBoxLayout()
+        sides.setSpacing(12)
+        self.left_edit = _CodeSide("Your file", "success", "success-bg", self)
+        self.right_edit = _CodeSide("Reference file preview", "error", "error-bg", self)
+        self.lbl_right = QLabel("Reference", self)
+        for label, edit in ((QLabel(f"Your file: {active_name}", self), self.left_edit), (self.lbl_right, self.right_edit)):
+            label.setObjectName("mutedLabel")
+            side = QVBoxLayout()
+            side.setSpacing(6)
+            side.addWidget(label)
+            side.addWidget(edit, 1)
+            sides.addLayout(side, 1)
+        self.body.addLayout(sides, 1)
+        for bar in ("verticalScrollBar", "horizontalScrollBar"):
+            one, two = getattr(self.left_edit, bar)(), getattr(self.right_edit, bar)()
+            one.valueChanged.connect(two.setValue)
+            two.valueChanged.connect(one.setValue)
 
-        top = QHBoxLayout()
-        top.addWidget(QLabel("Reference file:", self))
         self.ref_combo = QComboBox(self)
         self.ref_combo.setAccessibleName("Reference file selector")
+        self.ref_combo.setMinimumWidth(200)
         for r_name, _txt in self._references:
             self.ref_combo.addItem(r_name, r_name)
         self.ref_combo.currentIndexChanged.connect(self._refresh_views)
-        top.addWidget(self.ref_combo, 1)
-
-        self.btn_copy_to_proj = QPushButton("Copy Reference into src/ as Editable File", self)
+        self.buttons.addWidget(self.ref_combo)
+        self.btn_copy_to_proj = self.add_button("Copy reference to src", "ghostButton")
+        self.btn_copy_to_proj.setToolTip("Make a copy of the reference in src that you can change")
         self.btn_copy_to_proj.clicked.connect(self._emit_copy)
         self.btn_copy_to_proj.setEnabled(bool(self._references))
-        top.addWidget(self.btn_copy_to_proj)
-        root.addLayout(top)
-
-        split = QSplitter(Qt.Orientation.Vertical, self)
-
-        panes = QSplitter(Qt.Orientation.Horizontal, split)
-        left_wrap = QWidget(panes)
-        ll = QVBoxLayout(left_wrap)
-        ll.setContentsMargins(0, 0, 0, 0)
-        ll.addWidget(QLabel(f"Active File: {active_name}", left_wrap))
-        self.left_edit = QPlainTextEdit(left_wrap)
-        self.left_edit.setReadOnly(True)
-        self.left_edit.setAccessibleName("Active buffer preview")
-        mono = _monospace_font(self.left_edit.font().pointSizeF())
-        self.left_edit.setFont(mono)
-        self.left_edit.setPlainText(active_text)
-        ll.addWidget(self.left_edit, 1)
-
-        right_wrap = QWidget(panes)
-        rl = QVBoxLayout(right_wrap)
-        rl.setContentsMargins(0, 0, 0, 0)
-        self.lbl_right = QLabel("Reference File (Read-Only)", right_wrap)
-        rl.addWidget(self.lbl_right)
-        self.right_edit = QPlainTextEdit(right_wrap)
-        self.right_edit.setReadOnly(True)
-        self.right_edit.setAccessibleName("Reference file preview")
-        self.right_edit.setFont(mono)
-        rl.addWidget(self.right_edit, 1)
-
-        diff_wrap = QWidget(split)
-        dl = QVBoxLayout(diff_wrap)
-        dl.setContentsMargins(0, 0, 0, 0)
-        dl.addWidget(QLabel("Unified Diff (Reference → Active):", diff_wrap))
-        self.diff_edit = QPlainTextEdit(diff_wrap)
-        self.diff_edit.setReadOnly(True)
-        self.diff_edit.setAccessibleName("Unified diff output")
-        self.diff_edit.setFont(mono)
-        self._diff_highlighter = _DiffHighlighter(self.diff_edit.document())
-        dl.addWidget(self.diff_edit, 1)
-
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
-        root.addWidget(split, 1)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.accept)
-        btns.accepted.connect(self.accept)
-        root.addWidget(btns)
+        self.buttons.addStretch(1)
+        self.add_button("Close").clicked.connect(self.accept)
 
         self._refresh_views()
 
     def _refresh_views(self) -> None:
-        idx = self.ref_combo.currentIndex()
+        mine, idx = self._active_text.splitlines(), self.ref_combo.currentIndex()
         if not (0 <= idx < len(self._references)):
-            self.right_edit.setPlainText("")
-            self.diff_edit.setPlainText("No reference file attached.")
+            self.left_edit.show_lines(mine, ())
+            self.right_edit.show_lines((), ())
+            self.set_purpose("No reference file attached.")
             return
         ref_name, ref_text = self._references[idx]
-        self.lbl_right.setText(f"Reference: {ref_name} (Read-Only)")
-        self.right_edit.setPlainText(ref_text)
-        diff_lines = list(
-            difflib.unified_diff(
-                ref_text.splitlines(),
-                self._active_text.splitlines(),
-                fromfile=f"references/{ref_name}",
-                tofile=self._active_name,
-                lineterm="",
-            )
-        )
-        self.diff_edit.setPlainText(
-            "\n".join(diff_lines) if diff_lines else "Files are identical."
-        )
+        left, left_marks, right, right_marks, places = side_by_side(mine, ref_text.splitlines())
+        self.lbl_right.setText(f"Reference: {ref_name}")
+        self.left_edit.show_lines(left, left_marks)
+        self.right_edit.show_lines(right, right_marks)
+        self.set_purpose(
+            f"{self._active_name} and {ref_name} differ in {places} place{'' if places == 1 else 's'}." if places
+            else f"{self._active_name} and {ref_name} are the same.")
 
     def _emit_copy(self) -> None:
         idx = self.ref_combo.currentIndex()
@@ -547,18 +539,22 @@ class RecoveryDialog(QDialog):
 def find_summary(hits: Sequence[SearchHit]) -> str:
     """The result line of Find in Project; says so when a limit stopped the search early
     (HP-016 / HPB-005), so a cut-off list is never presented as all the matches."""
+    if not hits and getattr(hits, "limit", "") != "files":
+        return "No matches"
+    matches = f"{len(hits)} match{'' if len(hits) == 1 else 'es'}"
     limit = getattr(hits, "limit", "")
     if limit == "hits":
         return (f"Showing the first {len(hits)} matches; there are more. "
-                "Tick Case or Whole word, or search for something longer, to narrow it down.")
+                "Tick Match case or Whole word, or search for something longer, to narrow it down.")
     if limit == "files":
         files = getattr(hits, "max_files", 0)
-        return (f"{len(hits)} match(es) found in the first {files:,} files. This project has more "
-                "files than Find in Project searches, so some matches may be missing.")
-    return f"{len(hits)} match(es) found."
+        return (f"{matches} in the first {files:,} files. This project has more "
+                "files than Find in project searches, so some matches may be missing.")
+    files = len({h.file for h in hits})
+    return f"{matches} in {files} file{'' if files == 1 else 's'}"
 
 
-class FindInProjectDialog(QDialog):
+class FindInProjectDialog(DialogShell):
     """Search across all project text files and jump directly to file:line."""
 
     location_selected = Signal(str, int)
@@ -568,79 +564,54 @@ class FindInProjectDialog(QDialog):
         search_fn: Callable[[str, bool, bool], list[SearchHit]],
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Find in Project")
+        super().__init__("Find in project", parent=parent)
         self.setModal(False)
-        self.resize(680, 440)
+        self.resize(680, 460)
         self._search_fn = search_fn
 
-        root = QVBoxLayout(self)
-        root.setSpacing(8)
-
         bar = QHBoxLayout()
-        self.query_edit = QLineEdit(self)
-        self.query_edit.setPlaceholderText("Search text across project files…")
+        bar.setSpacing(8)
+        self.query_edit = SearchField(self)
+        self.query_edit.setPlaceholderText("Search the text of every file in this lesson")
         self.query_edit.setAccessibleName("Project search query")
         self.query_edit.returnPressed.connect(self.run_search)
         bar.addWidget(self.query_edit, 1)
-
-        self.chk_case = QCheckBox("Case", self)
-        self.chk_word = QCheckBox("Whole word", self)
-        bar.addWidget(self.chk_case)
-        bar.addWidget(self.chk_word)
-
-        self.btn_search = QPushButton("Find All", self)
+        self.btn_search = QPushButton("Find", self)
         self.btn_search.setObjectName("primaryButton")
+        self.btn_search.setAutoDefault(False)  # Enter in the list opens a match
         self.btn_search.clicked.connect(self.run_search)
         bar.addWidget(self.btn_search)
-        root.addLayout(bar)
+        self.body.addLayout(bar)
 
-        self.lbl_summary = QLabel("Enter a search term and press Find All.", self)
-        root.addWidget(self.lbl_summary)
+        choices = QHBoxLayout()
+        choices.setSpacing(18)
+        self.chk_case = QCheckBox("Match case", self)
+        self.chk_word = QCheckBox("Whole word", self)
+        self.lbl_summary = QLabel("", self)
+        self.lbl_summary.setObjectName("mutedLabel")
+        self.lbl_summary.setWordWrap(True)
+        choices.addWidget(self.chk_case)
+        choices.addWidget(self.chk_word)
+        choices.addWidget(self.lbl_summary, 1)
+        self.body.addLayout(choices)
 
-        self.table = QTableWidget(0, 3, self)
-        self.table.setHorizontalHeaderLabels(["File", "Line", "Preview"])
-        self.table.setAccessibleName("Project search results")
-        self.table.verticalHeader().setVisible(False)
-        chrome.narrow_columns(self.table)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.table.itemDoubleClicked.connect(self._on_item_activated)
-        root.addWidget(self.table, 1)
+        self.results = FindResults(_monospace_font(9.5), self)
+        self.results.setAccessibleName("Project search results")
+        self.results.chosen.connect(self.location_selected)
+        self.body.addWidget(self.results, 1)
 
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.close)
-        root.addWidget(btns)
+    def hit_count(self) -> int:
+        return sum(self.results.topLevelItem(i).childCount() for i in range(self.results.topLevelItemCount()))
 
     def run_search(self) -> None:
         q = self.query_edit.text()
         if not q:
-            self.table.setRowCount(0)
-            self.lbl_summary.setText("Enter a search term.")
+            self.results.clear()
+            self.lbl_summary.setText("Type what to look for.")
             return
         hits = self._search_fn(q, self.chk_case.isChecked(), self.chk_word.isChecked())
-        self.table.setRowCount(len(hits))
-        for row, hit in enumerate(hits):
-            f_it = QTableWidgetItem(hit.file)
-            f_it.setData(Qt.ItemDataRole.UserRole, (hit.file, hit.line))
-            f_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            l_it = QTableWidgetItem(str(hit.line))
-            l_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            p_it = QTableWidgetItem(hit.text.strip())
-            p_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-            self.table.setItem(row, 0, f_it)
-            self.table.setItem(row, 1, l_it)
-            self.table.setItem(row, 2, p_it)
-        self.table.resizeColumnToContents(0)
-        self.table.resizeColumnToContents(1)
+        self.results.show_hits(hits)
         self.lbl_summary.setText(find_summary(hits))
-
-    def _on_item_activated(self, item: QTableWidgetItem) -> None:
-        first = self.table.item(item.row(), 0)
-        if first is None:
-            return
-        loc = first.data(Qt.ItemDataRole.UserRole)
-        if isinstance(loc, tuple) and len(loc) == 2:
-            self.location_selected.emit(str(loc[0]), int(loc[1]))
 
 
 class SelectToolchainDialog(QDialog):

@@ -126,3 +126,63 @@ def test_notes_use_the_words_of_the_rest_of_the_app(shared_win) -> None:
         assert part.fontInfo().family() == want and part.fontInfo().pixelSize() >= 14, part.objectName()
     assert notes.preview.document().defaultFont().pixelSize() >= 14
     w.workbench.set_mode(WorkbenchMode.CODE)
+
+
+def test_headings_in_the_notes_preview_are_calm_and_code_uses_the_code_letters(shared_win) -> None:
+    from PySide6.QtGui import QFontInfo
+
+    w = shared_win
+    w.workbench.set_mode(WorkbenchMode.NOTES)
+    notes = w.workbench.notes_view
+    before = notes.text()
+    try:
+        notes.set_text("# Big\n\n## Next\n\nWords with `code` in them.\n")
+        notes.set_mode("split")
+        notes._refresh_preview()
+        sizes, code = {}, ""
+        block = notes.preview.document().begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                part = it.fragment()
+                info = QFontInfo(part.charFormat().font())
+                sizes.setdefault(block.text(), info.pixelSize())
+                if part.text() == "code":
+                    code = info.family()
+                it += 1
+            block = block.next()
+        body = notes.preview.document().defaultFont().pixelSize()
+        assert 1.5 <= sizes["Big"] / body <= 1.8 and 1.2 <= sizes["Next"] / body <= 1.45
+        from ui.chrome import monospace_font
+
+        assert code == QFontInfo(monospace_font()).family()
+    finally:
+        notes.set_text(before)
+        w.workbench.set_mode(WorkbenchMode.CODE)
+
+
+@pytest.mark.parametrize("tab", ["terminal", "output"])
+def test_program_text_lies_on_the_panel_with_no_dark_block_behind_it(shared_win, tab) -> None:
+    bp = shared_win.bottom_panel
+    shared_win.pages.setCurrentIndex(1)
+    bp.set_collapsed(False)
+    bp.select_tab(tab)
+    _pump()
+    view = bp.console.output if tab == "terminal" else bp.build_log
+    picture = QImage(view.size(), QImage.Format.Format_ARGB32)
+    picture.fill(Qt.GlobalColor.transparent)
+    view.render(picture, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+    spot = picture.pixelColor(view.width() - 40, view.height() // 2)
+    assert spot.alpha() == 0
+
+
+def test_the_program_input_line_is_round(shared_win) -> None:
+    bp = shared_win.bottom_panel
+    bp.select_tab("terminal")
+    _pump()
+    field = bp.console.input
+    picture = QImage(field.size(), QImage.Format.Format_ARGB32)
+    picture.fill(Qt.GlobalColor.transparent)
+    field.render(picture, QPoint(), QRegion(), QWidget.RenderFlag.DrawChildren)
+    assert picture.pixelColor(3, 3).alpha() < 40  # a round end leaves the corner empty
+    assert picture.pixelColor(field.width() // 2, 4).alpha() == 255

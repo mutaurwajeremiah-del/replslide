@@ -109,7 +109,11 @@ QTableView, QHeaderView, QLineEdit {{
 }}
 QLineEdit#programInput {{
     font-family: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas", monospace;
+    min-height: 28px; border-radius: 15px; padding: 0 14px;
 }}
+QPlainTextEdit#programOutput {{ background: transparent; color: {c('text')}; border: 1px solid transparent; padding: 5px 10px; }}
+QPlainTextEdit#programOutput:focus {{ border: 1px solid {c('accent')}; }}
+QLabel#consoleWaitingHint {{ color: {c('text-muted')}; }}
 QMainWindow {{ background: {chrome_bg}; color: {c('text')}; }}
 QDialog {{ background: {c('bg')}; color: {c('text')}; }}
 QWidget#homeView, QWidget#workspacePage {{ background: transparent; }}  /* the window paints the backdrop */
@@ -260,7 +264,7 @@ QToolButton#filterChip:checked, QPushButton#filterChip:checked {{ color: {c('tex
 QGraphicsView#whiteboardView {{ background: transparent; border: none; }}
 QPlainTextEdit#notesEditor, QTextBrowser#notesPreview {{ {font_decl} font-size: {body + 2}px; }}
 QPlainTextEdit#notesEditor {{ padding: 12px 16px; background: transparent; border: none; border-radius: 0; }}
-QTextBrowser#notesPreview {{ padding: 12px 20px; background: transparent; border: none; border-radius: 0; }}
+QTextBrowser#notesPreview {{ padding: 12px 12px; background: transparent; border: none; border-radius: 0; }}
 
 /* ---------- Home start tiles & Onboarding cards ---------- */
 QPushButton#actionTile, QPushButton#actionTilePrimary {{
@@ -355,6 +359,18 @@ QLabel#captionLabel {{ font-size: {caption}px; }}
 QLabel#fieldLabel {{ color: {c('text')}; font-size: {sub}px; font-weight: 600; }}
 QLabel#positionLabel {{ color: {c('text')}; font-size: {sub}px; font-weight: 600; }}
 QLabel#sectionTitle {{ color: {c('text')}; font-size: {section}px; font-weight: 600; }}
+QDialog[roundWindow="true"] {{ background: transparent; }}
+QLabel#shellTitle {{ color: {c('text')}; font-size: 20px; font-weight: 600; }}
+QToolButton#paletteGlass {{ background: transparent; border: none; padding: 0; min-width: 0; min-height: 0; }}
+QLabel#kbdSmall {{ color: {c('text')}; background: {c('surface-elevated')}; border-radius: 8px; padding: 3px 8px; font-size: 11px; }}
+QDialog QPlainTextEdit#codeSide {{ padding: 8px 0; border-radius: 18px; }}
+QFrame#shellLine {{ background: {c('border')}; border: none; }}
+QLabel#shellPurpose {{ color: {c('text-muted')}; }}
+QToolButton#shellClose {{ min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0; border-radius: 15px; }}
+QTreeWidget#findResults::item, QTreeWidget#findResults::item:hover, QTreeWidget#findResults::item:selected {{ background: transparent; padding: 0; min-height: 0; }}
+QLineEdit#paletteQuery, QLineEdit#paletteQuery:focus {{ background: transparent; border: none; padding: 0; font-size: 15px; font-weight: 600; }}
+QDialog QListWidget#paletteResults {{ background: transparent; border: none; border-radius: 0; padding: 0; }}
+QListWidget#paletteResults::item, QListWidget#paletteResults::item:hover, QListWidget#paletteResults::item:selected {{ background: transparent; padding: 0; min-height: 0; }}
 QLabel#dialogTitle {{ color: {c('text')}; font-size: {dialog_title}px; font-weight: 600; }}
 QLabel#headingTitle {{ color: {c('text')}; font-size: {heading}px; font-weight: 600; }}
 QLabel#greetingTitle, QLabel#heroTitle {{ color: {c('text')}; font-size: {greeting}px; font-weight: 600; }}
@@ -482,6 +498,7 @@ QTreeView, QTableView, QListView, QListWidget, QTreeWidget, QTableWidget {{
 }}
 QDialog QTreeView, QDialog QTableView, QDialog QListView, QDialog QListWidget, QDialog QTreeWidget {{ background: {c('surface')}; border: 1px solid transparent; border-radius: {rl}px; padding: 6px; }}
 QTreeView::item, QListView::item, QListWidget::item {{ padding: 0 10px; min-height: {row}px; border-radius: {r_row}px; }}
+QTreeView#problemRows {{ padding: 0 8px; }}
 QTreeView#problemRows::item, QTreeView#problemRows::item:hover, QTreeView#problemRows::item:selected {{ background: transparent; }}
 QTreeView::item:hover, QListView::item:hover, QListWidget::item:hover, QTableView::item:hover {{ background: {hover_bg}; }}
 QTreeView::item:selected, QListView::item:selected, QListWidget::item:selected, QTableView::item:selected {{ background: {selected_bg}; color: {c('text')}; }}

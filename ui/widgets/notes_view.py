@@ -5,8 +5,8 @@ import re
 from typing import Any, Optional
 
 import shiboken6
-from PySide6.QtCore import QSettings, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QImage, QPalette, QTextCharFormat, QTextCursor, QTextFormat
+from PySide6.QtCore import QEvent, QSettings, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QFont, QImage, QPalette, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QPlainTextEdit,
@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QWidget,
 )
+
+from ui.chrome import monospace_font
 
 from application.notes_sections import SECTION_RE, heading_line, insert_section, section_at_line
 
@@ -61,6 +63,9 @@ def preview_markdown(text: str) -> str:
     return _INLINE_MATH.sub(_inline_source, body)
 
 
+_HEADINGS = {1: 1.7, 2: 1.3, 3: 1.15}  # times the text size, as drawn
+
+
 class MathPreview(QTextBrowser):
     """QTextBrowser that serves rendered formulas from memory (P1-5)."""
 
@@ -80,9 +85,50 @@ class MathPreview(QTextBrowser):
         if any(e.rsplit(": ", 1)[-1].startswith("math renderer not installed") for e in errors):
             return None
         self.math_images = {r.url: QImage.fromData(r.png) for r in resources}
-        self.setMarkdown(md)
+        self.show_plain(md)
         self._centre_formulas()
         return errors
+
+    def show_plain(self, markdown: str) -> None:
+        self.setMarkdown(markdown)
+        self._dress()
+
+    def _dress(self) -> None:
+        """Calm headings (Qt makes the first one twice the text) and the app's own code letters."""
+        body = self.document().defaultFont().pixelSize()
+        if body <= 0:
+            return
+        code = monospace_font().family()
+        changes = []
+        block = self.document().begin()
+        while block.isValid():
+            level = block.blockFormat().headingLevel()
+            it = block.begin()
+            while not it.atEnd():
+                part = it.fragment()
+                fmt = QTextCharFormat(part.charFormat())
+                if level:
+                    fmt.clearProperty(QTextFormat.Property.FontSizeAdjustment)  # it wins over a size
+                    fmt.setProperty(QTextFormat.Property.FontPixelSize, round(body * _HEADINGS.get(level, 1.0)))
+                    fmt.setFontWeight(QFont.Weight.DemiBold)
+                if part.charFormat().fontFixedPitch():
+                    fmt.setFontFamilies([code])
+                if fmt != part.charFormat():
+                    changes.append((part.position(), part.length(), fmt))
+                it += 1
+            block = block.next()
+        cursor = QTextCursor(self.document())
+        cursor.beginEditBlock()
+        for start, length, fmt in changes:
+            cursor.setPosition(start)
+            cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+            cursor.setCharFormat(fmt)
+        cursor.endEditBlock()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:  # the text size buttons
+            self._dress()
 
     def _centre_formulas(self) -> None:
         """Pictures stand on the text line; a formula reads better in the middle of it."""
@@ -402,4 +448,4 @@ class NotesView(QWidget):
         if errors is not None:
             return
         self.preview.math_images = {}
-        self.preview.setMarkdown(preview_markdown(self.text()))
+        self.preview.show_plain(preview_markdown(self.text()))

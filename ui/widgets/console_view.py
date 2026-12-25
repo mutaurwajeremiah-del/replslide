@@ -232,34 +232,8 @@ class ConsoleView(QWidget):
                 self._flush_timer.start()
 
     def set_colors(self, colors: Mapping[str, str]) -> None:
-        """Apply token colours to output streams, input surface, and hint label."""
+        """Colours of the output streams; the surfaces themselves are in the app's stylesheet."""
         self._colors = dict(colors)
-        palette = self.output.palette()
-        self.output.setPalette(palette)
-        self.output.setStyleSheet(
-            "QPlainTextEdit { background: "
-            + colors.get("ed-bg", "")
-            + "; color: "
-            + colors.get("text", "")
-            + "; border: none; padding: 6px 8px; }"
-            + "QPlainTextEdit:focus { border: 2px solid "
-            + colors.get("accent", "")
-            + "; padding: 4px 6px; }"
-        )
-        self.input.setStyleSheet(
-            "QLineEdit { background: "
-            + colors.get("surface-sunken", "")
-            + "; color: "
-            + colors.get("text", "")
-            + "; border: 1px solid "
-            + colors.get("border", "")
-            + "; border-radius: 6px; padding: 0 8px; min-height: 26px; }"
-            + "QLineEdit:disabled { color: " + colors.get("text-disabled", "") + "; }"
-            + "QLineEdit:focus { border: 1px solid "
-            + colors.get("accent", "")
-            + "; }"
-        )
-        self.waiting_label.setStyleSheet("color: " + colors.get("text-muted", "") + ";")
         self._flush_output()
 
     def set_font_size(self, px: int) -> None:
