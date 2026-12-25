@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
 
@@ -51,8 +51,15 @@ def _window(colors) -> tuple[QWidget, QWidget, SlideLight]:
     return back, panel, light
 
 
+def _picture(w: QWidget) -> QImage:
+    """The widget, one picture point per window point whatever the screen's scaling is."""
+    img = w.grab().toImage()
+    img.setDevicePixelRatio(1.0)
+    return img.scaled(w.size())
+
+
 def _pixel(w: QWidget, x: int, y: int) -> QColor:
-    return w.grab().toImage().pixelColor(x, y)
+    return _picture(w).pixelColor(x, y)
 
 
 def test_off_paints_flat_panels_and_no_gradient_at_all(app, tokens, tmp_path, monkeypatch, still) -> None:
@@ -61,7 +68,7 @@ def test_off_paints_flat_panels_and_no_gradient_at_all(app, tokens, tmp_path, mo
     light.set_slide(_slide(tmp_path, (34, 68, 219)))
     light.set_enabled(False)
     monkeypatch.setattr(glow, "_paint_lights", lambda *_a, **_k: pytest.fail("a gradient was painted with the glow off"))
-    img = back.grab().toImage()
+    img = _picture(back)
     assert img.pixelColor(1, 1).name().upper() == colors["chrome-bg"]
     assert img.pixelColor(764 + 300, 52 + 200).name().upper() == colors["bg"]
     back.close()
@@ -69,12 +76,13 @@ def test_off_paints_flat_panels_and_no_gradient_at_all(app, tokens, tmp_path, mo
 
 def test_a_blue_slide_lights_the_panels_blue_and_a_green_one_green(app, tokens, tmp_path, still) -> None:
     back, panel, light = _window(tokens.colors("dark"))
+    flat = QColor(tokens.colors("dark")["bg"])
     light.set_slide(_slide(tmp_path, (34, 68, 219)))
     blue = _pixel(back, 764 + 290, 52 + 250)
     light.set_slide(_slide(tmp_path, (18, 150, 105), "g.png"))
     green = _pixel(back, 764 + 290, 52 + 250)
     assert blue.blue() - blue.red() >= 15 and blue.blue() > blue.green()
-    assert green.green() - green.red() >= 10 and green.green() > green.blue()
+    assert green.green() - flat.green() > green.blue() - flat.blue() >= 0 and green.green() - green.red() >= 10
     assert blue.lightness() < 80 and green.lightness() < 80  # black stays dominant
     back.close()
 
@@ -105,7 +113,7 @@ def test_the_light_runs_on_from_one_panel_to_the_next(app, tokens, tmp_path, sti
         row.addWidget(p, 1)
     back.show()
     QApplication.processEvents()
-    img = back.grab().toImage()
+    img = _picture(back)
     for left, right in zip(panels, panels[1:]):
         a = img.pixelColor(left.geometry().right() - 1, H // 2)
         b = img.pixelColor(right.geometry().left() + 1, H // 2)
@@ -117,7 +125,7 @@ def test_panels_have_round_corners(app, tokens, still) -> None:
     colors = tokens.colors("dark")
     back, panel, light = _window(colors)
     light.set_enabled(False)
-    img = back.grab().toImage()
+    img = _picture(back)
     assert img.pixelColor(764, 52).name().upper() == colors["chrome-bg"]
     assert img.pixelColor(764 + 22, 52 + 22).name().upper() == colors["bg"]
     back.close()
@@ -129,7 +137,7 @@ def test_text_stays_readable_at_the_brightest_point(app, tokens, tmp_path, mode,
     colors = tokens.colors(mode)
     back, panel, light = _window(colors)
     light.set_slide(_slide(tmp_path, rgb))
-    img = back.grab().toImage()
+    img = _picture(back)
     worst = {"text": 99.0, "text-muted": 99.0}
     spots = [panel.geometry().topLeft() + QPoint(x, y) for x in range(24, 580, 24) for y in range(24, 500, 24)]
     spots += [QPoint(x, y) for x in range(16, W - 16, 24) for y in (12, 25, 40, H - 24, H - 14, H - 6)]  # command row, status bar
@@ -235,8 +243,7 @@ def test_windows_battery_saver_is_read(monkeypatch) -> None:
 def test_projector_windows_are_never_lit(shared_win) -> None:
     import inspect
 
-    from ui import projector_window, stage_mode
+    from ui import projector_code, projector_mirror, projector_output, stage_mode
 
-    for module in (projector_window, stage_mode):
+    for module in (projector_code, projector_mirror, projector_output, stage_mode):
         assert "SlideLight" not in inspect.getsource(module) and "install_panel" not in inspect.getsource(module)
-    assert Qt is not None
