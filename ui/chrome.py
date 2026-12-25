@@ -27,8 +27,8 @@ from theme.icons import IconProvider
 
 # role -> (normal colour key, checked colour key, hover colour key)
 _ROLES: dict[str, tuple[str, str, str]] = {
-    "muted": ("text-muted", "accent", "text"),
-    "text": ("text", "accent", "text"),
+    "muted": ("text-muted", "text", "text"),
+    "text": ("text", "text", "text"),
     "accent": ("accent", "accent", "accent-hover"),
     "on-accent": ("on-accent", "on-accent", "on-accent"),
     "success": ("success", "success", "success"),
@@ -64,6 +64,7 @@ def _make_icon(provider: IconProvider, name: str, role: str, colors: dict[str, s
         icon.addPixmap(draw(c_on, dpr), QIcon.Mode.Normal, QIcon.State.On)
         icon.addPixmap(draw(c_hover, dpr), QIcon.Mode.Active, QIcon.State.Off)
         icon.addPixmap(draw(c_on, dpr), QIcon.Mode.Active, QIcon.State.On)
+        icon.addPixmap(draw(c_on, dpr), QIcon.Mode.Selected, QIcon.State.Off)  # else Qt tints it with the accent
         icon.addPixmap(draw(c_dis, dpr), QIcon.Mode.Disabled, QIcon.State.Off)
         icon.addPixmap(draw(c_dis, dpr), QIcon.Mode.Disabled, QIcon.State.On)
     _ICON_CACHE[cache_key] = icon

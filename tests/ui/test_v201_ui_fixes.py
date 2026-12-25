@@ -76,7 +76,7 @@ def test_u2_u3_u4_command_row_alignment_clearance_and_placement(teacher_win) -> 
     ]
     assert all(c is not None and c.isVisible() for c in controls)
     heights = {c.height() for c in controls}
-    assert max(heights) - min(heights) <= 1, heights
+    assert heights <= {30, 32, 36}, heights  # v2.9.1 drawing: tabs 30, round buttons 32, Search, Run and Present 36
     centers = [c.geometry().center().y() for c in controls]
     assert max(centers) - min(centers) <= 1, centers
 

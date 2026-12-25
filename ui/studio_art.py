@@ -21,28 +21,41 @@ from PySide6.QtGui import (
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QWidget
 
+# The dark theme of design_tokens.json, for painting before a theme is known (a test keeps them equal).
 _FALLBACK_RGB: dict[str, tuple[int, int, int]] = {
-    "bg": (13, 15, 20),
-    "surface": (19, 22, 30),
-    "surface-sunken": (10, 12, 16),
-    "surface-elevated": (27, 32, 44),
-    "border": (35, 40, 54),
-    "text": (238, 241, 248),
-    "text-muted": (150, 160, 184),
-    "accent": (91, 140, 255),
-    "accent-hover": (116, 158, 255),
-    "live": (52, 211, 153),
-    "stage-letterbox": (9, 11, 15),
-    "ed-bg": (16, 19, 26),
-    "ed-control": (187, 154, 247),
-    "ed-preproc": (192, 153, 255),
-    "ed-keyword": (122, 162, 247),
-    "ed-string": (158, 206, 106),
-    "ed-function": (125, 207, 255),
-    "ed-number": (255, 158, 100),
-    "ed-text": (228, 233, 245),
-    "ed-line-number": (86, 97, 122),
-    "on-accent": (255, 255, 255),
+    "chrome-bg": (23, 24, 26),
+    "bg": (31, 32, 35),
+    "surface": (38, 39, 43),
+    "surface-sunken": (23, 24, 26),
+    "surface-elevated": (50, 52, 57),
+    "border": (59, 61, 65),
+    "text": (242, 240, 233),
+    "text-muted": (176, 176, 172),
+    "accent": (107, 152, 255),
+    "accent-hover": (131, 168, 255),
+    "live": (127, 214, 164),
+    "stage-letterbox": (16, 17, 19),
+    "ed-bg": (26, 27, 30),
+    "ed-control": (201, 166, 255),
+    "ed-preproc": (201, 166, 255),
+    "ed-keyword": (143, 180, 255),
+    "ed-string": (169, 213, 138),
+    "ed-function": (138, 220, 230),
+    "ed-number": (242, 184, 102),
+    "ed-text": (242, 240, 233),
+    "ed-line-number": (138, 140, 144),
+    "on-accent": (27, 28, 31),
+    "surface-hover": (53, 55, 59),
+    "surface-active": (61, 63, 68),
+    "control": (43, 44, 48),
+    "border-strong": (138, 140, 144),
+    "text-disabled": (138, 140, 144),
+    "accent-subtle": (55, 57, 61),
+    "accent-tint": (49, 57, 77),
+    "attention": (242, 184, 102),
+    "success": (127, 214, 164),
+    "warning": (242, 184, 102),
+    "error": (255, 122, 107),
 }
 
 
@@ -59,7 +72,7 @@ def _qcolor(colors: Mapping[str, str], key: str, fallback: Optional[QColor] = No
             return c
     if fallback is not None:
         return QColor(fallback)
-    r, g, b = _FALLBACK_RGB.get(key, (150, 160, 184))
+    r, g, b = _FALLBACK_RGB.get(key, _FALLBACK_RGB["text-muted"])
     return QColor(r, g, b)
 
 

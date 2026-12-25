@@ -8,12 +8,12 @@ from PySide6.QtWidgets import QApplication
 
 from contracts.errors import ValidationError
 from theme.qss import build_qss, chrome_icon_dir
-from theme.tokens import ThemeTokens
+from theme.tokens import ACCENT_NAMES, DEFAULT_ACCENT, ThemeTokens
 
 
-def build_palette(tokens: ThemeTokens, mode: str) -> QPalette:
+def build_palette(tokens: ThemeTokens, mode: str, *, accent: str = DEFAULT_ACCENT) -> QPalette:
     """Build the standard Qt palette from the selected token mode."""
-    colors = tokens.colors(mode)
+    colors = tokens.colors(mode, accent=accent)
     palette = QPalette()
     roles = {
         QPalette.ColorRole.Window: "bg",
@@ -36,11 +36,12 @@ def build_palette(tokens: ThemeTokens, mode: str) -> QPalette:
     return palette
 
 
-def _stylesheet(tokens: ThemeTokens, mode: str, *, touch: bool, include_colors: bool) -> str:
-    colors = tokens.colors(mode)
+def _stylesheet(
+    tokens: ThemeTokens, mode: str, *, touch: bool, include_colors: bool, accent: str = DEFAULT_ACCENT
+) -> str:
+    colors = tokens.colors(mode, accent=accent)
     height_name = "toolbar" if touch else "control_height"
     height = tokens.size(height_name)
-    radius = tokens.radius("control")
     register_bundled_fonts()
     ui_family = pick_font(tokens.stack("ui_stack"))
     try:
@@ -62,11 +63,12 @@ def _stylesheet(tokens: ThemeTokens, mode: str, *, touch: bool, include_colors: 
 
         sizes = {
             "control": height,
-            "radius": max(radius, 6),
-            "radius_sm": _rad("r-sm", 6),
-            "radius_md": _rad("r-md", max(radius, 8)),
+            "radius": height // 2,  # a pill: half the height, whatever the height is
+            "radius_sm": _rad("r-sm", 10),
+            "radius_md": height // 2,
             "radius_large": _rad("r-lg", tokens.radius("dialog")),
-            "radius_xl": _rad("r-xl", 16),
+            "radius_xl": _rad("r-xl", 22),
+            "radius_popover": _rad("popover", 20),
             "tab": tokens.size("toolbar") if touch else tokens.size("tab_bar"),
         }
         declarations.append(
@@ -74,7 +76,7 @@ def _stylesheet(tokens: ThemeTokens, mode: str, *, touch: bool, include_colors: 
                 colors,
                 sizes,
                 touch=touch,
-                icon_dir=chrome_icon_dir(colors, mode),
+                icon_dir=chrome_icon_dir(colors, f"{mode}-{accent}"),
                 font_family=ui_family,
                 body_px=body_px,
             )
@@ -82,10 +84,12 @@ def _stylesheet(tokens: ThemeTokens, mode: str, *, touch: bool, include_colors: 
     return "\n".join(declarations)
 
 
-def build_stylesheet(tokens: ThemeTokens, mode: str, *, touch: bool = False, projector: bool = False) -> str:
+def build_stylesheet(
+    tokens: ThemeTokens, mode: str, *, touch: bool = False, projector: bool = False, accent: str = DEFAULT_ACCENT
+) -> str:
     """Return token-backed QSS for common controls; projector sizing is exposed by tokens.projector()."""
     del projector
-    return _stylesheet(tokens, mode, touch=touch, include_colors=True)
+    return _stylesheet(tokens, mode, touch=touch, include_colors=True, accent=accent)
 
 
 _BUNDLED_FONTS_LOADED = False
@@ -149,12 +153,17 @@ class ThemeManager(QObject):
         self._high_contrast = high_contrast
         self._system_dark = system_dark
         self._mode = "light"
+        self._accent = DEFAULT_ACCENT
 
-    def apply(self, preference: str = "system", *, touch: bool = False, projector: bool = False) -> str:
+    def apply(
+        self, preference: str = "system", *, touch: bool = False, projector: bool = False, accent: Optional[str] = None
+    ) -> str:
         """Apply Fusion, the selected palette, token sizing and the matching UI font."""
         if preference not in {"system", "light", "dark"}:
             raise ValueError("preference must be system, light, or dark")
         self._mode = ("dark" if self._system_dark() else "light") if preference == "system" else preference
+        if accent is not None:
+            self._accent = accent if accent in ACCENT_NAMES else DEFAULT_ACCENT
         # Re-applying an unchanged style, font, palette or stylesheet still repolishes every
         # widget (seconds on a full window), so each is set only when it actually changes.
         # (Once a stylesheet is set, style().name() reports the wrapper's empty name, so the
@@ -177,8 +186,8 @@ class ThemeManager(QObject):
             palette = self._app.style().standardPalette()
             qss = _stylesheet(self._tokens, self._mode, touch=touch, include_colors=False)
         else:
-            palette = build_palette(self._tokens, self._mode)
-            qss = build_stylesheet(self._tokens, self._mode, touch=touch, projector=projector)
+            palette = build_palette(self._tokens, self._mode, accent=self._accent)
+            qss = build_stylesheet(self._tokens, self._mode, touch=touch, projector=projector, accent=self._accent)
         if self._app.palette() != palette:
             self._app.setPalette(palette)
         if self._app.styleSheet() != qss:
@@ -193,7 +202,7 @@ class ThemeManager(QObject):
 
     def colors(self) -> dict[str, str]:
         """Return a fresh colour mapping for custom widgets."""
-        return self._tokens.colors(self._mode)
+        return self._tokens.colors(self._mode, accent=self._accent)
 
     def annotation_colors(self) -> dict[str, str]:
         """Return the annotation colour tokens independent of the UI mode."""

@@ -35,6 +35,8 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("general.welcome_new_collapsed", "General", "Collapse the New templates strip on Welcome screen", False, APP, "bool"),
     # Appearance
     SettingSpec("appearance.theme", "Appearance", "Theme", "system", APP, "enum", choices=("system", "light", "dark")),
+    SettingSpec("appearance.accent", "Appearance", "Accent colour", "blue", APP, "enum", choices=("blue", "purple", "green", "amber", "coral", "ivory")),
+    SettingSpec("appearance.background_glow", "Appearance", "Background glow", True, APP, "bool"),
     SettingSpec("appearance.touch_friendly", "Appearance", "Touch-friendly sizing", False, APP, "bool"),
     SettingSpec("appearance.ribbon_layout", "Appearance", "Ribbon layout", "classic", APP, "enum", choices=("classic", "single")),
     SettingSpec("appearance.ribbon_show", "Appearance", "Show ribbon", "auto", APP, "enum", choices=("always", "tabs_only", "auto")),

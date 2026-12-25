@@ -55,7 +55,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui import chrome, motion as _motion
-from ui.studio_art import is_dark_colors, paint_studio_backdrop
+from ui.studio_art import _FALLBACK_RGB, is_dark_colors, paint_studio_backdrop
 
 
 def set_reduced_motion_provider(provider: Callable[[], bool]) -> None:
@@ -83,30 +83,7 @@ def token_qcolor(key: str, colors: Optional[Mapping[str, str]] = None, alpha: in
             if alpha < 255:
                 col.setAlpha(alpha)
             return col
-    fallbacks: dict[str, tuple[int, int, int]] = {
-        "chrome-bg": (8, 10, 14),
-        "bg": (14, 17, 23),
-        "surface": (20, 24, 33),
-        "surface-sunken": (10, 12, 16),
-        "surface-elevated": (27, 32, 44),
-        "surface-hover": (34, 41, 56),
-        "surface-active": (40, 49, 69),
-        "border": (36, 42, 58),
-        "border-strong": (104, 115, 143),
-        "text": (238, 241, 248),
-        "text-muted": (152, 163, 188),
-        "text-disabled": (86, 96, 118),
-        "accent": (91, 140, 255),
-        "accent-hover": (116, 158, 255),
-        "accent-subtle": (24, 37, 68),
-        "on-accent": (255, 255, 255),
-        "attention": (245, 183, 73),
-        "success": (61, 214, 140),
-        "warning": (245, 183, 73),
-        "error": (255, 107, 123),
-        "live": (52, 211, 153),
-    }
-    r, g, b = fallbacks.get(key, (152, 163, 188))
+    r, g, b = _FALLBACK_RGB.get(key, _FALLBACK_RGB["text-muted"])
     return QColor(r, g, b, alpha)
 
 

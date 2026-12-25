@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QFontDialog,
     QInputDialog,
     QLabel,
+    QMenu,
     QMessageBox,
     QSplitter,
     QStackedWidget,
@@ -344,10 +345,28 @@ def retarget_variant(
 _SKIP_DIALOG_TYPES = (QMessageBox, QFileDialog, QInputDialog, QColorDialog, QFontDialog)
 
 
+_POPUP_CLASSES = ("QComboBoxPrivateContainer", "QTipLabel")
+
+
+def _round_popup(window: QWidget) -> None:
+    """Without this Windows paints the corners outside a rounded menu, and a square shadow."""
+    if window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground) or window.isVisible():
+        return
+    window.setWindowFlags(
+        window.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint
+    )
+    window.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+
 class _DialogMotionFilter(QObject):
-    """Global event filter giving every non-instant QDialog a smooth fade + 8 px rise."""
+    """Global event filter giving every non-instant QDialog a smooth fade + 8 px rise,
+    and every menu and drop-down list a window that can show round corners."""
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
+        if event.type() == QEvent.Type.Polish and isinstance(watched, QWidget) and watched.isWindow():
+            if isinstance(watched, QMenu) or watched.metaObject().className() in _POPUP_CLASSES:
+                _round_popup(watched)
+            return False
         if event.type() == QEvent.Type.Show and isinstance(watched, QDialog):
             if (
                 not isinstance(watched, _SKIP_DIALOG_TYPES)

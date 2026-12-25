@@ -9,6 +9,11 @@ from typing import Mapping, Optional, Sequence, Tuple
 from contracts.errors import ValidationError
 
 
+# The accents a teacher can choose in Settings > Appearance, in the order they are shown.
+ACCENT_NAMES: Tuple[str, ...] = ("blue", "purple", "green", "amber", "coral", "ivory")
+DEFAULT_ACCENT = ACCENT_NAMES[0]
+
+
 @dataclass(frozen=True)
 class ContrastIssue:
     """One token pair that does not meet its required contrast ratio."""
@@ -102,13 +107,19 @@ class ThemeTokens:
         """Return the token-set version string."""
         return str(self._data["version"])
 
-    def colors(self, mode: str) -> dict[str, str]:
-        """Return a fresh colour dictionary for light or dark mode."""
+    def colors(self, mode: str, *, accent: str = DEFAULT_ACCENT) -> dict[str, str]:
+        """Return a fresh colour dictionary for light or dark mode, with the chosen accent laid over it."""
         if mode not in {"light", "dark"}:
             raise ValidationError("UNKNOWN_THEME_MODE", "Choose light or dark theme colours.")
         source = _mapping(self._data["color"], "color").get(mode)
         mapping = _mapping(source, f"color.{mode}")
-        return {str(name): str(value) for name, value in mapping.items()}
+        colors = {str(name): str(value) for name, value in mapping.items()}
+        chosen = self._data.get("accent")
+        chosen = chosen.get(accent) if isinstance(chosen, Mapping) else None
+        overlay = chosen.get(mode) if isinstance(chosen, Mapping) else None
+        if isinstance(overlay, Mapping):  # an unknown accent keeps the theme's own
+            colors.update({str(name): str(value) for name, value in overlay.items()})
+        return colors
 
     def color(self, mode: str, name: str) -> str:
         """Return one named colour or raise a stable token error."""
@@ -211,8 +222,9 @@ class ThemeTokens:
                 ("on-accent", "accent", 4.5),
                 ("on-accent", "accent-hover", 4.5),
                 ("accent", "chrome-bg", 4.5),
-                ("accent", "surface-active", 4.5),
-                ("accent", "accent-subtle", 4.5),
+                # Rows and tabs that are hovered, pressed or selected are grey and carry plain text.
+                ("text", "surface-active", 4.5),
+                ("text", "accent-subtle", 4.5),
             )
             for foreground, background, required in checks:
                 if foreground not in values or background not in values:

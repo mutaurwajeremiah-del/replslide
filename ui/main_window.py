@@ -2292,7 +2292,9 @@ class MainWindow(QMainWindow):
             proj_cfg = self.tokens.projector() if self._projector_active else {}
             if self._projector_active:
                 pref = getattr(self, "_projector_theme", "light")
-            self.theme_manager.apply(pref, touch=touch_ui, projector=self._projector_active)
+            self.theme_manager.apply(
+                pref, touch=touch_ui, projector=self._projector_active, accent=str(s.get("appearance.accent") or "blue")
+            )
             if hasattr(self, "ribbon_chrome"):
                 r_layout = str(s.get("appearance.ribbon_layout") or "classic")
                 r_show = str(s.get("appearance.ribbon_show") or "auto")
