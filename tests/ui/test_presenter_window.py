@@ -68,7 +68,7 @@ def test_dual_display_opens_on_laptop_and_unplug_falls_back(sample) -> None:
     boot.controller.presentation.goto_slide(2)
     QApplication.processEvents()
     assert coord.view.lbl_position.accessibleName().startswith("Slide 2 of")
-    assert "Next" in coord.view.next.caption.text()
+    assert coord.view.next.caption.text().startswith("Build 1 of"), "the slide's own steps come before the next slide"
 
     # Buttons drive the show. Next follows PowerPoint: reveal each build on the slide first,
     # then move to the next slide (slide 2 of the sample deck has bullet builds).
@@ -115,13 +115,12 @@ def test_pacing_bar_levels_and_notes(sample) -> None:
                                timer=TimerState(elapsed_s=46 * 60, target_s=50 * 60))
     view.apply_state(st, "## Slide 2\nMention the **base case**.")
     assert view.pacing_level is PacingLevel.AMBER
-    assert view.lbl_remaining.text() == "Remaining 04:00"
+    assert view.lbl_remaining.text() == "04:00 left"
     assert "base case" in view.notes.toPlainText()
     view.apply_state(PresentationViewState(deck_name="d", slide_index=2, slide_count=4,
                                            timer=TimerState(elapsed_s=51 * 60, target_s=50 * 60)), "")
     assert view.pacing_level is PacingLevel.RED
     assert view.lbl_remaining.text().startswith("Over by")
-    assert not view.btn_cue.isEnabled()  # Cue Engine (P1-1) not on this branch
 
 
 def test_projector_pill_moves_to_the_presenter_view_on_dual_displays(sample) -> None:
@@ -152,8 +151,8 @@ def test_projector_pill_moves_to_the_presenter_view_on_dual_displays(sample) -> 
     coord.view.btn_annot.click()
     QApplication.processEvents()
     assert not smw.overlay.armed and not coord.view.btn_annot.isChecked()
-    assert coord.view.btn_source.menu() is smw.source_menu
-    assert coord.view.btn_source.text() == smw.btn_source.text()
+    shown = [k for k, b in coord.view.show_bar.views.items() if b.isChecked()]
+    assert shown == [smw.projector_layout.source], "the bar says what the projector shows"
 
     # Projector unplugged, then "Show on laptop": the pill comes back on the only screen.
     coord._fake["screens"] = [LAPTOP]
@@ -170,10 +169,10 @@ def test_projector_pill_moves_to_the_presenter_view_on_dual_displays(sample) -> 
     coord.refresh_placement()
     QApplication.processEvents()
     assert smw.controls_elsewhere and not smw.pill.isVisible()
-    coord.view.btn_end.click()
+    coord.view.show_bar.btn_end.click()
     QApplication.processEvents()
     assert coord.view.asking_end and smw.isVisible()
-    coord.view.btn_end_confirm.click()
+    coord.view.show_bar.btn_end_confirm.click()
     QApplication.processEvents()
     assert not smw.isVisible() and not coord.view.isVisible()
     assert not smw.controls_elsewhere
@@ -187,17 +186,17 @@ def test_control_menu_switches_what_the_laptop_controls(sample) -> None:
     win.presenter = coord  # the app's Ctrl+Alt+V and status button talk to this coordinator
     smw.enter_on_geometry(QRect(1366, 0, 1280, 720))
     QApplication.processEvents()
-    assert coord.view.isVisible() and coord.view.btn_control.text() == "My screen: Presenter View"
+    assert coord.view.isVisible() and coord.view.show_bar.my_screen["slides"].isChecked()
     layout_before = smw.projector_layout
 
-    coord.view.control_actions["app"].trigger()
+    coord.view.show_bar.my_screen["app"].click()
     QApplication.processEvents()
     assert coord.mode == "app" and not coord.view.isVisible()
     assert smw.isVisible() and smw.projector_layout == layout_before
     assert smw.controls_elsewhere and not smw.pill.isVisible(), "the room still sees no control bar"
-    assert win.btn_presenter_back.isVisible()
+    assert win.show_bar.isVisible()
 
-    coord.view.control_actions["code"].trigger()
+    win.show_bar.my_screen["code"].click()
     QApplication.processEvents()
     assert coord.mode == "code" and win.code_focus.active and not coord.view.isVisible()
 
@@ -208,12 +207,12 @@ def test_control_menu_switches_what_the_laptop_controls(sample) -> None:
 
     win.execute_command("view.presenter_view")  # Ctrl+Alt+V
     QApplication.processEvents()
-    assert coord.mode == "slides" and coord.view.isVisible() and not win.btn_presenter_back.isVisible()
+    assert coord.mode == "slides" and coord.view.isVisible() and not win.show_bar.isVisible()
 
-    coord.view.control_actions["app"].trigger()
+    coord.view.show_bar.my_screen["app"].click()
     QApplication.processEvents()
     assert not win.code_focus.active, "Whole app leaves Code Focus"
     smw.close()
     QApplication.processEvents()
-    assert coord.mode == "slides" and not win.btn_presenter_back.isVisible()
-    assert coord.view.control_actions["slides"].isChecked()
+    assert coord.mode == "slides" and not win.show_bar.isVisible()
+    assert coord.view.show_bar.my_screen["slides"].isChecked()

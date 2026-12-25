@@ -13,7 +13,7 @@ from contracts.view_states import SlideSummary
 from domain.cues import CueKind
 from ui import chrome
 
-_CUE_ICONS = {
+CUE_ICONS = {
     CueKind.RUN_FILE: "play",
     CueKind.OPEN_FILE: "file-code",
     CueKind.RESTORE_CHECKPOINT: "flag",
@@ -209,7 +209,7 @@ class _FilmstripCanvas(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(fill)
         p.drawRoundedRect(QRectF(rect), rect.height() / 2, rect.height() / 2)
-        icon = chrome.icon(_CUE_ICONS.get(row.cue.kind, "columns"), role=role, size=15)
+        icon = chrome.icon(CUE_ICONS.get(row.cue.kind, "columns"), role=role, size=15)
         words = 15 + 8 + QFontMetrics(self._cue_font()).horizontalAdvance(cue_label(row))
         left = max(16, (rect.width() - words) // 2) if self._cue_min else 16
         icon.paint(p, QRect(rect.x() + left, rect.y() + (rect.height() - 15) // 2, 15, 15))

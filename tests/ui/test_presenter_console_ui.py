@@ -86,7 +86,7 @@ def test_students_see_now_is_a_live_copy_of_the_projector_for_every_view(show) -
     boot, win, coord = show
     view, pv = coord.view, coord.view.preview
     assert view.isVisible() and pv.refreshing, "grabs only while the preview is on screen"
-    assert pv.lbl_heading.text() == "Students see now - Projector (HDMI-1)"
+    assert pv.heading == "Students see now - Projector (HDMI-1)" and pv.heading in pv.accessibleDescription()
     hashes: dict[str, str] = {}
     for key in PROJECTOR_SOURCES:
         win._set_projector_source(key)
@@ -158,16 +158,15 @@ def test_students_see_my_screen_and_following_fixed_badge(show) -> None:
     view = coord.view
     win._set_projector_source("slides")
     _pump()
-    assert view.btn_source.text() == "Students see: Slides"
-    assert view.preview.badge.text() == "Fixed"
-    assert view.btn_control.text() == "My screen: Presenter View"
+    bar = view.show_bar
+    assert bar.views["slides"].isChecked() and bar.btn_more.text() == "More"
+    assert bar.my_screen["slides"].isChecked() and bar.my_screen["slides"].text() == "Presenter View"
     win._set_projector_source("follow")
     _pump()
-    assert view.preview.badge.text() == "Following you"
-    assert view.btn_source.text().startswith("Students see: ")
-    assert "Follow" not in view.btn_source.text().split(": ", 1)[1], "names the concrete view"
-    assert view.chip_projector.text() == "Projector: HDMI-1, connected"
-    for text in _texts(view) + _texts(coord.control_bar) + _texts(win.stage_mode_window):
+    assert bar.btn_more.text() == "Follow me"
+    assert [k for k, b in bar.views.items() if b.isChecked()], "names the concrete view"
+    assert bar.lbl_live.text() == "Live" and bar.lbl_live.toolTip() == "Projector: HDMI-1, connected"
+    for text in _texts(view) + _texts(win.show_bar) + _texts(win.stage_mode_window):
         for banned in ("Primary", "Shows:", "Control:", "Apply Cue", "Confirm End Show", "CURRENT SLIDE"):
             assert banned not in text, (banned, text)
 
@@ -182,10 +181,10 @@ def test_back_to_slides_key_and_button(show) -> None:
     win._set_projector_source("code_output")
     _pump()
     assert not win.stage_mode_window.projector_layout.slides
-    coord.view.btn_back_slides.click()
+    coord.view.show_bar.views["slides"].click()
     _pump()
     assert win.stage_mode_window.projector_layout.source == "slides"
-    assert coord.view.preview.badge.text() == "Fixed"
+    assert coord.view.show_bar.btn_more.text() == "More", "fixed, not following"
     win._set_projector_source("whiteboard")
     win.execute_command("projector.show_slides")
     _pump()
@@ -207,7 +206,7 @@ def test_unplugged_projector_keeps_the_show_and_comes_back_as_it_was(show) -> No
     assert coord.disconnected
     assert view.isVisible() and view.banner.isVisible()
     assert view.lbl_banner.text() == L.PROJECTOR_DISCONNECTED
-    assert view.chip_projector.text() == L.NO_PROJECTOR
+    assert view.show_bar.lbl_live.text() == L.NO_PROJECTOR
     assert not smw.isVisible(), "the projector window must not cover the laptop"
     assert boot.controller.presentation.view_state().slide_index == 3
 
@@ -217,7 +216,7 @@ def test_unplugged_projector_keeps_the_show_and_comes_back_as_it_was(show) -> No
     assert not coord.disconnected and not view.banner.isVisible()
     assert smw.isVisible() and smw.projector_layout.source == "code_output"
     assert boot.controller.presentation.view_state().slide_index == 3
-    assert view.isVisible() and view.chip_projector.text() == "Projector: HDMI-1, connected"
+    assert view.isVisible() and view.show_bar.lbl_live.text() == "Live"
 
 
 def test_banner_back_to_slides_and_show_on_laptop(show) -> None:
@@ -242,16 +241,17 @@ def test_banner_back_to_slides_and_show_on_laptop(show) -> None:
 def test_end_show_asks_in_a_bar_that_never_expires(show) -> None:
     _boot, win, coord = show
     view, smw = coord.view, win.stage_mode_window
-    view.btn_end.click()
+    bar = view.show_bar
+    bar.btn_end.click()
     _pump()
-    assert view.asking_end and view.end_bar.isVisible() and smw.isVisible()
-    assert view.btn_keep.isDefault()
+    assert view.asking_end and bar.btn_end_confirm.isVisible() and smw.isVisible()
+    assert bar.btn_keep.isDefault()
     QApplication.processEvents()
     _key(view, Qt.Key.Key_Escape)
     assert not view.asking_end and smw.isVisible()
     _key(view, Qt.Key.Key_Escape)  # Esc on its own only asks
     assert view.asking_end and smw.isVisible()
-    view.btn_end_confirm.click()
+    bar.btn_end_confirm.click()
     _pump()
     assert not smw.isVisible()
 
@@ -264,37 +264,25 @@ def test_slide_strip_and_typed_number_jump(show) -> None:
     pres = boot.controller.presentation
     count = pres.view_state().slide_count
     assert count >= 4
-    assert not view.drawer.expanded and view.drawer.width() == 56
-    assert view.drawer.list.count() == count
-    view.drawer.list.itemClicked.emit(view.drawer.list.item(2))
+    assert [n for kind, n in view.strip.entries() if kind == "slide"] == list(range(1, count + 1))
+    view.strip.slide_clicked.emit(3)
     _pump()
     assert pres.view_state().slide_index == 3
     # the lecturer always sees where they are (PowerPoint: "Slide 3 of 12")
-    assert view.lbl_position.text() == f"3 / {count}"
+    assert view.lbl_position.text() == f"3 of {count}"
     assert view.lbl_position.accessibleName() == f"Slide 3 of {count}"
     _key(view, Qt.Key.Key_4, "4")
-    # compact (the laptop here is 1366 wide) says "Slide 4", wide windows "Go to slide 4"
-    assert view.lbl_jump.text() == ("Slide 4" if view.compact else "Go to slide 4")
+    assert view.lbl_jump.text() == "Go to slide 4"
     assert not view.lbl_position.isVisible(), "the typed number takes the position's place"
     _key(view, Qt.Key.Key_Return)
     _pump()
     assert pres.view_state().slide_index == 4 and not view.lbl_jump.isVisible()
-    assert view.lbl_position.isVisible() and view.lbl_position.text() == f"4 / {count}"
+    assert view.lbl_position.isVisible() and view.lbl_position.text() == f"4 of {count}"
     _key(view, Qt.Key.Key_9, "9")
     _key(view, Qt.Key.Key_9, "9")
     _key(view, Qt.Key.Key_Return)
     _pump()
     assert pres.view_state().slide_index == 4, "99 is no slide: nothing moves"
-    view.drawer.btn_toggle.click()
-    if view.drawer._width_anim.state() == view.drawer._width_anim.State.Running:
-        import time
-        from PySide6.QtTest import QTest
-
-        end = time.monotonic() + 1.0
-        while view.drawer._width_anim.state() == view.drawer._width_anim.State.Running and time.monotonic() < end:
-            QTest.qWait(20)
-            _pump()
-    assert view.drawer.expanded and view.drawer.width() > 56
 
 
 # -- A7 notes splitter and timer ------------------------------------------------------------
@@ -308,20 +296,20 @@ def test_notes_split_and_text_size_are_remembered_and_timer_reads_three_ways(sho
     saved = win.controller.settings.get("presenter.splitter_state")
     assert saved
     view.btn_notes_larger.click()
-    assert win.controller.settings.get("presenter.notes_font_px") == 17
+    assert win.controller.settings.get("presenter.notes_font_px") == 18
     again = PresenterCoordinator(win, screens=lambda: [LAPTOP, PROJ], stage_screen=lambda: "proj",
                                  output_names=lambda: dict(NAMES))
-    assert again.view.notes.font().pixelSize() == 17
+    assert again.view.notes.font().pixelSize() == 18
     assert bytes(again.view.splitter.saveState().toBase64()).decode() == saved
     again.view.close()
 
-    assert view.lbl_elapsed.text().startswith("Elapsed ")
-    assert not view.lbl_remaining.isVisible() and not view.lbl_target.isVisible(), "no target, no schedule"
+    assert view.lbl_elapsed.text().replace(":", "").isdigit()
+    assert not view.lbl_remaining.isVisible() and view.btn_set_target.text() == "Set length", "no target, no schedule"
     win.controller.settings.set("presentation.timer_target_min", 50)
     win._apply_all_settings_and_theme()
     coord._on_state(boot.controller.presentation.view_state())
-    assert view.lbl_remaining.text().startswith("Remaining ") and view.lbl_target.text() == "Target 50:00"
-    assert "Elapsed" not in " ".join(_texts(view.preview)), "the timer is never inside the preview"
+    assert view.lbl_remaining.text().endswith(" left") and view.btn_set_target.text() == "of 50:00"
+    assert view.lbl_elapsed not in view.preview.findChildren(QLabel), "the timer is never inside the preview"
 
 
 # -- A8 grouped bar, pressed states, ink, Run cue -----------------------------------------------
@@ -329,13 +317,14 @@ def test_notes_split_and_text_size_are_remembered_and_timer_reads_three_ways(sho
 def test_toggles_look_pressed_and_ink_undo_clear(show) -> None:
     boot, win, coord = show
     view = coord.view
-    view.btn_blank.click()
+    blank = view.show_bar.views["blank"]
+    blank.click()
     _pump()
     assert boot.controller.presentation.view_state().blank is not BlankKind.NONE
-    assert view.btn_blank.isChecked()
-    view.btn_blank.click()
+    assert blank.isChecked()
+    blank.click()
     _pump()
-    assert not view.btn_blank.isChecked()
+    assert not blank.isChecked()
     view.btn_annot.click()
     _pump()
     assert view.btn_annot.isChecked()
@@ -362,12 +351,12 @@ def test_run_cue_says_what_it_does_and_space_enter_never_fire_it(show, monkeypat
     real = win.execute_command
     monkeypatch.setattr(win, "execute_command", lambda c, *a, **k: applied.append(c) if c == "cue.apply" else real(c, *a, **k))
     coord._on_state(boot.controller.presentation.view_state())
-    assert view.btn_cue.text() == "Run cue: run bubble.c" and view.btn_cue.isEnabled()
-    assert view.btn_cue.focusPolicy() == Qt.FocusPolicy.NoFocus
+    assert view.next.lbl_what.toolTip() == "Run bubble.c" or view.next.lbl_what.text() == "Run bubble.c"
+    assert view.next.focusPolicy() in (Qt.FocusPolicy.NoFocus, Qt.FocusPolicy.TabFocus)
     _key(view, Qt.Key.Key_Return)
     _key(view, Qt.Key.Key_Space, " ")
     assert applied == []
-    view.btn_cue.click()
+    view.next.click()
     assert applied == ["cue.apply"]
 
 
@@ -376,22 +365,22 @@ def test_run_cue_says_what_it_does_and_space_enter_never_fire_it(show, monkeypat
 def test_scenes_set_both_screens_and_show_pressed(show) -> None:
     _boot, win, coord = show
     view = coord.view
-    assert [b.text() for b in view.scene_buttons.values()] == ["Explain", "Show code", "Run it", "Board"]
+    scenes = view.show_bar.scene_actions
+    assert [a.text().split(":")[0] for a in scenes.values()] == ["Explain", "Show code", "Run it", "Board"]
     assert [b.text().replace("&&", "&") for b in view.activity_buttons.values()] == ["Poll", "Pause & Predict"]
-    assert view.scenes_group is not view.activities_group
-    assert not any(b in view.scenes_group.findChildren(QAbstractButton) for b in view.activity_buttons.values())
+    assert not any(view.show_bar.isAncestorOf(b) for b in view.activity_buttons.values())
 
-    view.scene_buttons["run_it"].click()
+    scenes["run_it"].trigger()
     _pump()
     assert win.stage_mode_window.projector_layout.source == "code_output"
     assert coord.mode == "app" and not view.isVisible()
     coord.set_mode("slides")
     _pump()
-    view.scene_buttons["explain"].click()
+    scenes["explain"].trigger()
     _pump()
     assert win.stage_mode_window.projector_layout.source == "slides" and coord.mode == "slides"
-    assert view.scene_buttons["explain"].isChecked()
-    assert not view.scene_buttons["run_it"].isChecked()
+    assert scenes["explain"].isChecked()
+    assert not scenes["run_it"].isChecked()
     win._set_projector_source("code")
     _pump()
-    assert not any(b.isChecked() for b in view.scene_buttons.values()), "no scene matches: none pressed"
+    assert not any(a.isChecked() for a in scenes.values()), "no scene matches: none ticked"

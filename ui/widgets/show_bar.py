@@ -229,7 +229,8 @@ class ShowBar(QFrame):
         for key, act in self.view_actions.items():
             act.setChecked(key == ("follow" if self._following else self._view))
         named = not has_button and bool(self._seen) and self._seen != L.NO_PROJECTOR
-        self.btn_more.setText(self._seen.replace("&", "&&") if named else L.MORE_VIEWS)
+        follow = L.STUDENTS_SEE_CHOICES["follow"]  # the pressed view alone would not say that it can change
+        self.btn_more.setText(self._seen.replace("&", "&&") if named else follow if self._following else L.MORE_VIEWS)
         self.btn_more.setChecked(named)
         note = L.FOLLOWING_YOU_TIP if self._following else L.FIXED_TIP
         self.btn_more.setToolTip(f"{L.students_see(self._seen)}\n{note}")

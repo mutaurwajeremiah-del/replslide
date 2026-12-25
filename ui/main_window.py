@@ -325,6 +325,8 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.set_key_router(self._handle_routed_keypress)
         self.stage_mode_window.next_requested.connect(lambda: self.execute_command("present.next"))
         self.stage_mode_window.prev_requested.connect(lambda: self.execute_command("present.prev"))
+        self.stage_mode_window.goto_requested.connect(lambda: self.execute_command("present.goto"))
+        self.stage_mode_window.timer_requested.connect(lambda: self.execute_command("present.timer_toggle"))
         self.stage_mode_window.spotlight_toggled.connect(
             lambda: self.execute_command("annot.spotlight_toggle")
         )
@@ -1123,15 +1125,14 @@ class MainWindow(QMainWindow):
         from ui.widgets.ready_to_present import ReadyToPresentChip
 
         self.ready_to_present_chip = ReadyToPresentChip(sb, controller=self.controller)
+        self.ready_to_present_chip.can_present = lambda: self.btn_present.isEnabled()
+        self.ready_to_present_chip.present_requested.connect(lambda: self.btn_present.click())
         sb.addPermanentWidget(self.ready_to_present_chip)
 
         self.lbl_projector_status = QLabel(shell_labels.NO_PROJECTOR_LABEL, sb)
         self.lbl_projector_status.setAccessibleName("Projector connection status")
         self.lbl_projector_status.setToolTip("External display / projector status")
         sb.addPermanentWidget(self.lbl_projector_status)
-
-        # While presenting on a second screen from the whole app or Code Focus: one click
-        # back to the Presenter View (Ctrl+Alt+V).
 
         self.lbl_slide_status = QLabel("No presentation", sb)
         self.lbl_slide_status.setAccessibleName("Slide status")
@@ -4092,7 +4093,10 @@ class MainWindow(QMainWindow):
         if st.slides:  # P3-30: list with titles and hidden-slide badges
             from ui.slide_badges import GoToSlideDialog
 
-            dlg = GoToSlideDialog(st.slides, st.slide_index, self)
+            smw = self.stage_mode_window
+            over = smw.isVisible() and smw.screen() is self.screen()  # one screen: the slide covers this window
+            dlg = GoToSlideDialog(st.slides, st.slide_index, smw if over else self)
+            dlg.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, over)
             try:
                 if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.selected_slide():
                     self.controller.presentation.goto_slide(dlg.selected_slide())

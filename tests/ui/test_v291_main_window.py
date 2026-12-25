@@ -111,7 +111,7 @@ def test_nothing_in_the_command_row_is_cut(win, width) -> None:
 
 
 def test_there_is_no_second_row(win) -> None:
-    assert not win.ribbon_chrome.utility_row.isVisible()
+    assert not hasattr(win.ribbon_chrome, "utility_row"), "the second row is gone, not only hidden"
 
 
 def test_the_layout_button_holds_the_views_and_the_set_ups(win) -> None:

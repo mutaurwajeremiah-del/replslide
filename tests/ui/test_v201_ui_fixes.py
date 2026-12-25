@@ -203,17 +203,11 @@ def test_u10_presenting_status_bar_repolishes_children_and_meets_contrast(teache
     w.btn_present.click()
     _pump(20)
     sb = w.statusBar()
-    assert sb.property("presenting") == "true"
-
-    colors = w.theme_manager.colors()
-    want_fg = QColor(colors["on-accent"])
-    accent_bg = colors["accent"]
-    assert contrast_ratio(colors["on-accent"], accent_bg) >= 4.5
-
-    lbl_fg = w.lbl_save_pill.palette().color(w.lbl_save_pill.foregroundRole())
-    btn_fg = w.btn_problems.palette().color(w.btn_problems.foregroundRole())
-    assert lbl_fg.name().lower() == want_fg.name().lower()
-    assert btn_fg.name().lower() == want_fg.name().lower()
+    # v2.9.1: the bar stays grey while presenting (one accent on screen), and its words stay readable.
+    behind = w.theme_manager.colors()["chrome-bg"]
+    for wdg in (w.lbl_save_pill, w.btn_problems):
+        assert contrast_ratio(wdg.palette().color(wdg.foregroundRole()).name(), behind) >= 4.5, wdg.text()
+    assert sb.isVisible()
 
     w.controller.presentation.end_show()
     _pump(10)

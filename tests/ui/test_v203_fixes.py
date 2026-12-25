@@ -159,22 +159,21 @@ def test_control_code_or_app_keeps_a_way_back_and_a_way_to_end_the_show(teacher_
     w.btn_present.click()  # one screen: the fixture answers "Presenter View"
     _pump()
     pc = w.presenter
-    bar = pc.control_bar
+    bar = w.show_bar
     assert pc.view.isVisible() and not bar.isVisible()
 
-    pc.view.control_actions["code"].trigger()  # Control: Code only (full screen)
+    pc.view.show_bar.my_screen["code"].click()  # Code only (full screen)
     _pump()
     assert w.code_focus.active and not pc.view.isVisible()
-    assert bar.isVisible(), "full-screen code hides the status bar: the bar is the way out"
-    assert bar.btn_source.menu() is w.stage_mode_window.source_menu
+    assert bar.isVisible(), "full-screen code has no title bar: the bar is the way out"
 
-    bar.btn_back.click()
+    bar.my_screen["slides"].click()
     _pump()
     assert pc.mode == "slides" and pc.view.isVisible()
     assert not w.code_focus.active, "back to Presenter View leaves full-screen code"
     assert not bar.isVisible()
 
-    pc.view.control_actions["app"].trigger()  # Control: Whole app
+    pc.view.show_bar.my_screen["app"].click()
     _pump()
     assert bar.isVisible()
     bar.btn_end.click()
@@ -190,13 +189,13 @@ def test_the_show_ending_in_code_only_leaves_no_full_screen_code(teacher_win) ->
     w = teacher_win
     w.btn_present.click()
     _pump()
-    w.presenter.view.control_actions["code"].trigger()
+    w.presenter.view.show_bar.my_screen["code"].click()
     _pump()
     assert w.code_focus.active
     w.controller.presentation.end_show()
     _pump()
     assert not w.code_focus.active
-    assert not w.presenter.control_bar.isVisible()
+    assert not w.show_bar.isVisible()
 
 
 # -- title bar -------------------------------------------------------------------------------
@@ -238,33 +237,9 @@ def test_title_bar_takes_the_accent_colour_when_windows_shows_accent_title_bars(
     monkeypatch.setattr(art, "titlebar_accent_colorref", lambda: None)
     art.apply_windows_titlebar_theme(w, True)
     _pump()
-    assert calls == [(20, 1), (20, 1)], "accent title bars off: Windows draws the dark title bar itself"
+    own = art._window_caption(w)
+    assert calls == [(20, 1), (35, own), (20, 1), (35, own)], "accent title bars off: the title bar runs into the window"
     w.deleteLater()
-
-
-def test_the_show_control_bar_stays_where_the_teacher_dragged_it(app) -> None:
-    from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
-    from PySide6.QtGui import QMouseEvent
-
-    from ui.presenter_window import PresenterControlBar
-
-    bar = PresenterControlBar()
-    bar.place_on(QRect(0, 0, 1280, 720))
-    start = bar.pos()
-
-    def mouse(kind, at: QPoint) -> QMouseEvent:
-        g = QPointF(at)
-        return QMouseEvent(kind, QPointF(at - bar.pos()), g, g, Qt.MouseButton.LeftButton,
-                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
-
-    grab = start + QPoint(5, 5)
-    bar.mousePressEvent(mouse(QEvent.Type.MouseButtonPress, grab))
-    bar.mouseMoveEvent(mouse(QEvent.Type.MouseMove, grab + QPoint(-300, 500)))
-    bar.mouseReleaseEvent(mouse(QEvent.Type.MouseButtonRelease, grab + QPoint(-300, 500)))
-    assert bar.pos() == start + QPoint(-300, 500)
-    bar.place_on(QRect(0, 0, 1280, 720))  # Control changed again: it does not jump back
-    assert bar.pos() == start + QPoint(-300, 500)
-    bar.deleteLater()
 
 
 def test_presenter_view_themes_its_own_title_bar(app, monkeypatch) -> None:

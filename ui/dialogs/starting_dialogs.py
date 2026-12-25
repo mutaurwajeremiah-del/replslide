@@ -1,7 +1,6 @@
 """The two small windows of a start: Welcome, and Recover unsaved work."""
 from __future__ import annotations
 
-import re
 from datetime import datetime
 from pathlib import PurePosixPath
 from typing import Callable, Optional, Sequence
@@ -9,6 +8,7 @@ from typing import Callable, Optional, Sequence
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QToolButton, QWidget
 
+from application.compiler_name import compiler_name
 from contracts.view_states import EnvironmentViewState
 from ui import chrome
 from ui.widgets.card_rows import CardRow, RowCard
@@ -75,13 +75,6 @@ class FirstRunNoticeDialog(DialogShell):
 def _version(text: str) -> str:
     text = text.strip()
     return f"Version {text.removesuffix('.0')}" if text else "Installed"
-
-
-def compiler_name(name: str, version: str) -> str:
-    """'GCC 14.2' from what the compiler says about itself, which can be a whole line."""
-    shown = {"gcc": "GCC", "g++": "GCC", "clang": "Clang", "cl": "Microsoft C++", "msvc": "Microsoft C++"}.get(name.lower(), name)
-    numbers = re.findall(r"\b\d+\.\d+(?:\.\d+)*", version)
-    return f"{shown} {'.'.join(numbers[-1].split('.')[:2])}" if numbers else shown
 
 
 _FILE_ICONS = {".md": "book-open", ".txt": "book-open", ".json": "settings"}

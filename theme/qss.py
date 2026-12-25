@@ -283,6 +283,14 @@ QPushButton#choiceCard:checked {{ background: {tint}; border-color: {c('accent')
 QPushButton#choiceCard:focus {{ border-color: {c('accent')}; }}
 QToolButton#cardPicture {{ background: transparent; border: none; padding: 0; min-width: 18px; max-width: 18px; min-height: 18px; max-height: 18px; }}
 QToolButton#rowTile {{ background: {c('surface-elevated')}; border: none; border-radius: 10px; padding: 0; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; }}
+QToolButton#rowTile[tone="success"] {{ background: {c('success-bg')}; }}
+QToolButton#rowTile[tone="warning"] {{ background: {c('warning-bg')}; }}
+QToolButton#rowTile[tone="error"] {{ background: {c('error-bg')}; }}
+QListWidget#cardList {{ background: {c('surface')}; border: none; border-radius: 18px; padding: 5px; outline: none; font-size: {body}px; }}
+QListWidget#cardList::item {{ color: {c('text-muted')}; padding: 0 9px; margin: 0; border-radius: 14px; border: 1px solid transparent; }}
+QListWidget#cardList::item:hover {{ background: {hover_bg}; }}
+QListWidget#cardList::item:selected {{ background: {selected_bg}; color: {c('text')}; }}
+QListWidget#cardList:focus::item:selected {{ border-color: {c('accent')}; }}
 QLabel#rowTitle {{ color: {c('text')}; font-size: {body}px; font-weight: 500; min-height: 20px; }}
 QLabel#rowLine {{ color: {c('text-muted')}; font-size: 11px; min-height: 16px; }}
 QLabel#formLabel {{ color: {c('text-muted')}; font-size: {sub}px; font-weight: 500; }}
@@ -406,6 +414,7 @@ QLabel#heroSubtitle {{ color: {c('text-muted')}; font-size: {body}px; }}
 QFrame#toolbarStrip, QFrame#tabStrip, QFrame#subStrip {{ background: transparent; border: none; }}
 QFrame#stageControlBar {{ background: {control_bg}; border: none; border-radius: {r_xl}px; }}
 QFrame#floatingBar {{ background: {c('surface-elevated')}; border: none; border-radius: 22px; }}
+QFrame#stagePill {{ background: {c('surface-elevated')}; border: none; border-radius: 23px; }}
 QToolButton#floatingBarButton {{ min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0; background: transparent; border: 1px solid transparent; border-radius: 16px; }}
 QToolButton#floatingBarButton:hover {{ background: {hover_bg}; }}
 QToolButton#floatingBarButton:checked {{ background: {active_bg}; }}

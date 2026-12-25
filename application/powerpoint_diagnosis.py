@@ -124,7 +124,7 @@ def diagnose_powerpoint(
         availability=PowerPointAvailability.UNKNOWN,
         severity=CheckSeverity.GREEN,
         title="PowerPoint installed",
-        detail="PowerPoint is installed. Live automation is checked when a show starts.",
+        detail="PowerPoint is on this PC. It is tried when a show starts.",
     )
 
 

@@ -123,6 +123,14 @@ class DialogShell(RoundWindow):
         self.lbl_purpose.setText(text)
         self.lbl_purpose.setVisible(bool(text))
 
+    def fit_height(self) -> None:
+        """Exactly as tall as what is in it, at this width."""
+        lay = self.layout()
+        lay.activate()
+        tall = lay.minimumHeightForWidth(self.width()) if lay.hasHeightForWidth() else lay.minimumSize().height()
+        self.setMinimumHeight(0)
+        self.resize(self.width(), tall)
+
     def add_button(self, text: str, kind: str = "", *, name: str = "") -> QPushButton:
         """``kind``: "primaryButton", "ghostButton", "dangerButton" or "" for a plain one."""
         button = QPushButton(text, self)

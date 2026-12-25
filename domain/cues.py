@@ -149,7 +149,7 @@ class Cue:
     # ------------------------------------------------------------ presentation
 
     def position_text(self) -> str:
-        return f"Slide {self.slide}" + (f" · build {self.build_step}" if self.build_step else "")
+        return f"Slide {self.slide}" + (f", step {self.build_step}" if self.build_step else "")
 
     def describe(self) -> str:
         """Short action text for pills and lists, e.g. ``open main.c:9``."""
@@ -241,11 +241,11 @@ def broken_reason(
         return f"the deck has only {slide_count} slides"
     if cue.kind in (CueKind.OPEN_FILE, CueKind.RUN_FILE):
         if not cue.file:
-            return "no file set"
+            return "no file is chosen"
         if not file_exists(cue.file):
             return f"{cue.file} is missing"
     if cue.kind is CueKind.RESTORE_CHECKPOINT and not checkpoint_exists(cue.checkpoint_id):
-        return "checkpoint was deleted"
+        return "the checkpoint was deleted"
     if cue.kind is CueKind.WORKBENCH_MODE and cue.mode not in WORKBENCH_MODES:
         return f"unknown mode '{cue.mode}'"
     if cue.kind is CueKind.BOTTOM_TAB and cue.tab not in BOTTOM_TABS:

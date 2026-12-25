@@ -165,6 +165,31 @@ def test_more_names_the_view_that_has_no_button(bar) -> None:
     assert bar.btn_more.text() == "More" and not bar.btn_more.isChecked() and bar.views["code"].isChecked()
 
 
+def test_more_says_when_the_projector_follows_me(bar) -> None:
+    """2.9.0 showed "Following you" or "Fixed"; the pressed view alone would not say which."""
+    said = dict(mode=APP, seen="Code", view="code", scene=None, live=True, output="HDMI-1")
+    bar.apply(**said, following=True)
+    assert bar.btn_more.text() == "Follow me" and not bar.btn_more.isChecked() and bar.views["code"].isChecked()
+    assert bar.view_actions["follow"].isChecked()
+    bar.apply(**said, following=False)
+    assert bar.btn_more.text() == "More" and not bar.view_actions["follow"].isChecked()
+
+
+def test_the_cue_message_does_not_cover_the_strip(show) -> None:
+    win, coord = show
+    win.showNormal()
+    win.setGeometry(0, 0, 1366, 736)
+    coord.set_mode(APP)
+    _pump()
+    pill, strip = win.cue_ui.pill, win.stage.filmstrip
+    pill.setParent(win.stage)
+    pill.show_text("Slide 2 cue: run main.c", applicable=True)
+    _pump()
+    assert strip.isVisible()
+    assert pill.geometry().bottom() < strip.mapTo(win.stage, QPoint(0, 0)).y()
+    pill.hide()
+
+
 def test_more_holds_every_other_view_and_the_scenes(bar) -> None:
     chosen, scenes = [], []
     bar.view_chosen.connect(chosen.append)

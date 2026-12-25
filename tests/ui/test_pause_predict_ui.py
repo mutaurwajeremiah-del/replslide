@@ -86,10 +86,10 @@ def test_activities_row_starts_a_round_beside_the_notes_with_the_projector_fixed
     assert ui.active
     # Fixed: the projector no longer follows the lecturer while students think
     assert normalize_source(boot.controller.settings.get("display.projector_source")) != FOLLOW
-    assert view.preview.badge.text() == L.FIXED
+    assert view.show_bar.btn_more.text() != "Follow me"
     # the card covers the projector; the panel replaces Next up; the notes stay
     assert ui.card.isVisible() and ui.card.geometry() == win.stage_mode_window.geometry()
-    assert view.predict_host.isVisible() and not view.next.isVisible() and view.side_tabs.isVisible()
+    assert view.predict_host.isVisible() and not view.next.isVisible() and view.notes.isVisible()
     assert ui.panel.isVisibleTo(view)
     assert view.btn_predict.isChecked() and not view.btn_poll.isChecked()
     # Students see now shows the card, not what is under it

@@ -30,20 +30,6 @@ def test_the_first_present_fills_the_projector_with_the_slide(teacher_win) -> No
     sm.hide()
 
 
-def test_scene_buttons_have_different_icons_that_follow_the_theme(teacher_win) -> None:
-    """They were small filled boxes: grey ones at first, and three of the four looked the same."""
-    w = teacher_win
-    buttons = list(w.presenter.view.scene_buttons.values())
-    seen = {}
-    for theme in ("light", "dark"):
-        w.controller.settings.set("appearance.theme", theme)
-        w._apply_all_settings_and_theme()
-        seen[theme] = [b.icon().pixmap(b.iconSize()).toImage() for b in buttons]
-        for i, a in enumerate(seen[theme]):
-            assert all(a != other for other in seen[theme][i + 1:]), theme
-    assert all(a != b for a, b in zip(seen["light"], seen["dark"]))
-
-
 def test_pause_and_predict_shows_its_ampersand(teacher_win) -> None:
     view = teacher_win.presenter.view
     for b in view.activity_buttons.values():

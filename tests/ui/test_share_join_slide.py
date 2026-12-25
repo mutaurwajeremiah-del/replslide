@@ -61,7 +61,7 @@ def test_starting_share_projects_the_join_slide_not_a_laptop_dialog(shared) -> N
     assert ui.join.geometry() == rect and follow is None  # projector closed: its screen
     assert ui.indicator.btn_join.text() == "Hide Join Slide"
     pv = w.presenter.view
-    assert not pv.btn_join.isHidden() and pv.btn_join.text() == "Hide Join Slide"
+    assert not pv.btn_join.isHidden() and pv.btn_join.isChecked()
 
 
 def test_hide_and_show_from_the_laptop_keep_sharing(shared) -> None:
@@ -70,7 +70,7 @@ def test_hide_and_show_from_the_laptop_keep_sharing(shared) -> None:
     ui.indicator.btn_join.click()
     assert not ui.join_visible and w.controller.share.active
     assert ui.indicator.btn_join.text() == "Show Join Slide"
-    assert w.presenter.view.btn_join.text() == "Show Join Slide"
+    assert not w.presenter.view.btn_join.isChecked()
     w.execute_command("share.join_slide")  # Ctrl+Alt+J
     assert ui.join_visible
     w.presenter.view.btn_join.click()  # the Presenter View button

@@ -311,6 +311,36 @@ def capture_presenting(win, wanted, save, wait, size: tuple[int, int]) -> None:
     win.stage_mode_window.close()
 
 
+def capture_show_windows(win, wanted, save, wait, open_and_save, size: tuple[int, int]) -> None:
+    """The small windows around a show, and the controls over a projector on this same screen."""
+    from contracts.enums import SessionState
+    from domain.cues import Cue, CueKind
+
+    cues = win.controller.cues
+    if not cues.cues:
+        cues.add(Cue(id="run", slide=2, kind=CueKind.RUN_FILE, file="src/main.c"))
+    cues.update(Cue(id="run", slide=2, build_step=2, kind=CueKind.RUN_FILE, file="src/main.c", label="Run it"))
+    cues.add(Cue(id="open", slide=3, kind=CueKind.OPEN_FILE, file="src/main.c", line_start=12))
+    cues.add(Cue(id="gone", slide=3, kind=CueKind.OPEN_FILE, file="src/old.c"))
+    cues.add(Cue(id="board", slide=4, kind=CueKind.WORKBENCH_MODE, mode="board"))
+    if wanted("lecture_cues"):
+        open_and_save("lecture_cues", lambda: win.execute_command("cue.list"))
+    if wanted("edit_cue"):
+        open_and_save("edit_cue", lambda: win.cue_ui.edit_cue_dialog("run"))
+    if wanted("ready_to_present"):
+        open_and_save("ready_to_present", win.ready_to_present_chip.click)
+    if wanted("stage_mode"):
+        smw = win.stage_mode_window
+        smw.enter_on_geometry(QRect(0, 0, *size))
+        smw.apply_state(replace_state(win, session_state=SessionState.RUNNING))
+        smw.lbl_timer.setText("12:40")
+        smw.pill.show()
+        smw._reposition_pill()
+        wait(400)
+        save(smw, "stage_mode")
+        smw.close()
+
+
 def replace_state(win, **changes):
     from dataclasses import replace
 
@@ -379,6 +409,10 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
             before = {id(w) for w in QApplication.topLevelWidgets() if w.isVisible()}
 
             def grab() -> None:
+                checking = [w for w in QApplication.topLevelWidgets() if w.isVisible() and hasattr(w, "card_widgets")]
+                if checking and not checking[0].btn_run.isEnabled():
+                    QTimer.singleShot(200, grab)
+                    return
                 if name == "find_in_project":
                     win._find_in_project_dlg.query_edit.setText("sort_array")
                     win._find_in_project_dlg.run_search()
@@ -457,7 +491,13 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
                     save(win, f"main_{name}")
             for name, cid in COMMAND_WINDOWS:
                 if wanted(name):
+                    pres = win.controller.presentation
+                    if name == "go_to_slide" and slides is not None:
+                        pres.view_state = lambda: win._last_presentation_state  # the made-up slides
                     open_and_save(name, lambda c=cid: win.execute_command(c))
+                    pres.__dict__.pop("view_state", None)
+            if any(wanted(n) for n in ("lecture_cues", "edit_cue", "ready_to_present", "stage_mode")):
+                capture_show_windows(win, wanted, save, wait, open_and_save, size)
             if wanted("compare"):
                 open_and_save("compare", win._open_compare_dialog)
             if wanted("recover"):

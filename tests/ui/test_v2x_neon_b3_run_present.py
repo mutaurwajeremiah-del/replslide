@@ -66,7 +66,8 @@ def test_format_projector_chip_and_live_screen_change(teacher_win, monkeypatch) 
     monkeypatch.setattr(w.display_manager, "descriptors", lambda: list(screens))
     w.display_manager.screens_changed.emit()
     QApplication.processEvents()
-    assert w.lbl_projector_status.text() == "Projector: HDMI-1, connected"
+    assert w.lbl_projector_status.text() == shell_labels.PROJECTOR_LABEL
+    assert "HDMI-1" in w.lbl_projector_status.toolTip()
     assert not w.lbl_projector_status.property("warning")
 
     screens[:] = [_FakeScreen("eDP-1", True)]

@@ -87,6 +87,7 @@ class _ToolBar(QFrame):
         self.foldable: list[QPushButton] = []
 
     def refit(self) -> None:
+        self.row.setSpacing(6)
         for b in self.foldable:
             b.setText(b.property("fullText"))
             b.setProperty("iconOnly", False)
@@ -95,6 +96,10 @@ class _ToolBar(QFrame):
             if self.row.minimumSize().width() <= self.width():
                 break
             b.setText("")
+        else:
+            self.row.invalidate()
+            if self.row.minimumSize().width() > self.width():
+                self.row.setSpacing(3)  # the smallest laptop screens
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)

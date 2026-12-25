@@ -127,7 +127,7 @@ class NextCard(QPushButton):
             self.image.setPixmap(rounded(pix, 8))
         self.setToolTip(tip)
         self.setAccessibleName(tip)
-        self.image.setAccessibleDescription(line)
+        self.image.setAccessibleDescription(" — ".join(part for part in (line, what) if part))
         self.setEnabled(bool(cue) or bool(peek is not None and peek.slide))
         self._elide()
 
