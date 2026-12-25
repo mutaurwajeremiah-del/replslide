@@ -120,6 +120,7 @@ class AIStudioService(FollowUpMixin):
     def bind_project(self, project_root: Optional[Path]) -> None:
         self._project_root = Path(project_root) if project_root is not None else None
         self._storage = AIStudioStorage(self._project_root) if self._project_root is not None else None
+        self._stamp = self._state_stamp()
         if self._storage is not None:
             loaded = self._storage.load_state()
             if loaded is not None:
@@ -127,9 +128,29 @@ class AIStudioService(FollowUpMixin):
                 return
         self.state = StudioProjectState()
 
+    def _state_stamp(self) -> int:
+        path = self._storage.state_path if self._storage is not None else None
+        return path.stat().st_mtime_ns if path is not None and path.is_file() else 0
+
+    def refresh(self) -> bool:
+        """Take the saved state if something else (an assistant, another window) has changed it."""
+        stamp = self._state_stamp()
+        if self._storage is None or stamp == self._stamp:
+            return False
+        loaded = self._storage.load_state()
+        self._stamp = stamp
+        if loaded is None:
+            return False
+        self.state = loaded
+        return True
+
+    def save(self) -> None:
+        self._persist()
+
     def _persist(self) -> None:
         if self._storage is not None:
             self._storage.save_state(self.state)
+            self._stamp = self._state_stamp()
 
     def local_models(self, endpoint: str = "") -> List[LocalModel]:
         """The models Ollama has on this computer (an error says when it is not running)."""

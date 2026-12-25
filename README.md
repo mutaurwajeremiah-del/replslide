@@ -60,7 +60,36 @@ Unzip it and run `ReplSlide.exe`. No installer, no internet and no account neede
 - Lesson packs and short explainer clips exported for students.
 - Rehearsal tools: Preflight check, Pace-Along typing and slide timings.
 
-Everything works offline. Nothing is uploaded anywhere.
+### AI Studio: drafting a lesson (optional)
+- Describe a lesson and get an editable PowerPoint deck, speaker notes, polls and short code
+  examples. Attach your own files and the relevant pages are found and cited.
+- Choose who writes it:
+
+  | Choice | Cost | What leaves your computer |
+  |---|---|---|
+  | No AI (built-in outline) | Free | Nothing |
+  | A free chatbot, by copy and paste | Free | What you paste into it |
+  | A model on this computer (Ollama) | Free, can be slow | Nothing (Ollama "cloud" models do send) |
+  | Your own Claude, OpenAI or Gemini key | Paid to the provider | What the consent box lists |
+
+- Ask for changes in your own words ("make slide 3 simpler", "add a poll"). Only what you asked
+  for changes, and every change can be undone. Files you edited by hand are copied aside first.
+- AI-written code is never run for you, and nothing is presented or shared without your click.
+  Check facts and code before you teach from them.
+
+### Use your own assistant (MCP)
+An assistant that speaks the Model Context Protocol (Claude Desktop, Claude Code, Cursor and
+others) can build and edit a lesson with ReplSlide's own tools. Add this to its settings, with
+your lesson folder:
+
+```json
+{"mcpServers": {"replslide": {"command": "C:\\path\\to\\ReplSlide.exe", "args": ["--mcp", "C:\\path\\to\\lesson folder"]}}}
+```
+
+The assistant sees that lesson and the files attached to it, so they go wherever the assistant
+sends its conversations. It cannot run code, present or share anything.
+
+Everything else works offline, and nothing is uploaded unless you choose it in AI Studio.
 
 ## Run from source
 

@@ -217,6 +217,7 @@ class FollowUpMixin:
         on_step: Callable[[str], None] = lambda _line: None,
         timeout_s: float = 120.0,
     ) -> ChangeResult:
+        self.refresh()
         request = self._request_for_change()
         provider = self.get_provider(request)
         if not provider.requires_network:
@@ -265,7 +266,7 @@ class FollowUpMixin:
         if run.stopped == "cancelled":
             return outcome  # half a change is never applied
         outcome.suggestions = workspace.suggestions
-        outcome.changes = self._apply_document(before, workspace.doc, instruction, provider.provider_id, request.settings.model_id or "default")
+        outcome.changes = self.apply_document(before, workspace.doc, instruction, provider.provider_id, request.settings.model_id or "default")
         return outcome
 
     def change_prompt(self, instruction: str) -> str:
@@ -310,12 +311,13 @@ class FollowUpMixin:
                 after[key] = before[key]
         result = ChangeResult(requests=requests)
         result.changes = [i.message for i in issues if i.code == "PROVIDER_OUTLINE_ITEM_DROPPED"]
-        result.changes += self._apply_document(before, after, instruction, provider_id, model_id)
+        result.changes += self.apply_document(before, after, instruction, provider_id, model_id)
         return result
 
     # -- writing it down ----------------------------------------------------------
 
-    def _apply_document(self, before, after, label: str, provider_id: str, model_id: str) -> List[str]:
+    def apply_document(self, before, after, label: str, provider_id: str, model_id: str) -> List[str]:
+        """Make the lesson match ``after``, patching only what differs; returns what changed."""
         said = describe_changes(before, after)
         if not said:
             return []
@@ -482,6 +484,7 @@ class FollowUpMixin:
 
     def undo_change(self) -> str:
         """Put the lesson and its files back as they were before the last change."""
+        self.refresh()
         taken = self._history().pop()
         if taken is None:
             raise ValidationError("AI_NOTHING_TO_UNDO", "There is nothing to undo.")

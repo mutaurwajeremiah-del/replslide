@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.atomicio import atomic_write_bytes, atomic_write_text
 
-KEEP = 10
+KEEP = 30  # an assistant editing over MCP makes one version per tool call
 Snapshot = Tuple[str, Dict[str, Any], Dict[str, bytes]]  # label, state, path -> bytes
 
 
