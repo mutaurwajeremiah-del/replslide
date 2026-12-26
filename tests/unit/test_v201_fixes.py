@@ -28,7 +28,7 @@ from infrastructure.execution.run_state import RunStateMachine, describe_crash_c
 from infrastructure.persistence.atomic_file_store import AtomicFileStore
 from infrastructure.persistence.project_archive import export_project
 from infrastructure.powerpoint.fake_backend import FakePresentationBackend
-from theme.tokens import ThemeTokens, contrast_ratio
+from theme.tokens import ACCENT_NAMES, ThemeTokens, contrast_ratio
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -195,12 +195,17 @@ def test_f10_design_tokens_contrast_and_validator() -> None:
     tokens = ThemeTokens.load(REPO_ROOT / "design" / "design_tokens.json")
     assert tokens.validate_contrast() == []
     for mode in ("light", "dark"):
-        c = tokens.colors(mode)
-        assert contrast_ratio(c["on-accent"], c["accent"]) >= 4.5, mode
-        assert contrast_ratio(c["on-accent"], c["accent-hover"]) >= 4.5, mode
-        assert contrast_ratio(c["accent"], c["chrome-bg"]) >= 4.5, mode
-        assert contrast_ratio(c["accent"], c["surface-active"]) >= 4.5, mode
-        assert contrast_ratio(c["accent"], c["accent-subtle"]) >= 4.5, mode
+        for accent in ACCENT_NAMES:
+            c, which = tokens.colors(mode, accent=accent), (mode, accent)
+            for fill in ("accent", "accent-hover"):
+                assert contrast_ratio(c["on-accent"], c[fill]) >= 4.5, which
+            # Links are the only accent-coloured words, and they lie on these.
+            for paper in ("chrome-bg", "bg", "surface"):
+                assert contrast_ratio(c["accent"], c[paper]) >= 4.5, (*which, paper)
+            # Selected and pressed rows carry plain text; the accent is only an edge or a tick there.
+            for paper in ("surface-active", "accent-subtle"):
+                assert contrast_ratio(c["text"], c[paper]) >= 4.5, (*which, paper)
+                assert contrast_ratio(c["accent"], c[paper]) >= 3.0, (*which, paper)
 
 
 # ---------------------------------------------------------------------------
