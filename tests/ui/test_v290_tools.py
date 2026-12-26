@@ -39,6 +39,8 @@ def _cut(page) -> list[str]:
     for w in page.findChildren((QAbstractButton)) + page.findChildren(QComboBox) + page.findChildren(QAbstractSpinBox):
         if not w.isVisible() or w.parent().inherits("QTabBar") or w.objectName().startswith("qt_"):
             continue
+        if w.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents):
+            continue  # a picture, not a control
         name = (w.text() if hasattr(w, "text") else "") or w.accessibleName() or type(w).__name__
         need = w.minimumSizeHint().width()
         spot = QRect(w.mapTo(page, QPoint(0, 0)), w.size())
@@ -93,11 +95,11 @@ def test_complexity_studio_fits_the_laptop(win) -> None:
     _pump()
     assert page.isVisible()
     assert not _cut(page)
-    names = page.impl_list
-    for i in range(names.count()):
-        text = names.item(i).data(Qt.ItemDataRole.UserRole)
-        assert names.viewport().width() >= names.fontMetrics().horizontalAdvance(text) + 34, f"{text} can be read"
+    for path in page.versions.paths():
+        name = page.versions.row(path).lbl_title
+        assert name.width() >= name.fontMetrics().horizontalAdvance(name.text()), f"{path} can be read"
     page._show_page(1)
+    page.table.show()
     _pump()
     assert not _cut(page)
     assert page.chart.height() >= 120
@@ -144,10 +146,10 @@ def test_machine_readiness_opens_its_window_in_a_lesson(win, monkeypatch) -> Non
 
 
 def test_the_window_has_the_same_name_as_the_button(win) -> None:
-    from ui.dialogs.system_dialogs import EnvironmentDetailsDialog
+    from ui.dialogs.help_dialogs import EnvironmentDetailsDialog
 
     dlg = EnvironmentDetailsDialog(win.controller.environment_view(), win)
-    assert dlg.windowTitle() == "Machine Readiness"
+    assert dlg.windowTitle() == "Machine readiness"
     dlg.deleteLater()
 
 
@@ -176,11 +178,11 @@ def test_the_pages_themselves_explain_too(win) -> None:
 
 
 def test_help_explains_them_as_well(win) -> None:
-    from ui.dialogs.system_dialogs import HelpShortcutsDialog
+    from ui.dialogs.help_dialogs import HelpShortcutsDialog
 
     dlg = HelpShortcutsDialog({}, win)
     dlg.filter_edit.setText("moving bars")
-    assert sum(not dlg.table.isRowHidden(r) for r in range(dlg.table.rowCount())) == 1
+    assert len(dlg.list.shown_ids()) == 1
     dlg.deleteLater()
 
 

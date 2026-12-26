@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
@@ -318,12 +317,8 @@ def test_f7_settings_dialog_fits_1366x768_at_150_percent(tmp_path: Path, app, mo
     try:
         assert dlg.height() <= 512
         assert dlg.width() <= 911
-        box = dlg.findChild(QDialogButtonBox)
-        assert box is not None
-        close_btn = box.button(QDialogButtonBox.StandardButton.Close)
-        assert close_btn is not None
-        bottom_in_dlg = close_btn.mapTo(dlg, close_btn.rect().bottomLeft()).y()
-        assert bottom_in_dlg <= dlg.height()
+        for part in (dlg.btn_close, dlg.cat_list, dlg.pages):
+            assert part.isVisible() and dlg.rect().contains(part.geometry().translated(part.parentWidget().mapTo(dlg, QPoint())))
     finally:
         dlg.close()
 

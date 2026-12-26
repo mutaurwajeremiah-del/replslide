@@ -87,7 +87,7 @@ def test_command_opens_gated_dialog_with_editor_fallback(tmp_path: Path) -> None
         QApplication.processEvents()
         dlg = w._open_math_ink(exec_dialog=False)
         assert w.workbench.mode == WorkbenchMode.NOTES
-        assert dlg.banner.objectName() == "bannerWarning" and "licence" in dlg.lbl_status.text()
+        assert dlg.banner.property("tone") == "warning" and "licence" in dlg.banner.toolTip()
         _draw(dlg.canvas, QPoint(10, 10), QPoint(90, 40))
         assert not dlg.btn_recognise.isEnabled()  # gated: no recogniser shipped
         assert not dlg.btn_editor.isHidden() and not dlg.btn_board.isHidden()

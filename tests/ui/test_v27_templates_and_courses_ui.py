@@ -63,26 +63,26 @@ def test_course_view_dialog_lists_reorders_opens_and_removes_refs(tmp_path: Path
     try:
         dlg.show()
         _flush()
-        assert dlg.table.rowCount() == 2
-        assert "Sorting" in dlg.table.item(0, 1).text()
-        assert "Ready" in dlg.table.item(0, 2).text()
+        assert dlg.list.count() == 2
+        assert dlg.list.rows()[0].lbl_title.text() == "Sorting"
+        assert dlg.list.rows()[0].chip.text() == "Ready"
 
         # Open lesson emits signal
-        dlg.table.selectRow(0)
+        dlg.list.setCurrentRow(0)
         dlg.btn_open.click()
         assert opened == [l1.resolve()]
 
         # Move second lesson up
-        dlg.table.selectRow(1)
-        dlg.btn_move_up.click()
+        dlg.list.setCurrentRow(1)
+        dlg._move_selected(-1)
         _flush()
-        assert "Searching" in dlg.table.item(0, 1).text()
+        assert dlg.list.rows()[0].lbl_title.text() == "Searching"
 
         # Remove reference leaves folder intact
-        dlg.table.selectRow(0)
-        dlg.btn_remove.click()
+        dlg.list.setCurrentRow(0)
+        dlg._remove_selected()
         _flush()
-        assert dlg.table.rowCount() == 1
+        assert dlg.list.count() == 1
         assert l2.is_dir()
     finally:
         dlg.close()

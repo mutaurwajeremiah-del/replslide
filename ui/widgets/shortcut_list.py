@@ -7,7 +7,7 @@ from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QStyledItemDelegate, QWidget
 
-from contracts.commands import COMMAND_TABLE
+from contracts.commands import COMMAND_TABLE, FORMER_NAMES
 from ui import chrome
 from ui.labels.shell import COMMAND_HELP
 from ui.widgets.row_paint import draw_keys, key_names
@@ -93,6 +93,7 @@ class ShortcutList(QListWidget):
             item.setData(AREA, area_of(cmd.id))
             item.setToolTip(COMMAND_HELP.get(cmd.id, ""))
             self._at[cmd.id] = item
+        self._ids = tuple(self._at)
         self.itemClicked.connect(lambda item: self.picked.emit(item.data(ID)))
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(self._on_menu)
@@ -114,7 +115,7 @@ class ShortcutList(QListWidget):
         self.setCurrentItem(self._at[command_id])
 
     def shown_ids(self) -> list[str]:
-        return [cid for cid, item in self._at.items() if not item.isHidden()]
+        return [str(self.item(i).data(ID)) for i in range(self.count()) if not self.item(i).isHidden()]
 
     def name(self, command_id: str) -> str:
         return self._at[command_id].text() if command_id in self._at else ""
@@ -123,8 +124,13 @@ class ShortcutList(QListWidget):
         """Show only what matches the name, the keys or what the command does. Gives back how many do."""
         words = typed.casefold().split()
         found = 0
+        order = [*only, *(cid for cid in self._ids if cid not in only)]  # the ones asked for, in that order
+        if order != [self.item(i).data(ID) for i in range(self.count())]:
+            for at, command_id in enumerate(order):
+                self.insertItem(at, self.takeItem(self.row(self._at[command_id])))
         for command_id, item in self._at.items():
-            hay = f"{item.text()} {command_id} {item.data(AREA)} {item.data(KEYS)} {item.toolTip()}".casefold()
+            hay = f"{item.text()} {command_id} {item.data(AREA)} {item.data(KEYS)} {item.toolTip()} " \
+                  f"{FORMER_NAMES.get(command_id, '')}".casefold()
             fits = all(w in hay for w in words) and (not area or item.data(AREA) == area) and (not only or command_id in only)
             item.setHidden(not fits)
             found += fits

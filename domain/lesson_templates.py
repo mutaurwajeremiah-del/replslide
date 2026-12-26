@@ -229,7 +229,7 @@ BUILTIN_TEMPLATES: Tuple[LessonTemplate, ...] = (
     ),
     LessonTemplate(
         id="slides_code_lecture",
-        name="Slides + Code Lecture",
+        name="Slides and code lecture",
         subject="Computer Science & Engineering",
         language="python",
         description="Balanced lecture combining slide outline, live demo script, and quiz stub.",

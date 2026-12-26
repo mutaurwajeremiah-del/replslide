@@ -12,7 +12,6 @@ from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Optional
-from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QKeyEvent, QKeySequence, QShortcut
@@ -169,8 +168,8 @@ def _feature(cap_id: str, why: str) -> tuple[str, str, str]:
 
 def _stays_here(manifest) -> bool:
     """Does the text stay on this computer? An Ollama "cloud" model is only reached through it."""
-    host = urlsplit(f"//{manifest.destination_host}").hostname or ""
-    return host in ("localhost", "127.0.0.1", "::1") and not any("leaves this computer" in c for c in manifest.data_categories)
+    local = parts.on_this_computer(manifest.destination_host)
+    return local and not any("leaves this computer" in c for c in manifest.data_categories)
 
 
 class _ComposerInput(QPlainTextEdit):

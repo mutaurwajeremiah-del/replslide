@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.settings import SettingsStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _OPEN_WIDGETS: list[QWidget] = []
@@ -127,21 +126,22 @@ def test_motion_tokens_and_shared_curves() -> None:
     assert not motion.is_motion_suppressed()
 
 
-def test_settings_fold_animation_interruptible_and_shorter_exit(app, tmp_path: Path) -> None:
-    from ui import motion
-    from ui.dialogs.settings_dialog import SettingsDialog
-
-    dlg = SettingsDialog(SettingsStore(tmp_path / "settings.json"))
-    _track(dlg)
-    dlg.show()
-    dlg.resize(760, 560)
-    dlg.show_category("Annotation")
-    tabs = dlg.category_tabs("Annotation")
-    assert tabs is not None
-    tabs.setCurrentIndex(tabs.count() - 1)
+def _fold(kind):
+    """A fold with a few lines in it, on screen."""
+    fold = kind("Section")
+    _track(fold)
+    fold.content_layout.addWidget(QLabel("one\ntwo\nthree\nfour"))
+    fold.resize(400, 200)
+    fold.show()
     QApplication.processEvents()
+    return fold
 
-    fold = dlg.folds("Annotation")[0]
+
+def test_fold_animation_interruptible_and_shorter_exit(app, tmp_path: Path) -> None:
+    from ui import motion
+    from ui.widgets.shared_chrome import AnimatedFold
+
+    fold = _fold(AnimatedFold)
     assert not fold.is_open()
     fold.set_open(True, animate=True)
     assert fold.is_open()
@@ -173,11 +173,7 @@ def test_settings_fold_animation_interruptible_and_shorter_exit(app, tmp_path: P
     QApplication.processEvents()
     assert not fold.is_open()
     assert fold.body.isHidden()
-
-    # Search opens multiple matching folds with no stagger (all open immediately)
-    dlg.search_input.setText("spotlight")
-    QApplication.processEvents()
-    assert all(f.is_open() and not f.body.isHidden() for f in dlg.folds("Annotation"))
+    assert fold.header.accessibleName() == "Section, collapsed"
 
 
 def test_popover_grows_from_trigger_and_exits_faster(app) -> None:
@@ -267,17 +263,13 @@ def test_toast_drawer_slide_shorter_exit_and_undo_hover_pause(app) -> None:
 
 def test_reduced_motion_drops_movement_for_fold_popover_toast_dialog(app, tmp_path: Path) -> None:
     from ui import motion
-    from ui.dialogs.settings_dialog import SettingsDialog
     from ui.dialogs.system_dialogs import ToastBanner
-    from ui.widgets.shared_chrome import PopoverItem, StudioPopover
+    from ui.widgets.shared_chrome import AnimatedFold, PopoverItem, StudioPopover
 
     motion.set_reduced_motion_provider(lambda: True)
 
     # Fold: instant open with no height animation
-    dlg = SettingsDialog(SettingsStore(tmp_path / "settings.json"))
-    _track(dlg)
-    dlg.show()
-    fold = dlg.folds("Annotation")[0]
+    fold = _fold(AnimatedFold)
     fold.set_open(True, animate=True)
     assert fold.is_open()
     assert not fold.body.isHidden()

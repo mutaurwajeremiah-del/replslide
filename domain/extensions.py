@@ -628,11 +628,10 @@ def builtin_extensions() -> Tuple[ExtensionManifest, ...]:
     """Return the built-in classroom extension packs shipped with ReplSlide."""
     cpp_pack = ExtensionManifest(
         id="pw.cpp-classroom",
-        name="C++17 Classroom Support",
+        name="C++17 support",
         version="1.0.0",
         description=(
-            "Adds C++17 syntax highlighting, starter template, and g++/clang++/MSVC "
-            "build-and-run support for .cpp/.cc/.cxx/.hpp files."
+            "Colours, a starter file and build support."
         ),
         builtin=True,
         kind="pwext",
@@ -672,11 +671,10 @@ def builtin_extensions() -> Tuple[ExtensionManifest, ...]:
 
     snippets_pack = ExtensionManifest(
         id="pw.teaching-snippets",
-        name="Live Lecture Snippets (C & Python)",
+        name="Live lecture snippets",
         version="1.0.0",
         description=(
-            "Classroom snippets for timing blocks, dynamic arrays, loop scaffolds, "
-            "and unbuffered C stdout prompts."
+            "Timing blocks, arrays, loops and prompts for C and Python."
         ),
         builtin=True,
         kind="pwext",
@@ -734,11 +732,10 @@ def builtin_extensions() -> Tuple[ExtensionManifest, ...]:
 
     hints_pack = ExtensionManifest(
         id="pw.classroom-hints",
-        name="Classroom Pitfall Hints",
+        name="Classroom pitfall hints",
         version="1.0.0",
         description=(
-            "Gentle warning-level hints for common lecture pitfalls (unbounded scanf %s "
-            "in C and mutable default list/dict arguments in Python)."
+            "Warns about common beginner mistakes in C and Python."
         ),
         builtin=True,
         kind="pwext",
@@ -767,11 +764,10 @@ def builtin_extensions() -> Tuple[ExtensionManifest, ...]:
     )
     java_js_pack = ExtensionManifest(
         id="pw.java-js-classroom",
-        name="Java & JavaScript Classroom Support",
+        name="Java and JavaScript",
         version="1.0.0",
         description=(
-            "Adds colouring and starter files for Java and JavaScript. Running them needs a JDK "
-            "(21 or newer) or Node.js installed on this computer."
+            "Colours and starter files. Running code needs a JDK (21 or newer) or Node.js."
         ),
         builtin=True,
         kind="pwext",

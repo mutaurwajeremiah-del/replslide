@@ -298,7 +298,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
 
         # 3. ExtensionsDialog lists built-in packs
         ext_dlg = ExtensionsDialog(boot.controller.extensions, parent=win)
-        assert ext_dlg.table.rowCount() >= 3
+        assert len(ext_dlg.rows) >= 3
         ext_dlg.close()
 
         # 4. BenchmarkDialog requires >= 2 checked implementations
@@ -308,9 +308,9 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         ]
         b_dlg = BenchmarkDialog(impls, parent=win)
         assert b_dlg.btn_run.isEnabled() is True
-        b_dlg.impl_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+        b_dlg.versions.box("src/main.c").setChecked(False)
         assert b_dlg.btn_run.isEnabled() is False
-        b_dlg.impl_list.item(0).setCheckState(Qt.CheckState.Checked)
+        b_dlg.versions.box("src/main.c").setChecked(True)
         b_dlg._on_accept()
         assert b_dlg.benchmark_spec is not None
         assert len(b_dlg.benchmark_spec.implementations) == 2
@@ -373,7 +373,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         tc_dlg.close()
 
         env_dlg = EnvironmentDetailsDialog(boot.controller.environment_view(), win)
-        assert "PowerPoint" in env_dlg.box.toPlainText()
+        assert "PowerPoint" in env_dlg.report_text()
         env_dlg.close()
 
         rep_md = boot.controller.build_diagnostic_report_markdown()
@@ -384,8 +384,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
 
         h_dlg = HelpShortcutsDialog({}, win)
         h_dlg.filter_edit.setText("Spotlight")
-        visible_rows = [r for r in range(h_dlg.table.rowCount()) if not h_dlg.table.isRowHidden(r)]
-        assert len(visible_rows) >= 3
+        assert len(h_dlg.list.shown_ids()) >= 3
         h_dlg.close()
 
         ab_dlg = AboutLicensesDialog("1.0.0", "", win)

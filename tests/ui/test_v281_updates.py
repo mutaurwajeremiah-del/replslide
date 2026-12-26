@@ -62,14 +62,14 @@ def test_up_to_date_and_offline_are_said_plainly(updates) -> None:
     w, _calls = updates
     w.controller.updates._fetcher = lambda url: _feed(tag="v1.0.0")
     dlg = _run(w)
-    assert "up to date" in dlg.lbl_result.text() and not dlg.btn_page.isVisibleTo(dlg)
+    assert "newest version" in dlg.lbl_result.text() and not dlg.btn_page.isVisibleTo(dlg)
 
     def offline(_url):
         raise OSError("<urlopen error [Errno 11001] getaddrinfo failed>")
 
     w.controller.updates._fetcher = offline
     dlg = _run(w)
-    assert "internet" in dlg.lbl_result.text() and "getaddrinfo" not in dlg.lbl_result.text()
+    assert "internet" in dlg.lbl_line.text() and "getaddrinfo" not in dlg.lbl_line.text()
 
 
 def test_a_new_version_counts_even_before_its_download_is_attached(updates) -> None:

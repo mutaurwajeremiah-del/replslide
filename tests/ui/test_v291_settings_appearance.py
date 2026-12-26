@@ -36,9 +36,7 @@ def _control(d, key):
     return d._controls[key][1]
 
 
-def test_both_are_on_the_window_tab(dlg) -> None:
-    tabs = dlg.category_tabs("Appearance")
-    assert tabs.tabText(tabs.currentIndex()) == "Window"
+def test_both_are_on_the_appearance_page(dlg) -> None:
     for key in ("appearance.accent", "appearance.background_glow"):
         assert _control(dlg, key).isVisible(), key
 

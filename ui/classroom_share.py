@@ -5,17 +5,15 @@ from __future__ import annotations
 from typing import Callable, List, Optional
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QToolButton,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -23,11 +21,19 @@ from application.classroom_share import ShareViewState
 from domain.classroom_share import ShareOptions
 from ui import chrome
 from ui.classroom_frames import ClassroomFramePump
+from ui.dialogs.help_dialogs import field, group_heading
 from ui.foreground import come_forward
 from ui.share_join_slide import JoinSlideWindow
+from ui.widgets.card_rows import RowCard, TickRow
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.info_line import InfoLine
 
 LOOPBACK = "127.0.0.1"
 ALL = "0.0.0.0"
+
+
+def phones_joined(count: int) -> str:
+    return f"{count} phone{'' if count == 1 else 's'} joined" if count else "No phones joined yet"
 
 
 class QrWidget(QWidget):
@@ -61,52 +67,43 @@ class QrWidget(QWidget):
         p.end()
 
 
-class StartShareDialog(QDialog):
-    """Explains exactly what is shared before anything starts (confirmation)."""
+class StartShareDialog(DialogShell):
+    """Says exactly what is shared before anything starts (confirmation)."""
 
     def __init__(self, addresses: List[str], parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Start Classroom Share")
-        self.resize(520, 420)
-        lay = QVBoxLayout(self)
-        intro = QLabel(
-            "Students on the <b>same classroom network</b> can open a read-only page on their phone or laptop "
-            "and follow along. They need the 6-digit PIN shown next. Nothing goes to the internet, nothing about "
-            "students is stored unless you ask them to send in code, and sharing stops when you click Stop or "
-            "close the project.", self)
-        intro.setWordWrap(True)
-        lay.addWidget(intro)
-        lay.addWidget(QLabel("Share on this network:", self))
+        super().__init__("Share with the class",
+                         "Students on the same Wi-Fi follow along in their browser. Nothing goes to the internet.", parent=parent)
+        self.lbl_purpose.setToolTip("Students need the PIN shown next. Nothing about them is kept unless you ask them to send in "
+                                    "code, and sharing stops when you press Stop sharing or close the project.")
+        self.setFixedWidth(520)
         self.net = QComboBox(self)
         self.net.setAccessibleName("Network to share on")
         for ip in addresses:
-            self.net.addItem(f"{ip}  (classroom network)", ip)
-        self.net.addItem("127.0.0.1  (this PC only, for a test)", LOOPBACK)
+            self.net.addItem(f"Classroom network ({ip})", ip)
+        self.net.addItem("This PC only, for a test (127.0.0.1)", LOOPBACK)
         self.net.addItem("All networks on this PC (not recommended)", ALL)
-        lay.addWidget(self.net)
-        lay.addWidget(QLabel("What students see:", self))
-        self.chk_slide = QCheckBox("The slides as shown on the Stage (with your ink), number and title", self)
-        self.chk_code = QCheckBox("The code in the active editor tab, while you show it", self)
-        self.chk_board = QCheckBox("The whiteboard or image, while you show it", self)
-        self.chk_bench = QCheckBox("Benchmark results", self)
-        self.chk_notes = QCheckBox("Notes sections marked <!-- share --> … <!-- /share --> (and their equations)", self)
-        for cb, on in ((self.chk_slide, True), (self.chk_code, True), (self.chk_board, True), (self.chk_bench, True),
-                      (self.chk_notes, False)):
-            cb.setChecked(on)
-            lay.addWidget(cb)
-        fw = QLabel("Windows may ask whether to allow ReplSlide on private networks. "
-                    "Allow it for <b>private</b> networks only.", self)
-        fw.setObjectName("captionLabel")
-        fw.setWordWrap(True)
-        lay.addWidget(fw)
-        lay.addStretch(1)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        ok = btns.button(QDialogButtonBox.StandardButton.Ok)
-        ok.setText("Start Sharing")
-        ok.setObjectName("primaryButton")
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        self.body.addLayout(field("Network", self.net, self))
+        self.body.addWidget(group_heading("What students see", self))
+        card = RowCard(self)
+        shown = "Only while you show it"
+        ticks = []
+        for title, line, on in (("Slides, with your drawings", "", True), ("Code in the open tab", shown, True),
+                                ("Whiteboard or image", shown, True), ("Benchmark results", "", True),
+                                ("Notes you marked for sharing", "", False)):
+            row = TickRow(title, line, card, on=on)
+            card.add_row(row)
+            ticks.append(row.box)
+        self.chk_slide, self.chk_code, self.chk_board, self.chk_bench, self.chk_notes = ticks
+        self.chk_notes.parentWidget().setToolTip(
+            "Only what is between <!-- share --> and <!-- /share --> in your notes, with its equations")
+        self.body.addWidget(card)
+        self.body.addWidget(InfoLine("If Windows asks, allow ReplSlide on private networks only.", icon="shield-check", parent=self))
+        self.body.addStretch(1)
+        self.buttons.addStretch(1)
+        self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
+        self.btn_start = self.add_button("Start sharing", "primaryButton")
+        self.btn_start.clicked.connect(self.accept)
+        self.fit_height()
 
     def host(self) -> str:
         return str(self.net.currentData())
@@ -117,36 +114,46 @@ class StartShareDialog(QDialog):
                             board=self.chk_board.isChecked())
 
 
-class ShareInfoDialog(QDialog):
-    """Big PIN + address + QR, to show on the projector."""
+class ShareInfoDialog(DialogShell):
+    """The code, PIN and address on this screen, with the ways to stop or to show them on the projector."""
 
     def __init__(self, st: ShareViewState, qr, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Classroom Share")
-        lay = QVBoxLayout(self)
+        super().__init__("Sharing is on", phones_joined(st.devices), parent=parent)
+        self.setFixedWidth(360)
         self.qr = QrWidget(qr, self)
-        lay.addWidget(self.qr, 1, Qt.AlignmentFlag.AlignHCenter)
-        self.lbl_url = QLabel(st.url, self)
+        self.qr.setFixedSize(240, 240)
+        self.qr.setVisible(bool(qr))
+        self.body.addWidget(self.qr, 0, Qt.AlignmentFlag.AlignHCenter)
+        if not qr:
+            self.body.addWidget(InfoLine("The code cannot be drawn on this PC. Students can type the address.", parent=self))
+        box = QFrame(self)
+        box.setObjectName("pinBox")
+        row = QHBoxLayout(box)
+        row.setContentsMargins(18, 9, 18, 9)
+        row.setSpacing(10)
+        name = QLabel("PIN", box)
+        name.setObjectName("softText")
+        row.addWidget(name)
+        self.lbl_pin = QLabel(f"{st.pin[:3]} {st.pin[3:]}", box)
+        self.lbl_pin.setObjectName("pinDigits")
+        self.lbl_pin.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(self.lbl_pin)
+        self.body.addWidget(box, 0, Qt.AlignmentFlag.AlignHCenter)
+        self.lbl_url = QLabel(st.url.removeprefix("http://"), self)
+        self.lbl_url.setObjectName("bodyText")
+        self.lbl_url.setAccessibleName(st.url)
         self.lbl_url.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.lbl_url.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        f = QFont(self.lbl_url.font())
-        f.setPointSizeF(f.pointSizeF() * 1.5)
-        self.lbl_url.setFont(f)
-        lay.addWidget(self.lbl_url)
-        self.lbl_pin = QLabel(f"PIN  {st.pin[:3]} {st.pin[3:]}", self)
-        self.lbl_pin.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        f2 = QFont(f)
-        f2.setPointSizeF(f.pointSizeF() * 2)
-        f2.setBold(True)
-        self.lbl_pin.setFont(f2)
-        lay.addWidget(self.lbl_pin)
-        if not qr:
-            note = QLabel("QR code unavailable on this installation: type the address instead.", self)
-            note.setObjectName("captionLabel")
-            lay.addWidget(note)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        self.body.addWidget(self.lbl_url)
+        self.body.addStretch(1)
+        self.btn_stop = self.add_button("Stop sharing", "dangerButton")
+        self.buttons.addStretch(1)
+        self.btn_projector = self.add_button("Show on projector", "primaryButton")
+        self.fit_height()
+
+    def apply(self, st: ShareViewState, projected: bool) -> None:
+        self.set_purpose(phones_joined(st.devices))
+        self.btn_projector.setText("Hide from projector" if projected else "Show on projector")
 
 
 class ShareIndicator(QWidget):
@@ -158,14 +165,14 @@ class ShareIndicator(QWidget):
         self.chip = QToolButton(self)
         self.chip.setAutoRaise(True)
         self.chip.setObjectName("chipLive")
-        self.chip.setAccessibleName("Classroom Share details")
+        self.chip.setAccessibleName("Class sharing details")
         lay.addWidget(self.chip)
         self.btn_join = QPushButton("Hide Join Slide", self)
         self.btn_join.setAccessibleName("Show or hide the class join slide on the projector")
         self.btn_join.setToolTip("The QR code and PIN are projected for the students (Ctrl+Alt+J)")
         lay.addWidget(self.btn_join)
         self.btn_stop = QPushButton("Stop Sharing", self)
-        self.btn_stop.setAccessibleName("Stop Classroom Share")
+        self.btn_stop.setAccessibleName("Stop sharing")
         lay.addWidget(self.btn_stop)
         self.hide()
 
@@ -190,6 +197,7 @@ class MainWindowShare:
         self.join.dismissed.connect(self._sync_join_buttons)
         self.frames = ClassroomFramePump(window)  # live slide / whiteboard images for phones
         self.c.bus.subscribe(ShareViewState, self._apply)
+        self.info: Optional[ShareInfoDialog] = None
         self.exec_dialogs = True
         self.choose: Callable[[StartShareDialog], bool] = lambda d: d.exec() == QDialog.DialogCode.Accepted
 
@@ -199,6 +207,11 @@ class MainWindowShare:
         if not st.active:
             self.hide_join_slide()
         self._sync_join_buttons()
+        if self.info is not None:
+            if st.active:
+                self.info.apply(st, self.join_visible)
+            else:
+                self.info.reject()
         if not st.active and st.error:
             self.w.toast.show_toast(st.error)
 
@@ -219,7 +232,7 @@ class MainWindowShare:
 
     def stop(self) -> None:
         self.c.share.stop()
-        self.w.toast.show_toast("Classroom Share stopped. The PIN no longer works.")
+        self.w.toast.show_toast("Sharing stopped. The PIN no longer works.")
 
     # -- the projected join slide ------------------------------------------------
 
@@ -266,7 +279,7 @@ class MainWindowShare:
             self.hide_join_slide()
             return False
         if not self.c.share.active:
-            self.w.toast.show_toast("Start Classroom Share first: the join slide shows its QR code.")
+            self.w.toast.show_toast("Share with the class first: the join slide shows its QR code.")
             return False
         return self.show_join_slide()
 
@@ -274,6 +287,8 @@ class MainWindowShare:
         active = self.c.share.active
         text = "Hide Join Slide" if self.join.isVisible() else "Show Join Slide"
         self.indicator.btn_join.setText(text)
+        if self.info is not None:
+            self.info.apply(self.c.share.view_state(), self.join.isVisible())
         view = getattr(getattr(self.w, "presenter", None), "view", None)
         if view is not None and hasattr(view, "btn_join"):
             view.btn_join.setChecked(self.join.isVisible())
@@ -284,7 +299,14 @@ class MainWindowShare:
         st = self.c.share.view_state()
         if not st.active:
             return None
-        dlg = ShareInfoDialog(st, self.c.share_qr(st.join_url), self.w)
+        dlg = self.info = ShareInfoDialog(st, self.c.share_qr(st.join_url), self.w)
+        dlg.apply(st, self.join_visible)
+        dlg.btn_stop.clicked.connect(self.stop)
+        dlg.btn_projector.clicked.connect(self.toggle_join_slide)
+        dlg.finished.connect(self._forget_info)
         if self.exec_dialogs:
             dlg.exec()
         return dlg
+
+    def _forget_info(self, _result: int) -> None:
+        self.info = None

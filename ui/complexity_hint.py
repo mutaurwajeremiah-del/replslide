@@ -10,12 +10,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QStatusBar, QToolButton
 
 from contracts.view_states import EditorViewState
 from domain.complexity_estimate import Estimate, estimate_file
-from ui import chrome
 
 if TYPE_CHECKING:  # pragma: no cover
     from ui.main_window import MainWindow

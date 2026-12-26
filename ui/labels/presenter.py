@@ -14,12 +14,12 @@ STUDENTS_SEE_CHOICES = {
     "follow": "Follow me",
     "slides": "Slides",
     "code": "Code",
-    "code_output": "Code + Output",
+    "code_output": "Code and output",
     "output": "Output",
     "whiteboard": "Whiteboard",
-    "image": "Image",
-    "slides_code": "Slides + Code",
-    "slides_whiteboard": "Slides + Whiteboard",
+    "image": "Picture",
+    "slides_code": "Slides and code",
+    "slides_whiteboard": "Slides and whiteboard",
 }
 
 # Keys are ui.presenter_window SLIDES / APP / CODE.
@@ -141,14 +141,14 @@ SCENES = {
 ACTIVITIES_CAPTION = "Activities"
 ACTIVITIES = {
     "poll": "Poll",
-    "predict": "Pause & Predict",
+    "predict": "Pause and predict",
 }
 
 START_SHARING = "Start sharing"
 PHONE_REMOTE = "Phone remote"
 NOW = "Now"
 QUIZ = "Quiz"
-STUDENT_CODE = "Student code"
+STUDENT_CODE = "Student work"
 RUN = "Run"
 STOP = "Stop"
 
@@ -161,7 +161,7 @@ def answers(n: int, open_: bool) -> str:
     return f"{n} answer{'s' if n != 1 else ''} · voting {'open' if open_ else 'closed'}"
 
 
-# -- Pause & Predict flow (section 3.1.13)
+# -- Pause and predict flow (section 3.1.13)
 PREDICT_REVOTE = "Vote again"
 PREDICT_REVOTE_TIP = "Discuss with your neighbour, then vote again"
 PREDICT_REVEAL = "Show results"
@@ -183,15 +183,15 @@ POLL_END = "End poll"
 POLL_CLOSE = "Close voting"
 POLL_SAVE = "Save totals"
 PREDICT_SHOW_CARD = "Question on projector"
-PREDICT_PHONES_OFF = "Classroom Share is off: count hands"
+PREDICT_PHONES_OFF = "Sharing is off: count hands"
 PREDICT_WHY = "Why"
 PREDICT_START = "Start"
 PREDICT_QUESTION = "Question"
-PREDICT_OPTIONS = "Options (one per line)"
-PREDICT_EXPLANATION = "Why the answer is right (only you see this)"
+PREDICT_OPTIONS = "Answers"
+PREDICT_EXPLANATION = "Why it\u2019s right (only you see this)"
 PREDICT_TYPE_NEW = "Type a new question"
-PREDICT_SAVED = "Pause & Predict totals saved (no names or devices)."
-PREDICT_NOT_SAVED = ("Pause & Predict totals not saved yet: another program has the results file open. "
+PREDICT_SAVED = "Pause and predict totals saved (no names or devices)."
+PREDICT_NOT_SAVED = ("Pause and predict totals not saved yet: another program has the results file open. "
                      "They will be saved with the next round.")
 PREDICT_HANDS_TIP = "Type how many hands went up for each option; they add to the phone votes."
 

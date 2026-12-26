@@ -95,10 +95,10 @@ def test_the_right_click_menu_keeps_where_it_works_and_the_way_back(dlg) -> None
 
 
 def test_change_shortcut_says_whether_the_keys_are_free(app) -> None:
-    d = KeyCaptureDialog("Open Project…", "Ctrl+O", used_by=lambda keys: "New project" if keys == "Ctrl+N" else "")
+    d = KeyCaptureDialog("Open project…", "Ctrl+O", used_by=lambda keys: ["New project"] if keys == "Ctrl+N" else [])
     d.show()
     try:
-        assert d.lbl_title.text() == "Change shortcut" and d.lbl_purpose.text() == "Open Project"
+        assert d.lbl_title.text() == "Change shortcut" and d.lbl_purpose.text() == "Open project"
         QTest.keyClick(d, Qt.Key.Key_O, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
         assert d.lbl_chord.text() == "Ctrl+Shift+O" and d.lbl_state.text() == "Nothing else uses these keys."
         QTest.keyClick(d, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)

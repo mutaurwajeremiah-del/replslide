@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QScrollArea, QToolButton, QWidget
+from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QToolButton, QWidget
 
 from application.compiler_name import compiler_name
 from contracts.view_states import EnvironmentViewState
@@ -161,9 +161,9 @@ class RecoveryDialog(DialogShell):
         self.body.addWidget(self.diff_view, 1)
         self.body.addStretch(0)
 
-        self.btn_discard = self.add_button("Discard", "dangerButton", name="Discard the saved copies")
+        self.btn_discard = self.add_button("Discard all", "dangerButton", name="Discard the saved copies")
         self.btn_discard.setToolTip("Delete the saved copies and keep the files as they are")
-        self.btn_discard.clicked.connect(lambda: self._choose("discard"))
+        self.btn_discard.clicked.connect(self._discard)
         self.btn_discard.setVisible(bool(self.rows))
         self.buttons.addStretch(1)
         self.btn_later = self.add_button("Decide later", "ghostButton")
@@ -206,6 +206,13 @@ class RecoveryDialog(DialogShell):
             self.diff_view.setPlainText(text)
         self.diff_view.setVisible(on)
         self.adjustSize()
+
+    def _discard(self) -> None:
+        n = len(self.rows)
+        what = "the saved copy" if n == 1 else f"all {n} saved copies"
+        if QMessageBox.question(self, "Discard the saved copies", f"Delete {what}? This cannot be undone.",
+                                defaultButton=QMessageBox.StandardButton.No) == QMessageBox.StandardButton.Yes:
+            self._choose("discard")
 
     def _choose(self, action: str) -> None:
         self._choice = action

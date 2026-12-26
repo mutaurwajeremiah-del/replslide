@@ -88,6 +88,7 @@ from contracts.ports import Clock, Scheduler
 from contracts.view_states import (
     MathToolsViewState,
     RuntimeEnv,
+    plain_version,
     AnnotationViewState,
     BenchmarkViewState,
     Caret,
@@ -165,7 +166,7 @@ from infrastructure.powerpoint.window_geometry import (
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "2.9.0"
+APP_VERSION = "2.9.1"
 
 
 @dataclass(frozen=True)
@@ -1234,7 +1235,7 @@ class WorkspaceController:
                 logger.warning("COM backend init failed (%s), falling back to outline.", exc)
                 return StdlibOutlineBackend(), BackendChoice(
                     mode=BackendMode.OUTLINE_ONLY,
-                    reason=f"PowerPoint COM unavailable ({exc}); using outline mode.",
+                    reason=f"PowerPoint did not start ({exc}). The outline is shown instead.",
                     alternatives=(),
                 )
 
@@ -1371,11 +1372,11 @@ class WorkspaceController:
                         "Switch to quick_sort.c or python_sort.py and run a live test.",
                     ),
                     (
-                        "Empirical Timing vs Asymptotics",
+                        "Measured time and growth",
                         (
                             "Wall-clock measurements include startup and I/O overhead",
                             "Always check output correctness before timing trials",
-                            "Open Tools -> Benchmark to compare C and Python on identical input",
+                            "Open Tools > Benchmark to compare C and Python on identical input",
                         ),
                         "Remind students: empirical runtime hints at scaling, not formal proof.",
                     ),
@@ -1461,11 +1462,11 @@ class WorkspaceController:
             "}\n"
         )
         notes_md = (
-            "# Lecture Notes — Sorting & Empirical Timing\n\n"
+            "# Lecture Notes — Sorting and timing\n\n"
             "1. Walk through Slides 1–2 and highlight the loop invariant.\n"
             "2. Run `src/main.c` (`Ctrl+F5`) and inspect output in **Terminal**.\n"
             "3. Compare `src/main.c` against `references/sort_ref.c` in **Problems** (notice the early-exit `swapped` flag).\n"
-            "4. Run **Tools → Benchmark** comparing `src/main.c` and `src/sort_demo.py`.\n"
+            "4. Run **Tools > Benchmark** comparing `src/main.c` and `src/sort_demo.py`.\n"
         )
 
         store = AtomicFileStore(root, backup_dir=".pw/backups")
@@ -2306,12 +2307,17 @@ class WorkspaceController:
 
     def toolchain_choices(self) -> Tuple[list[Tuple[str, str]], list[Tuple[str, str]]]:
         """Return (python_options, compiler_options) as (label, setting_value) pairs."""
-        py_opts: list[Tuple[str, str]] = [("Auto-detect best Python", "auto")]
+        def automatic(best: str) -> list[Tuple[str, str]]:
+            return [(f"Automatic ({best})" if best else "Automatic", "auto")]
+
+        py = self.detector.pick_python(self._interpreters, preferred=None)
+        cc = self.detector.pick_compiler(self._compilers, preferred=None)
+        py_opts = automatic(py.version if py is not None else "")
         for interp in self._interpreters:
-            py_opts.append((f"Python {interp.version} ({interp.source}) — {interp.path}", str(interp.path)))
-        cc_opts: list[Tuple[str, str]] = [("Auto-detect best C/C++ compiler", "auto")]
+            py_opts.append((f"Python {interp.version}, {interp.path}", str(interp.path)))
+        cc_opts = automatic(f"{cc.kind.upper()} {plain_version(cc.version)}" if cc is not None else "")
         for comp in self._compilers:
-            cc_opts.append((f"{comp.kind.upper()} {comp.version} — {comp.path}", str(comp.path)))
+            cc_opts.append((f"{comp.kind.upper()} {plain_version(comp.version)}, {comp.path}", str(comp.path)))
         return py_opts, cc_opts
 
     # -- Notes, Whiteboard, Images, Archive, Find-in-Project --------------

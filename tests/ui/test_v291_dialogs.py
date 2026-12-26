@@ -244,3 +244,15 @@ def test_the_closing_cross_comes_last_with_the_tab_key(app) -> None:
     assert dlg.focusWidget() is dlg.btn_close
     dlg.close()
     dlg.deleteLater()
+
+
+def test_the_ring_on_the_first_button_waits_for_the_keyboard(app) -> None:
+    d = DialogShell("About")
+    btn = d.add_button("Close", "primaryButton")
+    d.show()
+    QApplication.processEvents()
+    assert btn.hasFocus() and btn.property("quiet"), "ready for Enter, without a ring nobody asked for"
+    QTest.keyClick(btn, Qt.Key.Key_Shift)
+    assert not btn.property("quiet")
+    d.close()
+    d.deleteLater()

@@ -1,32 +1,59 @@
+"""Extensions (v2.9.1): classroom packs and VS Code snippet files, each with a switch."""
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
-    QFileDialog,
-    QFrame,
-    QHBoxLayout,
-    QHeaderView,
-    QLabel,
-    QMessageBox,
-    QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QToolButton, QWidget
 
-from application.extension_service import ExtensionService
+from application.extension_service import ExtensionItemView, ExtensionService
 from contracts.errors import AppError
 from ui import chrome
+from ui.widgets.card_rows import CardRow
+from ui.widgets.controls import Switch
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.scroll_card import ScrollCard
 
 
-class ExtensionsDialog(QDialog):
-    """Manage built-in and user declarative classroom extensions and VS Code .code-snippets."""
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def contents(item: ExtensionItemView) -> str:
+    """What a pack adds, in words."""
+    parts = [", ".join(item.languages)] if item.languages else []
+    if item.snippet_count:
+        parts.append(_count(item.snippet_count, "snippet", "snippets"))
+    if item.rule_count:
+        parts.append(_count(item.rule_count, "hint", "hints"))
+    if item.runner_count:
+        parts.append("runs its files")
+    return ", ".join(parts)
+
+
+class _PackRow(CardRow):
+    def __init__(self, item: ExtensionItemView, parent: QWidget) -> None:
+        line = f"This pack has a problem: {item.fault}" if item.fault else item.description or contents(item)
+        icon = "alert-triangle" if item.fault else "puzzle"
+        super().__init__(icon, item.name, line, parent, tone="warning" if item.fault else "", wrap=True)
+        kind = "Comes with ReplSlide" if item.builtin else "Added by you"
+        self.setToolTip(chrome.plain_tip("\n".join(p for p in (f"{kind}, version {item.version}", contents(item)) if p)))
+        self.btn_remove: Optional[QToolButton] = None
+        if not item.builtin:
+            self.btn_remove = QToolButton(self)
+            self.btn_remove.setObjectName("iconButton")
+            self.btn_remove.setToolTip("Remove this pack")
+            self.btn_remove.setAccessibleName(f"Remove {item.name}")
+            chrome.bind_icon(self.btn_remove, "trash", role="muted", size=15)
+            self.row.addWidget(self.btn_remove)
+        self.switch = Switch(self)
+        self.switch.setChecked(item.enabled)
+        self.switch.setAccessibleName(f"Use {item.name}")
+        self.row.addWidget(self.switch)
+
+
+class ExtensionsDialog(DialogShell):
+    """Built-in packs, the teacher's own packs (.pwext.json) and VS Code snippet files (.code-snippets)."""
 
     def __init__(
         self,
@@ -35,169 +62,65 @@ class ExtensionsDialog(QDialog):
         on_extensions_changed: Callable[[], None] = lambda: None,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Classroom Extensions & Snippets")
+        super().__init__("Extensions", "Classroom packs and VS Code snippet files. "
+                         "Full VS Code extensions aren't supported.", parent=parent)
         self.setModal(True)
-        self.resize(880, 470)
+        self.resize(640, 390)
         self._service = service
         self._on_changed = on_extensions_changed
-        self._updating = False
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 16)
-        root.setSpacing(12)
-
-        note_frame = QFrame(self)
-        note_frame.setObjectName("bannerInfo")
-        nl = QVBoxLayout(note_frame)
-        nl.setContentsMargins(14, 10, 14, 10)
-        lbl_note = QLabel(
-            "ReplSlide supports safe, declarative classroom packs (.pwext.json) and "
-            "standard VS Code snippet files (.code-snippets). Arbitrary VS Code Marketplace .vsix "
-            "extensions require a Node.js Extension Host and are not supported.",
-            note_frame,
-        )
-        lbl_note.setWordWrap(True)
-        nl.addWidget(lbl_note)
-        root.addWidget(note_frame)
-
-        self.table = QTableWidget(0, 5, self)
-        self.table.setHorizontalHeaderLabels(["Enabled", "Extension", "Kind", "Contributions", "Description"])
-        self.table.setAccessibleName("Installed classroom extensions")
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setMinimumSectionSize(38)
-        self.table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.table.setShowGrid(False)
-        self.table.setAlternatingRowColors(True)
-        self.table.setWordWrap(True)
-        chrome.narrow_columns(self.table)
-        hdr = self.table.horizontalHeader()
-        hdr.setStretchLastSection(True)
-        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(0, 72)
-        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(1, 210)
-        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(2, 110)
-        hdr.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.table.setColumnWidth(3, 130)
-        hdr.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        self.table.itemChanged.connect(self._on_item_changed)
-        root.addWidget(self.table, 1)
-
-        action_row = QHBoxLayout()
-        self.btn_import = QPushButton("Import .pwext.json or .code-snippets…", self)
-        self.btn_import.setObjectName("primaryButton")
+        self.confirm: Callable[[str, str], bool] = self._confirm_box  # tests answer it themselves
+        self.rows: dict[str, _PackRow] = {}
+        self.card = ScrollCard("Extensions on this PC", self)
+        self.body.addWidget(self.card, 1)
+        self.btn_import = self.add_button("Import a pack", "")
         self.btn_import.clicked.connect(self._import_extension)
-        action_row.addWidget(self.btn_import)
-
-        self.btn_remove = QPushButton("Remove Selected User Pack", self)
-        self.btn_remove.clicked.connect(self._remove_selected)
-        action_row.addWidget(self.btn_remove)
-        action_row.addStretch(1)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.accept)
-        btns.accepted.connect(self.accept)
-        action_row.addWidget(btns)
-        root.addLayout(action_row)
-
+        self.buttons.addStretch(1)
+        self.add_button("Close", "ghostButton").clicked.connect(self.accept)
         self._refresh_rows()
 
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        from ui.studio_art import apply_windows_titlebar_theme, is_dark_colors
-
-        apply_windows_titlebar_theme(self, is_dark_colors(chrome.current_colors()))
-
     def _refresh_rows(self) -> None:
-        self._updating = True
-        try:
-            rows = self._service.items()
-            self.table.setRowCount(len(rows))
-            for r_idx, item in enumerate(rows):
-                chk = QTableWidgetItem("")
-                chk.setFlags(
-                    Qt.ItemFlag.ItemIsEnabled
-                    | Qt.ItemFlag.ItemIsSelectable
-                    | Qt.ItemFlag.ItemIsUserCheckable
-                )
-                chk.setCheckState(
-                    Qt.CheckState.Checked if item.enabled else Qt.CheckState.Unchecked
-                )
-                chk.setData(Qt.ItemDataRole.UserRole, item.id)
-                self.table.setItem(r_idx, 0, chk)
+        self.card.clear()
+        self.rows = {}
+        for item in self._service.items():
+            row = _PackRow(item, self.card.card)
+            row.switch.toggled.connect(lambda on, i=item.id: self._switch(i, on))
+            if row.btn_remove is not None:
+                row.btn_remove.clicked.connect(lambda _c=False, i=item: self._remove(i))
+            self.rows[item.id] = row
+            self.card.add_row(row)
+        self.card.card.layout().addStretch(1)
 
-                tag = "Built-in" if item.builtin else "User"
-                name_it = QTableWidgetItem(f"{item.name} ({item.version})")
-                name_it.setToolTip(name_it.text())
-                name_it.setData(Qt.ItemDataRole.UserRole, item.id)
-                name_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                self.table.setItem(r_idx, 1, name_it)
-
-                kind_it = QTableWidgetItem(f"{tag} · {item.kind}")
-                kind_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                self.table.setItem(r_idx, 2, kind_it)
-
-                parts: list[str] = []
-                if item.languages:
-                    parts.append(", ".join(item.languages))
-                if item.snippet_count:
-                    parts.append(f"{item.snippet_count} snippet(s)")
-                if item.rule_count:
-                    parts.append(f"{item.rule_count} hint(s)")
-                if item.runner_count:
-                    parts.append(f"{item.runner_count} runner")
-                contrib_it = QTableWidgetItem(", ".join(parts) or "—")
-                contrib_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                self.table.setItem(r_idx, 3, contrib_it)
-
-                desc = item.description + (f" [Fault: {item.fault}]" if item.fault else "")
-                desc_it = QTableWidgetItem(desc)
-                desc_it.setToolTip(desc)
-                desc_it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                self.table.setItem(r_idx, 4, desc_it)
-        finally:
-            self._updating = False
-
-    def _on_item_changed(self, item: QTableWidgetItem) -> None:
-        if self._updating or item.column() != 0:
-            return
-        ext_id = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(ext_id, str):
-            enabled = item.checkState() == Qt.CheckState.Checked
-            self._service.set_enabled(ext_id, enabled)
-            self._on_changed()
+    def _switch(self, ext_id: str, on: bool) -> None:
+        self._service.set_enabled(ext_id, on)
+        self._on_changed()
 
     def _import_extension(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            "Import Classroom Extension or VS Code Snippets",
-            "",
-            "Extensions & Snippets (*.pwext.json *.code-snippets *.vsix);;All Files (*.*)",
-        )
+            self, "Import a pack", "", "Packs and snippets (*.pwext.json *.code-snippets *.vsix);;All files (*.*)")
         if not chosen:
             return
         try:
             self._service.import_file(Path(chosen))
-            self._refresh_rows()
-            self._on_changed()
         except AppError as exc:
-            QMessageBox.warning(self, "Cannot Import Extension", exc.info.safe_message)
+            QMessageBox.warning(self, "This pack can't be used", exc.info.safe_message)
+            return
+        self._refresh_rows()
+        self._on_changed()
 
-    def _remove_selected(self) -> None:
-        row = self.table.currentRow()
-        if row < 0:
-            return
-        it = self.table.item(row, 0)
-        if it is None:
-            return
-        ext_id = it.data(Qt.ItemDataRole.UserRole)
-        if not isinstance(ext_id, str):
+    def _confirm_box(self, title: str, text: str) -> bool:
+        box = QMessageBox(QMessageBox.Icon.Question, title, text, QMessageBox.StandardButton.Cancel, self)
+        remove = box.addButton("Remove", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        box.exec()
+        return box.clickedButton() is remove
+
+    def _remove(self, item: ExtensionItemView) -> None:
+        if not self.confirm("Remove this pack?", f"{item.name} is deleted from ReplSlide. You can import its file again."):
             return
         try:
-            self._service.remove_user_extension(ext_id)
-            self._refresh_rows()
-            self._on_changed()
+            self._service.remove_user_extension(item.id)
         except AppError as exc:
-            QMessageBox.information(self, "Extension", exc.info.safe_message)
+            QMessageBox.information(self, "Extensions", exc.info.safe_message)
+            return
+        self._refresh_rows()
+        self._on_changed()

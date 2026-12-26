@@ -341,7 +341,7 @@ class PresenterWindow(QWidget):
         self.btn_join.hide()  # only while Classroom Share is on
         bl.addWidget(self.btn_join)
         self.btn_share = self._tool(L.START_SHARING, "", lambda: self.command_requested.emit("share.start"),
-                                    tip="Classroom Share: students join on their phones with the QR code or the PIN")
+                                    tip="Share with the class: students join on their phones with the QR code or the PIN")
         bl.addWidget(self.btn_share)
         bot.foldable = [b for b in (self.btn_prev, *tools) if b.text()]
         return bot
@@ -724,7 +724,6 @@ class PresenterCoordinator(QObject):
             if cover is not None:
                 cover.installEventFilter(self)
         self._running = False
-        self._before_blank = ""  # the view that "Blank" replaced
         self._shown = False  # the projector is on another screen: controls are on the laptop
         self._present_single_screen = False
         self.mode = SLIDES
@@ -814,10 +813,11 @@ class PresenterCoordinator(QObject):
         smw = self._w.stage_mode_window
         lay = smw.projector_layout
         chosen = L.STUDENTS_SEE_CHOICES.get(lay.source, lay.source)
+        blank = self._w.controller.presentation.view_state().blank
         if self.disconnected:
             return chosen, lay.source  # what they get as soon as it is back
         if not smw.isVisible():
-            return L.NO_PROJECTOR, ""
+            return L.NO_PROJECTOR, "" if blank is BlankKind.NONE else BLANK
         for label, cover in self._covers:
             if cover is not None and cover.isVisible():
                 return label, ""
@@ -849,7 +849,7 @@ class PresenterCoordinator(QObject):
         """Everything in the header that says what each screen shows, in words."""
         w, view = self._w, self.view
         smw = w.stage_mode_window
-        chosen = normalize_source(w.controller.settings.get("display.projector_source"))
+        chosen = w.students_see_choice()
         lay = smw.projector_layout
         seen, key = self._seen()
         badge = badge_for(chosen)
@@ -904,28 +904,24 @@ class PresenterCoordinator(QObject):
         lost, it is what the room gets as soon as it comes back."""
         w = self._w
         blank = w.controller.presentation.view_state().blank is not BlankKind.NONE
-        now = normalize_source(w.controller.settings.get("display.projector_source"))
+        smw = w.stage_mode_window
+        slides_there = not smw.isVisible() or (smw.projector_layout.slides and smw.projector_layout.mirror is None)
         if self.disconnected:
             if key != BLANK:
                 w.controller.settings.set("display.projector_source", key)
                 if self.snapshot is not None:
                     self.snapshot = ShowSnapshot(key, self.snapshot.mode, self.snapshot.slide, self.snapshot.step)
         elif key != BLANK:
+            w._set_projector_source(key)
             if blank:
                 self._toggle_blank()
-            self._before_blank = ""
-            w._set_projector_source(key)
-        elif blank and self._seen()[1] == BLANK:  # pressed again: back to what was there
+        elif blank and slides_there:  # pressed again: back to what was there
             self._toggle_blank()
-            if self._before_blank:
-                w._set_projector_source(self._before_blank)
-            self._before_blank = ""
         else:
-            if now != "slides":  # only the slides can go blank, so they come first
-                self._before_blank = now
-                w._set_projector_source("slides")
             if not blank:
                 self._toggle_blank()
+            if w.students_see_choice() != "slides":
+                w.blank_over_this_view()  # after the blank, so the slides never flash up
         self.sync_header()
 
     def jump_to(self, slide: int) -> None:
@@ -987,7 +983,6 @@ class PresenterCoordinator(QObject):
             if self.mode == CODE and self._w.code_focus.active:
                 self._w.code_focus.exit()  # the show ended: no full-screen code left behind
             self.mode = SLIDES  # the next show opens on the Presenter View again
-            self._before_blank = ""
         self._sync_control_bar()
 
     def _qt_stage_screen(self) -> Optional[ScreenInfo]:

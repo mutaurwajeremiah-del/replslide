@@ -117,7 +117,7 @@ def test_command_opens_gated_dialog_with_editor_fallback(tmp_path: Path):
         QApplication.processEvents()
         dlg = w._open_formula_import(exec_dialog=False, path=str(FIX / "dark_slide_formula.png"))
         assert w.workbench.mode == WorkbenchMode.NOTES
-        assert dlg.banner.objectName() == "bannerWarning" and "licence" in dlg.lbl_status.text()
+        assert dlg.banner.property("tone") == "warning" and "licence" in dlg.banner.toolTip()
         assert not dlg.btn_recognise.isEnabled()  # gated, but the crop preview still works
         assert dlg.lbl_clean.pixmap() is not None and not dlg.btn_editor.isHidden()
         dlg.edit.setText("x^{2}")  # typing LaTeX by hand still inserts

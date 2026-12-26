@@ -21,8 +21,6 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QFormLayout,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -43,6 +41,10 @@ from contracts.enums import RunState, StreamTag
 from contracts.view_states import RunViewState
 from domain.polls import PollResults
 from domain.predict import PredictQuestion, load_questions
+from ui.dialogs.help_dialogs import field
+from ui.widgets.answer_rows import AnswerRows
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.info_line import InfoLine
 from ui.activity_card import ActivityCardWindow, CardHost, ShowWatch, answered
 
 QUESTION_FILE = Path("polls") / "conceptest_poll.json"
@@ -66,75 +68,64 @@ def find_questions(root: Optional[Path]) -> tuple[PredictQuestion, ...]:
     return tuple(out)
 
 
-def parse_options(text: str) -> tuple[str, ...]:
-    return tuple(line.strip() for line in str(text).splitlines() if line.strip())
-
-
-# ---------------------------------------------------------------- start dialog
-
-class StartPredictDialog(QDialog):
+class StartPredictDialog(DialogShell):
     def __init__(self, parent: Optional[QWidget] = None, *, questions: Sequence[PredictQuestion] = ()) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(L.ACTIVITIES["predict"])
+        super().__init__("Pause and predict", "Students guess before you run the code.", parent=parent)
+        self.setFixedWidth(500)
         self._questions = tuple(questions)
-        form = QFormLayout(self)
         self.pick = QComboBox(self)
         self.pick.addItem(L.PREDICT_TYPE_NEW)
         for q in self._questions:
             self.pick.addItem(q.question)
-        self.pick.setAccessibleName("Saved questions")
-        self.pick.setVisible(bool(self._questions))
+        self.pick.setAccessibleName("Questions in this lesson")
         if self._questions:
-            form.addRow("From lesson", self.pick)
+            self.body.addLayout(field("From this lesson", self.pick, self))
+        else:
+            self.pick.hide()
         self.question = QLineEdit(self)
         self.question.setAccessibleName(L.PREDICT_QUESTION)
         self.question.setPlaceholderText("What does this program print?")
-        form.addRow(L.PREDICT_QUESTION, self.question)
-        self.options = QPlainTextEdit(self)
-        self.options.setAccessibleName(L.PREDICT_OPTIONS)
-        self.options.setPlaceholderText("[12, 8, 42]\n[8, 12, 42]\nIt crashes")
-        self.options.setTabChangesFocus(True)
-        form.addRow(L.PREDICT_OPTIONS, self.options)
+        self.body.addLayout(field(L.PREDICT_QUESTION, self.question, self))
+        self.answers = AnswerRows(self)
+        self.body.addLayout(field(L.PREDICT_OPTIONS, self.answers, self))
         self.explanation = QPlainTextEdit(self)
         self.explanation.setAccessibleName(L.PREDICT_EXPLANATION)
         self.explanation.setTabChangesFocus(True)
-        self.explanation.setMaximumHeight(80)
-        form.addRow(L.PREDICT_EXPLANATION, self.explanation)
-        self.lbl_error = QLabel("", self)
-        self.lbl_error.setObjectName("mutedLabel")
-        self.lbl_error.setWordWrap(True)
-        form.addRow(self.lbl_error)
-        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, self)
-        self.btn_start = self.buttons.addButton(L.PREDICT_START, QDialogButtonBox.ButtonRole.AcceptRole)
-        self.btn_start.setObjectName("primaryButton")
-        self.btn_start.setDefault(True)
-        self.buttons.accepted.connect(self._accept)
-        self.buttons.rejected.connect(self.reject)
-        form.addRow(self.buttons)
+        self.explanation.setFixedHeight(60)
+        self.body.addLayout(field(L.PREDICT_EXPLANATION, self.explanation, self))
+        self.lbl_error = InfoLine("", "warning", parent=self)
+        self.lbl_error.hide()
+        self.body.addWidget(self.lbl_error)
+        self.body.addStretch(1)
+        self.buttons.addStretch(1)
+        self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
+        self.btn_start = self.add_button(L.PREDICT_START, "primaryButton")
+        self.btn_start.clicked.connect(self._accept)
+        self.answers.resized.connect(self.fit_height)
         self.pick.currentIndexChanged.connect(self._fill)
         if self._questions:
             self.pick.setCurrentIndex(1)
+        self.fit_height()
 
     def _fill(self, index: int) -> None:
         if index <= 0:
             return
         q = self._questions[index - 1]
         self.question.setText(q.question)
-        self.options.setPlainText("\n".join(q.options))
+        self.answers.set_texts(q.options)
         self.explanation.setPlainText(q.explanation)
 
     def values(self) -> tuple[str, tuple[str, ...], str]:
-        return self.question.text().strip(), parse_options(self.options.toPlainText()), self.explanation.toPlainText().strip()
+        return self.question.text().strip(), tuple(self.answers.texts()), self.explanation.toPlainText().strip()
 
     def _accept(self) -> None:
         q, opts, _ = self.values()
-        if not q:
-            self.lbl_error.setText("Type the question students answer.")
+        if q and len(opts) >= 2 and len({o.lower() for o in opts}) == len(opts):
+            self.accept()
             return
-        if len(opts) < 2 or len({o.lower() for o in opts}) != len(opts):
-            self.lbl_error.setText("Give at least two different options, one per line.")
-            return
-        self.accept()
+        self.lbl_error.say("Give at least two different answers." if q else "Type the question first.", "warning")
+        self.lbl_error.show()
+        self.fit_height()
 
 
 # ---------------------------------------------------------------- projector card
@@ -149,7 +140,7 @@ class PredictCardWindow(ActivityCardWindow):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(L.PREDICT_CARD_TITLE, parent)
-        self.setAccessibleName("Pause & Predict question on the projector")
+        self.setAccessibleName("Pause and predict question on the projector")
         self.bars.setAccessibleName("Prediction results")
 
     def apply(self, st: PredictViewState) -> None:

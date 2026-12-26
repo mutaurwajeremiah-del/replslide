@@ -10,25 +10,14 @@ from typing import Callable, Optional
 
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtGui import QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (
-    QCheckBox,
-    QDialog,
-    QDialogButtonBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QPushButton,
-    QRadioButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from domain.math_ink import Ink, RecognitionResult, latex_problems
-
-_BAND_CHIP = {"high": "chipSuccess", "medium": "chipWarning", "low": "chipError"}
+from ui import chrome
+from ui.dialogs.help_dialogs import field
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.formula_parts import MatchList, place_pills, say_how_sure
+from ui.widgets.info_line import InfoLine
 
 
 class InkCanvas(QWidget):
@@ -38,9 +27,9 @@ class InkCanvas(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(480, 180)
+        self.setMinimumSize(480, 130)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setObjectName("cardSurface")
+        self.setObjectName("inkBox")
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setAccessibleName("Ink box. Write a formula with the mouse or pen.")
         self._strokes: list[list[tuple[float, float]]] = []
@@ -119,7 +108,7 @@ class InkCanvas(QWidget):
         p.end()
 
 
-class MathInkDialog(QDialog):
+class MathInkDialog(DialogShell):
     def __init__(
         self,
         service,
@@ -130,109 +119,104 @@ class MathInkDialog(QDialog):
         stage5_pipeline=None,
         keep_original: bool = False,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Math Ink: Handwriting to LaTeX")
-        self.resize(680, 560)
+        super().__init__("Math Ink", "Write a formula by hand and turn it into text.", parent=parent)
+        self.resize(608, 488)
         self._service = service
         self._whiteboard_ink = whiteboard_ink
         self._open_editor = open_equation_editor
         self._stage5 = stage5_pipeline
         self._raw_ink_backup: Optional[Ink] = None
         self.recognition: Optional[RecognitionResult] = None
-        lay = QVBoxLayout(self)
 
-        available, message = service.status()
-        self.banner = QFrame(self)
-        self.banner.setObjectName("bannerInfo" if available else "bannerWarning")
-        bl = QHBoxLayout(self.banner)
-        self.lbl_status = QLabel(message, self.banner)
-        self.lbl_status.setWordWrap(True)
-        bl.addWidget(self.lbl_status, 1)
-        self.btn_editor = QPushButton("Open Equation Editor", self.banner)
-        self.btn_editor.setVisible(self._open_editor is not None)
-        self.btn_editor.clicked.connect(self._fallback)
-        bl.addWidget(self.btn_editor)
-        lay.addWidget(self.banner)
+        self._available, message = service.status()
+        self.banner = InfoLine("", "", "alert-triangle", self)
+        self.lbl_status = self.banner.label
+        self.body.addWidget(self.banner)
+        self.banner.hide()
 
         self.canvas = InkCanvas(self)
-        lay.addWidget(self.canvas, 1)
+        self.body.addWidget(self.canvas, 1)
 
         tools = QHBoxLayout()
-        self.btn_recognise = QPushButton("Recognise", self)
-        self.btn_recognise.setObjectName("primaryButton")
-        self.btn_recognise.setEnabled(False)
-        self.btn_recognise.clicked.connect(self.recognise)
-        self.btn_undo = QPushButton("Undo Stroke", self)
+        tools.setSpacing(4)
+        self.btn_undo = QPushButton("Undo", self)
+        self.btn_undo.setToolTip("Take back the last stroke")
         self.btn_undo.clicked.connect(self.canvas.undo_stroke)
         self.btn_clear = QPushButton("Clear", self)
         self.btn_clear.clicked.connect(self.canvas.clear)
-        self.btn_board = QPushButton("Use Whiteboard Ink", self)
-        self.btn_board.setToolTip("Copy the pen strokes from the whiteboard into the ink box")
+        self.btn_board = QPushButton("Use whiteboard writing", self)
+        self.btn_board.setToolTip("Copy the pen strokes from the whiteboard into this box")
         self.btn_board.setVisible(whiteboard_ink is not None)
         self.btn_board.clicked.connect(self.use_whiteboard_ink)
-        for b in (self.btn_recognise, self.btn_undo, self.btn_clear, self.btn_board):
+        for b in (self.btn_undo, self.btn_clear, self.btn_board):
+            b.setObjectName("ghostButton")
             tools.addWidget(b)
-        self.chk_keep_original = QCheckBox("Keep original strokes", self)
-        self.chk_keep_original.setChecked(bool(keep_original))
-        self.btn_clean_strokes = QPushButton("Clean Strokes", self)
-        self.btn_clean_strokes.setVisible(self._stage5 is not None)
-        self.btn_clean_strokes.clicked.connect(self.clean_strokes)
-        self.btn_revert_strokes = QPushButton("Revert Raw", self)
-        self.btn_revert_strokes.setVisible(self._stage5 is not None)
+        menu = QMenu(self)
+        self.act_tidy = menu.addAction("Tidy my strokes", self.clean_strokes)
+        self.btn_revert_strokes = menu.addAction("Back to my own strokes", self.revert_raw_strokes)
         self.btn_revert_strokes.setEnabled(False)
-        self.btn_revert_strokes.clicked.connect(self.revert_raw_strokes)
-        if self._stage5 is not None:
-            tools.addWidget(self.chk_keep_original)
-            tools.addWidget(self.btn_clean_strokes)
-            tools.addWidget(self.btn_revert_strokes)
-        else:
-            self.chk_keep_original.setVisible(False)
+        self.chk_keep_original = menu.addAction("Always read my own strokes")
+        self.chk_keep_original.setCheckable(True)
+        self.chk_keep_original.setChecked(bool(keep_original))
+        self.btn_strokes = chrome.tool_button(self, icon="more", tip="Tidy the strokes")
+        self.btn_strokes.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_strokes.setMenu(menu)
+        self.btn_strokes.setVisible(self._stage5 is not None)
+        tools.addWidget(self.btn_strokes)
         tools.addStretch(1)
-        lay.addLayout(tools)
+        self.btn_recognise = QPushButton("Read my writing", self)
+        self.btn_recognise.setEnabled(False)
+        self.btn_recognise.setVisible(self._available)
+        self.btn_recognise.clicked.connect(self.recognise)
+        tools.addWidget(self.btn_recognise)
+        self.btn_editor = QPushButton("Use the Equation editor", self)
+        self.btn_editor.setVisible(self._open_editor is not None and not self._available)
+        self.btn_editor.clicked.connect(self._fallback)
+        tools.addWidget(self.btn_editor)
+        for b in (self.btn_undo, self.btn_clear, self.btn_board, self.btn_recognise, self.btn_editor):
+            b.setAutoDefault(False)
+        self.body.addLayout(tools)
 
-        cap = QLabel("Candidates (best first). Pick one, then correct it below if needed.", self)
-        cap.setObjectName("captionLabel")
-        lay.addWidget(cap)
-        self.candidates = QListWidget(self)
-        self.candidates.setMaximumHeight(130)
+        self.matches = QWidget(self)
+        ml = QVBoxLayout(self.matches)
+        ml.setContentsMargins(0, 0, 0, 0)
+        self.candidates = MatchList(self.matches)
         self.candidates.currentItemChanged.connect(self._pick)
-        lay.addWidget(self.candidates)
+        ml.addLayout(field("Best matches", self.candidates, self.matches))
+        self.matches.hide()
+        self.body.addWidget(self.matches)
 
-        row = QHBoxLayout()
-        row.addWidget(QLabel("LaTeX:", self))
         self.edit = QLineEdit(self)
-        self.edit.setPlaceholderText("Recognised LaTeX appears here; you can edit it")
+        self.edit.setPlaceholderText("What was read appears here. You can also type it.")
         self.edit.textChanged.connect(self._validate)
+        latex = QWidget(self)
+        row = QHBoxLayout(latex)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(8)
         row.addWidget(self.edit, 1)
-        self.chip_conf = QLabel("", self)
+        self.chip_conf = QLabel("", latex)
         self.chip_conf.setVisible(False)
         row.addWidget(self.chip_conf)
-        lay.addLayout(row)
-        self.lbl_problems = QLabel("", self)
-        self.lbl_problems.setObjectName("captionLabel")
-        self.lbl_problems.setWordWrap(True)
-        lay.addWidget(self.lbl_problems)
+        self.body.addLayout(field("LaTeX", latex, self))
+        self.lbl_problems = InfoLine("", "warning", parent=self)
+        self.lbl_problems.hide()
+        self.body.addWidget(self.lbl_problems)
 
-        mode = QHBoxLayout()
-        self.rad_inline = QRadioButton("Inline  $…$", self)
-        self.rad_display = QRadioButton("On its own line  $$…$$", self)
-        self.rad_inline.setChecked(True)
-        mode.addWidget(self.rad_inline)
-        mode.addWidget(self.rad_display)
-        mode.addStretch(1)
-        lay.addLayout(mode)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        self.btn_insert = btns.button(QDialogButtonBox.StandardButton.Ok)
-        self.btn_insert.setText("Insert")
+        self.rad_inline, self.rad_display = place_pills(self, self.buttons)
+        self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
+        self.btn_insert = self.add_button("Insert", "primaryButton")
+        self.btn_insert.clicked.connect(self.accept)
         self.btn_insert.setEnabled(False)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
 
-        self._available = available
+        if not self._available:
+            self._say("Reading handwriting isn't installed yet. You can still type the formula below.", "warning")
+            self.banner.setToolTip(message)  # why, for whoever wants to know
         self.canvas.changed.connect(self._ink_changed)
         self._ink_changed()
+
+    def _say(self, text: str, tone: str = "") -> None:
+        self.banner.say(text, tone)
+        self.banner.setVisible(bool(text))
 
     # -- actions
     def use_whiteboard_ink(self) -> int:
@@ -241,7 +225,7 @@ class MathInkDialog(QDialog):
         ink = self._whiteboard_ink()
         box = ink.bbox()
         if box is None:
-            self.lbl_status.setText("The whiteboard has no pen strokes.")
+            self._say("The whiteboard has no pen strokes.")
             return 0
         # fit the board ink into the canvas with a margin
         x0, y0, x1, y1 = box
@@ -261,42 +245,28 @@ class MathInkDialog(QDialog):
         if res.geometry.applied:
             self.canvas.set_strokes([[tuple(p) for p in s.points] for s in res.geometry.corrected_ink.strokes])
             self.btn_revert_strokes.setEnabled(True)
-            self.lbl_status.setText(f"{res.geometry.reason} (max dev {res.geometry.max_deviation:.3f})")
+            self._say(res.geometry.reason)
         else:
-            self.lbl_status.setText(res.geometry.reason)
+            self._say(res.geometry.reason)
 
     def revert_raw_strokes(self) -> None:
         if self._raw_ink_backup is None:
             return
         self.canvas.set_strokes([[tuple(p) for p in s.points] for s in self._raw_ink_backup.strokes])
         self.btn_revert_strokes.setEnabled(False)
-        self.lbl_status.setText("Restored raw handwriting strokes.")
+        self._say("Your own strokes are back.")
 
     def recognise(self) -> RecognitionResult:
         ink = self.canvas.ink()
         self._raw_ink_backup = ink
         res = self._service.recognise(ink)
         self.recognition = res
-        self.candidates.clear()
+        self.candidates.show_matches(res.candidates)
+        self.matches.setVisible(bool(res.candidates))
         if res.error:
-            self.lbl_status.setText(res.error)
-            self.banner.setObjectName("bannerWarning")
+            self._say(res.error, "warning")
         else:
-            n = len(res.candidates)
-            self.lbl_status.setText(
-                f"{n} candidate{'s' if n != 1 else ''} found. Pick one, then check it before inserting."
-                if n else "No candidates. Try writing more clearly, or use the Equation Editor."
-            )
-            self.banner.setObjectName("bannerInfo")
-        for c in res.candidates:
-            item = QListWidgetItem(f"{c.latex}    ·  {round(c.confidence * 100)}% {c.band}")
-            item.setData(Qt.ItemDataRole.UserRole, c)
-            item.setToolTip(f"Confidence {c.confidence:.2f} ({c.band})")
-            self.candidates.addItem(item)
-        if res.candidates:
-            self.candidates.setCurrentRow(0)
-        self.banner.style().unpolish(self.banner)
-        self.banner.style().polish(self.banner)
+            self._say("" if res.candidates else "That couldn't be read. Write a little larger and clearer, or type it below.")
         return res
 
     def latex(self) -> str:
@@ -323,20 +293,16 @@ class MathInkDialog(QDialog):
             # Cleared: the old candidates no longer describe any ink, so don't record them.
             self.recognition = None
             self.candidates.clear()
+            self.matches.hide()
 
     def _pick(self, item, _prev=None) -> None:
-        if item is None:
-            self.chip_conf.setVisible(False)
-            return
-        c = item.data(Qt.ItemDataRole.UserRole)
-        self.edit.setText(c.latex)
-        self.chip_conf.setText(f"{round(c.confidence * 100)}% {c.band}")
-        self.chip_conf.setObjectName(_BAND_CHIP[c.band])
-        self.chip_conf.style().unpolish(self.chip_conf)
-        self.chip_conf.style().polish(self.chip_conf)
-        self.chip_conf.setVisible(True)
+        match = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if match is not None:
+            self.edit.setText(match.latex)
+        say_how_sure(self.chip_conf, match)
 
     def _validate(self, text: str) -> None:
         problems = latex_problems(text)
         self.lbl_problems.setText(" ".join(problems))
+        self.lbl_problems.setVisible(bool(problems))
         self.btn_insert.setEnabled(bool(text.strip()) and not problems)

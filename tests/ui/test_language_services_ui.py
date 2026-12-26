@@ -51,7 +51,7 @@ def test_off_by_default_then_opt_in(tmp_path: Path) -> None:
         from ui.language_services_ui import LanguageServicesDialog, show_completions
 
         dlg = LanguageServicesDialog(c, w)
-        assert dlg.tree.topLevelItemCount() == 3 and "turned off" in dlg.tree.topLevelItem(0).text(2)
+        assert [r.lbl_title.text() for r in dlg.cards.rows] == ["C and C++", "Python"] and "fake" in dlg.cards.rows[0].lbl_line.text()
         dlg.chk_enabled.setChecked(True)
         assert c.settings.get("lsp.enabled") is True
         dlg.close()

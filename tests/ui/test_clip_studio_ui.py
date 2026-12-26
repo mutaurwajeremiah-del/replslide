@@ -7,7 +7,6 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
@@ -37,7 +36,7 @@ def test_draft_edit_and_export(tmp_path: Path) -> None:
         dlg.spin_dur.setValue(4.0)
         assert dlg.plan.scenes[0].duration_s == 4.0
         assert dlg.preview.pixmap() is not None and not dlg.preview.pixmap().isNull()
-        dlg.rad_tall.setChecked(True)
+        dlg.btn_tall.setChecked(True)
         assert dlg.plan.size == (1080, 1920)
         dlg._move(1)
         assert dlg.plan.scenes[1].kind == "title" and dlg.list.currentRow() == 1
@@ -45,7 +44,7 @@ def test_draft_edit_and_export(tmp_path: Path) -> None:
         # keep the clip short: only the title and the code card
         for i in range(dlg.list.count()):
             keep = dlg.plan.scenes[i].kind in ("title", "code")
-            dlg.list.item(i).setCheckState(Qt.CheckState.Checked if keep else Qt.CheckState.Unchecked)
+            dlg.set_included(i, keep)
         cards = dlg.render_cards()
         assert len(cards) == 2 and QImage(cards[0]).size().width() == 1080
         out = tmp_path / "clip.mp4"

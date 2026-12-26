@@ -227,161 +227,267 @@ class CommandSpec(NamedTuple):
 
 # ---- TABLE (omitted in prompts) ----
 COMMAND_TABLE: Tuple[CommandSpec, ...] = (
-    CommandSpec("file.new_project", "New Project…", "Ctrl+N", "App", "always"),
-    CommandSpec("file.open_project", "Open Project…", "Ctrl+O", "App", "always"),
-    CommandSpec("file.new_course", "New Course…", None, "App", "always"),  # R3-2
-    CommandSpec("file.open_course", "Open Course…", None, "App", "always"),  # R3-2
-    CommandSpec("file.close_project", "Close Project", "Ctrl+Shift+W", "Project", "project open"),
-    CommandSpec("file.new_file", "New File", "Ctrl+Shift+N", "Project", "project open"),
+    CommandSpec("file.new_project", "New project…", "Ctrl+N", "App", "always"),
+    CommandSpec("file.open_project", "Open project…", "Ctrl+O", "App", "always"),
+    CommandSpec("file.new_course", "New course…", None, "App", "always"),  # R3-2
+    CommandSpec("file.open_course", "Open course…", None, "App", "always"),  # R3-2
+    CommandSpec("file.close_project", "Close project", "Ctrl+Shift+W", "Project", "project open"),
+    CommandSpec("file.new_file", "New file", "Ctrl+Shift+N", "Project", "project open"),
     CommandSpec("file.save", "Save", "Ctrl+S", "Editor", "active buffer dirty"),
-    CommandSpec("file.save_all", "Save All", "Ctrl+Shift+S", "Project", "any dirty"),
-    CommandSpec("file.attach_presentation", "Attach Presentation…", None, "Project", "project open"),
-    CommandSpec("file.attach_reference", "Attach Reference…", None, "Project", "project open"),
-    CommandSpec("file.import_image", "Import Image…", None, "Project", "project open"),
-    CommandSpec("file.export_project", "Export Project…", None, "Project", "project open"),
-    CommandSpec("file.export_lesson", "Export Student Lesson Pack…", None, "Project", "project open"),  # P2-13
+    CommandSpec("file.save_all", "Save all", "Ctrl+Shift+S", "Project", "any dirty"),
+    CommandSpec("file.attach_presentation", "Attach slides…", None, "Project", "project open"),
+    CommandSpec("file.attach_reference", "Attach finished code…", None, "Project", "project open"),
+    CommandSpec("file.import_image", "Add a picture…", None, "Project", "project open"),
+    CommandSpec("file.export_project", "Export project…", None, "Project", "project open"),
+    CommandSpec("file.export_lesson", "Make a lesson pack…", None, "Project", "project open"),  # P2-13
     CommandSpec("file.settings", "Settings…", "Ctrl+,", "App", "always"),
     CommandSpec("file.quit", "Quit", "Ctrl+Q", "App", "always"),
     CommandSpec("edit.undo", "Undo", "Ctrl+Z", "Active editor", "has history"),
     CommandSpec("edit.redo", "Redo", "Ctrl+Y", "Active editor", "has history"),
     CommandSpec("edit.find", "Find", "Ctrl+F", "Editor, Notes", "editor focus"),
-    CommandSpec("edit.find_in_project", "Find in Project…", "Ctrl+Shift+F", "Project", "project open"),
+    CommandSpec("edit.find_in_project", "Find in all files…", "Ctrl+Shift+F", "Project", "project open"),
     CommandSpec("edit.replace", "Replace", "Ctrl+H", "Editor, Notes", "editor focus"),
-    CommandSpec("edit.goto_line", "Go to Line…", "Ctrl+G", "Editor", "editor focus"),
-    CommandSpec("edit.pace_along", "Pace-Along: Type Next Reference Statement", "Ctrl+Shift+Space", "Editor", "writable code buffer"),  # P2-12
-    CommandSpec("edit.toggle_comment", "Toggle Comment", "Ctrl+/", "Editor", "writable code buffer"),
-    CommandSpec("edit.suggest", "Request / Accept Suggestion", "Tab", "Editor", "writable, no selection, reference attached"),
-    CommandSpec("edit.dismiss", "Dismiss Suggestion", "Esc", "Editor", "suggestion shown"),
-    CommandSpec("view.toggle_bottom_panel", "Bottom Panel", "Ctrl+J", "Window", "always"),
-    CommandSpec("view.max_workbench", "Maximise Lab", "Ctrl+Shift+1", "Window", "project open"),
-    CommandSpec("view.max_stage", "Maximise Stage", "Ctrl+Shift+2", "Window", "project open"),
-    CommandSpec("view.restore_split", "Restore Split", "Ctrl+Shift+0", "Window", "project open"),
+    CommandSpec("edit.goto_line", "Go to line…", "Ctrl+G", "Editor", "editor focus"),
+    CommandSpec("edit.pace_along", "Type the next line for me", "Ctrl+Shift+Space", "Editor", "writable code buffer"),  # P2-12
+    CommandSpec("edit.toggle_comment", "Comment or uncomment", "Ctrl+/", "Editor", "writable code buffer"),
+    CommandSpec("edit.suggest", "Suggest code, or accept it", "Tab", "Editor", "writable, no selection, reference attached"),
+    CommandSpec("edit.dismiss", "Dismiss the suggestion", "Esc", "Editor", "suggestion shown"),
+    CommandSpec("view.toggle_bottom_panel", "Show or hide the bottom panel", "Ctrl+J", "Window", "always"),
+    CommandSpec("view.max_workbench", "Layout: Code only", "Ctrl+Shift+1", "Window", "project open"),
+    CommandSpec("view.max_stage", "Layout: Slides only", "Ctrl+Shift+2", "Window", "project open"),
+    CommandSpec("view.restore_split", "Layout: Split", "Ctrl+Shift+0", "Window", "project open"),
     # P2-15 layout presets (Workbench share of the width)
-    CommandSpec("view.layout_presentation_focus", "Layout: Presentation Focus (44 %)", None, "Window", "project open"),
-    CommandSpec("view.layout_balanced", "Layout: Balanced (50/50)", None, "Window", "project open"),
-    CommandSpec("view.layout_slide_heavy", "Layout: Slide Heavy (36 %)", None, "Window", "project open"),
-    CommandSpec("view.layout_live_coding", "Layout: Live Coding (62 %)", None, "Window", "project open"),
-    CommandSpec("view.layout_chalk_talk", "Layout: Chalk Talk (54 %)", None, "Window", "project open"),
-    CommandSpec("view.code_focus", "Full-Screen Code Focus", "Ctrl+Shift+C", "Window", "project open"),  # P2-16
-    CommandSpec("view.presenter_view", "Back to Presenter View (while presenting)", "Ctrl+Alt+V", "Window", "project open"),
-    CommandSpec("view.stage_mode", "Projector (ReplSlide Stage)", "F11", "Window", "project open"),
-    CommandSpec("projector.next_source", "Students See: Next View", "Ctrl+Alt+P", "Window", "project open"),
-    CommandSpec("projector.show_follow", "Projector Shows: Follow Me", None, "Window", "project open"),
-    CommandSpec("projector.show_slides", "Back to slides (students see slides)", "Ctrl+Alt+S", "Window", "project open"),  # v2.1 A3
-    CommandSpec("projector.show_code", "Projector Shows: Code", None, "Window", "project open"),
-    CommandSpec("projector.code_larger", "Projector Code: Larger Text", "Ctrl+Alt+=", "Window", "project open"),
-    CommandSpec("projector.code_smaller", "Projector Code: Smaller Text", "Ctrl+Alt+-", "Window", "project open"),
-    CommandSpec("projector.show_code_output", "Projector Shows: Code + Output", None, "Window", "project open"),
-    CommandSpec("projector.show_output", "Projector Shows: Output", None, "Window", "project open"),
-    CommandSpec("projector.show_whiteboard", "Projector Shows: Whiteboard", None, "Window", "project open"),
-    CommandSpec("projector.show_image", "Projector Shows: Image", None, "Window", "project open"),
-    CommandSpec("projector.show_slides_code", "Projector Shows: Slides + Code", None, "Window", "project open"),
-    CommandSpec("projector.show_slides_whiteboard", "Projector Shows: Slides + Whiteboard", None, "Window", "project open"),
-    CommandSpec("view.zoom_in", "Zoom In", "Ctrl+=", "Focused text view", "editor/console focus"),
-    CommandSpec("view.zoom_out", "Zoom Out", "Ctrl+-", "Focused text view", "editor/console focus"),
-    CommandSpec("view.zoom_reset", "Reset Zoom", "Ctrl+0", "Focused text view", "editor/console focus"),
-    CommandSpec("view.projector_preset", "Projector Preset", "Alt+Shift+P", "App", "always"),
-    CommandSpec("view.slide_sorter", "Slide Sorter", "Alt+S", "Stage", "presentation attached"),
-    CommandSpec("view.speaker_notes", "Speaker Notes", "Alt+N", "Stage", "notes available"),
-    CommandSpec("present.start", "Start Slide Show", "F5", "Stage", "deck attached, backend available"),
-    CommandSpec("present.start_current", "Start from Current Slide", "Shift+F5", "Stage", "deck attached, backend available"),
-    CommandSpec("present.next", "Next Step", "Alt+Right", "Global", "show running and capability supported"),
-    CommandSpec("present.prev", "Previous Step", "Alt+Left", "Global", "show running and capability supported"),
-    CommandSpec("present.first", "First Slide", "Alt+Home", "Global", "show running"),
-    CommandSpec("present.last", "Last Slide", "Alt+End", "Global", "show running"),
-    CommandSpec("present.goto", "Go to Slide…", "Alt+G", "Global", "show running"),
-    CommandSpec("present.blank_black", "Blank Black", "Alt+Shift+B", "Global", "show running (stage focus: B, W)"),
-    CommandSpec("present.blank_white", "Blank White", "Alt+Shift+W", "Global", "show running (stage focus: B, W)"),
-    CommandSpec("present.exit", "End Slide Show", "Esc", "Stage", "show running"),
-    CommandSpec("present.clicker_mode", "Clicker Mode", None, "App", "show running"),
-    CommandSpec("present.timer_toggle", "Start / Pause Timer", "Alt+Shift+T", "App", "always"),
+    CommandSpec("view.layout_presentation_focus", "Layout: Bigger slides", None, "Window", "project open"),
+    CommandSpec("view.layout_balanced", "Layout: Half and half", None, "Window", "project open"),
+    CommandSpec("view.layout_slide_heavy", "Layout: Biggest slides", None, "Window", "project open"),
+    CommandSpec("view.layout_live_coding", "Layout: Bigger code", None, "Window", "project open"),
+    CommandSpec("view.layout_chalk_talk", "Layout: Board and slides", None, "Window", "project open"),
+    CommandSpec("view.code_focus", "Code full screen", "Ctrl+Shift+C", "Window", "project open"),  # P2-16
+    CommandSpec("view.presenter_view", "Back to the presenter view", "Ctrl+Alt+V", "Window", "project open"),
+    CommandSpec("view.stage_mode", "Show the projector window", "F11", "Window", "project open"),
+    CommandSpec("projector.next_source", "Students see: Next view", "Ctrl+Alt+P", "Window", "project open"),
+    CommandSpec("projector.show_follow", "Students see: Follow me", None, "Window", "project open"),
+    CommandSpec("projector.show_slides", "Students see: Slides", "Ctrl+Alt+S", "Window", "project open"),  # v2.1 A3
+    CommandSpec("projector.show_code", "Students see: Code", None, "Window", "project open"),
+    CommandSpec("projector.code_larger", "Larger code on the projector", "Ctrl+Alt+=", "Window", "project open"),
+    CommandSpec("projector.code_smaller", "Smaller code on the projector", "Ctrl+Alt+-", "Window", "project open"),
+    CommandSpec("projector.show_code_output", "Students see: Code and output", None, "Window", "project open"),
+    CommandSpec("projector.show_output", "Students see: Output", None, "Window", "project open"),
+    CommandSpec("projector.show_whiteboard", "Students see: Whiteboard", None, "Window", "project open"),
+    CommandSpec("projector.show_image", "Students see: Picture", None, "Window", "project open"),
+    CommandSpec("projector.show_slides_code", "Students see: Slides and code", None, "Window", "project open"),
+    CommandSpec("projector.show_slides_whiteboard", "Students see: Slides and whiteboard", None, "Window", "project open"),
+    CommandSpec("view.zoom_in", "Zoom in", "Ctrl+=", "Focused text view", "editor/console focus"),
+    CommandSpec("view.zoom_out", "Zoom out", "Ctrl+-", "Focused text view", "editor/console focus"),
+    CommandSpec("view.zoom_reset", "Reset zoom", "Ctrl+0", "Focused text view", "editor/console focus"),
+    CommandSpec("view.projector_preset", "Classroom sizing", "Alt+Shift+P", "App", "always"),
+    CommandSpec("view.slide_sorter", "All slides", "Alt+S", "Stage", "presentation attached"),
+    CommandSpec("view.speaker_notes", "Speaker notes", "Alt+N", "Stage", "notes available"),
+    CommandSpec("present.start", "Present lesson", "F5", "Stage", "deck attached, backend available"),
+    CommandSpec("present.start_current", "Present from this slide", "Shift+F5", "Stage", "deck attached, backend available"),
+    CommandSpec("present.next", "Next step", "Alt+Right", "Global", "show running and capability supported"),
+    CommandSpec("present.prev", "Previous step", "Alt+Left", "Global", "show running and capability supported"),
+    CommandSpec("present.first", "First slide", "Alt+Home", "Global", "show running"),
+    CommandSpec("present.last", "Last slide", "Alt+End", "Global", "show running"),
+    CommandSpec("present.goto", "Go to slide…", "Alt+G", "Global", "show running"),
+    CommandSpec("present.blank_black", "Black screen", "Alt+Shift+B", "Global", "show running (stage focus: B, W)"),
+    CommandSpec("present.blank_white", "White screen", "Alt+Shift+W", "Global", "show running (stage focus: B, W)"),
+    CommandSpec("present.exit", "End the slide show", "Esc", "Stage", "show running"),
+    CommandSpec("present.clicker_mode", "Clicker keys", None, "App", "show running"),
+    CommandSpec("present.timer_toggle", "Start or pause the timer", "Alt+Shift+T", "App", "always"),
     # P1-1 Lecture Cue Engine
-    CommandSpec("cue.add_for_slide", "Add Cue for Current Slide…", "Ctrl+Shift+K", "Project", "presentation attached"),
-    CommandSpec("cue.add_here", "Add Cue Here", None, "Editor", "project open"),
-    CommandSpec("cue.apply", "Apply Cue", "Alt+Enter", "Global", "project open"),
-    CommandSpec("cue.dismiss", "Dismiss Cue", None, "Global", "project open"),
-    CommandSpec("cue.undo", "Undo Cue", "Alt+Shift+Z", "Global", "project open"),
-    CommandSpec("cue.list", "Cue List…", None, "Project", "project open"),
-    CommandSpec("annot.toggle", "Annotation Mode", "Ctrl+Shift+M", "Window", "a target pane exists"),
+    CommandSpec("cue.add_for_slide", "Add a cue for this slide…", "Ctrl+Shift+K", "Project", "presentation attached"),
+    CommandSpec("cue.add_here", "Add a cue here", None, "Editor", "project open"),
+    CommandSpec("cue.apply", "Run the cue", "Alt+Enter", "Global", "project open"),
+    CommandSpec("cue.dismiss", "Skip the cue", None, "Global", "project open"),
+    CommandSpec("cue.undo", "Undo the cue", "Alt+Shift+Z", "Global", "project open"),
+    CommandSpec("cue.list", "Lecture cues…", None, "Project", "project open"),
+    CommandSpec("annot.toggle", "Draw on the slide", "Ctrl+Shift+M", "Window", "a target pane exists"),
     CommandSpec("annot.spotlight_toggle", "Spotlight", "Ctrl+Shift+L", "Window", "a target pane exists"),
-    CommandSpec("annot.tool_red", "Red Pen", "1", "Overlay", "annotation mode on"),
-    CommandSpec("annot.tool_green", "Green Pen", "2", "Overlay", "annotation mode on"),
-    CommandSpec("annot.tool_highlight", "Highlight", "3", "Overlay", "annotation mode on"),
-    CommandSpec("annot.tool_spotlight", "Spotlight Tool", "4", "Overlay", "annotation mode on"),
-    CommandSpec("annot.tool_box", "Highlight Box", "5", "Overlay", "annotation mode on"),  # P2-14
-    CommandSpec("annot.tool_arrow", "Pointer Arrow", "6", "Overlay", "annotation mode on"),  # P2-14
-    CommandSpec("annot.pin_last", "Pin / Unpin Last Mark", "Ctrl+Shift+P", "Window", "marks present"),  # P2-14
-    CommandSpec("annot.spotlight_pin", "Pin / Unpin Spotlight", "F", "Overlay", "spotlight active"),
-    CommandSpec("annot.spotlight_larger", "Spotlight Larger", "Alt+Shift+Up", "Global", "spotlight active"),
-    CommandSpec("annot.spotlight_smaller", "Spotlight Smaller", "Alt+Shift+Down", "Global", "spotlight active"),
-    CommandSpec("annot.clear", "Clear Annotations", "Ctrl+Shift+Delete", "Window", "marks present"),
-    CommandSpec("notes.add_slide_section", "Add Notes Section for Current Slide", None, "Workbench", "project open"),  # P2-17
-    CommandSpec("bench.mode_code", "Code Mode", "Alt+1", "Window", "project open"),
-    CommandSpec("bench.mode_notes", "Notes Mode", "Alt+2", "Window", "project open"),
-    CommandSpec("bench.mode_board", "Whiteboard Mode", "Alt+3", "Window", "project open"),
-    CommandSpec("bench.mode_image", "Image Mode", "Alt+4", "Window", "project open"),
-    CommandSpec("tabs.next", "Next Tab", "Ctrl+Tab", "Editor", "tabs open"),
-    CommandSpec("tabs.prev", "Previous Tab", "Ctrl+Shift+Tab", "Editor", "tabs open"),
-    CommandSpec("tabs.close", "Close Tab", "Ctrl+W", "Editor", "tabs open"),
-    CommandSpec("focus.next_zone", "Next Zone", "F6", "Window", "always"),
-    CommandSpec("focus.prev_zone", "Previous Zone", "Shift+F6", "Window", "always"),
-    CommandSpec("edit.tab_moves_focus", "Tab Moves Focus", "Ctrl+M", "Editor", "editor focus"),
-    CommandSpec("edit.insert_equation", "Insert Equation…", "Ctrl+Shift+E", "Notes", "project open"),  # P2-21
-    CommandSpec("edit.math_ink", "Math Ink (Handwriting to LaTeX)…", None, "Notes", "project open"),  # P2-9
-    CommandSpec("edit.formula_from_image", "Formula from Image…", None, "Notes", "project open"),  # P3-27
-    CommandSpec("notes.equation_history", "Equation History…", None, "Notes", "project open"),  # P4-32
-    CommandSpec("run.build", "Build", "Ctrl+Shift+B", "Editor", "C file, toolchain available"),
-    CommandSpec("run.run", "Run", "Ctrl+F5", "Editor", "runnable file, no run in flight"),
-    CommandSpec("run.stop", "Stop", "Ctrl+Shift+F5", "Console", "run in flight"),
-    CommandSpec("run.clear_console", "Clear Console", "Ctrl+L", "Console", "console focus"),
-    CommandSpec("run.select_toolchain", "Select Compiler/Interpreter…", None, "Project", "always"),
-    CommandSpec("session.record", "Start / Stop Session Recording", None, "Project", "project open"),  # P3-22
-    CommandSpec("session.add_chapter", "Add Replay Chapter…", None, "Project", "project open"),  # P3-22
-    CommandSpec("session.replay", "Session Replay…", None, "Project", "project open"),  # P3-22
-    CommandSpec("run.trace", "Trace with Execution Lens", None, "Run", "project open"),  # P3-23
-    CommandSpec("run.toggle_breakpoint", "Toggle Breakpoint", "F9", "Editor", "project open"),  # R3-6
-    CommandSpec("share.start", "Start Classroom Share…", None, "Project", "project open"),  # P3-24
-    CommandSpec("share.stop", "Stop Classroom Share", None, "App", "always"),  # P3-24
-    CommandSpec("share.join_slide", "Show / Hide Class Join Slide", "Ctrl+Alt+J", "App", "always"),  # QR on the projector
-    CommandSpec("share.poll", "Start Poll…", None, "Project", "project open"),  # P3-25
-    CommandSpec("share.predict", "Pause & Predict…", "Ctrl+Shift+Q", "App", "always"),  # v2.1 A11 (3.1.13)
-    CommandSpec("share.submissions", "Student Code…", None, "Project", "project open"),  # R3-7
-    CommandSpec("share.quiz", "Class Quiz…", None, "Project", "project open"),  # R3-7
-    CommandSpec("share.remote", "Connect Presenter Phone…", None, "Project", "project open"),  # presenter remote
-    CommandSpec("share.remote_revoke", "Disconnect Presenter Phone", None, "App", "always"),  # presenter remote
-    CommandSpec("tools.language_services", "Language Services…", None, "App", "always"),  # P3-28
-    CommandSpec("edit.lsp_complete", "Language Server Completions…", None, "Editor", "editor focus"),  # P3-28
-    CommandSpec("tools.clip_studio", "Lesson-to-Clip Studio…", None, "Project", "project open"),  # P4-31
+    CommandSpec("annot.tool_red", "Red pen", "1", "Overlay", "annotation mode on"),
+    CommandSpec("annot.tool_green", "Green pen", "2", "Overlay", "annotation mode on"),
+    CommandSpec("annot.tool_highlight", "Highlighter", "3", "Overlay", "annotation mode on"),
+    CommandSpec("annot.tool_spotlight", "Spotlight pen", "4", "Overlay", "annotation mode on"),
+    CommandSpec("annot.tool_box", "Box", "5", "Overlay", "annotation mode on"),  # P2-14
+    CommandSpec("annot.tool_arrow", "Arrow", "6", "Overlay", "annotation mode on"),  # P2-14
+    CommandSpec("annot.pin_last", "Pin or unpin the last mark", "Ctrl+Shift+P", "Window", "marks present"),  # P2-14
+    CommandSpec("annot.spotlight_pin", "Pin or unpin the spotlight", "F", "Overlay", "spotlight active"),
+    CommandSpec("annot.spotlight_larger", "Larger spotlight", "Alt+Shift+Up", "Global", "spotlight active"),
+    CommandSpec("annot.spotlight_smaller", "Smaller spotlight", "Alt+Shift+Down", "Global", "spotlight active"),
+    CommandSpec("annot.clear", "Clear the drawing", "Ctrl+Shift+Delete", "Window", "marks present"),
+    CommandSpec("notes.add_slide_section", "Add a notes heading for this slide", None, "Workbench", "project open"),  # P2-17
+    CommandSpec("bench.mode_code", "Go to Code", "Alt+1", "Window", "project open"),
+    CommandSpec("bench.mode_notes", "Go to Notes", "Alt+2", "Window", "project open"),
+    CommandSpec("bench.mode_board", "Go to Whiteboard", "Alt+3", "Window", "project open"),
+    CommandSpec("bench.mode_image", "Go to Image", "Alt+4", "Window", "project open"),
+    CommandSpec("tabs.next", "Next tab", "Ctrl+Tab", "Editor", "tabs open"),
+    CommandSpec("tabs.prev", "Previous tab", "Ctrl+Shift+Tab", "Editor", "tabs open"),
+    CommandSpec("tabs.close", "Close tab", "Ctrl+W", "Editor", "tabs open"),
+    CommandSpec("focus.next_zone", "Next part of the window", "F6", "Window", "always"),
+    CommandSpec("focus.prev_zone", "Previous part of the window", "Shift+F6", "Window", "always"),
+    CommandSpec("edit.tab_moves_focus", "Tab moves between controls", "Ctrl+M", "Editor", "editor focus"),
+    CommandSpec("edit.insert_equation", "Equation…", "Ctrl+Shift+E", "Notes", "project open"),  # P2-21
+    CommandSpec("edit.math_ink", "Math Ink…", None, "Notes", "project open"),  # P2-9
+    CommandSpec("edit.formula_from_image", "Formula from a picture…", None, "Notes", "project open"),  # P3-27
+    CommandSpec("notes.equation_history", "Equation history…", None, "Notes", "project open"),  # P4-32
+    CommandSpec("run.build", "Build program", "Ctrl+Shift+B", "Editor", "C file, toolchain available"),
+    CommandSpec("run.run", "Run program", "Ctrl+F5", "Editor", "runnable file, no run in flight"),
+    CommandSpec("run.stop", "Stop program", "Ctrl+Shift+F5", "Console", "run in flight"),
+    CommandSpec("run.clear_console", "Clear the terminal", "Ctrl+L", "Console", "console focus"),
+    CommandSpec("run.select_toolchain", "Compiler and Python…", None, "Project", "always"),
+    CommandSpec("session.record", "Start or stop recording", None, "Project", "project open"),  # P3-22
+    CommandSpec("session.add_chapter", "Mark this moment…", None, "Project", "project open"),  # P3-22
+    CommandSpec("session.replay", "Session replay…", None, "Project", "project open"),  # P3-22
+    CommandSpec("run.trace", "Run line by line", None, "Run", "project open"),  # P3-23
+    CommandSpec("run.toggle_breakpoint", "Pause at this line", "F9", "Editor", "project open"),  # R3-6
+    CommandSpec("share.start", "Share with the class…", None, "Project", "project open"),  # P3-24
+    CommandSpec("share.stop", "Stop sharing", None, "App", "always"),  # P3-24
+    CommandSpec("share.join_slide", "Show or hide the join slide", "Ctrl+Alt+J", "App", "always"),  # QR on the projector
+    CommandSpec("share.poll", "Start a poll…", None, "Project", "project open"),  # P3-25
+    CommandSpec("share.predict", "Pause and predict…", "Ctrl+Shift+Q", "App", "always"),  # v2.1 A11 (3.1.13)
+    CommandSpec("share.submissions", "Student work…", None, "Project", "project open"),  # R3-7
+    CommandSpec("share.quiz", "Class quiz…", None, "Project", "project open"),  # R3-7
+    CommandSpec("share.remote", "Use a phone as remote…", None, "Project", "project open"),  # presenter remote
+    CommandSpec("share.remote_revoke", "Disconnect the phone", None, "App", "always"),  # presenter remote
+    CommandSpec("tools.language_services", "Language services…", None, "App", "always"),  # P3-28
+    CommandSpec("edit.lsp_complete", "Complete the word…", None, "Editor", "editor focus"),  # P3-28
+    CommandSpec("tools.clip_studio", "Clip Studio…", None, "Project", "project open"),  # P4-31
     CommandSpec("tools.ai_studio", "AI Studio…", "Ctrl+Shift+A", "App", "always"),  # AI Studio
-    CommandSpec("tools.skill_studio", "Skill Studio…", None, "App", "always"),  # AI Studio skills
-    CommandSpec("help.focus_tip", "Tip: Silence Notifications Before Presenting", None, "App", "always"),  # P4-33
-    CommandSpec("tools.preflight", "Rehearsal and Preflight…", None, "App", "always"),  # P1-4
-    CommandSpec("tools.complexity_studio", "Empirical Complexity Studio…", None, "Project", "project open"),  # P2-10
+    CommandSpec("tools.skill_studio", "Skills…", None, "App", "always"),  # AI Studio skills
+    CommandSpec("help.focus_tip", "Silence notifications before class", None, "App", "always"),  # P4-33
+    CommandSpec("tools.preflight", "Rehearsal and check…", None, "App", "always"),  # P1-4
+    CommandSpec("tools.complexity_studio", "Complexity Studio…", None, "Project", "project open"),  # P2-10
     CommandSpec("tools.benchmark", "Benchmark…", None, "Project", "project open"),
     CommandSpec("tools.visualizer", "Visualizer", None, "Project", "project open"),  # v2.0 Lab tool tab
     CommandSpec("tools.execution_lens", "Execution Lens", None, "Project", "project open"),  # v2.0 Lab tool tab
     CommandSpec("tools.extensions", "Extensions…", None, "App", "always"),
-    CommandSpec("tools.diagnostic_report", "Copy Diagnostic Report", None, "App", "always"),
-    CommandSpec("help.help", "Help and Shortcuts", "F1", "App", "always"),
-    CommandSpec("help.check_updates", "Check for Updates…", None, "App", "always"),  # R3-8
-    CommandSpec("help.about", "About and Licences", None, "App", "always"),
+    CommandSpec("tools.diagnostic_report", "Copy the problem report", None, "App", "always"),
+    CommandSpec("help.help", "Help", "F1", "App", "always"),
+    CommandSpec("help.check_updates", "Check for updates…", None, "App", "always"),  # R3-8
+    CommandSpec("help.about", "About ReplSlide", None, "App", "always"),
     # v2.0 UI pass (spec Part 3): welcome screen, samples and Machine Readiness entry points.
-    CommandSpec("file.new_from_template", "New from Template…", None, "App", "always"),
-    CommandSpec("help.restore_samples", "Restore Sample Projects", None, "App", "always"),
-    CommandSpec("tools.machine_readiness", "Machine Readiness", None, "App", "always"),
+    CommandSpec("file.new_from_template", "New from a template…", None, "App", "always"),
+    CommandSpec("help.restore_samples", "Restore the sample lessons", None, "App", "always"),
+    CommandSpec("tools.machine_readiness", "Machine readiness", None, "App", "always"),
     # v2.0 Slice C: Ctrl+F1 toggles the ribbon between pinned and tabs only (spec 2.4).
-    CommandSpec("view.toggle_ribbon", "Collapse or Pin the Ribbon", "Ctrl+F1", "App", "always"),
+    CommandSpec("view.toggle_ribbon", "Show or hide the toolbar", "Ctrl+F1", "App", "always"),
     # v2.0 Slice I: Part 2B Office & VS Code gaps (spec 2.11-2.20).
-    CommandSpec("view.command_palette", "Command Palette…", "Alt+Q", "App", "always"),
-    CommandSpec("file.quick_open", "Quick Open File…", "Ctrl+P", "Project", "project open"),
-    CommandSpec("view.toggle_explorer", "Toggle Explorer Sidebar", "Ctrl+B", "Project", "project open"),
-    CommandSpec("view.search_view", "Search in Project Sidebar", None, "Project", "project open"),
+    CommandSpec("view.command_palette", "Search everything…", "Alt+Q", "App", "always"),
+    CommandSpec("file.quick_open", "Open a file by name…", "Ctrl+P", "Project", "project open"),
+    CommandSpec("view.toggle_explorer", "Show or hide the files", "Ctrl+B", "Project", "project open"),
+    CommandSpec("view.search_view", "Search beside the files", None, "Project", "project open"),
     CommandSpec("view.notifications", "Notifications", None, "App", "always"),
-    CommandSpec("view.keyboard_shortcuts", "Keyboard Shortcuts…", "Ctrl+K", "App", "always"),
-    CommandSpec("editor.next_problem", "Next Problem", "F8", "Project", "project open"),
-    CommandSpec("editor.prev_problem", "Previous Problem", "Shift+F8", "Project", "project open"),
-    CommandSpec("view.word_wrap", "Toggle Word Wrap", "Alt+Z", "Editor", "project open"),
+    CommandSpec("view.keyboard_shortcuts", "Keyboard shortcuts…", "Ctrl+K", "App", "always"),
+    CommandSpec("editor.next_problem", "Next problem", "F8", "Project", "project open"),
+    CommandSpec("editor.prev_problem", "Previous problem", "Shift+F8", "Project", "project open"),
+    CommandSpec("view.word_wrap", "Wrap long lines", "Alt+Z", "Editor", "project open"),
 )
+
+#: What a command was called before v2.9.1, so that searching for the old name still finds it.
+FORMER_NAMES: dict[str, str] = {
+    "file.attach_presentation": "Attach Presentation",
+    "file.attach_reference": "Attach Reference",
+    "file.import_image": "Import Image",
+    "file.export_lesson": "Export Student Lesson Pack",
+    "edit.find_in_project": "Find in Project",
+    "edit.pace_along": "Pace-Along: Type Next Reference Statement",
+    "edit.toggle_comment": "Toggle Comment",
+    "edit.suggest": "Request / Accept Suggestion",
+    "edit.dismiss": "Dismiss Suggestion",
+    "view.toggle_bottom_panel": "Bottom Panel",
+    "view.max_workbench": "Maximise Lab",
+    "view.max_stage": "Maximise Stage",
+    "view.restore_split": "Restore Split",
+    "view.layout_presentation_focus": "Layout: Presentation Focus (44 %)",
+    "view.layout_balanced": "Layout: Balanced (50/50)",
+    "view.layout_slide_heavy": "Layout: Slide Heavy (36 %)",
+    "view.layout_live_coding": "Layout: Live Coding (62 %)",
+    "view.layout_chalk_talk": "Layout: Chalk Talk (54 %)",
+    "view.code_focus": "Full-Screen Code Focus",
+    "view.presenter_view": "Back to Presenter View (while presenting)",
+    "view.stage_mode": "Projector (ReplSlide Stage)",
+    "projector.show_follow": "Projector Shows: Follow Me",
+    "projector.show_slides": "Back to slides (students see slides)",
+    "projector.show_code": "Projector Shows: Code",
+    "projector.code_larger": "Projector Code: Larger Text",
+    "projector.code_smaller": "Projector Code: Smaller Text",
+    "projector.show_code_output": "Projector Shows: Code + Output",
+    "projector.show_output": "Projector Shows: Output",
+    "projector.show_whiteboard": "Projector Shows: Whiteboard",
+    "projector.show_image": "Projector Shows: Image",
+    "projector.show_slides_code": "Projector Shows: Slides + Code",
+    "projector.show_slides_whiteboard": "Projector Shows: Slides + Whiteboard",
+    "view.projector_preset": "Projector Preset",
+    "view.slide_sorter": "Slide Sorter",
+    "present.start": "Start Slide Show",
+    "present.start_current": "Start from Current Slide",
+    "present.blank_black": "Blank Black",
+    "present.blank_white": "Blank White",
+    "present.exit": "End Slide Show",
+    "present.clicker_mode": "Clicker Mode",
+    "present.timer_toggle": "Start / Pause Timer",
+    "cue.add_for_slide": "Add Cue for Current Slide",
+    "cue.add_here": "Add Cue Here",
+    "cue.apply": "Apply Cue",
+    "cue.dismiss": "Dismiss Cue",
+    "cue.undo": "Undo Cue",
+    "cue.list": "Cue List",
+    "annot.toggle": "Annotation Mode",
+    "annot.tool_spotlight": "Spotlight Tool",
+    "annot.tool_box": "Highlight Box",
+    "annot.tool_arrow": "Pointer Arrow",
+    "annot.tool_highlight": "Highlight",
+    "annot.pin_last": "Pin / Unpin Last Mark",
+    "annot.spotlight_pin": "Pin / Unpin Spotlight",
+    "annot.spotlight_larger": "Spotlight Larger",
+    "annot.spotlight_smaller": "Spotlight Smaller",
+    "annot.clear": "Clear Annotations",
+    "notes.add_slide_section": "Add Notes Section for Current Slide",
+    "bench.mode_code": "Code Mode",
+    "bench.mode_notes": "Notes Mode",
+    "bench.mode_board": "Whiteboard Mode",
+    "bench.mode_image": "Image Mode",
+    "focus.next_zone": "Next Zone",
+    "focus.prev_zone": "Previous Zone",
+    "edit.tab_moves_focus": "Tab Moves Focus",
+    "edit.insert_equation": "Insert Equation",
+    "edit.math_ink": "Math Ink (Handwriting to LaTeX)",
+    "edit.formula_from_image": "Formula from Image",
+    "run.build": "Build",
+    "run.run": "Run",
+    "run.stop": "Stop",
+    "run.clear_console": "Clear Console",
+    "run.select_toolchain": "Select Compiler/Interpreter",
+    "session.record": "Start / Stop Session Recording",
+    "session.add_chapter": "Add Replay Chapter",
+    "run.trace": "Trace with Execution Lens",
+    "run.toggle_breakpoint": "Toggle Breakpoint",
+    "share.start": "Start Classroom Share",
+    "share.stop": "Stop Classroom Share",
+    "share.join_slide": "Show / Hide Class Join Slide",
+    "share.poll": "Start Poll",
+    "share.predict": "Pause & Predict",
+    "share.submissions": "Student Code",
+    "share.remote": "Connect Presenter Phone",
+    "share.remote_revoke": "Disconnect Presenter Phone",
+    "edit.lsp_complete": "Language Server Completions",
+    "tools.clip_studio": "Lesson-to-Clip Studio",
+    "tools.skill_studio": "Skill Studio",
+    "help.focus_tip": "Tip: Silence Notifications Before Presenting",
+    "tools.preflight": "Rehearsal and Preflight",
+    "tools.complexity_studio": "Empirical Complexity Studio",
+    "tools.diagnostic_report": "Copy Diagnostic Report",
+    "help.help": "Help and Shortcuts",
+    "help.about": "About and Licences",
+    "file.new_from_template": "New from Template",
+    "help.restore_samples": "Restore Sample Projects",
+    "view.toggle_ribbon": "Collapse or Pin the Ribbon",
+    "view.command_palette": "Command Palette",
+    "file.quick_open": "Quick Open File",
+    "view.toggle_explorer": "Toggle Explorer Sidebar",
+    "view.search_view": "Search in Project Sidebar",
+    "view.word_wrap": "Toggle Word Wrap",
+}
 
 ALL_COMMAND_IDS = frozenset(c.id for c in COMMAND_TABLE)
 COMMAND_BY_ID: Mapping[str, CommandSpec] = {c.id: c for c in COMMAND_TABLE}

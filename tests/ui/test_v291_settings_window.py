@@ -133,7 +133,7 @@ def test_search_finds_the_new_words_the_old_ones_and_says_when_there_is_nothing(
     assert not dlg.lbl_nothing.isVisible() and dlg.pages.isVisible()
 
 
-def test_nothing_is_cut_off_on_any_page(dlg) -> None:
+def test_nothing_is_cut_off_on_any_page(themed, dlg) -> None:
     from PySide6.QtWidgets import QScrollArea
 
     for cat in words.SECTIONS:

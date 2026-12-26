@@ -6,7 +6,8 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtCore import QPoint, QRect
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget
 
 from application.presenter_view import ScreenInfo
@@ -153,6 +154,58 @@ def test_blank_from_another_view_blanks_the_projector(show) -> None:
     assert win.controller.presentation.view_state().blank is not BlankKind.NONE
     assert win.stage_mode_window.projector_layout.slides  # the blank is really what the room sees
     assert bar.views[BLANK].isChecked()
+
+
+def _source(win) -> str:
+    return normalize_source(win.controller.settings.get("display.projector_source"))
+
+
+def test_blank_never_forgets_the_view_students_had(show) -> None:
+    """Whatever lifts the blank (the bar, a key, the clicker), the chosen view comes back."""
+    win, coord = show
+    bar, pres = coord.view.show_bar, win.controller.presentation
+    bar.views["code"].click()
+    bar.views[BLANK].click()
+    _pump()
+    assert _source(win) == "code"  # what is kept for the next show
+    pres.set_blank(pres.view_state().blank)  # a key or the clicker lifts it
+    _pump()
+    assert win.stage_mode_window.projector_layout.source == "code" and bar.views["code"].isChecked()
+    bar.views[BLANK].click()
+    bar.views["slides"].click()  # another choice while it is blank is kept
+    _pump()
+    assert _source(win) == "slides" and pres.view_state().blank is BlankKind.NONE
+
+
+def test_blank_can_be_undone_without_a_projector_window(show) -> None:
+    win, coord = show
+    bar, pres = coord.view.show_bar, win.controller.presentation
+    win.stage_mode_window.hide()
+    for source in ("slides", "code"):
+        win.controller.settings.set("display.projector_source", source)
+        coord.choose_view(BLANK)
+        _pump()
+        assert pres.view_state().blank is not BlankKind.NONE and bar.views[BLANK].isChecked()
+        coord.choose_view(BLANK)
+        _pump()
+        assert pres.view_state().blank is BlankKind.NONE and not bar.views[BLANK].isChecked()
+        assert not win.stage_mode_window.isVisible() and _source(win) == source
+
+
+def test_a_shortcut_does_not_end_the_hold_of_follow_me(show) -> None:
+    win, coord = show
+    win.hold_projector_view()
+    held = win._held_view
+    assert held is not None
+    for text, mods in (("\x03", Qt.KeyboardModifier.ControlModifier), ("4", Qt.KeyboardModifier.AltModifier)):
+        win.eventFilter(win.workbench.editor, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_F24, mods, text))
+        assert win._held_view == held
+    win.eventFilter(win.workbench.editor, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_F24, Qt.KeyboardModifier.NoModifier, "a"))
+    assert win._held_view is None
+    win.hold_projector_view()
+    win._exit_stage_mode()
+    _pump()
+    assert win._held_view is None  # the next show starts afresh
 
 
 # -- the bar by itself -----------------------------------------------------------------

@@ -277,7 +277,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.btn_setup_guide.clicked.connect(lambda: self._run_onboarding())
         bl.addWidget(self.btn_setup_guide)
         self.btn_skills = QPushButton("Skills…", self.banner)
-        self.btn_skills.setToolTip("Skill Studio: which teaching and design skills AI Studio uses, and how")
+        self.btn_skills.setToolTip("Skills: which teaching and design skills AI Studio uses, and how")
         self.btn_skills.clicked.connect(self.open_skill_studio)
         bl.addWidget(self.btn_skills)
         root.addWidget(self.banner)
@@ -545,7 +545,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.txt_package.setReadOnly(True)
         lay.addWidget(self.txt_package, 1)
         row = QHBoxLayout()
-        self.btn_open_packager = QPushButton("Open Student Lesson Packager…", w)
+        self.btn_open_packager = QPushButton("Make a lesson pack…", w)
         self.btn_open_packager.clicked.connect(self._open_packager)
         self.btn_export_spec = QPushButton("Export DeckSpec JSON…", w)
         self.btn_export_spec.clicked.connect(self._export_deckspec)
@@ -940,7 +940,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
             return
         try:
             self._on_start_poll(lp.polls[0])
-            self.lbl_status.setText("Started poll on Classroom Share.")
+            self.lbl_status.setText("The poll is open on students' phones.")
         except Exception as exc:
             self.lbl_status.setText(f"Poll error: {exc}")
 

@@ -90,11 +90,69 @@ GLYPHS = {
     "\\Delta": "Δ", "\\Sigma": "Σ", "\\Omega": "Ω", "\\pm": "±", "\\times": "×", "\\div": "÷",
     "\\cdot": "·", "\\leq": "≤", "\\geq": "≥", "\\neq": "≠", "\\approx": "≈", "\\infty": "∞",
     "\\to": "→", "\\Rightarrow": "⇒", "\\in": "∈", "\\forall": "∀", "\\exists": "∃",
-    "\\partial": "∂", "\\nabla": "∇",
+    "\\partial": "∂", "\\nabla": "∇", "\\leftarrow": "←", "\\leftrightarrow": "↔", "\\Leftarrow": "⇐",
+    "\\Leftrightarrow": "⇔", "\\mapsto": "↦", "\\uparrow": "↑", "\\downarrow": "↓", "\\subset": "⊂",
+    "\\subseteq": "⊆", "\\notin": "∉", "\\equiv": "≡", "\\propto": "∝",
 }
+RELATIONS = ("\\leq", "\\geq", "\\neq", "\\approx", "\\equiv", "\\propto", "\\in", "\\notin", "\\subset", "\\subseteq",
+             "\\forall", "\\exists", "\\cdot", "\\partial", "\\nabla")
+ARROWS = ("\\to", "\\leftarrow", "\\leftrightarrow", "\\Rightarrow", "\\Leftarrow", "\\Leftrightarrow", "\\mapsto", "\\uparrow",
+          "\\downarrow")
 _UNICODE_TO_LATEX = {v: k for k, v in GLYPHS.items()}
 _LATEX_SPECIALS = {"$": "\\$", "{": "\\{", "}": "\\}", "%": "\\%", "#": "\\#", "&": "\\&"}
 STRUCTURES = ("frac", "sqrt", "sup", "sub", "\\sum", "\\prod", "\\int", "\\lim", "paren")
+
+
+_READABLE = {**GLYPHS, "\\sum": "∑", "\\prod": "∏", "\\int": "∫", "\\lim": "lim", "\\ldots": "…", "\\cdots": "⋯",
+             "\\le": "≤", "\\ge": "≥", "\\ne": "≠",
+             **{f"\\{name}": name for name in ("sin", "cos", "tan", "log", "ln", "exp", "min", "max")}}
+_SUPER = dict(zip("0123456789+-=()abcdefghijklmnoprstuvwxyz", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ"))
+_SUB = dict(zip("0123456789+-=()aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"))
+_FRAC = re.compile(r"\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}")
+_ROOT = re.compile(r"\\sqrt\{([^{}]*)\}")
+_SCRIPT = re.compile(r"([\^_])(?:\{([^{}]*)\}|([^\s{}\\\\]))")
+
+
+def _together(text: str) -> str:
+    """In brackets unless it is a single name or number: "2n" under a line is not "2"."""
+    return text if len(text) <= 1 or re.fullmatch(r"\d+(\.\d+)?", text) else f"({text})"
+
+
+def _is_factor(ch: str) -> bool:
+    return bool(ch) and (ch.isalnum() or ch in "(√∑∏∫\\")
+
+
+def _in_line(m: re.Match, text: str) -> str:
+    """``text`` in place of a fraction or root, in brackets where it would run into what stands beside it."""
+    before, after = m.string[: m.start()].rstrip()[-1:], m.string[m.end():].lstrip()[:1]
+    joined = after in ("^", "_")
+    if text.startswith("√"):
+        joined = joined or _is_factor(after) and not text.endswith(")")
+    else:
+        joined = joined or _is_factor(after) or before.isalnum() or before in (")", "}")
+    return f"({text})" if joined else text
+
+
+def _script(m: re.Match) -> str:
+    text, marks = m.group(2) if m.group(2) is not None else m.group(3), _SUPER if m.group(1) == "^" else _SUB
+    if "+" in text and any(ch.isalpha() for ch in text) or any(ch not in marks for ch in text):
+        return m.group(1).replace("^", "\x01").replace("_", "\x02") + _together(text)
+    return "".join(marks[ch] for ch in text)
+
+
+def readable(latex: str) -> str:
+    """Simple LaTeX as one line of ordinary maths ("x²+y²"), for lists. Anything unusual stays LaTeX."""
+    text = re.sub(r"\\(left|right|displaystyle)(?![A-Za-z])|\\!", "", latex.strip())
+    text = re.sub(r"\\[,;]", " ", text).strip()
+    text = re.sub(r"\\[A-Za-z]+", lambda m: _READABLE.get(m.group(), m.group()), text)
+    before = ""
+    while before != text:  # from the inside out
+        before = text
+        text = _FRAC.sub(lambda m: _in_line(m, f"{_together(m.group(1))}/{_together(m.group(2))}"), text)
+        text = _ROOT.sub(lambda m: _in_line(m, f"√{_together(m.group(1))}"), text)
+        text = _SCRIPT.sub(_script, text)
+    text = text.replace("\x01", "^").replace("\x02", "_")
+    return latex.strip() if any(ch in text for ch in "\\{}") else text
 
 
 def _slots(node: Node) -> list[Row]:

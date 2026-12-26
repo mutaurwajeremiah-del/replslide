@@ -2,6 +2,7 @@
 Field names follow E3.1. Fields marked (additive) extend it; nothing was removed or renamed."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Mapping, Optional, Tuple
@@ -290,6 +291,12 @@ class PythonEnv:
     version: str = ""
     path: str = ""
     note: str = ""
+
+
+def plain_version(text: str) -> str:
+    """The number alone: a compiler's own version line can hold its file name and who built it."""
+    numbers = re.findall(r"(?<![\w.-])\d+(?:\.\d+)+", text)
+    return numbers[-1] if numbers else text
 
 
 @dataclass(frozen=True)

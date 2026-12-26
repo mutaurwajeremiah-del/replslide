@@ -125,7 +125,7 @@ class _StageCanvas(QWidget):
         self.card_body.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         btn_row = QHBoxLayout()
-        self.btn_attach = QPushButton("Attach Presentation…", self.card)
+        self.btn_attach = QPushButton("Attach slides…", self.card)
         self.btn_attach.setObjectName("primaryButton")
         self.btn_attach.clicked.connect(self.attach_requested.emit)
         self.btn_retry = QPushButton("Retry PowerPoint", self.card)
@@ -627,7 +627,7 @@ class StagePane(QWidget):
         self.lbl_badges.hide()
         hdr.insert_after_title(self.lbl_badges)
         self.lbl_temp_slide = chrome.chip(hdr, "Temporary slide", "chipLive")  # P3-26
-        self.lbl_temp_slide.setToolTip("Shown on the Stage only; not added to the presentation")
+        self.lbl_temp_slide.setToolTip("Shown for now; not added to the presentation")
         self.lbl_temp_slide.hide()
         hdr.insert_after_title(self.lbl_temp_slide)
         self.btn_close_temp = chrome.tool_button(hdr, icon="x", tip="Back to the slides")
@@ -659,8 +659,8 @@ class StagePane(QWidget):
         self.btn_spot.toggled.connect(self._on_stage_spot_toggled)
         hdr.add_widget(self.btn_spot)
 
-        self.btn_annot = chrome.tool_button(hdr, icon="highlighter", tip="Annotate Stage (Ctrl+Shift+M)", checkable=True)
-        self.btn_annot.setAccessibleName("Annotate stage")
+        self.btn_annot = chrome.tool_button(hdr, icon="highlighter", tip="Draw on the slide (Ctrl+Shift+M)", checkable=True)
+        self.btn_annot.setAccessibleName("Draw on the slide")
         self.btn_annot.toggled.connect(self._on_stage_annot_toggled)
         hdr.add_widget(self.btn_annot)
 
@@ -754,7 +754,7 @@ class StagePane(QWidget):
         self.sorter_list.setFlow(QListWidget.Flow.LeftToRight)
         self.sorter_list.setFixedHeight(84)
         self.sorter_list.setIconSize(QSize(64, 36))  # P3-30 thumbnails / hidden badge
-        self.sorter_list.setAccessibleName("Slide sorter")
+        self.sorter_list.setAccessibleName("All slides")
         self.sorter_list.itemActivated.connect(self._on_sorter_item_activated)
         self.sorter_list.itemClicked.connect(self._on_sorter_item_activated)
         self.sorter_list.hide()
@@ -788,7 +788,7 @@ class StagePane(QWidget):
         self.btn_prev.setObjectName("iconButton")
         self.btn_prev.setFixedSize(nav_sz, nav_sz)
         self.btn_prev.setAccessibleName("Previous animation step or slide")
-        self.btn_prev.setToolTip("Previous Step (Alt+Left)")
+        self.btn_prev.setToolTip("Previous step (Alt+Left)")
         self.btn_prev.clicked.connect(self.prev_requested.emit)
         chrome.bind_icon(self.btn_prev, "chevron-left", role="text", size=16)
         bar.addWidget(self.btn_prev)
@@ -802,7 +802,7 @@ class StagePane(QWidget):
         self.btn_next.setObjectName("iconButton")
         self.btn_next.setFixedSize(nav_sz, nav_sz)
         self.btn_next.setAccessibleName("Next animation step or slide")
-        self.btn_next.setToolTip("Next Step (Alt+Right)")
+        self.btn_next.setToolTip("Next step (Alt+Right)")
         self.btn_next.clicked.connect(self.next_requested.emit)
         chrome.bind_icon(self.btn_next, "chevron-right", role="text", size=16)
         bar.addWidget(self.btn_next)
@@ -811,12 +811,12 @@ class StagePane(QWidget):
         bar.addWidget(self.step_dots)
         bar.addWidget(chrome.divider(self.ctrl_bar))
 
-        self.btn_sorter = chrome.tool_button(self.ctrl_bar, icon="layout-grid", tip="Slide Sorter (Alt+S)", checkable=True)
+        self.btn_sorter = chrome.tool_button(self.ctrl_bar, icon="layout-grid", tip="All slides (Alt+S)", checkable=True)
         self.btn_sorter.setAccessibleName("Toggle slide sorter")
         self.btn_sorter.toggled.connect(lambda on: self.sorter_list.setVisible(on))
         bar.addWidget(self.btn_sorter)
 
-        self.btn_notes = chrome.tool_button(self.ctrl_bar, icon="sticky-note", tip="Speaker Notes (Alt+N)", checkable=True)
+        self.btn_notes = chrome.tool_button(self.ctrl_bar, icon="sticky-note", tip="Speaker notes (Alt+N)", checkable=True)
         self.btn_notes.setAccessibleName("Toggle speaker notes")
         self.btn_notes.toggled.connect(lambda on: self.speaker_notes_box.setVisible(on))
         bar.addWidget(self.btn_notes)
@@ -855,7 +855,7 @@ class StagePane(QWidget):
 
         self.btn_start_end = QPushButton("Present", self.ctrl_bar)
         self.btn_start_end.setObjectName("primaryButton")
-        self.btn_start_end.setToolTip("Start or End Slide Show (F5 / Esc)")
+        self.btn_start_end.setToolTip("Present the lesson, or end the slide show (F5 / Esc)")
         self.btn_start_end.setAccessibleName("Start or end slide show")
         self.btn_start_end.clicked.connect(self._on_start_or_end_clicked)
         chrome.decorate(self.btn_start_end, "play", role="on-accent", size=14)
@@ -993,7 +993,7 @@ class StagePane(QWidget):
     def set_maximised(self, on: bool) -> None:
         """P3-29: header button shows Restore when the Stage fills the window."""
         chrome.set_icon_name(self.btn_max_stage, "shrink" if on else "maximize")
-        self.btn_max_stage.setToolTip("Restore Split (Ctrl+Shift+2)" if on else "Maximise Stage (Ctrl+Shift+2)")
+        self.btn_max_stage.setToolTip("Code and slides side by side (Ctrl+Shift+2)" if on else "Slides only (Ctrl+Shift+2)")
         self.btn_max_stage.setAccessibleName("Restore split layout" if on else "Maximise Stage")
 
     def apply_state(self, state: PresentationViewState) -> None:

@@ -66,7 +66,7 @@ class PillCombo(QComboBox):
         event.ignore()  # scrolling the page past a menu must not change it
 
     def _make_panel(self) -> FormPopover:
-        raise NotImplementedError
+        raise TypeError(f"{type(self).__name__} has no panel of its own")
 
     def _first(self) -> Optional[QWidget]:
         return None
@@ -226,6 +226,7 @@ class ChoiceBox(PillCombo):
         self._own = ""
         for c in self.choices:
             self.addItem(c.label, c.value)
+        self.currentIndexChanged.connect(self._on_index)
 
     def own_words(self) -> str:
         return self._own
@@ -250,20 +251,28 @@ class ChoiceBox(PillCombo):
         if words == self._own:
             return
         nearest, extra = self.listed_index(), len(self.choices)
+        if not words:
+            self.setCurrentIndex(nearest)  # and that drops the own words
+            return
         self._own = words
-        if words:
-            shown = words if self._field else self.own_name
-            if self.count() == extra:
-                self.addItem(shown, self.choices[nearest].value)
-            self.setItemText(extra, shown)
-            self.setCurrentIndex(extra)
-            self.setToolTip(f"{self.own_name}: {words}")
-        else:
-            self.setCurrentIndex(nearest)
-            self.removeItem(extra)
-            self.setToolTip("")
+        shown = words if self._field else self.own_name
+        if self.count() == extra:
+            self.addItem(shown, self.choices[nearest].value)
+        self.setItemText(extra, shown)
+        self.setCurrentIndex(extra)
+        self.setToolTip(f"{self.own_name}: {words}")
         self.updateGeometry()
         self.own_words_changed.emit(words)
+
+    def _on_index(self, index: int) -> None:
+        """A listed choice, from the panel or with the arrow keys, takes the place of own words."""
+        if not self._own or not 0 <= index < len(self.choices):
+            return
+        self._own = ""
+        self.removeItem(len(self.choices))
+        self.setToolTip("")
+        self.updateGeometry()
+        self.own_words_changed.emit("")
 
     def _make_panel(self) -> ChoicePanel:
         panel = ChoicePanel(self)

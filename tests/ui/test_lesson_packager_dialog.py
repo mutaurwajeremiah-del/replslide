@@ -31,7 +31,7 @@ def test_packager_from_sample_project(tmp_path: Path) -> None:
         dlg.chk_end.setChecked(True)
         names2 = dlg.refresh_preview().names()
         assert any(n.startswith("final/") for n in names2) and "notes/notes.html" in names2
-        assert dlg.preview.topLevelItemCount() > 0 and "files" in dlg.lbl_total.text()
+        assert dlg.preview.rows and "files" in dlg.lbl_total.text()
         out = dlg.export_to(tmp_path / "pack.zip")
         with zipfile.ZipFile(out) as zf:
             assert "pack/README.md" in zf.namelist()

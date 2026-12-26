@@ -66,7 +66,7 @@ def report_lines(state: MathToolsViewState) -> list[str]:
     """Plain-text block for the Machine Readiness dialog."""
     lines = ["=== Maths tools ===", ""]
     if not state.items:
-        lines.append("Checking…" if state.probing else "Not checked yet. Click Re-probe Machine.")
+        lines.append("Checking…" if state.probing else "Not checked yet. Press Check again.")
         return lines
     names = {"r": "R (statistics)", "latex": "LaTeX", "pystack": "Python maths libs"}
     seen_stack = False
@@ -105,7 +105,7 @@ def interpreter_hint(state: MathToolsViewState, run_interpreter: str) -> str:
     if others and len(others[0].details) >= len(py.details):
         return ""
     return (f"Your code runs with {run_interpreter}, but the full maths stack is in {py.label} at {py.path}. "
-            "Choose it in Run → Select Compiler/Interpreter… to use NumPy/SciPy in lectures.")
+            "Choose it in Run > Compiler and Python to use NumPy/SciPy in lectures.")
 
 
 class MathToolsMonitor:

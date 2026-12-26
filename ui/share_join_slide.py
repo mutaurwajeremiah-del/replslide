@@ -41,7 +41,7 @@ class JoinSlideWindow(QWidget):
         # Showing it must not steal the keyboard from the laptop window the lecturer types in.
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setObjectName("shareJoinSlide")
-        self.setAccessibleName("Classroom Share join slide")
+        self.setAccessibleName("Join slide")
         self.setWindowTitle("Join this class")
         self._follow: Optional[QWidget] = None
         self._disc_color = "transparent"

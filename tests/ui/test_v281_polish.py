@@ -112,7 +112,7 @@ def test_new_project_starts_with_a_free_name_and_fits_its_window(app, tmp_path) 
 
 
 def test_the_licences_page_is_formatted_not_raw_markdown(app) -> None:
-    from ui.dialogs.system_dialogs import AboutLicensesDialog
+    from ui.dialogs.help_dialogs import AboutLicensesDialog
 
     dlg = AboutLicensesDialog("9.9.9", "# Notices\n\n**Package:** `PySide6`\n")
     text = dlg.lic_box.toPlainText()
@@ -123,13 +123,13 @@ def test_the_licences_page_is_formatted_not_raw_markdown(app) -> None:
 
 def test_secondary_buttons_are_not_the_default_button(teacher_win) -> None:
     """Qt makes a dialog's first button the default: Enter in Settings pressed "Reset", and
-    "Look Again" was a bright blue bar across the whole window."""
+    "Look again" was a bright blue bar across the whole window."""
     from ui.language_services_ui import LanguageServicesDialog
 
     dlg = LanguageServicesDialog(teacher_win.controller, teacher_win)
     dlg.show()
     _pump()
-    look = next(b for b in dlg.findChildren(QPushButton) if b.text() == "Look Again")
+    look = next(b for b in dlg.findChildren(QPushButton) if b.text() == "Look again")
     assert not look.isDefault() and not look.autoDefault()
     assert look.width() < dlg.width() // 2
     dlg.close()
@@ -164,20 +164,6 @@ def test_icon_and_text_have_room_between_them(teacher_win) -> None:
     under = next(x for x in teacher_win.ribbon_chrome.pages["home"].findChildren(QToolButton)
                  if x.property("display") == "large")
     assert under.iconSize().width() == under.iconSize().height(), "icons above their text stay centred"
-
-
-def test_narrow_table_columns_can_be_narrow(teacher_win) -> None:
-    """Qt's smallest column is as wide as the font's widest letter (180 px in ours)."""
-    from ui.dialogs.system_dialogs import HelpShortcutsDialog
-
-    dlg = HelpShortcutsDialog({}, teacher_win)
-    dlg.show()
-    _pump()
-    assert dlg.table.horizontalHeader().minimumSectionSize() <= 60
-    heads = [dlg.table.horizontalHeaderItem(c).text() for c in range(dlg.table.columnCount())]
-    assert "Enabled When" not in heads and dlg.table.verticalHeader().isHidden()
-    dlg.close()
-    dlg.deleteLater()
 
 
 def test_the_search_box_drops_its_key_before_its_word(teacher_win) -> None:

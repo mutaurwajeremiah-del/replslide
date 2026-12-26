@@ -193,8 +193,6 @@ def test_complexity_studio_inconclusive_failure_baseline_and_test_n10(app) -> No
         test_run=lambda paths, data, cb: (called_test.append((list(paths), data)), cb([(paths[0], "42", "", 0)])),
     )
     dlg.show()
-    # 2-column splitter & generous >=80% screen size
-    assert dlg.body_split.count() == 2 and dlg.right_split.count() == 2
     dlg.show_result(res)
     # Row 0: Inconclusive rule — no O(...) or %; Apply larger N visible and updates spin_to
     assert dlg.table.item(0, 1).text() == "Inconclusive"

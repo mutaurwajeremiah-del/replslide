@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QFontMetrics, QGuiApplication, QPainter
@@ -56,8 +57,19 @@ def label(text: str, parent: QWidget, name: str = "softText", *, wrap: bool = Fa
     lbl.setTextFormat(Qt.TextFormat.PlainText)  # what a model says is never read as markup
     lbl.setText(text)
     lbl.setObjectName(name)
+    lbl.setTextFormat(Qt.TextFormat.PlainText)
     lbl.setWordWrap(wrap)
     return lbl
+
+
+def on_this_computer(host: str) -> bool:
+    """The address ("name:port") is this computer, so nothing leaves it."""
+    bare = host.count(":") > 1 and not host.startswith("[")  # an IPv6 address by itself
+    try:
+        name = urlsplit(f"//[{host}]" if bare else f"//{host}").hostname
+    except ValueError:
+        return False
+    return name in ("localhost", "127.0.0.1", "::1")
 
 
 def day_words(day: date, today: date) -> str:

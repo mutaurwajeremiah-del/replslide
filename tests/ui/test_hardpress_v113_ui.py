@@ -166,7 +166,7 @@ def test_hpb002_read_only_project_file_opens_read_only_with_a_reason(teacher_win
         assert projects.read_only is True
         assert "project.pw.json" in (projects.view_state().read_only_reason or "")
         assert w.pages.currentIndex() == 1
-        assert not any("Cannot Open Project" in s for s in w._seen), w._seen
+        assert not any("can't be opened" in s for s in w._seen), w._seen
     finally:
         os.chmod(manifest, stat.S_IWRITE | stat.S_IREAD)
 

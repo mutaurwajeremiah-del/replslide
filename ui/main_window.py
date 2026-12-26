@@ -8,6 +8,7 @@ import shiboken6
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -239,6 +240,9 @@ def qt_event_to_chord(event: QKeyEvent) -> Optional[KeyChord]:
         return None
 
 
+_SHORTCUT_KEYS = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier
+
+
 def _reserve_button_label_widths(buttons) -> None:
     """Give dialog buttons their label width plus 16 px of padding per side."""
     for button in buttons:
@@ -294,6 +298,7 @@ class MainWindow(QMainWindow):
         self._projector_theme = "light"
         self._saved_h_sizes: Optional[list[int]] = None
         self._held_view: Optional[tuple[FocusZone, WorkbenchMode]] = None  # what Follow me keeps showing
+        self._blank_over = False  # "Blank" covers a view that is not the slides; that view comes back after it
         self._focus_zone = FocusZone.WORKBENCH
         self._actions: dict[str, QAction] = {}
         self._find_in_project_dlg: Optional[FindInProjectDialog] = None
@@ -524,7 +529,7 @@ class MainWindow(QMainWindow):
 
         if self.controller.safe_mode:
             self.lbl_top_banner.setText(
-                "Safe Mode active — PowerPoint COM automation and classroom extensions are disabled for this session."
+                "Safe mode: PowerPoint and extensions stay off until you start the app normally."
             )
             self.top_mode_banner.show()
 
@@ -1070,9 +1075,9 @@ class MainWindow(QMainWindow):
             act.triggered.connect(lambda _checked=False, cid=spec.id: self.execute_command(cid))
             self._actions[spec.id] = act
 
-        # The existing "Move Active File to Recycle Bin" action (File dropdown, danger section).
+        # The existing "Move this file to the Recycle Bin" action (File dropdown, danger section).
         if not hasattr(self, "_act_trash_file"):
-            self._act_trash_file = QAction("Move Active File to Recycle Bin", self)
+            self._act_trash_file = QAction("Move this file to the Recycle Bin", self)
             self._act_trash_file.triggered.connect(self._move_active_file_to_trash)
         if hasattr(self, "ribbon_chrome"):
             self.ribbon_chrome.set_shortcuts(self._command_shortcuts())
@@ -1108,7 +1113,7 @@ class MainWindow(QMainWindow):
 
         self.lbl_caret = QLabel("Line 1, column 1", sb)
         self.lbl_caret.setAccessibleName("Cursor line and column")
-        self.lbl_caret.setToolTip("Click to Go to Line (Ctrl+G)")
+        self.lbl_caret.setToolTip("Click to go to a line (Ctrl+G)")
         self.lbl_caret.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_caret.mousePressEvent = lambda _e: self.execute_command("edit.goto_line")  # type: ignore[method-assign]
         sb.addPermanentWidget(self.lbl_caret)
@@ -1348,11 +1353,11 @@ class MainWindow(QMainWindow):
         self.workbench.set_mode(WorkbenchMode.NOTES)
         st = self.controller.presentation.view_state()
         sources = {
-            "file": ("Open Picture…", self._pick_formula_picture),
-            "image": ("Image Mode Picture", lambda: QImage(str(self.workbench.current_image_path() or ""))
+            "file": ("Open picture", self._pick_formula_picture),
+            "image": ("Picture in the Image view", lambda: QImage(str(self.workbench.current_image_path() or ""))
                       if hasattr(self.workbench, "current_image_path") else QImage()),
             "paste": ("Paste", lambda: QApplication.clipboard().image()),
-            "slide": ("Current Slide Picture", lambda: QImage(st.current_still_path or "")),
+            "slide": ("This slide's picture", lambda: QImage(st.current_still_path or "")),
         }
         dlg = FormulaImportDialog(
             self.controller.formula_import, self, sources=sources,
@@ -1370,7 +1375,7 @@ class MainWindow(QMainWindow):
         return dlg
 
     def _pick_formula_picture(self) -> QImage:
-        path, _ = QFileDialog.getOpenFileName(self, "Formula Picture", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
+        path, _ = QFileDialog.getOpenFileName(self, "Open a picture of a formula", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
         return QImage(path) if path else QImage()
 
     def insert_equation_text(self, text: str) -> None:
@@ -1854,6 +1859,9 @@ class MainWindow(QMainWindow):
         self._refresh_light(state)
         if self._present_when_ready is not None:
             self._present_if_ready()
+        if self._blank_over and state.blank is BlankKind.NONE:  # lifted by the bar, a key or the clicker, or the show ended
+            self._blank_over = False
+            self._refresh_projector_layout()
         running = state.session_state is SessionState.RUNNING
         was_running = getattr(self, "_show_was_running", False)
         self._show_was_running = running
@@ -2101,7 +2109,7 @@ class MainWindow(QMainWindow):
         if etype != QEvent.Type.KeyPress and etype != QEvent.Type.MouseButtonPress:
             return False
         if self._held_view is not None and isinstance(watched, QWidget):
-            if etype == QEvent.Type.MouseButtonPress or event.text().strip():
+            if etype == QEvent.Type.MouseButtonPress or (event.text().strip() and not event.modifiers() & _SHORTCUT_KEYS):
                 self._follow_again(watched)
         if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_routed_keypress(event):
@@ -2461,9 +2469,9 @@ class MainWindow(QMainWindow):
         # Resizing every widget takes a moment: say so first and show a busy cursor, so the
         # press never looks ignored.
         if self._projector_active:
-            self.toast.show_toast("Projector Preset ON — high-visibility classroom sizing enabled.")
+            self.toast.show_toast("Classroom sizing is on: larger text and buttons.")
         else:
-            self.toast.show_toast("Projector Preset OFF — restored personal workspace sizing.")
+            self.toast.show_toast("Classroom sizing is off.")
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
@@ -2698,6 +2706,7 @@ class MainWindow(QMainWindow):
 
     def _set_projector_source(self, key: str) -> None:
         self._held_view = None
+        self._blank_over = False
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
         # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
@@ -2723,8 +2732,18 @@ class MainWindow(QMainWindow):
             else:
                 self.polls_ui.start()
 
+    def blank_over_this_view(self) -> None:
+        """Only the slides can go blank, so they take the place of the chosen view until the blank is
+        lifted. The choice itself stays saved."""
+        self._held_view = None
+        self._blank_over = True
+        self._refresh_projector_layout()
+
+    def students_see_choice(self) -> str:
+        return "slides" if self._blank_over else normalize_source(self.controller.settings.get("display.projector_source"))
+
     def _refresh_projector_layout(self, *_args) -> None:
-        chosen = normalize_source(self.controller.settings.get("display.projector_source"))
+        chosen = self.students_see_choice()
         zone, mode = self._held_view or (self._focus_zone, self.workbench.mode)
         layout = resolve_layout(
             chosen,
@@ -2857,6 +2876,7 @@ class MainWindow(QMainWindow):
 
     def _exit_stage_mode(self) -> None:
         self._projector_for_show = False
+        self._held_view = None
         if self.stage_mode_window.isVisible():
             self._unpin_show()
             self.stage_mode_window.close()
@@ -3058,13 +3078,13 @@ class MainWindow(QMainWindow):
         try:
             restored = restore_missing_samples(self.controller, self._samples_dir())
         except (OSError, AppError) as exc:
-            QMessageBox.warning(self, "Restore Sample Projects", f"The samples could not be restored: {exc}")
+            QMessageBox.warning(self, "Restore the sample lessons", f"The samples could not be restored: {exc}")
             return
         self._refresh_home_data()
         if restored:
             self.toast.show_toast(f"Restored {len(restored)} sample project(s). Your own projects were not touched.")
         else:
-            self.toast.show_toast("All 3 sample projects are already there. Nothing was changed.")
+            self.toast.show_toast("All 3 sample lessons are already there. Nothing was changed.")
 
     def _show_template_gallery(self) -> None:
         if self.controller.projects.root is not None and self.pages.currentIndex() != 0:
@@ -3152,7 +3172,7 @@ class MainWindow(QMainWindow):
                             self,
                             "Reference Not Attached",
                             f"The reference file '{dlg.reference_path}' could not be found, so it "
-                            "was not attached. Use File → Attach → Reference… to add it later.",
+                            "was not attached. Use File > Attach > Finished code to add it later.",
                         )
                 self._post_open_ui_sync(res.recovery)
         finally:
@@ -3203,7 +3223,7 @@ class MainWindow(QMainWindow):
             self._post_open_ui_sync(res.recovery)
         except AppError as exc:
             self.controller.record_error_code(exc.info.code)
-            QMessageBox.warning(self, "Cannot Open Project", exc.info.safe_message)
+            QMessageBox.warning(self, "This project can't be opened", exc.info.safe_message)
 
     def _open_sample_project(self) -> None:
         if not self._leave_current_project():
@@ -3212,7 +3232,7 @@ class MainWindow(QMainWindow):
             res = self.controller.create_or_open_sample_project()
         except AppError as exc:  # its project.pw.json was damaged (an edit, a OneDrive conflict)
             self.controller.record_error_code(exc.info.code)
-            QMessageBox.warning(self, "Cannot Open Project", exc.info.safe_message)
+            QMessageBox.warning(self, "This project can't be opened", exc.info.safe_message)
             return
         self._post_open_ui_sync(res.recovery)
         self.toast.show_toast("Loaded Sample Project: Sorting Algorithms Lesson.")
@@ -3237,14 +3257,19 @@ class MainWindow(QMainWindow):
         self._open_recent_path(path_str)
         root = self.controller.projects.root
         if self.pages.currentIndex() == 1 and root is not None and Path(path_str).resolve() == root.resolve():
-            self._present_when_ready = root
+            self._wait_to_present(root)
             self._present_if_ready()
 
+    def _wait_to_present(self, root: Optional[Path]) -> None:
+        self._present_when_ready = root
+        self._present_until = time.monotonic() + 60  # PowerPoint can be slow to start
+
     def _present_if_ready(self) -> None:
-        if self.controller.projects.root != self._present_when_ready:
-            self._present_when_ready = None  # another lesson was opened meanwhile
-            return
         state = self.controller.presentation.view_state()
+        if (self.controller.projects.root != self._present_when_ready  # another lesson was opened meanwhile
+                or state.session_state is SessionState.ERROR or time.monotonic() > self._present_until):
+            self._present_when_ready = None  # a show must never start by itself later on
+            return
         if state.session_state is SessionState.READY and state.slide_count > 0:
             self._present_when_ready = None
             # After this event, so the lesson has gone back to its last slide first.
@@ -3360,7 +3385,7 @@ class MainWindow(QMainWindow):
         if dest:
             count = self.controller.export_project_zip(Path(dest))
             root = self.controller.projects.root
-            left_out = " Student code was left out." if root is not None and (root / "submissions").is_dir() else ""
+            left_out = " Student work was left out." if root is not None and (root / "submissions").is_dir() else ""
             self.toast.show_toast(f"Exported {count} project files to {Path(dest).name}.{left_out}")
 
     def _import_project_archive(self) -> None:
@@ -3478,6 +3503,12 @@ class MainWindow(QMainWindow):
     def _on_settings_action(self, key: str) -> None:
         if key == "appearance.projector_preset":
             self._toggle_projector_preset()
+        elif key == "ai_studio.picture_keys":
+            from ui.dialogs.ai_studio_extras import PictureKeysDialog
+
+            dlg = PictureKeysDialog(self.controller.ai_studio, getattr(self, "_settings_dlg", None) or self)
+            dlg.exec()
+            dlg.deleteLater()
         elif key == "advanced.copy_diagnostic_report":
             self._open_diagnostic_report_dialog()
         elif key == "advanced.show_first_run_notices_again":
@@ -3939,10 +3970,14 @@ class MainWindow(QMainWindow):
     def _open_help_dialog(self) -> None:
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
         dlg = HelpShortcutsDialog(overrides, self)
+        change: list[bool] = []
+        dlg.change_requested.connect(lambda: change.append(True))
         try:
             dlg.exec()
         finally:
             dlg.deleteLater()
+        if change:
+            self._open_shortcut_editor()
 
     def _reload_shortcuts_from_settings(self) -> None:  # v2x-neon:
         self._build_menus()  # v2x-neon:
@@ -3958,6 +3993,7 @@ class MainWindow(QMainWindow):
 
     def _open_about_dialog(self) -> None:
         dlg = AboutLicensesDialog(APP_VERSION, self._third_party_notices, self)
+        dlg.updates_requested.connect(lambda: self.execute_command("help.check_updates"))
         try:
             dlg.exec()
         finally:
@@ -4106,7 +4142,7 @@ class MainWindow(QMainWindow):
             return
         n, ok = QInputDialog.getInt(
             self,
-            "Go to Slide",
+            "Go to slide",
             f"Slide number (1–{st.slide_count}):",
             max(1, st.slide_index),
             1,
@@ -4184,9 +4220,9 @@ class MainWindow(QMainWindow):
     def _on_tab_moves_focus_changed(self, on: bool) -> None:
         self.controller._tab_moves_focus = on
         self.toast.show_toast(
-            "Tab Moves Focus ON (Ctrl+M to return Tab to code editing)."
+            "Tab now moves between controls. Ctrl+M gives Tab back to the code."
             if on
-            else "Tab Moves Focus OFF — Tab inserts indentation / accepts suggestions."
+            else "Tab writes in the code again."
         )
         self._refresh_enablement()
 

@@ -47,11 +47,11 @@ class PaceAlong(QObject):
             return False
         refs = self._w.controller.reference_sources()
         if not refs:
-            self._w.toast.show_toast("Pace-Along types your prepared answer for you. Attach the finished file first: File → Attach → Reference…")
+            self._w.toast.show_toast("This types your prepared answer for you. Attach the finished file first: File > Attach > Finished code")
             return False
         nxt = next_statement(ed.toPlainText(), ed.textCursor().position(), refs)
         if nxt is None:
-            self._w.toast.show_toast("Pace-Along: couldn't find where you are in the reference.")
+            self._w.toast.show_toast("Couldn't find where you are in the finished code.")
             return False
         if not self._mode_hooked:
             self._w.workbench.mode_changed.connect(lambda *_a: self.stop())

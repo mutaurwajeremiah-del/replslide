@@ -71,7 +71,7 @@ class ClipExportService:
         if path:
             return True, path
         return False, ("ffmpeg was not found. Install it (for example with  winget install Gyan.FFmpeg) "
-                       "or set its path in Settings → Clip Studio. It is not bundled with the app.")
+                       "or set its path in Settings > Clip Studio. It is not bundled with the app.")
 
     def voice_status(self) -> tuple:
         return self._voice_factory().available()
