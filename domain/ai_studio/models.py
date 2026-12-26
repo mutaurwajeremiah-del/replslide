@@ -205,6 +205,16 @@ def looks_like_api_key(text: str) -> bool:
     return len(t) >= 32 and not re.search(r"[-./:]", t) and bool(re.search(r"\d", t)) and bool(re.search(r"[A-Za-z]", t))
 
 
+#: The teacher's own words for each choice, and the setting each one takes the place of.
+OWN_WORDS = ("level_note", "approach_note", "style_note", "depth_note", "tone_note", "activity_note")
+OWN_WORDS_MAX = 160
+
+
+def tidy_words(text: str) -> str:
+    """One short line, so own words can never look like another part of the request."""
+    return " ".join(str(text or "").split())[:OWN_WORDS_MAX].strip()
+
+
 @dataclass
 class StudioSettings:
     audience: str = "First-year university students"
@@ -219,6 +229,13 @@ class StudioSettings:
     interactivity_level: str = "high"
     #: auto | academic_lecture | technical | product | research | tutorial | workshop | demonstration | concise_reference
     presentation_style: str = "auto"
+    # Own words written under "Custom"; the listed choice next to each stays as the nearest one.
+    level_note: str = ""
+    approach_note: str = ""
+    style_note: str = ""
+    depth_note: str = ""
+    tone_note: str = ""
+    activity_note: str = ""
     output_artifacts: List[str] = field(
         default_factory=lambda: [
             "deck",
@@ -256,6 +273,7 @@ class StudioSettings:
                 "teaching_mode": self.teaching_mode.value,
                 "interactivity_level": self.interactivity_level,
                 "presentation_style": self.presentation_style,
+                **{name: getattr(self, name) for name in OWN_WORDS},
                 "output_artifacts": list(self.output_artifacts),
                 "require_citations": bool(self.require_citations),
                 "provider_id": self.provider_id,
@@ -273,6 +291,7 @@ class StudioSettings:
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "StudioSettings":
         known = {
+            *OWN_WORDS,
             "audience",
             "subject",
             "learner_band",
@@ -321,6 +340,7 @@ class StudioSettings:
             teaching_mode=mode,
             interactivity_level=str(raw.get("interactivity_level", "high")),
             presentation_style=str(raw.get("presentation_style", "auto")),
+            **{name: str(raw.get(name) or "") for name in OWN_WORDS},
             output_artifacts=out_arts,
             require_citations=bool(raw.get("require_citations", True)),
             provider_id=str(raw.get("provider_id", "local_offline")),

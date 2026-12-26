@@ -619,14 +619,10 @@ def test_ai_studio_page_shimmer_and_bottom_panel_toggle_motion(app, tmp_path: Pa
     # AIStudioPage uses ShimmerLabel
     from ui.ai_studio_page import AIStudioPage
 
-    from unittest.mock import MagicMock
+    from application.ai_studio.service import AIStudioService
 
-    svc = MagicMock()
-    svc.state.chats = []
-    svc.state.extra = {}
-    svc.state.built_files = {}
-    svc.state.plan = None
-    svc.state.validation = None
+    svc = AIStudioService()
+    svc.bind_project(tmp_path)
     page = AIStudioPage(svc)
     _track(page)
     assert isinstance(page.lbl_status, motion.ShimmerLabel)

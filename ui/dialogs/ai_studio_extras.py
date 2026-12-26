@@ -14,9 +14,7 @@ from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QFileDialog,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -35,6 +33,7 @@ from application.ai_studio.consent import ConsentToken
 from domain.ai_studio.models import IMAGE_FALLBACKS, IMAGE_PROVIDERS
 from application.ai_studio.service import SOURCE_SERVICES
 from ui.labels import ai_studio as ai_labels
+from ui.widgets.dialog_shell import DialogShell
 
 YOUTUBE_SEARCH = "https://www.youtube.com/results?search_query="
 
@@ -63,45 +62,55 @@ def _narrow_combo(box: QComboBox, chars: int = 18) -> None:
     box.currentTextChanged.connect(box.setToolTip)
 
 
-class PictureKeysDialog(QDialog):
+class PictureKeysDialog(DialogShell):
     """Save the picture services' keys to Windows Credential Manager. A saved key is never shown
-    back: the boxes stay empty and say 'saved'; typing in a box replaces that key."""
+    back: the boxes stay empty and say "Saved"; typing in a box replaces that key."""
 
     def __init__(self, service, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
+        super().__init__("Picture keys", "For free AI pictures. Keys are kept in Windows Credential Manager.", parent=parent)
         from application.ai_studio.service import PICTURE_SECRET_NAMES
 
-        self.setWindowTitle("Picture keys")
         self._service = service
+        self.setFixedWidth(520)
         account, token, pollinations = PICTURE_SECRET_NAMES
-        lay = QVBoxLayout(self)
-        help_lbl = QLabel(CLOUDFLARE_HELP + "\n\nPollinations works without a key for now; a key from enter.pollinations.ai is optional.", self)
-        help_lbl.setWordWrap(True)
-        lay.addWidget(help_lbl)
-        self.setMinimumWidth(560)
-        form = QFormLayout()
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         self.fields: dict = {}
-        for name, label, secret in (
-            (account, "Cloudflare account ID:", False),
-            (token, "Cloudflare API token:", True),
-            (pollinations, "Pollinations key (optional):", True),
+        any_saved = False
+        for name, text, secret, help_line in (
+            (account, "Cloudflare account ID", False, ""),
+            (token, "Cloudflare API token", True, "Find both at dash.cloudflare.com, under Workers AI, Use REST API."),
+            (pollinations, "Pollinations key (optional)", True, ""),
         ):
+            saved = service.has_picture_secret(name)
+            any_saved = any_saved or saved
             ed = QLineEdit(self)
             if secret:
                 ed.setEchoMode(QLineEdit.EchoMode.Password)
-            ed.setPlaceholderText("saved (type to replace)" if service.has_picture_secret(name) else "not saved")
-            ed.setAccessibleName(label.rstrip(":"))
-            form.addRow(label, ed)
+            ed.setPlaceholderText("Saved. Type to replace it" if saved else "Not saved")
+            ed.setAccessibleName(text)
+            ed.setAccessibleDescription(help_line)
+            group = QVBoxLayout()
+            group.setSpacing(6)
+            lbl = QLabel(text, self)
+            lbl.setObjectName("softText")
+            group.addWidget(lbl)
+            group.addWidget(ed)
+            if help_line:
+                more = QLabel(help_line, self)
+                more.setObjectName("rowLine")
+                more.setToolTip(CLOUDFLARE_HELP)
+                group.addWidget(more)
+            self.body.addLayout(group)
             self.fields[name] = ed
-        lay.addLayout(form)
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, self)
-        self.btn_remove_all = buttons.addButton("Remove All Picture Keys", QDialogButtonBox.ButtonRole.DestructiveRole)
-        buttons.accepted.connect(self._save)
-        buttons.rejected.connect(self.reject)
+        self.btn_remove_all = self.add_button("Remove all keys", "dangerButton")
+        self.btn_remove_all.setEnabled(any_saved)
+        self.buttons.addStretch(1)
+        self.btn_cancel = self.add_button("Cancel", "ghostButton")
+        self.btn_save = self.add_button("Save", "primaryButton")
+        self.btn_save.clicked.connect(self._save)
+        self.btn_cancel.clicked.connect(self.reject)
         self.btn_remove_all.clicked.connect(self._remove_all)
-        lay.addWidget(buttons)
         self.result_text = ""
+        self.fit_height()
 
     def _save(self) -> None:
         saved = []
@@ -660,6 +669,19 @@ class AIStudioExtrasMixin:
             self._draw_picture(req, text, alt)
 
     # -- onboarding -----------------------------------------------------------------------------
+
+    def guide_class(self) -> str:
+        return self.ed_audience.text()
+
+    def set_guide_class(self, text: str) -> None:
+        self.ed_audience.setText(text)
+
+    def guide_web_account(self) -> None:
+        self.show_tab("Free Account")
+
+    def guide_build(self, words: str) -> None:
+        self.prompt_edit.setPlainText(words)
+        self._run_full_build()
 
     def open_onboarding(self, *, exec_dialog: bool = True):
         from ui.dialogs.ai_studio_onboarding import AIStudioOnboarding

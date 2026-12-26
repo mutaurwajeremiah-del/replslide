@@ -56,14 +56,14 @@ def test_picture_keys_window_saves_without_showing_keys(tmp_path: Path) -> None:
     svc, dlg = _dialog(tmp_path)
     try:
         keys = PictureKeysDialog(svc, dlg)
-        assert keys.fields[CLOUDFLARE_TOKEN_KEY].placeholderText() == "not saved"
+        assert keys.fields[CLOUDFLARE_TOKEN_KEY].placeholderText() == "Not saved"
         keys.fields[CLOUDFLARE_ACCOUNT_KEY].setText("0123456789abcdef0123456789abcdef")
         keys.fields[CLOUDFLARE_TOKEN_KEY].setText("cf-token")
         keys._save()
         assert keys.result() == QDialog.DialogCode.Accepted and "cloudflare_api_token" in keys.result_text
         assert svc._secrets.get_secret(CLOUDFLARE_TOKEN_KEY) == "cf-token"
         again = PictureKeysDialog(svc, dlg)
-        assert again.fields[CLOUDFLARE_TOKEN_KEY].text() == "" and "saved" in again.fields[CLOUDFLARE_TOKEN_KEY].placeholderText()
+        assert again.fields[CLOUDFLARE_TOKEN_KEY].text() == "" and "Saved" in again.fields[CLOUDFLARE_TOKEN_KEY].placeholderText()
         again._remove_all()
         assert svc._secrets.get_secret(CLOUDFLARE_TOKEN_KEY) is None
     finally:

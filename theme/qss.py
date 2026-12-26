@@ -646,31 +646,67 @@ QToolButton#ribbonDisplayChevron:hover {{ background: {hover_bg}; }}
 QLabel#runToolchainStatus {{ color: {c('text-muted')}; font-size: {caption}px; }}
 
 /* ---------- v2.0 AI Studio centered hero & mode pill ---------- */
-QLabel#aiHeroHeading {{
-    font-size: 28px; font-weight: 700; color: {c('text')};
-}}
-QFrame#aiHeroComposer {{
-    background: {c('surface')}; border: 1px solid {c('border')}; border-radius: 22px;
-}}
+QLabel#aiHeroHeading {{ font-size: 34px; font-weight: 600; color: {c('text')}; }}
+QFrame#aiHeroComposer {{ background: {c('surface')}; border: 1px solid {c('border')}; border-radius: 24px; }}
 QFrame#aiHeroComposer QPlainTextEdit {{
-    background: transparent; border: none; padding: 6px 4px; color: {c('text')}; font-size: {body}px;
+    background: transparent; border: none; padding: 2px 4px; color: {c('text')}; font-size: 14px;
 }}
 QFrame#aiHeroComposer QPlainTextEdit:focus {{ border: none; }}
-QFrame#aiModePill {{
-    background: {c('surface-sunken')}; border: none; border-radius: {r + 2}px;
-}}
+QFrame#aiModePill {{ background: {c('surface-sunken')}; border: none; border-radius: 18px; }}
 QFrame#aiModePill QPushButton {{
-    background: transparent; border: 1px solid transparent; padding: 0 14px; color: {c('text-muted')};
+    background: transparent; border: 1px solid transparent; border-radius: 15px; min-height: 28px; max-height: 28px;
+    padding: 0 14px; color: {c('text-muted')};
 }}
 QFrame#aiModePill QPushButton:hover {{ color: {c('text')}; background: {hover_bg}; }}
-QFrame#aiModePill QPushButton:checked {{
-    background: {selected_bg}; color: {c('text')};
-}}
+QFrame#aiModePill QPushButton:checked {{ background: {selected_bg}; color: {c('text')}; }}
 QPushButton#aiPromptRow {{
-    background: transparent; border: 1px solid transparent; border-radius: {r}px; padding: 0 14px;
-    text-align: left; color: {c('text')}; font-size: {body}px;
+    background: {c('surface')}; border: 1px solid transparent; border-radius: 18px; min-height: 44px; padding: 0 16px;
+    text-align: left; color: {c('text')}; font-size: {body}px; font-weight: 500;
 }}
 QPushButton#aiPromptRow:hover {{ background: {hover_bg}; }}
+QDialog QPushButton#plainButton:default {{ color: {c('text')}; background: {c('surface-elevated')}; border: 1px solid transparent; }}
+QFrame#studioPopover QPushButton#plainButton, QFrame#studioPopover QToolButton#quickPick {{ background: {c('surface')}; }}
+QFrame#studioPopover QPushButton#plainButton:hover, QFrame#studioPopover QToolButton#quickPick:hover {{ background: {hover_bg}; }}
+QPushButton#roundPlus, QPushButton#roundSend {{
+    min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0; border-radius: 16px;
+}}
+QFrame#aiHeroComposer QPushButton#roundPlus {{ background: {c('surface-elevated')}; }}
+QFrame#aiHeroComposer QPushButton#roundPlus:hover {{ background: {active_bg}; }}
+QPushButton#roundSend {{ min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px; border-radius: 17px; background: {c('accent')}; }}
+QPushButton#roundSend:hover {{ background: {c('accent-hover')}; }}
+QPushButton#roundSend:disabled {{ background: {c('surface-elevated')}; }}
+QPushButton#wherePill {{ background: transparent; color: {c('attention')}; padding: 0 10px; font-size: {sub}px; }}
+QPushButton#wherePill[safe="true"] {{ color: {c('success')}; }}
+QPushButton#wherePill:hover {{ background: {hover_bg}; }}
+QFrame#studioPane, QWidget#studioPane {{ background: {c('bg')}; border: none; border-radius: 20px; }}
+QFrame#studioCard {{ background: {c('surface')}; border: none; border-radius: 20px; }}
+QLabel#cardTitle {{ color: {c('text')}; font-size: 14px; font-weight: 600; }}
+QLabel#bodyText {{ color: {c('text')}; font-size: {body}px; }}
+QLabel#lessonBubble {{ color: {c('text')}; background: {c('accent-subtle')}; border-radius: 18px; padding: 10px 16px; font-size: {body}px; }}
+QLabel#softText {{ color: {c('text-muted')}; font-size: {body}px; }}
+QScrollArea#cardScroll {{ background: {c('surface')}; border: none; border-radius: {rl}px; }}
+QScrollArea#cardScroll > QWidget, QScrollArea#cardScroll > QWidget > QWidget {{ background: transparent; }}
+QLabel#skillChip {{ color: {c('text')}; background: {c('surface-elevated')}; border-radius: 11px; padding: 0 11px; min-height: 24px; max-height: 24px; font-size: {body}px; font-weight: 500; }}
+QLabel#attentionLine {{ color: {c('attention')}; font-size: {body}px; }}
+QLabel#stepNumber {{ color: {c('text')}; background: {c('surface-elevated')}; border-radius: 13px; font-size: 12px; font-weight: 600; }}
+QPlainTextEdit#studioText {{
+    color: {c('text')}; background: {c('surface-sunken')}; border: 1px solid transparent; border-radius: 14px; padding: 8px 10px;
+}}
+QPlainTextEdit#studioText:focus {{ border-color: {c('accent')}; }}
+QListWidget#studioList {{ background: transparent; border: none; outline: 0; padding: 0; }}
+QComboBox#choicePill {{
+    min-height: 28px; max-height: 28px; border-radius: 15px; padding: 0 2px 0 12px; background: transparent; font-weight: 500;
+}}
+QComboBox#choicePill::drop-down {{ width: 24px; }}
+QComboBox#choicePill:hover, QComboBox#choicePill[open="true"] {{ background: {hover_bg}; border-color: transparent; }}
+QComboBox#choicePill:focus {{ padding: 0 1px 0 11px; }}
+QFrame#choiceCustom {{ background: {c('surface-elevated')}; border: none; border-radius: 16px; }}
+QToolButton#quickPick {{
+    min-height: 26px; max-height: 26px; padding: 0 9px; border: 1px solid transparent; border-radius: 14px;
+    background: {c('surface-elevated')}; color: {c('text')}; font-size: 12px;
+}}
+QToolButton#quickPick:hover {{ background: {hover_bg}; }}
+QFrame#studioPopover QToolButton#quickPick:checked {{ background: {active_bg}; }}
 
 /* ---------- Keyboard focus rings (override widget-specific border rules) ---------- */
 QPushButton:focus, QPushButton:focus:hover,

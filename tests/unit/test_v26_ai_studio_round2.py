@@ -105,8 +105,8 @@ def test_ai_studio_labels_and_no_collisions() -> None:
     assert ai_labels.LESSONS_HEADING == "Lessons"
     assert ai_labels.NEW_LESSON_LABEL == "New lesson"
     assert ai_labels.BADGE_STRUCTURE_CHECKED == "Structure checked"
-    assert ai_labels.BADGE_CONTENT_NEEDS_REVIEW == "Content: needs your review"
-    assert ai_labels.BADGE_CONTENT_APPROVED == "Content: approved by you"
+    assert ai_labels.BADGE_CONTENT_NEEDS_REVIEW == "Content needs your review"
+    assert ai_labels.BADGE_CONTENT_APPROVED == "Content approved by you"
     assert set(ai_labels.MODE_DESCRIPTIONS.keys()) == {"build", "ask", "bridge"}
     assert all(bool(v.strip()) for v in ai_labels.MODE_DESCRIPTIONS.values())
     assert ai_labels.ai_studio_label_collisions() == []

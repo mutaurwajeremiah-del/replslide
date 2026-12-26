@@ -52,7 +52,7 @@ from application.math_ink_service import MathInkService
 from application.ai_studio.builders import export_diagram_to_whiteboard
 from application.ai_studio.service import AIStudioService
 from application.complexity_service import run_study, study_failure_reason
-from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode, looks_like_api_key
+from domain.ai_studio.models import OWN_WORDS, LearnerBand, StudioSettings, TeachingMode, looks_like_api_key
 from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
 from application.lesson_preview import LessonPreview, read_preview
@@ -2223,6 +2223,7 @@ class WorkspaceController:
             tone=str(self.settings.get("ai_studio.tone") or "clear_academic"),
             interactivity_level=str(self.settings.get("ai_studio.interactivity_level") or "high"),
             presentation_style=str(self.settings.get("ai_studio.presentation_style") or "auto"),
+            **{name: str(self.settings.get(f"ai_studio.{name}") or "") for name in OWN_WORDS},
             provider_id=str(self.settings.get("ai_studio.provider") or "local_offline"),
             model_id=model,
             endpoint=str(self.settings.get("ai_studio.endpoint") or ""),

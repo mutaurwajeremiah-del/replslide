@@ -157,6 +157,13 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("ai_studio.tone", "AI Studio", "Tone", "clear_academic", APP, "enum", choices=("clear_academic", "conversational", "formal", "energetic")),
     SettingSpec("ai_studio.interactivity_level", "AI Studio", "Interactivity", "high", APP, "enum", choices=("low", "medium", "high")),
     SettingSpec("ai_studio.presentation_style", "AI Studio", "Presentation style", "auto", APP, "enum", choices=("auto", "academic_lecture", "technical", "product", "research", "tutorial", "workshop", "demonstration", "concise_reference")),
+    # What the teacher wrote under "Custom" in AI Studio's menus; edited there, not in Settings.
+    SettingSpec("ai_studio.level_note", "AI Studio", "Own words for the level", "", APP, "str"),
+    SettingSpec("ai_studio.approach_note", "AI Studio", "Own words for the teaching approach", "", APP, "str"),
+    SettingSpec("ai_studio.style_note", "AI Studio", "Own words for the lesson style", "", APP, "str"),
+    SettingSpec("ai_studio.depth_note", "AI Studio", "Own words for the technical depth", "", APP, "str"),
+    SettingSpec("ai_studio.tone_note", "AI Studio", "Own words for the tone", "", APP, "str"),
+    SettingSpec("ai_studio.activity_note", "AI Studio", "Own words for the activity in class", "", APP, "str"),
     SettingSpec("ai_studio.math_ink_stage5_enabled", "AI Studio", "Enable Math Ink Stage 5 offline recogniser & geometry cleanup", True, APP, "bool"),
     SettingSpec("ai_studio.privacy_banner_dismissed", "AI Studio", "Dismissed AI Studio privacy banner", False, APP, "bool"),
     SettingSpec("ai_studio.onboarded", "AI Studio", "AI Studio setup guide already shown", False, APP, "bool"),

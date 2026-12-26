@@ -644,6 +644,7 @@ class MainWindow(QMainWindow):
             privacy_banner_dismissed=bool(self.controller.settings.get("ai_studio.privacy_banner_dismissed")),
             on_dismiss_privacy_banner=lambda: self.controller.settings.set("ai_studio.privacy_banner_dismissed", True),
             on_open_skills=lambda: self._open_skill_studio(),
+            light=self.slide_light,
             parent=self.pages,
         )
         self.ai_studio_page.back_requested.connect(self._leave_ai_studio_page)

@@ -25,6 +25,7 @@ from domain.ai_studio.models import (
     ResearchSource,
     StudioRequest,
     ValidationIssue,
+    tidy_words,
 )
 
 from application.ai_studio.skill_orchestrator import preference_lines
@@ -53,14 +54,16 @@ OUTLINE_SYSTEM_PROMPT = (
 def build_outline_user_prompt(request: StudioRequest, topic: str, intent: str, attachments: str = "") -> str:
     """The exact user message sent to a provider (shown verbatim in the consent dialog)."""
     s = request.settings
+    known = tidy_words(s.level_note)
+    level = f"level: {s.learner_band.value}" + (f"; in the teacher's words: {known}" if known else "")
     lines = (
         [
             f"Teacher request: {request.prompt.strip()}",
             f"Topic: {topic}",
             f"Intent: {intent}",
-            f"Audience: {s.audience} (level: {s.learner_band.value})",
+            f"Audience: {s.audience} ({level})",
             f"Duration: {int(s.duration_min)} minutes",
-            f"Teaching approach: {s.teaching_mode.value}",
+            f"Teaching approach: {tidy_words(s.approach_note) or s.teaching_mode.value}",
             f"Language: {s.language}",
             *preference_lines(s),
         ]
