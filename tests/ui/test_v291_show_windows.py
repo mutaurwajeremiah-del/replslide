@@ -130,7 +130,7 @@ def test_lecture_cues_are_rows_that_say_what_happens_and_when(cues) -> None:
     d, svc = cues
     assert isinstance(d, DialogShell) and d.list.count() == len(svc.rows()) == 3
     text = _words(d)
-    assert "A cue opens a file, line or view when its slide comes up." in text
+    assert "A cue is a reminder tied to a slide: it opens the file, line or view you planned for it." in text
     assert "Slide 2, step 2" in text and "Slide 4" in text
     first = d.list.itemWidget(d.list.item(0))
     assert first.lbl_title.text() == "Run main.c" and "Show the whiteboard" in text

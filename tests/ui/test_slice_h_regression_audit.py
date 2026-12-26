@@ -110,11 +110,11 @@ def test_main_window_chrome_panes_and_regressions(tmp_path: Path) -> None:
         _flush()
         assert w.pages.currentIndex() == 1
 
-        # 6. Status bar height 24-26 px, and it stays quiet during a live show (the show bar says it is live)
+        # 6. Status bar height 24-26 px, and it stays quiet during a live show (the show bar says so; test_v291_presenting)
         sb = w.statusBar()
         assert 24 <= sb.height() <= 28
         w._on_presentation_state(PresentationViewState(deck_name="d.pptx", session_state=SessionState.RUNNING))
-        assert not sb.property("presenting") and w.show_bar.isVisible()
+        assert not sb.property("presenting")
 
         # 7. MainWindowFocusTip never attaches to StageModeWindow
         w.stage_mode_window.show()

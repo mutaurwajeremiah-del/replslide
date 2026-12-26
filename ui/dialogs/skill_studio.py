@@ -159,9 +159,9 @@ class SkillStudioDialog(DialogShell):
         right = QWidget(split)
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.lbl_title = QLabel("", right)
-        self.lbl_title.setObjectName("sectionTitle")
-        rl.addWidget(self.lbl_title)
+        self.lbl_skill = QLabel("", right)
+        self.lbl_skill.setObjectName("sectionTitle")
+        rl.addWidget(self.lbl_skill)
         self.tabs = QTabWidget(right)
         rl.addWidget(self.tabs, 1)
 
@@ -396,7 +396,7 @@ class SkillStudioDialog(DialogShell):
         pkg = self._current_pkg()
         if pkg is None:
             return
-        self.lbl_title.setText(f"{pkg.name}  (v{pkg.manifest.version}, {_ORIGIN.get(pkg.origin, pkg.origin)})")
+        self.lbl_skill.setText(f"{pkg.name}  (v{pkg.manifest.version}, {_ORIGIN.get(pkg.origin, pkg.origin)})")
         self.txt_overview.setHtml(self._overview_html(pkg))
         self.ed_instructions.setPlainText(pkg.instructions)
         self.ed_manifest.setPlainText(json.dumps(pkg.manifest.to_dict(), indent=2, ensure_ascii=False))
