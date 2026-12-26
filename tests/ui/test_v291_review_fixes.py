@@ -248,3 +248,34 @@ def test_a_long_name_ends_in_dots_not_in_half_a_letter(themed) -> None:
     edge = [ink.pixelColor(ink.width() - 1, y) for y in range(ink.height())]
     assert len({c.name() for c in edge}) == 1, "no letter runs into the edge"
     row.close()
+
+
+# -- with the keyboard only ---------------------------------------------------------------------
+
+def test_new_keys_can_be_confirmed_without_the_mouse(app) -> None:
+    from ui.dialogs.settings_dialog import KeyCaptureDialog
+
+    dlg = KeyCaptureDialog("Run", "F5")
+    dlg.show()
+    QTest.keyClick(dlg, Qt.Key.Key_F7)
+    assert dlg.chord == "F7" and dlg.isVisible()
+    QTest.keyClick(dlg, Qt.Key.Key_Return)
+    assert dlg.result() == QDialog.DialogCode.Accepted and dlg.chord == "F7"
+    assert "Enter" in dlg.btn_use.toolTip()
+    dlg.deleteLater()
+
+
+def test_every_text_box_has_a_name_for_a_screen_reader(app, tmp_path) -> None:
+    from PySide6.QtGui import QAccessible
+    from PySide6.QtWidgets import QLineEdit
+
+    from application.equation_history import EquationHistoryService
+    from ui.equation_history import EquationHistoryDialog
+
+    svc = EquationHistoryService(lambda: tmp_path)
+    svc.record("typed", "x^{2}", display=False)
+    dlg = EquationHistoryDialog(svc, lambda: "", lambda _id: True)
+    for box in dlg.findChildren(QLineEdit):
+        said = QAccessible.queryAccessibleInterface(box).text(QAccessible.Text.Name)
+        assert said, box.text()
+    dlg.deleteLater()

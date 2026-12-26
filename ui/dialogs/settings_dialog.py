@@ -755,6 +755,7 @@ class KeyCaptureDialog(DialogShell):
         self.buttons.addStretch(1)
         self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
         self.btn_use = self.add_button("Use these keys", "primaryButton")
+        self.btn_use.setToolTip("Enter")
         self.btn_use.clicked.connect(self.accept)
         for button in self.findChildren(QPushButton) + [self.btn_close]:
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # every key belongs to the box
@@ -786,6 +787,9 @@ class KeyCaptureDialog(DialogShell):
             return
         if event.key() == Qt.Key.Key_Backspace and not event.modifiers():
             self._show_keys("")
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
+            self.accept()  # the buttons cannot be reached with Tab here
             return
         from ui.main_window import qt_event_to_chord  # lazy: avoids an import cycle
 
