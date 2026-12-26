@@ -19,6 +19,11 @@ FILE_CHAR_CAP = 12_000
 _TEXT = {"type": "string"}
 _NUMBER = {"type": "integer"}
 _LINES = {"type": "array", "items": {"type": "string"}}
+_REVEALS = {
+    "type": "array", "description": "For each wrong option, the misconception a learner who picks it has.",
+    "items": {"type": "object", "properties": {"option": {"type": "string"}, "reveals": {"type": "string"}},
+              "required": ["option", "reveals"], "additionalProperties": False},
+}
 
 
 def _spec(name: str, description: str, required: Sequence[str] = (), **properties: Any) -> dict:
@@ -40,7 +45,7 @@ TOOL_SPECS: List[dict] = [
     _spec("remove_slide", "Remove one slide.", ["number"], number=_NUMBER),
     _spec("move_slide", "Move a slide: number is its deck number now, to is the deck number it should have.", ["number", "to"], number=_NUMBER, to=_NUMBER),
     _spec("set_poll", "Add a multiple-choice question, or replace poll `number`.", ["question", "options", "correct_option"],
-          number=_NUMBER, question=_TEXT, options=_LINES, correct_option=_TEXT, explanation=_TEXT),
+          number=_NUMBER, question=_TEXT, options=_LINES, correct_option=_TEXT, explanation=_TEXT, distractor_tags=_REVEALS),
     _spec("remove_poll", "Remove one poll.", ["number"], number=_NUMBER),
     _spec("set_misconception", "Add a likely misconception, or replace number `number`.", ["misconception"],
           number=_NUMBER, misconception=_TEXT, probe_prompt=_TEXT, counterexample=_TEXT, repair_explanation=_TEXT),
@@ -221,7 +226,9 @@ class LessonWorkspace:
             new["id"] = f"added_{self._added}"
         slides.insert(at, new)
         number = self._number_of(at)
-        return f"Added as slide {number}.", f"Added slide {number} “{new['title']}”"
+        asked = None if args.get("position") in (None, "") else _int(args, "position")
+        moved = "" if asked in (None, number) else f" (not slide {asked}: these tools do not move the slides around there)"
+        return f"Added as slide {number}{moved}.", f"Added slide {number} “{new['title']}”"
 
     def _do_update_slide(self, args):
         slides = self.doc["slides"]
@@ -262,10 +269,14 @@ class LessonWorkspace:
         return f"Added as {what} {len(items)}.", f"Added a {what}"
 
     def _do_set_poll(self, args):
-        p = _checked("polls", {k: args.get(k) for k in ("question", "options", "correct_option", "explanation")})
+        given = args.get("distractor_tags")
+        if isinstance(given, list):  # some models send the pairs, some a plain object
+            given = {t.get("option"): t.get("reveals") for t in given if isinstance(t, Mapping)}
+        fields = {k: args.get(k) for k in ("question", "options", "correct_option", "explanation")}
+        p = _checked("polls", dict(fields, distractor_tags=given))
         item = {"question": p.question, "options": p.options, "correct_option": p.correct_option, "explanation": p.explanation,
-                "distractor_tags": {}}
-        if args.get("number") not in (None, ""):  # keep what each surviving wrong answer reveals
+                "distractor_tags": p.distractor_tags}
+        if not p.distractor_tags and args.get("number") not in (None, ""):  # keep what surviving wrong answers reveal
             old = self.doc["polls"][_index(args, self.doc["polls"], "poll")].get("distractor_tags", {})
             item["distractor_tags"] = {option: tag for option, tag in old.items() if option in p.options}
         told, step = self._replace_or_add(args, "polls", "poll", item, MAX_POLLS)

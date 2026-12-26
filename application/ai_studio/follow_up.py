@@ -17,7 +17,7 @@ from application.ai_studio.attachments import prompt_excerpt, sent_passages, wra
 from application.ai_studio.bridge import BRIDGE_MODEL_ID, BRIDGE_PROVIDER_ID, bridge_prompt
 from application.ai_studio.builders import build_deck_spec, build_diagram_spec, code_slide, poll_slide, render_lesson_markdown, write_code_artifacts
 from application.ai_studio.consent import ConsentToken, TransmissionManifest, build_transmission_manifest
-from application.ai_studio.drafted import MAX_POLLS, MAX_SLIDES, DraftCode, citation_ok, code_artifacts, edit_slide, read_slide, without_header
+from application.ai_studio.drafted import MAX_POLLS, MAX_SLIDES, DraftCode, citation_ok, code_artifacts, edit_slide, one_line, read_slide, without_header
 from application.ai_studio.file_search import passages
 from application.ai_studio.history import History, digest, keep_copy
 from application.ai_studio.outline import OUTLINE_SYSTEM_PROMPT, link_objectives, parse_outline
@@ -265,6 +265,7 @@ class FollowUpMixin:
         return "\n".join(
             [
                 f"Teacher's change request: {instruction.strip()}",
+                f"The lesson was first asked for as: {one_line(request.prompt, 600)}",
                 f"Audience: {s.audience} (level: {s.learner_band.value}); language: {s.language}",
                 *preference_lines(s),
                 f"Attached files: {names}",
@@ -294,7 +295,7 @@ class FollowUpMixin:
                 self._rewrite_message(instruction, request),
             ],
         }
-        categories = ["your change request", "the current lesson", "lesson settings"]
+        categories = ["your change request", "what you first asked for", "the current lesson", "lesson settings"]
         if files:
             extra[f"passages of attached files the model asks for (up to {FILE_CHAR_CAP:,} characters)"] = [
                 [a.name, digest(Path(a.path))] for a in files

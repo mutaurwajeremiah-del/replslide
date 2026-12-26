@@ -244,3 +244,31 @@ def test_a_file_the_teacher_took_away_is_not_offered_again(tmp_path):
     settings = svc.state.request.settings
     assert svc.change_request(settings).attached_files == [str(marks)]
     assert svc.change_request(settings, removed=[str(marks)]).attached_files == []
+
+
+# -- found by a model playing the API ----------------------------------------------------
+
+
+def test_a_question_set_with_tools_keeps_what_each_wrong_answer_reveals(tmp_path):
+    svc = _lesson(tmp_path)
+    tags = [{"option": "Skip the middle", "reveals": "thinks order does not matter"}]
+    _wire_up(svc, _calls(("set_poll", {
+        "question": "What do you check first?", "options": ["The middle", "Skip the middle"],
+        "correct_option": "The middle", "distractor_tags": tags,
+    })), _says("Added."))
+    _change(svc, "Add a question")
+    assert svc.state.lesson_plan.polls[-1].distractor_tags["Skip the middle"] == "thinks order does not matter"
+
+
+def test_a_change_says_what_the_lesson_was_first_asked_for(tmp_path):
+    svc = _lesson(tmp_path)
+    shown = svc.change_manifest("Make it shorter").preview
+    assert "Make a 30 minute lecture on binary search" in shown  # so the length is known
+
+
+def test_a_slide_that_cannot_go_where_asked_says_where_it_went(tmp_path):
+    svc = _lesson(tmp_path)
+    wire = _wire_up(svc, _calls(("add_slide", {"title": "Exit ticket", "bullets": ["One thing"], "position": 99})), _says("Added."))
+    _change(svc, "Add an exit ticket at the very end")
+    [told] = [m["content"] for m in wire.body(1)["messages"] if m["role"] == "tool"]
+    assert "not slide 99" in told
