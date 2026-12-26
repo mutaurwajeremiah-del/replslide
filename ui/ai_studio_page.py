@@ -479,6 +479,7 @@ class AIStudioPage(QWidget):
         self._settings = initial_settings or StudioSettings()
         self._applying_setting = False
         self._attached: list[str] = []
+        self._removed_files: set[str] = set()  # taken off: a lesson's own files too
         self._mode = "build"  # "ask" | "build" | "bridge"
         self._worker_thread: Optional[QThread] = None
         self._worker: Optional[_BuildWorker] = None
@@ -1290,6 +1291,7 @@ class AIStudioPage(QWidget):
             self.add_attachments(paths)
 
     def add_attachments(self, paths: list[str]) -> None:
+        self._removed_files.difference_update(paths)
         for p in paths:
             if p not in self._attached:
                 self._attached.append(p)
@@ -1299,6 +1301,7 @@ class AIStudioPage(QWidget):
 
     def _remove_attachment(self, path: str) -> None:
         self._attached = [p for p in self._attached if p != path]
+        self._removed_files.add(path)
         self._rebuild_attach_chips()
 
     def _rebuild_attach_chips(self) -> None:
@@ -1589,7 +1592,7 @@ class AIStudioPage(QWidget):
             return
         changing = self._changing()
         if changing:
-            request = self._service.change_request(self._collect_request(prompt_text).settings, self._attached)
+            request = self._service.change_request(self._collect_request(prompt_text).settings, self._attached, self._removed_files)
             bridge_txt = self._service.change_prompt(prompt_text, request)
         else:
             bridge_txt = self._service.bridge_prompt(self._collect_request(prompt_text))
@@ -1715,7 +1718,7 @@ class AIStudioPage(QWidget):
 
     def _send_change(self, text: str) -> None:
         try:
-            request = self._service.change_request(self._collect_request(text).settings, self._attached)
+            request = self._service.change_request(self._collect_request(text).settings, self._attached, self._removed_files)
             provider = self._service.get_provider(request)
             token: Optional[ConsentToken] = None
             if provider.requires_network:
@@ -1767,7 +1770,7 @@ class AIStudioPage(QWidget):
             view.title = ai_labels.CHANGE_DONE if result.changes else ai_labels.CHANGE_NONE
             view.changes, view.answer = list(result.changes), result.answer
             view.suggestions = [_feature(cap_id, why) for cap_id, why in result.suggestions]
-            view.note = ai_labels.CHANGE_STEP_LIMIT if result.stopped == "step_limit" else ""
+            view.note = {"step_limit": ai_labels.CHANGE_STEP_LIMIT, "cut_off": ai_labels.CHANGE_CUT_OFF}.get(result.stopped, "")
             view.mark = self._service.undo_mark() if result.changes else ""
         if unfinished and view.stoppable and not self.prompt_edit.toPlainText().strip():
             self.prompt_edit.setPlainText(view.request)  # so it can be sent again

@@ -65,6 +65,24 @@ def read_slide(raw: Any) -> DraftSlide | str:
     return DraftSlide(one_line(raw.get("title"), 90), lines[:6], notes, one_line(raw.get("cite"), 160).strip("[] "))
 
 
+def edit_slide(was: Mapping[str, Any], given: Mapping[str, Any]) -> dict | str:
+    """``was`` with only the ``given`` fields changed, each held to a new slide's limits.
+
+    Text nobody asked to change is kept as it is, however long: the limits are for drafting.
+    """
+    new = dict(was)
+    if not given:
+        return new
+    probe = read_slide({"title": "x", "bullets": ["x"], "notes": "x", **given})
+    if isinstance(probe, str):
+        return probe
+    clean = probe.to_dict()
+    new.update({key: clean[key] for key in given})
+    if not (new.get("bullets") or new.get("notes")):
+        return "it has no bullets or notes"
+    return new
+
+
 def safe_file_name(given: Any, extension: str, fallback: str) -> str:
     """A plain file name inside the project, whatever was asked for."""
     base = re.split(r"[\\/]", str(given or ""))[-1]

@@ -10,7 +10,7 @@ import json
 from typing import Any, Callable, Dict, List, Mapping, Sequence, Tuple
 
 from application.ai_studio.capabilities import CATALOGUE
-from application.ai_studio.drafted import MAX_CODE, MAX_POLLS, MAX_SLIDES, citation_ok, one_line, read_code, read_slide
+from application.ai_studio.drafted import MAX_CODE, MAX_POLLS, MAX_SLIDES, citation_ok, edit_slide, one_line, read_code, read_slide
 from application.ai_studio.file_search import search
 from application.ai_studio.outline import parse_outline
 
@@ -226,13 +226,12 @@ class LessonWorkspace:
     def _do_update_slide(self, args):
         slides = self.doc["slides"]
         i = self._slide_at(args)
-        fields = dict(slides[i])
-        fields.update({k: args[k] for k in ("title", "bullets", "notes", "cite") if args.get(k) is not None})
-        new = self._slide(fields)
-        if args.get("cite") is not None:
+        given = {k: args[k] for k in ("title", "bullets", "notes", "cite") if args.get(k) is not None}
+        new = edit_slide(slides[i], given)  # it keeps its id, so only this slide changes in the deck
+        if isinstance(new, str):
+            raise ValueError(f"slide not accepted: {new}")
+        if "cite" in given:
             new["cite"] = self._cite(new["cite"])
-        if "id" in slides[i]:  # still the same slide, so only this one is changed in the deck
-            new["id"] = slides[i]["id"]
         slides[i] = new
         number = self._number_of(i)
         return f"Slide {number} updated.", f"Changed slide {number} “{new['title']}”"

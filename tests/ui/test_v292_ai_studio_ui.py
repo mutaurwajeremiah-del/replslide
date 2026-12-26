@@ -401,3 +401,30 @@ def test_the_details_of_the_check_show_the_teaching_rules_too(made, monkeypatch)
     monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.detailedText()) or QMessageBox.StandardButton.No)
     _send(page, "Make slide 3 a guessing game")
     assert shown and "Teaching rules:" in shown[0] and "Make slide 3 a guessing game" in shown[0]
+
+
+def test_a_file_the_teacher_removes_is_not_offered_again(made, tmp_path):
+    note = tmp_path / "week3.md"
+    note.write_text("# Binary search\n- halve the window\n", encoding="utf-8")
+    svc = _lesson(tmp_path / "p", files=[str(note)])
+    page, _ = made(svc)
+    _wire_up(svc, _says("x"))
+    asked: list = []
+    page._confirm_external = lambda manifest, _provider: asked.append(manifest)
+    page.add_attachments([str(note)])
+    page._remove_attachment(str(note))
+    _send(page, "Make it shorter")
+    assert "week3.md" not in asked[0].file_names
+    page.add_attachments([str(note)])  # put back: offered again
+    _send(page, "Make it shorter")
+    assert "week3.md" in asked[1].file_names
+
+
+def test_a_cut_off_answer_says_more_may_be_left(made):
+    page, svc = made()
+    cut = {"choices": [{"message": {"role": "assistant", "content": "Half a sen"}, "finish_reason": "length"}]}
+    _wire_up(svc, _calls(RETITLE), cut)
+    _agree(page)
+    _send(page, "Make slide 3 a guessing game")
+    _until(lambda: _finished(page))
+    assert "cut off" in _shown(page, ChangeCard)[-1].text()

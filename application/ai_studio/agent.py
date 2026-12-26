@@ -8,9 +8,13 @@ Providers translate to and from their own formats; this module only knows the ne
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
+
+from contracts.errors import AppError
 
 MAX_STEPS = 12
+#: a last answer that says nothing does not throw away what the tools already did
+_UNFINISHED = ("PROVIDER_EMPTY_REPLY", "PROVIDER_CUT_OFF")
 
 
 @dataclass
@@ -37,7 +41,8 @@ class AgentResult:
     requests: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
-    stopped: str = ""  # "cancelled" | "step_limit" | "" when the model said it was done
+    stopped: str = ""  # "cancelled" | "step_limit" | "cut_off" | "" when the model said it was done
+    problem: Optional[AppError] = None  # the closing answer that could not be used
 
 
 def run_agent(
@@ -60,11 +65,22 @@ def run_agent(
         if result.requests >= max_steps:
             result.stopped = "step_limit"
             return result
-        reply = ask(turns)
+        try:
+            reply = ask(turns)
+        except AppError as exc:
+            if not result.requests or exc.info.code not in _UNFINISHED:
+                raise
+            result.requests += 1
+            result.problem = exc
+            result.stopped = "cut_off" if exc.info.code == "PROVIDER_CUT_OFF" else ""
+            return result
         result.requests += 1
         result.input_tokens += reply.input_tokens
         result.output_tokens += reply.output_tokens
         result.text = reply.text.strip() or result.text
+        if cancelled():  # Stop was pressed while the model was answering
+            result.stopped = "cancelled"
+            return result
         if not reply.calls:
             return result
         turns.append({"role": "assistant", "text": reply.text, "calls": reply.calls, "raw": reply.raw})

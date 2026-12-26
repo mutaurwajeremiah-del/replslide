@@ -81,16 +81,25 @@ class History:
             return ""
         return str(json.loads((entries[-1] / "entry.json").read_text(encoding="utf-8")).get("label", ""))
 
-    def pop(self) -> Optional[Snapshot]:
+    def peek(self) -> Optional[Snapshot]:
+        """The newest version, still kept until ``drop``."""
         if self._folder is None:
-            if self._marks:
-                self._marks.pop()
-            return self._held.pop() if self._held else None
+            return self._held[-1] if self._held else None
         entries = self._entries()
         if not entries:
             return None
         entry = entries[-1]
         data = json.loads((entry / "entry.json").read_text(encoding="utf-8"))
         files = {f["path"]: (entry / f["blob"]).read_bytes() for f in data.get("files", [])}
-        shutil.rmtree(entry, ignore_errors=True)
         return str(data.get("label", "")), data.get("state", {}), files
+
+    def drop(self) -> None:
+        """Forget the newest version."""
+        if self._folder is None:
+            if self._held:
+                self._held.pop()
+                self._marks.pop()
+            return
+        entries = self._entries()
+        if entries:
+            shutil.rmtree(entries[-1], ignore_errors=True)  # our own snapshot only

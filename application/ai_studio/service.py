@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import json
 import time
 from datetime import datetime, timezone
@@ -115,6 +116,16 @@ NOT_BUILT: Dict[str, str] = {
 }
 
 
+def _on_the_saved_lesson(method):
+    """Start from what is saved: an assistant may have changed the lesson since the app read it."""
+    @functools.wraps(method)
+    def start(self, *args, **kwargs):
+        self.refresh()
+        return method(self, *args, **kwargs)
+
+    return start
+
+
 class AIStudioService(FollowUpMixin):
     """Coordinates Create -> Plan -> Research -> Build -> Preview -> Validate -> Package."""
 
@@ -137,6 +148,8 @@ class AIStudioService(FollowUpMixin):
         self._att_cache: Dict[tuple, AttachmentText] = {}
         self._stamp = 0  # of the saved state last read or written
         self._paid_reply: Optional[tuple] = None  # an answer not yet saved to files
+        #: the state the files on disk were built from, once planning has moved on from it
+        self._built_from: Optional[Dict[str, Any]] = None
         self._memory_calls: Optional[CallLog] = None
 
     @property
@@ -148,8 +161,7 @@ class AIStudioService(FollowUpMixin):
         return self._project_root
 
     def bind_project(self, project_root: Optional[Path]) -> None:
-        #: the state the files on disk were built from, once planning has moved on from it
-        self._built_from: Optional[Dict[str, Any]] = None
+        self._built_from = None
         self._project_root = Path(project_root) if project_root is not None else None
         self._storage = AIStudioStorage(self._project_root) if self._project_root is not None else None
         self._stamp = self._state_stamp()
@@ -468,6 +480,7 @@ class AIStudioService(FollowUpMixin):
             user_prompt=" ".join(prompt.split()), categories=["your picture description"],
         )
 
+    @_on_the_saved_lesson
     def add_image(self, path: Path, *, title: str, alt_text: str, provenance: str, caption: str = "", source: Optional[ResearchSource] = None) -> None:
         """Queue a picture for its own slide in the next build (and in the research record)."""
         imgs = self.state.extra.setdefault("images", [])
@@ -476,6 +489,7 @@ class AIStudioService(FollowUpMixin):
             self.state.sources.append(source)
         self._persist()
 
+    @_on_the_saved_lesson
     def clear_images(self) -> None:
         self.state.extra.pop("images", None)
         self._persist()
@@ -483,6 +497,7 @@ class AIStudioService(FollowUpMixin):
     def _assets_dir(self, out_dir: Optional[Path], name: str) -> Path:
         return Path(out_dir or self._project_root or Path.cwd()) / "assets" / name
 
+    @_on_the_saved_lesson
     def generate_image(
         self, request: StudioRequest, prompt: str, *, consent_token: Optional[ConsentToken], output_dir: Optional[Path] = None, opener=None, service: Optional[str] = None
     ) -> Path:
@@ -518,6 +533,7 @@ class AIStudioService(FollowUpMixin):
         self._authorize(request, self.media_manifest(request, query, kind), consent_token)
         return media_search.search_commons(query, kind, opener=opener)
 
+    @_on_the_saved_lesson
     def add_media(self, c: "media_search.MediaCandidate", *, output_dir: Optional[Path] = None, opener=None) -> str:
         """Use a Commons result: a picture goes on a slide, a video becomes a linked video slide."""
         n = sum(1 for s in self.state.sources if s.id.startswith("commons_")) + 1
@@ -553,6 +569,7 @@ class AIStudioService(FollowUpMixin):
         self._authorize(request, self.source_manifest(request, query, service), consent_token)
         return source_search.search_sources(query, service, opener=opener)
 
+    @_on_the_saved_lesson
     def add_source(self, c: "source_search.SourceCandidate") -> str:
         """Record a found source; it stays unverified until the teacher has read it."""
         url = f"https://doi.org/{c.doi}" if c.doi else c.url
@@ -572,6 +589,7 @@ class AIStudioService(FollowUpMixin):
         self._persist()
         return f"Added to sources (not yet verified): {c.title}."
 
+    @_on_the_saved_lesson
     def verify_source(self, source_id: str, verified: bool = True) -> None:
         """The teacher has read the source and confirms it supports the lesson."""
         for s in self.state.sources:
@@ -580,6 +598,7 @@ class AIStudioService(FollowUpMixin):
                 s.fact_checked = bool(verified)
         self._persist()
 
+    @_on_the_saved_lesson
     def approve_content(self, approved: bool = True) -> None:
         """Mark the lesson content as reviewed and approved (or revoke approval) by the teacher."""
         if self.state.validation is None:
@@ -589,6 +608,7 @@ class AIStudioService(FollowUpMixin):
         self.state.validation.content_approved_utc = self._now() if approved else ""
         self._persist()
 
+    @_on_the_saved_lesson
     def run_stage(
         self,
         stage: str,
@@ -623,6 +643,7 @@ class AIStudioService(FollowUpMixin):
             return self.state
         raise ValueError(f"Unknown AI Studio stage '{stage}'.")
 
+    @_on_the_saved_lesson
     def create_plan(self, request: StudioRequest) -> StudioProjectState:
         self._set_stage_run("plan", "running", summary="Planning lesson…")
         try:
@@ -646,6 +667,7 @@ class AIStudioService(FollowUpMixin):
             self._persist()
             raise
 
+    @_on_the_saved_lesson
     def gather_research(
         self,
         request: StudioRequest,
@@ -720,6 +742,7 @@ class AIStudioService(FollowUpMixin):
             self._persist()
             raise
 
+    @_on_the_saved_lesson
     def build_artifacts(
         self,
         output_dir: Optional[Path] = None,
@@ -1056,6 +1079,7 @@ class AIStudioService(FollowUpMixin):
         self.state.extra["skill_output_problems"] = problems
         return prov
 
+    @_on_the_saved_lesson
     def render_and_inspect(self, renderer=None) -> Dict[str, Any]:
         """pptx-visual-qa: render every slide of the built deck to PNG and inspect the pixels.
 
@@ -1134,6 +1158,7 @@ class AIStudioService(FollowUpMixin):
             cit = next((k for k, s in enumerate(deck.slides) if s.layout == "citations"), len(deck.slides))
             deck.slides[cit:cit] = pictures
 
+    @_on_the_saved_lesson
     def revise_deck_slide_title(self, slide_id: str, new_title: str, output_dir: Optional[Path] = None) -> StudioProjectState:
         """Revise an existing DeckSpec slide and regenerate the editable PPTX + revision snapshot."""
         if not self.state.deck_spec_dict:
