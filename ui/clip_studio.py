@@ -11,24 +11,23 @@ import shutil
 import tempfile
 from typing import List, Optional
 
-from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtCore import QRect, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QGuiApplication, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
-    QDialog,
     QDoubleSpinBox,
     QFileDialog,
-    QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QListWidget,
-    QListWidgetItem,
+    QMenu,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
-    QRadioButton,
-    QSplitter,
+    QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -36,6 +35,12 @@ from PySide6.QtWidgets import (
 from application.clip_studio import ClipExportState
 from domain.clip_studio import ClipPlan, Scene, auto_duration, timeline, total_duration
 from ui import chrome
+from ui.dialogs.help_dialogs import field
+from ui.widgets.card_list import CardList
+from ui.widgets.card_rows import CardRow
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.info_line import InfoLine
+from ui.widgets.player_bar import PlayerBar
 
 KIND_LABEL = {"title": "Title", "slide": "Slide", "code": "Code", "notes": "Notes", "board": "Whiteboard"}
 
@@ -114,104 +119,163 @@ def render_card(scene: Scene, size, colors: Optional[dict] = None) -> QImage:
     return img
 
 
-class ClipStudioDialog(QDialog):
-    def __init__(self, controller, scenes: List[Scene], parent: Optional[QWidget] = None, *, title: str = "Lesson clip") -> None:
+class _CardPicture(QLabel):
+    """The card on its dark stage, as large as there is room for."""
+
+    def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self.setObjectName("clipStage")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumSize(260, 180)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self.setAccessibleName("Card preview")
+        self._image: Optional[QImage] = None
+
+    def show_card(self, image: QImage) -> None:
+        self._image = image
+        self._fit()
+
+    def _fit(self) -> None:
+        if self._image is not None:
+            ratio = self.devicePixelRatioF()
+            pm = QPixmap.fromImage(self._image).scaled((self.size() - QSize(16, 16)) * ratio, Qt.AspectRatioMode.KeepAspectRatio,
+                                                       Qt.TransformationMode.SmoothTransformation)
+            pm.setDevicePixelRatio(ratio)
+            self.setPixmap(pm)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._fit()
+
+
+def _clock(seconds: float) -> str:
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+class ClipStudioDialog(DialogShell):
+    """The lesson's cards as scenes: choose, reword, look through, then export with captions."""
+
+    def __init__(self, controller, scenes: List[Scene], parent: Optional[QWidget] = None, *, title: str = "Lesson clip") -> None:
+        super().__init__("Clip Studio", "Turn a lesson into a short video.", parent=parent)
         self.c = controller
         self.plan = ClipPlan(title=title, scenes=list(scenes))
-        self.setWindowTitle("Lesson-to-Clip Studio")
+        self._loading = False
         self.fit_to((parent.screen() if parent is not None else self.screen()).availableGeometry())
-        root = QVBoxLayout(self)
+        columns = QHBoxLayout()
+        columns.setSpacing(14)
+        self.body.addLayout(columns, 1)
 
-        top = QHBoxLayout()
-        self.rad_wide = QRadioButton("16:9 (YouTube, slides)", self)
-        self.rad_tall = QRadioButton("9:16 (Shorts, Reels, TikTok)", self)
-        self.rad_wide.setChecked(True)
-        self.rad_wide.toggled.connect(self._aspect)
-        top.addWidget(self.rad_wide)
-        top.addWidget(self.rad_tall)
-        top.addStretch(1)
-        self.lbl_tools = QLabel(self)
-        self.lbl_tools.setObjectName("captionLabel")
-        self.lbl_tools.setWordWrap(True)
-        top.addWidget(self.lbl_tools, 2)
-        root.addLayout(top)
+        left = QVBoxLayout()
+        left.setSpacing(10)
+        self.list = CardList("Scenes", self)
+        self.list.setFixedWidth(214)
+        self.list.currentRowChanged.connect(self._row_chosen)
+        self.list.menu_wanted.connect(lambda key, at: self.menu_for(int(key)).popup(at))
+        left.addWidget(self.list, 100)
+        self.btn_add = QPushButton("Add a scene", self)
+        self.btn_add.setToolTip("A new card after the last one")
+        self.btn_add.clicked.connect(self._add_scene)
+        left.addWidget(self.btn_add, 0, Qt.AlignmentFlag.AlignLeft)
+        left.addStretch(1)
+        columns.addLayout(left)
 
-        split = QSplitter(self)
-        left = QWidget(split)
-        ll = QVBoxLayout(left)
-        ll.setContentsMargins(0, 0, 0, 0)
-        self.list = QListWidget(left)
-        self.list.setAccessibleName("Scenes (tick to include)")
-        self.list.currentRowChanged.connect(self._load_scene)
-        self.list.itemChanged.connect(self._toggled)
-        ll.addWidget(self.list, 1)
-        mv = QHBoxLayout()
-        self.btn_up = chrome.tool_button(left, icon="chevron-up", tip="Move scene up")
-        self.btn_down = chrome.tool_button(left, icon="chevron-down", tip="Move scene down")
-        self.btn_up.clicked.connect(lambda: self._move(-1))
-        self.btn_down.clicked.connect(lambda: self._move(1))
-        mv.addWidget(self.btn_up)
-        mv.addWidget(self.btn_down)
-        mv.addStretch(1)
-        self.lbl_total = QLabel(left)
-        mv.addWidget(self.lbl_total)
-        ll.addLayout(mv)
+        middle = QVBoxLayout()
+        middle.setSpacing(10)
+        self.preview = _CardPicture(self)
+        middle.addWidget(self.preview, 1)
+        self.player = PlayerBar(self, step=100, step_ms=100, times_together=True)  # milliseconds
+        self.player.btn_play.setToolTip("Look through the cards at their own speed, without sound")
+        self.btn_play, self.slider, self.lbl_time = self.player.btn_play, self.player.slider, self.player.lbl_time
+        self.slider.setPageStep(1000)
+        self.slider.setSingleStep(500)
+        self.slider.valueChanged.connect(self._time_moved)
+        middle.addWidget(self.player)
+        columns.addLayout(middle, 1)
 
-        mid = QWidget(split)
-        form = QFormLayout(mid)
-        self.ed_title = QLineEdit(mid)
-        self.ed_body = QPlainTextEdit(mid)
-        self.ed_body.setMaximumHeight(140)
-        self.ed_narr = QPlainTextEdit(mid)
-        self.ed_narr.setPlaceholderText("What the narrator says over this card (also the captions)")
-        self.chk_auto = QCheckBox("Time from narration", mid)
-        self.spin_dur = QDoubleSpinBox(mid)
+        side = QScrollArea(self)
+        side.setObjectName("bareScroll")
+        side.setWidgetResizable(True)
+        side.setFrameShape(QFrame.Shape.NoFrame)
+        side.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        side.setFixedWidth(264)
+        page = QWidget(side)
+        page.setObjectName("plainPage")
+        form = QVBoxLayout(page)
+        form.setContentsMargins(0, 0, 8, 0)
+        form.setSpacing(8)
+        self.btn_wide = QPushButton("Wide 16:9", page)
+        self.btn_wide.setToolTip("For YouTube and slides")
+        self.btn_tall = QPushButton("Tall 9:16", page)
+        self.btn_tall.setToolTip("For Shorts, Reels and TikTok")
+        group = QButtonGroup(self)
+        for b in (self.btn_wide, self.btn_tall):
+            b.setObjectName("ghostButton")
+            b.setCheckable(True)
+            group.addButton(b)
+        self.btn_wide.setChecked(True)
+        self.btn_wide.toggled.connect(self._aspect)
+        form.addLayout(field("Shape", chrome.segmented(page, (self.btn_wide, self.btn_tall)), page))
+        self.ed_title = QLineEdit(page)
+        self.ed_title.setAccessibleName("Heading")
+        self.ed_body = QPlainTextEdit(page)
+        self.ed_body.setAccessibleName("On the card")
+        self.ed_narr = QPlainTextEdit(page)
+        self.ed_narr.setAccessibleName("Narration and captions")
+        self.ed_narr.setPlaceholderText("What is said over this card")
+        for ed in (self.ed_body, self.ed_narr):
+            ed.setTabChangesFocus(True)
+            ed.setFixedHeight(64)
+        for name, box in (("Heading", self.ed_title), ("On the card", self.ed_body), ("Narration and captions", self.ed_narr)):
+            form.addLayout(field(name, box, page))
+        length = QWidget(page)
+        lr = QHBoxLayout(length)
+        lr.setContentsMargins(0, 0, 0, 0)
+        lr.setSpacing(10)
+        self.spin_dur = QDoubleSpinBox(length)
         self.spin_dur.setRange(1.0, 90.0)
+        self.spin_dur.setDecimals(1)
         self.spin_dur.setSuffix(" s")
-        form.addRow("Title", self.ed_title)
-        form.addRow("On the card", self.ed_body)
-        form.addRow("Narration", self.ed_narr)
-        dur = QHBoxLayout()
-        dur.addWidget(self.chk_auto)
-        dur.addWidget(self.spin_dur)
-        form.addRow("Length", dur)
-        for wdg, sig in ((self.ed_title, self.ed_title.textChanged), (self.ed_body, self.ed_body.textChanged),
-                         (self.ed_narr, self.ed_narr.textChanged), (self.chk_auto, self.chk_auto.toggled),
-                         (self.spin_dur, self.spin_dur.valueChanged)):
-            sig.connect(self._edited)
-        self.preview = QLabel(split)
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setMinimumWidth(320)
-        self.preview.setAccessibleName("Card preview")
-        split.addWidget(left)
-        split.addWidget(mid)
-        split.addWidget(self.preview)
-        split.setSizes([260, 420, 400])
-        root.addWidget(split, 1)
+        self.spin_dur.setAccessibleName("Length")
+        self.chk_auto = QCheckBox("From narration", length)
+        self.chk_auto.setToolTip("Long enough to say the narration")
+        lr.addWidget(self.spin_dur, 1)
+        lr.addWidget(self.chk_auto)
+        form.addLayout(field("Length", length, page))
+        form.addStretch(1)
+        side.setWidget(page)
+        page.setAutoFillBackground(False)
+        columns.addWidget(side)
+        for signal in (self.ed_title.textChanged, self.ed_body.textChanged, self.ed_narr.textChanged,
+                       self.chk_auto.toggled, self.spin_dur.valueChanged):
+            signal.connect(self._edited)
 
-        bottom = QHBoxLayout()
         self.progress = QProgressBar(self)
         self.progress.setRange(0, 1000)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(6)
         self.progress.setVisible(False)
-        self.lbl_state = QLabel(self)
-        self.lbl_state.setWordWrap(True)
-        bottom.addWidget(self.lbl_state, 2)
-        bottom.addWidget(self.progress, 1)
-        self.btn_cancel = QPushButton("Cancel Export", self)
+        self.body.addWidget(self.progress)
+        self.lbl_state = InfoLine("", parent=self)
+        self.lbl_state.hide()
+        self.body.addWidget(self.lbl_state)
+
+        self.lbl_total = QLabel("", self)
+        self.lbl_total.setObjectName("softText")
+        self.buttons.addWidget(self.lbl_total)
+        self.buttons.addStretch(1)
+        self.btn_close = self.add_button("Close", "ghostButton")
+        self.btn_close.clicked.connect(self.reject)
+        self.btn_cancel = self.add_button("Stop")
+        self.btn_cancel.setToolTip("Stop making the video")
         self.btn_cancel.setVisible(False)
         self.btn_cancel.clicked.connect(controller.clips.cancel)
-        self.btn_export = QPushButton("Export MP4…", self)
-        self.btn_export.setObjectName("primaryButton")
+        self.btn_export = self.add_button("Export video", "primaryButton")
         self.btn_export.clicked.connect(self.export)
-        self.btn_close = QPushButton("Close", self)
-        self.btn_close.clicked.connect(self.reject)
-        for b in (self.btn_cancel, self.btn_export, self.btn_close):
-            bottom.addWidget(b)
-        root.addLayout(bottom)
+        for b in (self.btn_add, self.btn_wide, self.btn_tall):
+            b.setAutoDefault(False)
 
         self.pick_path = self._pick_path
-        self._loading = False
         self._tmp = tempfile.TemporaryDirectory(prefix="pw-cards-")
         self._owned_dirs: list[str] = []  # extra temp folders (e.g. the board snapshot) removed on close
         self._sub = controller.bus.subscribe(ClipExportState, self.apply_export)
@@ -219,38 +283,98 @@ class ClipStudioDialog(QDialog):
         self._fill()
 
     def fit_to(self, room: QRect) -> None:
-        """As large as it likes to be, but whole on a small laptop screen (with its title bar)."""
-        self.resize(min(1080, room.width() - 40), min(700, room.height() - 60))
+        """As large as it likes to be, but whole on a small laptop screen."""
+        self.resize(min(920, room.width() - 40), min(580, room.height() - 60))
 
-    # -- list
+    # -- scenes
+    @staticmethod
+    def _seconds(s: Scene) -> str:
+        return f"{auto_duration(s):.0f} s" if s.enabled else "Left out"
+
     def _fill(self, select: int = 0) -> None:
         self._loading = True
         self.list.clear()
-        for s in self.plan.scenes:
-            it = QListWidgetItem(f"{KIND_LABEL[s.kind]}: {s.title or '(untitled)'}")
-            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
-            it.setCheckState(Qt.CheckState.Checked if s.enabled else Qt.CheckState.Unchecked)
-            self.list.addItem(it)
+        for i, s in enumerate(self.plan.scenes):
+            row = CardRow("film", s.title or KIND_LABEL[s.kind], self._seconds(s), self.list)
+            self.list.add(str(i), row, KIND_LABEL[s.kind], more="Move or leave out")
         self._loading = False
+        self.list.hug()
+        self._update_total()
         if self.plan.scenes:
             self.list.setCurrentRow(max(0, min(select, len(self.plan.scenes) - 1)))
+
+    def menu_for(self, i: int) -> QMenu:
+        menu = QMenu(self)
+        up = menu.addAction("Move up", lambda: self._fill(self.plan.move(i, -1)))
+        down = menu.addAction("Move down", lambda: self._fill(self.plan.move(i, 1)))
+        up.setEnabled(i > 0)
+        down.setEnabled(i < len(self.plan.scenes) - 1)
+        menu.addSeparator()
+        there = self.plan.scenes[i].enabled
+        menu.addAction("Leave out" if there else "Put back", lambda: self.set_included(i, not there))
+        return menu
+
+    def set_included(self, i: int, on: bool) -> None:
+        self.plan.update(i, enabled=on)
+        self._refresh_row(i)
         self._update_total()
 
-    def _toggled(self, item: QListWidgetItem) -> None:
-        if self._loading:
-            return
-        i = self.list.row(item)
-        self.plan.update(i, enabled=item.checkState() == Qt.CheckState.Checked)
-        self._update_total()
+    def _refresh_row(self, i: int) -> None:
+        s, row = self.plan.scenes[i], self.list.rows()[i]
+        row.lbl_title.setText(s.title or KIND_LABEL[s.kind])
+        row.say(self._seconds(s))
 
     def _move(self, d: int) -> None:
-        i = self.list.currentRow()
-        self._fill(self.plan.move(i, d))
+        self._fill(self.plan.move(self.list.currentRow(), d))
+
+    def _add_scene(self) -> None:
+        self.plan.scenes.append(Scene("notes", "New scene"))
+        self._fill(len(self.plan.scenes) - 1)
+        self.ed_title.setFocus()
+        self.ed_title.selectAll()
 
     def _update_total(self) -> None:
         tl = timeline(self.plan.scenes)
-        self.lbl_total.setText(f"{len(tl)} scenes · about {total_duration(tl):.0f} s")
+        total = total_duration(tl)
+        self.lbl_total.setText(f"{len(tl)} scene{'' if len(tl) == 1 else 's'}, {total:.0f} seconds")
         self.btn_export.setEnabled(bool(tl) and not self.c.clips.busy)
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, round(total * 1000))
+        self.slider.blockSignals(False)
+        self._say_time()
+
+    # -- looking through
+    @property
+    def playing(self) -> bool:
+        return self.player.playing
+
+    def _starts(self) -> dict[int, int]:
+        """Each scene that is in the clip and when it starts, in milliseconds."""
+        included = [i for i, s in enumerate(self.plan.scenes) if s.enabled]
+        return {i: round(timed.start * 1000) for i, timed in zip(included, timeline(self.plan.scenes))}
+
+    def _say_time(self) -> None:
+        self.lbl_time.setText(f"{_clock(self.slider.value() / 1000)} of {_clock(self.slider.maximum() / 1000)}")
+
+    def _time_moved(self, ms: int) -> None:
+        self._say_time()
+        begun = [i for i, start in self._starts().items() if start <= ms]
+        if begun and begun[-1] != self.list.currentRow():
+            self.list.blockSignals(True)
+            self.list.setCurrentRow(begun[-1])
+            self.list.blockSignals(False)
+            self._load_scene(begun[-1])
+
+    def _row_chosen(self, i: int) -> None:
+        if self._loading:
+            return
+        self._load_scene(i)
+        start = self._starts().get(i)
+        if start is not None:
+            self.slider.blockSignals(True)
+            self.slider.setValue(start)
+            self.slider.blockSignals(False)
+            self._say_time()
 
     # -- editor
     def _load_scene(self, i: int) -> None:
@@ -273,6 +397,7 @@ class ClipStudioDialog(QDialog):
         i = self.list.currentRow()
         if not 0 <= i < len(self.plan.scenes):
             return
+        self.player.set_playing(False)
         auto = self.chk_auto.isChecked()
         self.spin_dur.setEnabled(not auto)
         self.plan.update(i, title=self.ed_title.text(), body=self.ed_body.toPlainText(),
@@ -281,32 +406,34 @@ class ClipStudioDialog(QDialog):
             self._loading = True
             self.spin_dur.setValue(auto_duration(self.plan.scenes[i]))
             self._loading = False
-        self.list.item(i).setText(f"{KIND_LABEL[self.plan.scenes[i].kind]}: {self.plan.scenes[i].title or '(untitled)'}")
+        self._refresh_row(i)
         self._update_total()
         self._preview()
 
     def _aspect(self) -> None:
-        self.plan.aspect = "16:9" if self.rad_wide.isChecked() else "9:16"
+        self.plan.aspect = "16:9" if self.btn_wide.isChecked() else "9:16"
         self._preview()
 
     def _preview(self) -> None:
         i = self.list.currentRow()
-        if not 0 <= i < len(self.plan.scenes):
-            return
-        img = render_card(self.plan.scenes[i], self.plan.size)
-        self.preview.setPixmap(QPixmap.fromImage(img).scaled(380, 380, Qt.AspectRatioMode.KeepAspectRatio,
-                                                             Qt.TransformationMode.SmoothTransformation))
+        if 0 <= i < len(self.plan.scenes):
+            self.preview.show_card(render_card(self.plan.scenes[i], self.plan.size))
+
+    def _say(self, text: str, tone: str = "") -> None:
+        self.lbl_state.say(text, tone)
+        self.lbl_state.setVisible(bool(text))
 
     def _refresh_tools(self) -> None:
+        """Only what is missing; what is there goes in the button's hint."""
         ok, ff = self.c.clips.ffmpeg_status()
         vok, vwhy = self.c.clips.voice_status()
-        parts = [f"ffmpeg: {ff}" if ok else ff]
-        parts.append("Narration: Windows voice" if vok else vwhy)
-        self.lbl_tools.setText("  ·  ".join(parts))
+        self.btn_export.setToolTip("Narrated by the Windows voice" if vok else vwhy)
+        if not ok:
+            self._say(ff, "warning")
 
     # -- export
     def _pick_path(self) -> Optional[str]:
-        path, _ = QFileDialog.getSaveFileName(self, "Export Clip", f"{self.plan.title}.mp4", "MP4 video (*.mp4)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export video", f"{self.plan.title}.mp4", "MP4 video (*.mp4)")
         return path or None
 
     def render_cards(self) -> List[str]:
@@ -331,12 +458,13 @@ class ClipStudioDialog(QDialog):
         self.btn_cancel.setVisible(st.running)
         self.btn_export.setEnabled(not st.running)
         self.progress.setValue(int(st.progress * 1000))
+        self.btn_close.setVisible(not st.running)
         if st.error:
-            self.lbl_state.setText(st.error)
+            self._say(st.error, "error")
         elif st.running:
-            self.lbl_state.setText(st.message)
+            self._say(st.message)
         elif st.video:
-            self.lbl_state.setText(f"{st.message}: {st.video}" + (f" (captions: {os.path.basename(st.captions)})" if st.captions else ""))
+            self._say(f"{st.message}: {st.video}" + (f" (captions: {os.path.basename(st.captions)})" if st.captions else ""), "success")
 
     def own_temp_dir(self, path: str) -> None:
         """Remove ``path`` when the dialog closes (after any export has finished with it)."""

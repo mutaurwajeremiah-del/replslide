@@ -1348,11 +1348,11 @@ class MainWindow(QMainWindow):
         self.workbench.set_mode(WorkbenchMode.NOTES)
         st = self.controller.presentation.view_state()
         sources = {
-            "file": ("Open Picture…", self._pick_formula_picture),
-            "image": ("Image Mode Picture", lambda: QImage(str(self.workbench.current_image_path() or ""))
+            "file": ("Open picture", self._pick_formula_picture),
+            "image": ("Picture in the Image view", lambda: QImage(str(self.workbench.current_image_path() or ""))
                       if hasattr(self.workbench, "current_image_path") else QImage()),
             "paste": ("Paste", lambda: QApplication.clipboard().image()),
-            "slide": ("Current Slide Picture", lambda: QImage(st.current_still_path or "")),
+            "slide": ("This slide's picture", lambda: QImage(st.current_still_path or "")),
         }
         dlg = FormulaImportDialog(
             self.controller.formula_import, self, sources=sources,
@@ -1370,7 +1370,7 @@ class MainWindow(QMainWindow):
         return dlg
 
     def _pick_formula_picture(self) -> QImage:
-        path, _ = QFileDialog.getOpenFileName(self, "Formula Picture", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
+        path, _ = QFileDialog.getOpenFileName(self, "Open a picture of a formula", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
         return QImage(path) if path else QImage()
 
     def insert_equation_text(self, text: str) -> None:

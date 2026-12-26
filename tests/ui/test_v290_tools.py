@@ -39,6 +39,8 @@ def _cut(page) -> list[str]:
     for w in page.findChildren((QAbstractButton)) + page.findChildren(QComboBox) + page.findChildren(QAbstractSpinBox):
         if not w.isVisible() or w.parent().inherits("QTabBar") or w.objectName().startswith("qt_"):
             continue
+        if w.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents):
+            continue  # a picture, not a control
         name = (w.text() if hasattr(w, "text") else "") or w.accessibleName() or type(w).__name__
         need = w.minimumSizeHint().width()
         spot = QRect(w.mapTo(page, QPoint(0, 0)), w.size())

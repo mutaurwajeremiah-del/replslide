@@ -64,6 +64,10 @@ class CardList(QListWidget):
         """Room for this many rows; the rest scrolls."""
         self.setMinimumHeight((ROW + 2) * min(max(self.count(), least), most) + 12)
 
+    def hug(self) -> None:
+        """No taller than its rows; with less room, it scrolls."""
+        self.setMaximumHeight((ROW + 2) * max(1, self.count()) + 12)
+
     def _open_menu(self, key: str, at: QPoint) -> None:
         self.select(key)
         self.menu_wanted.emit(key, at)

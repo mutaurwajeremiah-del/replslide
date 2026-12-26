@@ -400,6 +400,18 @@ QToolButton#paletteGlass {{ background: transparent; border: none; padding: 0; m
 QLabel#kbdSmall {{ color: {c('text')}; background: {c('surface-elevated')}; border-radius: 8px; padding: 3px 8px; font-size: 11px; }}
 QDialog QPlainTextEdit#codeSide {{ padding: 8px 0; border-radius: 18px; }}
 QPlainTextEdit#reportText {{ padding: 8px 4px; border-radius: 18px; font-family: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas", monospace; font-size: {sub}px; }}
+QFrame#formulaView, QWidget#inkBox {{ background: {c('surface-sunken')}; border: 1px solid {c('accent')}; border-radius: {rl}px; }}
+QWidget#inkBox {{ border-color: {c('border')}; }}
+QLabel#formulaText {{ font-size: {heading}px; font-weight: 600; background: transparent; }}
+QToolButton#symbolKey {{ background: {control_bg}; border: none; border-radius: 10px; min-width: 32px; max-width: 32px; min-height: 30px; max-height: 30px; padding: 0; }}
+QToolButton#symbolKey:hover {{ background: {active_bg}; }}
+QListWidget#matchList {{ background: transparent; border: none; padding: 0; }}
+QListWidget#matchList::item {{ background: {control_bg}; border-radius: 13px; padding: 0 10px; margin: 0; }}
+QListWidget#matchList::item:selected {{ background: {tint}; color: {c('accent')}; }}
+QLabel#clipStage {{ background: {c('surface-sunken')}; border-radius: {rl}px; }}
+QToolButton#playButton {{ background: {c('surface-elevated')}; border: 1px solid transparent; border-radius: 15px; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; padding: 0; }}
+QToolButton#playButton:hover {{ background: {active_bg}; }}
+QToolButton#playButton:focus {{ border-color: {c('accent')}; }}
 QFrame#shellLine {{ background: {c('border')}; border: none; }}
 QLabel#shellPurpose {{ color: {c('text-muted')}; }}
 QToolButton#shellClose {{ min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0; border-radius: 15px; }}
@@ -688,6 +700,7 @@ QLabel#bodyText {{ color: {c('text')}; font-size: {body}px; }}
 QLabel#lessonBubble {{ color: {c('text')}; background: {c('accent-subtle')}; border-radius: 18px; padding: 10px 16px; font-size: {body}px; }}
 QLabel#softText {{ color: {c('text-muted')}; font-size: {body}px; }}
 QToolButton#stateTile {{ background: {c('accent-subtle')}; border: none; border-radius: 18px; padding: 0; min-width: 36px; max-width: 36px; min-height: 36px; max-height: 36px; }}
+QToolButton#stateTile[tone="quiet"] {{ background: {c('surface-elevated')}; }}
 QToolButton#stateTile[tone="success"] {{ background: {c('success-bg')}; }}
 QToolButton#stateTile[tone="warning"] {{ background: {c('warning-bg')}; }}
 QLabel#groupHeading {{ color: {c('text-muted')}; font-size: {sub}px; font-weight: 500; }}
