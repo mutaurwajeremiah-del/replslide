@@ -7,23 +7,19 @@ import re
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QModelIndex, QSortFilterProxyModel, Qt, QTimer, Signal
+from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMenu,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
-    QSplitter,
     QTabBar,
     QTabWidget,
-    QTableView,
     QToolButton,
     QTreeView,
     QVBoxLayout,
@@ -44,7 +40,7 @@ from theme.tokens import ThemeTokens
 from ui.widgets.problem_rows import ProblemRows
 from domain.viz import is_viz_line
 from ui import chrome
-from ui.models.benchmark_model import SORT_ROLE, BenchmarkTableModel
+from ui.panes.benchmark_page import BenchmarkPage
 from ui.labels.workflow import (
     PROBLEM_QUICK_FILTERS,
     PROBLEM_SECTION_COUNT_FORMAT,
@@ -55,7 +51,6 @@ from ui.labels.workflow import (
 )
 from ui.models.problems_model import ProblemsFilterProxy, ProblemsSectionModel
 from ui.widgets.viz_view import VisualizerView
-from ui.widgets.benchmark_chart import BenchmarkChart
 from ui.widgets.console_view import ConsoleView
 
 _FILE_LINE_RE = re.compile(r"([A-Za-z0-9_./\\-]+\.(?:c|cpp|cc|cxx|h|hpp|py)):(\d+)")
@@ -464,109 +459,19 @@ class BottomPanel(QWidget):
             lambda i: QTimer.singleShot(0, self, self._show_first_problem) if self.tabs.widget(i) is page else None)
 
     def _build_benchmark_tab(self) -> None:
-        page = QWidget(self)
-        pl = QVBoxLayout(page)
-        pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(0)
-
-        bbar = QFrame(page)
-        bbar.setObjectName("toolbarStrip")
-        bl = QHBoxLayout(bbar)
-        bl.setContentsMargins(8, 3, 8, 3)
-        bl.setSpacing(6)
-
-        self.btn_run_bench = QPushButton("Run Benchmark…", bbar)
-        self.btn_run_bench.setObjectName("primaryButton")
-        self.btn_run_bench.clicked.connect(self.open_benchmark_dialog_requested.emit)
-        bl.addWidget(self.btn_run_bench)
-
-        self.bench_progress = QProgressBar(bbar)
-        self.bench_progress.setRange(0, 100)
-        self.bench_progress.hide()
-        bl.addWidget(self.bench_progress)
-
-        self.btn_cancel_bench = QPushButton("Cancel", bbar)
-        self.btn_cancel_bench.clicked.connect(self.cancel_benchmark_requested.emit)
-        self.btn_cancel_bench.hide()
-        bl.addWidget(self.btn_cancel_bench)
-
-        # Live progress (spec 2.7): file running now, N, run k of m, elapsed and ETA.
-        self.lbl_bench_live = QLabel("", bbar)
-        self.lbl_bench_live.setObjectName("mutedLabel")
-        self.lbl_bench_live.setAccessibleName("Benchmark progress")
-        self.lbl_bench_live.hide()
-        bl.addWidget(self.lbl_bench_live)
-
-        bl.addStretch(1)
-        # Stays available during a run, so the class can watch the chart fill in live.
-        self.btn_bench_projector = QPushButton("Show on Projector", bbar)
-        chrome.decorate(self.btn_bench_projector, "monitor")
-        self.btn_bench_projector.setToolTip("Draw this chart full size on the projector, live")
-        self.btn_bench_projector.clicked.connect(lambda: self.bench_projector_requested.emit(self.bench_chart))
-        bl.addWidget(self.btn_bench_projector)
-        self.btn_export_csv = QPushButton("Export CSV…", bbar)
-        self.btn_export_csv.clicked.connect(self._export_benchmark_csv)
-        bl.addWidget(self.btn_export_csv)
-        pl.addWidget(bbar)
-
-        # Empty state (fewer than two implementations): say why and offer the fix.
-        self.bench_empty = QFrame(page)
-        self.bench_empty.setObjectName("emptyStateCard")
-        el = QVBoxLayout(self.bench_empty)
-        el.setContentsMargins(24, 24, 24, 24)
-        self.lbl_bench_empty = QLabel(
-            "A benchmark compares two or more implementations of the same task. "
-            "This project has fewer than two runnable files in src/.",
-            self.bench_empty,
-        )
-        self.lbl_bench_empty.setWordWrap(True)
-        self.lbl_bench_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        el.addStretch(1)
-        el.addWidget(self.lbl_bench_empty)
-        self.btn_bench_add_impl = QPushButton("Add implementation…", self.bench_empty)
-        self.btn_bench_add_impl.setObjectName("primaryButton")
-        self.btn_bench_add_impl.clicked.connect(self.add_implementation_requested.emit)
-        el.addWidget(self.btn_bench_add_impl, 0, Qt.AlignmentFlag.AlignHCenter)
-        el.addStretch(1)
-        self.bench_empty.hide()
-        pl.addWidget(self.bench_empty, 1)
-
-        # Table above the chart: the full width keeps Peak memory and the legend from clipping.
-        split = QSplitter(Qt.Orientation.Vertical, page)
-        self.bench_split = split
-        self.bench_model = BenchmarkTableModel(self)
-        self.bench_sort = QSortFilterProxyModel(self)
-        self.bench_sort.setSourceModel(self.bench_model)
-        self.bench_sort.setSortRole(SORT_ROLE)
-
-        self.bench_table = QTableView(split)
-        self.bench_table.setModel(self.bench_sort)
-        chrome.narrow_columns(self.bench_table)
-        self.bench_table.setSortingEnabled(True)
-        self.bench_table.setAccessibleName("Benchmark results table")
-        self.bench_table.horizontalHeader().setStretchLastSection(True)
-        self.bench_table.verticalHeader().hide()
-        # Numeric columns size to their content so IQR / Peak memory are not clipped.
-        self.bench_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        split.addWidget(self.bench_table)
-
-        self.bench_chart = BenchmarkChart(split)
-        split.addWidget(self.bench_chart)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
-        pl.addWidget(split, 1)
-
-        self.lbl_bench_disclaimer = QLabel(
-            "Empirical wall-clock measurements suggest scaling behaviour; they do not prove asymptotic Big-O complexity.",
-            page,
-        )
-        self.lbl_bench_disclaimer.setContentsMargins(8, 3, 8, 4)
-        self.lbl_bench_disclaimer.setWordWrap(True)
-        pl.addWidget(self.lbl_bench_disclaimer)
-
-        page.setAccessibleName("Benchmark results")
+        page = BenchmarkPage(benchmark_live_text, self)
+        page.btn_run_bench.clicked.connect(self.open_benchmark_dialog_requested.emit)
+        page.btn_cancel_bench.clicked.connect(self.cancel_benchmark_requested.emit)
+        page.btn_bench_projector.clicked.connect(lambda: self.bench_projector_requested.emit(page.chart))
+        page.btn_export_csv.clicked.connect(self._export_benchmark_csv)
+        page.btn_add_version.clicked.connect(self.add_implementation_requested.emit)
         page.hide()
         self.bench_page = page
+        self.bench_model, self.bench_table, self.bench_chart = page.model, page.table, page.chart
+        self.bench_empty, self.bench_split = page.empty, page.results
+        self.btn_run_bench, self.btn_cancel_bench = page.btn_run_bench, page.btn_cancel_bench
+        self.btn_bench_projector, self.btn_bench_add_impl = page.btn_bench_projector, page.btn_add_version
+        self.lbl_bench_live = page.lbl_live
 
     def _build_visualizer_tab(self) -> None:
         self.visualizer = VisualizerView(self)
@@ -780,29 +685,11 @@ class BottomPanel(QWidget):
                 return
 
     def set_benchmark_implementations(self, count: int) -> None:
-        """Fewer than two: the page explains and offers Add implementation… instead of results."""
-        few = count < 2 and self.bench_model.rowCount() == 0
-        self.bench_empty.setVisible(few)
-        self.bench_split.setVisible(not few)
-        self.btn_run_bench.setEnabled(count >= 2 and not self.btn_cancel_bench.isVisible())
-        self.btn_run_bench.setToolTip("" if count >= 2 else "Add at least two implementations first.")
+        """Fewer than two: the page explains and offers to add a version instead of results."""
+        self.bench_page.set_runnable(count)
 
     def apply_benchmark_state(self, state: BenchmarkViewState) -> None:
-        self.bench_model.update_state(state)
-        self.bench_chart.update_state(state)
-        self.bench_progress.setVisible(state.running)
-        self.btn_cancel_bench.setVisible(state.running)
-        self.btn_run_bench.setEnabled(not state.running)
-        self.lbl_bench_live.setVisible(state.running)
-        if state.running:
-            self.lbl_bench_live.setText(benchmark_live_text(state))
-        if state.rows:
-            self.bench_empty.hide()
-            self.bench_split.show()
-        if state.progress is not None:
-            self.bench_progress.setValue(round(state.progress * 100))
-        if state.caption:
-            self.lbl_bench_disclaimer.setText(state.caption)
+        self.bench_page.apply(state)
 
     # -- Internal Slots ---------------------------------------------------
 
@@ -909,7 +796,7 @@ class BottomPanel(QWidget):
             return
         dest, _ = QFileDialog.getSaveFileName(
             self,
-            "Export Benchmark Results CSV",
+            "Export benchmark results",
             "benchmark_results.csv",
             "CSV Files (*.csv)",
         )

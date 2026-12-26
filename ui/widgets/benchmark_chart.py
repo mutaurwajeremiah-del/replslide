@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Mapping, Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QToolTip, QWidget
 
@@ -13,9 +13,11 @@ from ui.chart_style import (
     horizontal_bar_gradient,
     is_dark_surface,
     paint_chart_card,
-    rounded_right_bar_path,
     token_color,
 )
+
+
+PAD = 14.0  # from the card's edge to the words
 
 
 def _format_ns(value: Optional[int]) -> str:
@@ -25,14 +27,14 @@ def _format_ns(value: Optional[int]) -> str:
     if value < 1_000:
         return f"{value} ns"
     if value < 1_000_000:
-        return f"{value / 1_000:.1f} µs"
+        return f"{value / 1_000:.1f}".removesuffix(".0") + " µs"
     if value < 1_000_000_000:
         return f"{value / 1_000_000:.2f} ms"
     return f"{value / 1_000_000_000:.3f} s"
 
 
 class BenchmarkChart(QWidget):
-    """Accessible horizontal median chart with zero baseline and range whiskers."""
+    """Each version's median as a bar from zero. Fastest and slowest are in the tooltip and the table."""
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -46,14 +48,16 @@ class BenchmarkChart(QWidget):
         self.setMinimumHeight(100)
         # Each file's own colour (shared with the Complexity Studio and projector caption).
         self.color_for = None
+        self.show_caption = True  # the results page says it itself, under the table
 
     def update_state(self, state: BenchmarkViewState) -> None:
         """Replace benchmark data and refresh the screen-reader description."""
         self._state = state
         timed_count = len(self._timed_rows())
         untimed_count = len(self._not_timed_rows())
-        needed = 20 + timed_count * 14 + untimed_count * 18 + 22 + len(state.warnings) * 18
-        self.setMinimumHeight(max(100, needed))
+        words = (22 + len(state.warnings) * 18) if self.show_caption else 0
+        needed = 24 + timed_count * 28 + untimed_count * 18 + words
+        self.setMinimumHeight(max(80, needed))
         self.setAccessibleDescription(self.accessible_summary())
         self.update()
 
@@ -87,23 +91,19 @@ class BenchmarkChart(QWidget):
         not_timed = self._not_timed_rows()
         left = 140.0
         right = 100.0
-        caption_reserve = 28.0 + (len(self._state.warnings) * 18.0)
+        caption_reserve = 28.0 + (len(self._state.warnings) * 18.0) if self.show_caption else 12.0
         untimed_reserve = len(not_timed) * 18.0
-        top = 20.0
+        top = 12.0
         available_height = max(14.0 * len(rows), float(self.height()) - top - caption_reserve - untimed_reserve)
         row_height = max(14.0, available_height / max(1, len(rows)))
         plot_width = max(1.0, float(self.width()) - left - right)
-        # Scale to the longest whisker, not just the longest median, so a max-time cap
-        # never runs into the value label gutter on the right.
-        largest = float(max((max(row.median_ns or 0, row.max_ns or 0) for row in rows), default=0))
+        largest = float(max((row.median_ns or 0 for row in rows), default=0))
         baseline = left
         result: list[dict[str, object]] = []
         for index, row in enumerate(rows):
             y = top + index * row_height
             width = plot_width * (float(row.median_ns or 0) / largest) if largest > 0 else 0.0
-            low = plot_width * (float(row.min_ns) / largest) if largest > 0 and row.min_ns is not None else width
-            high = plot_width * (float(row.max_ns) / largest) if largest > 0 and row.max_ns is not None else width
-            result.append({"row": row, "id": row.implementation_id, "median_ns": row.median_ns, "baseline": baseline, "bar_width": width, "x_min": baseline + low, "x_max": baseline + high, "y": y, "height": row_height})
+            result.append({"row": row, "id": row.implementation_id, "median_ns": row.median_ns, "baseline": baseline, "bar_width": width, "y": y, "height": row_height})
         return result, baseline, plot_width, row_height
 
     def paintEvent(self, event) -> None:
@@ -112,7 +112,6 @@ class BenchmarkChart(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         text = token_color(self._colors, "text", self.palette().color(self.foregroundRole()))
         muted = token_color(self._colors, "text-muted", text)
-        border = token_color(self._colors, "border-strong", token_color(self._colors, "border", muted))
         accent = token_color(self._colors, "accent", self.palette().color(self.palette().ColorRole.Highlight))
         error = token_color(self._colors, "error", muted)
         card_bg = paint_chart_card(
@@ -144,32 +143,6 @@ class BenchmarkChart(QWidget):
             painter.end()
             return
 
-        rows = self._timed_rows()
-        largest = float(max((max(row.median_ns or 0, row.max_ns or 0) for row in rows), default=0))
-        plot_bottom = max(24.0, 18.0 + len(self._layout_rows) * row_height)
-
-        # Subtle vertical gridlines & compact scale labels at top.
-        if largest > 0.0 and plot_width > 40.0:
-            fm = QFontMetricsF(painter.font())
-            grid_pen = QPen(grid_c, 1.0, Qt.PenStyle.DashLine)
-            small_font = painter.font()
-            small_font.setPointSizeF(max(8.0, small_font.pointSizeF() - 1.5) if small_font.pointSizeF() > 0 else 9.0)
-            orig_font = painter.font()
-            for frac in (0.25, 0.5, 0.75, 1.0):
-                gx = baseline + plot_width * frac
-                painter.setPen(grid_pen)
-                painter.drawLine(QPointF(gx, 18.0), QPointF(gx, plot_bottom))
-                painter.setFont(small_font)
-                painter.setPen(muted)
-                lbl = _format_ns(int(round(largest * frac)))
-                lw = fm.horizontalAdvance(lbl) + 8.0
-                painter.drawText(QRectF(gx - lw / 2.0, 2.0, lw, 15.0), Qt.AlignmentFlag.AlignCenter, lbl)
-            painter.setFont(orig_font)
-
-        # Zero baseline.
-        painter.setPen(QPen(border, 1.2))
-        painter.drawLine(QPointF(baseline, 16.0), QPointF(baseline, plot_bottom))
-
         fm = QFontMetricsF(painter.font())
         for idx, entry in enumerate(self._layout_rows):
             row = entry["row"]
@@ -177,7 +150,6 @@ class BenchmarkChart(QWidget):
             bar_height = max(12.0, min(22.0, row_height * 0.62))
             bar_y = y + (row_height - bar_height) / 2.0
             bar_w = float(entry["bar_width"])
-            cy = y + row_height / 2.0
 
             if idx == self._hover_index:
                 painter.setPen(Qt.PenStyle.NoPen)
@@ -191,54 +163,28 @@ class BenchmarkChart(QWidget):
                     bar_color = own
             c_start, c_end = gradient_pair(bar_color, self._colors)
 
-            # Left indicator dot + implementation name.
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(c_end if dark else c_start)
-            painter.drawEllipse(QPointF(14.0, cy), 3.5, 3.5)
             painter.setPen(text)
-            name_rect = QRectF(22.0, y, baseline - 30.0, row_height)
+            name_rect = QRectF(PAD, y, baseline - PAD - 12.0, row_height)
             name_txt = fm.elidedText(row.implementation_id, Qt.TextElideMode.ElideMiddle, name_rect.width())
-            painter.drawText(name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, name_txt)
+            painter.drawText(name_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, name_txt)
 
-            # Background track capsule.
-            rad = min(6.0, bar_height * 0.4)
-            track_rect = QRectF(baseline, bar_y, plot_width, bar_height)
+            rad = bar_height / 2.0
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(track_c)
-            painter.drawPath(rounded_right_bar_path(track_rect, rad))
-
-            # Gradient value bar.
-            if bar_w > 0.5:
-                bar_rect = QRectF(baseline, bar_y, max(2.0, bar_w), bar_height)
-                bar_path = rounded_right_bar_path(bar_rect, min(rad, bar_rect.width() * 0.5))
+            painter.drawRoundedRect(QRectF(baseline, bar_y, plot_width, bar_height), rad, rad)
+            if bar_w > 0.5:  # never narrower than round, so a very fast one still shows
+                bar_rect = QRectF(baseline, bar_y, max(bar_height, bar_w), bar_height)
                 painter.setBrush(horizontal_bar_gradient(bar_rect, c_start, c_end, dark=dark))
-                painter.drawPath(bar_path)
-
-            # Haloed range whisker (min..max) so it remains crisp over the gradient bar.
-            x_min = float(entry["x_min"])
-            x_max = float(entry["x_max"])
-            if x_max > x_min + 0.5:
-                halo_c = QColor(card_bg)
-                halo_c.setAlpha(185)
-                painter.setPen(QPen(halo_c, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                painter.drawLine(QPointF(x_min, cy), QPointF(x_max, cy))
-                painter.drawLine(QPointF(x_min, cy - 4.0), QPointF(x_min, cy + 4.0))
-                painter.drawLine(QPointF(x_max, cy - 4.0), QPointF(x_max, cy + 4.0))
-
-                painter.setPen(QPen(text, 1.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                painter.drawLine(QPointF(x_min, cy), QPointF(x_max, cy))
-                painter.drawLine(QPointF(x_min, cy - 4.0), QPointF(x_min, cy + 4.0))
-                painter.drawLine(QPointF(x_max, cy - 4.0), QPointF(x_max, cy + 4.0))
+                painter.drawRoundedRect(bar_rect, rad, rad)
 
             painter.setPen(text)
-            label_x = max(baseline + bar_w, x_max) + 8.0
             painter.drawText(
-                QRectF(label_x, y, max(40.0, float(self.width()) - label_x - 8.0), row_height),
-                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                QRectF(baseline + plot_width + 8.0, y, float(self.width()) - baseline - plot_width - 8.0 - PAD, row_height),
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight,
                 _format_ns(row.median_ns),
             )
 
-        y_text = 22.0 + len(self._layout_rows) * row_height
+        y_text = 14.0 + len(self._layout_rows) * row_height
         painter.setPen(QPen(error))
         for row in not_timed:
             painter.drawText(QRectF(12.0, y_text, max(40.0, float(self.width()) - 24.0), 18.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{row.implementation_id}: not timed")
@@ -248,6 +194,8 @@ class BenchmarkChart(QWidget):
 
     def _draw_caption(self, painter: QPainter, muted: QColor, y_start: Optional[float] = None) -> None:
         y = y_start if y_start is not None else max(4.0, float(self.height()) - 24.0 - len(self._state.warnings) * 18.0)
+        if not self.show_caption:
+            return
         painter.setPen(muted)
         if self._state.caption:
             painter.drawText(QRectF(12.0, y, max(40.0, float(self.width()) - 24.0), 18.0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self._state.caption)

@@ -392,9 +392,9 @@ def crossovers(ns: Sequence[float], series: Mapping[str, Sequence[Optional[float
 
 
 INPUT_KINDS = {
-    "count_then_values": "N on the first line, then N random integers",
-    "values_only": "N random integers on one line",
-    "n_only": "Just N",
+    "count_then_values": "How many, then that many random numbers",
+    "values_only": "Random numbers on one line",
+    "n_only": "Only how many",
 }
 
 

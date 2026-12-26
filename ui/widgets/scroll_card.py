@@ -29,6 +29,8 @@ class ScrollCard(QScrollArea):
     def add_row(self, row: QWidget) -> None:
         self.rows.append(row)
         self.card.add_row(row)
+        if not row.testAttribute(Qt.WidgetAttribute.WA_WState_ExplicitShowHide):
+            row.show()  # Qt would show it a moment later, too late for fit() to count it
 
     def clear(self) -> None:
         self.rows = []

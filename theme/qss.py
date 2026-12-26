@@ -399,7 +399,7 @@ QLabel#shellTitle {{ color: {c('text')}; font-size: 20px; font-weight: 600; }}
 QToolButton#paletteGlass {{ background: transparent; border: none; padding: 0; min-width: 0; min-height: 0; }}
 QLabel#kbdSmall {{ color: {c('text')}; background: {c('surface-elevated')}; border-radius: 8px; padding: 3px 8px; font-size: 11px; }}
 QDialog QPlainTextEdit#codeSide {{ padding: 8px 0; border-radius: 18px; }}
-QDialog QPlainTextEdit#reportText {{ padding: 8px 4px; border-radius: 18px; font-family: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas", monospace; font-size: {sub}px; }}
+QPlainTextEdit#reportText {{ padding: 8px 4px; border-radius: 18px; font-family: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", "Consolas", monospace; font-size: {sub}px; }}
 QFrame#shellLine {{ background: {c('border')}; border: none; }}
 QLabel#shellPurpose {{ color: {c('text-muted')}; }}
 QToolButton#shellClose {{ min-width: 30px; max-width: 30px; min-height: 30px; max-height: 30px; padding: 0; border-radius: 15px; }}
@@ -547,6 +547,8 @@ QTreeView {{ show-decoration-selected: 0; }}
 QTreeView::branch:selected, QTreeView::branch:hover {{ background: transparent; }}
 QHeaderView {{ background: transparent; border: none; }}
 QHeaderView::section {{ color: {c('text-muted')}; background: transparent; border: none; border-bottom: 1px solid {c('border')}; padding: 5px 10px; font-size: {caption}px; font-weight: 600; }}
+QTableView#bareTable QHeaderView::section {{ border-bottom: none; padding: 5px 8px; }}
+QTableView#bareTable::item {{ padding: 0 8px; }}
 QTableCornerButton::section {{ background: transparent; border: none; }}
 
 /* ---------- Scrollbars & splitters ---------- */

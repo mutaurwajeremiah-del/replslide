@@ -308,9 +308,9 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         ]
         b_dlg = BenchmarkDialog(impls, parent=win)
         assert b_dlg.btn_run.isEnabled() is True
-        b_dlg.impl_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+        b_dlg.versions.box("src/main.c").setChecked(False)
         assert b_dlg.btn_run.isEnabled() is False
-        b_dlg.impl_list.item(0).setCheckState(Qt.CheckState.Checked)
+        b_dlg.versions.box("src/main.c").setChecked(True)
         b_dlg._on_accept()
         assert b_dlg.benchmark_spec is not None
         assert len(b_dlg.benchmark_spec.implementations) == 2

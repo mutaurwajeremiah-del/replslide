@@ -9,17 +9,11 @@ from PySide6.QtGui import QColor, QFont, QFontDatabase, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
-    QGridLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
@@ -32,9 +26,12 @@ from application.benchmark_service import ImplementationSpec
 from application.find_in_project import SearchHit
 from contracts.commands import BenchmarkSpec
 from ui import chrome
+from ui.dialogs.help_dialogs import field
 from ui.widgets.controls import SearchField
 from ui.widgets.dialog_shell import DialogShell
 from ui.widgets.find_results import FindResults
+from ui.widgets.info_line import InfoLine
+from ui.widgets.version_rows import VersionCard
 
 
 
@@ -53,8 +50,8 @@ def _monospace_font(point_size: float = 0.0) -> QFont:
     return font
 
 
-class BenchmarkDialog(QDialog):
-    """Configure and launch an empirical multi-file classroom benchmark (D8.3)."""
+class BenchmarkDialog(DialogShell):
+    """Choose what to time and on which input (D8.3, drawn for v2.9.1)."""
 
     def __init__(
         self,
@@ -65,138 +62,60 @@ class BenchmarkDialog(QDialog):
         default_timeout_s: float = 30.0,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Run Classroom Benchmark")
+        super().__init__("Benchmark", "Time two or more versions on the same input.", parent=parent)
         self.setModal(True)
-        self.setMinimumWidth(720)
-        self.resize(840, 520)
-        self._impls = list(implementations)
+        self.resize(680, 482)
         self._result_spec: Optional[BenchmarkSpec] = None
         self._input_bytes: bytes = b""
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(12)
+        self.versions = VersionCard("Versions to compare", self, with_baseline=True)
+        self.versions.set_versions([(imp.path, imp.language) for imp in implementations], most=3)
+        self.body.addLayout(field("Versions to compare", self.versions, self))
 
-        banner = QFrame(self)
-        banner.setObjectName("bannerInfo")
-        bl = QVBoxLayout(banner)
-        bl.setContentsMargins(12, 8, 12, 8)
-        lbl_note = QLabel(
-            "Select at least two implementations to compare on identical stdin input. "
-            "Warm-up runs are excluded from median/IQR statistics and checked against your chosen baseline.",
-            banner,
-        )
-        lbl_note.setWordWrap(True)
-        bl.addWidget(lbl_note)
-        root.addWidget(banner)
-
-        cols = QHBoxLayout()
-        cols.setSpacing(12)
-
-        grp_impls = QGroupBox("Implementations to compare", self)
-        gil = QVBoxLayout(grp_impls)
-        gil.setContentsMargins(10, 10, 10, 10)
-        gil.setSpacing(8)
-        self.impl_list = QListWidget(grp_impls)
-        self.impl_list.setAccessibleName("Benchmark implementations list")
-        for imp in self._impls:
-            it = QListWidgetItem(f"{imp.id} ({imp.language}) — {imp.path}")
-            it.setFlags(
-                Qt.ItemFlag.ItemIsEnabled
-                | Qt.ItemFlag.ItemIsSelectable
-                | Qt.ItemFlag.ItemIsUserCheckable
-            )
-            it.setCheckState(Qt.CheckState.Checked)
-            it.setData(Qt.ItemDataRole.UserRole, imp.path)
-            self.impl_list.addItem(it)
-        self.impl_list.itemChanged.connect(self._sync_validation)
-        gil.addWidget(self.impl_list, 1)
-
-        base_row = QHBoxLayout()
-        base_row.addWidget(QLabel("Output baseline:", grp_impls))
-        self.baseline_combo = QComboBox(grp_impls)
-        self.baseline_combo.setAccessibleName("Trusted baseline implementation")
-        for imp in self._impls:
-            self.baseline_combo.addItem(f"{imp.id} ({imp.path})", imp.path)
-        base_row.addWidget(self.baseline_combo, 1)
-        gil.addLayout(base_row)
-        cols.addWidget(grp_impls, 1)
-
-        right_col = QVBoxLayout()
-        right_col.setSpacing(10)
-
-        grp_timing = QGroupBox("Timing && trials", self)
-        tgrid = QGridLayout(grp_timing)
-        tgrid.setContentsMargins(10, 10, 10, 10)
-        tgrid.setHorizontalSpacing(10)
-        tgrid.setVerticalSpacing(8)
-        self.spin_warmups = QSpinBox(grp_timing)
+        self.spin_warmups = QSpinBox(self)
         self.spin_warmups.setRange(0, 10)
         self.spin_warmups.setValue(max(0, int(default_warmups)))
-        self.spin_warmups.setAccessibleName("Warmup runs")
-        self.spin_reps = QSpinBox(grp_timing)
+        self.spin_warmups.setToolTip("Runs that are not counted, so every version starts warm")
+        self.spin_reps = QSpinBox(self)
         self.spin_reps.setRange(1, 200)
         self.spin_reps.setValue(max(1, int(default_repetitions)))
-        self.spin_reps.setAccessibleName("Measured repetitions")
-        self.spin_timeout = QDoubleSpinBox(grp_timing)
+        self.spin_reps.setToolTip("The result is the middle one of these times")
+        self.spin_timeout = QDoubleSpinBox(self)
         self.spin_timeout.setRange(1.0, 300.0)
-        self.spin_timeout.setDecimals(1)
+        self.spin_timeout.setDecimals(0)
         self.spin_timeout.setSuffix(" s")
         self.spin_timeout.setValue(max(1.0, float(default_timeout_s)))
-        self.spin_timeout.setAccessibleName("Per-trial timeout seconds")
-        self.spin_size = QSpinBox(grp_timing)
+        self.spin_timeout.setToolTip("A run that takes longer than this is stopped")
+        self.spin_size = QSpinBox(self)
         self.spin_size.setRange(0, 10_000_000)
-        self.spin_size.setSpecialValueText("Auto")
-        self.spin_size.setValue(0)
-        self.spin_size.setAccessibleName("Nominal input size N")
-        tgrid.addWidget(QLabel("Warm-ups", grp_timing), 0, 0)
-        tgrid.addWidget(self.spin_warmups, 0, 1)
-        tgrid.addWidget(QLabel("Repetitions", grp_timing), 0, 2)
-        tgrid.addWidget(self.spin_reps, 0, 3)
-        tgrid.addWidget(QLabel("Timeout", grp_timing), 1, 0)
-        tgrid.addWidget(self.spin_timeout, 1, 1)
-        tgrid.addWidget(QLabel("Nominal N", grp_timing), 1, 2)
-        tgrid.addWidget(self.spin_size, 1, 3)
-        tgrid.setColumnStretch(1, 1)
-        tgrid.setColumnStretch(3, 1)
-        right_col.addWidget(grp_timing)
+        self.spin_size.setGroupSeparatorShown(True)
+        self.spin_size.setSpecialValueText("Automatic")
+        self.spin_size.setToolTip("How many items the input has, to show with the result")
+        numbers = QHBoxLayout()
+        numbers.setSpacing(12)
+        for text, spin in (("Warm-up runs", self.spin_warmups), ("Timed runs", self.spin_reps),
+                           ("Stop after", self.spin_timeout), ("Input size", self.spin_size)):
+            spin.setAccessibleName(text)
+            numbers.addLayout(field(text, spin, self), 1)
+        self.body.addLayout(numbers)
 
-        grp_stdin = QGroupBox("Standard input (optional)", self)
-        sil = QVBoxLayout(grp_stdin)
-        sil.setContentsMargins(10, 10, 10, 10)
-        sil.setSpacing(6)
-        stdin_hdr = QHBoxLayout()
-        stdin_hdr.addWidget(QLabel("Fed identically to every trial:", grp_stdin), 1)
-        btn_load_in = QPushButton("Load Input File…", grp_stdin)
-        btn_load_in.setObjectName("outlineButton")
-        btn_load_in.clicked.connect(self._load_input_file)
-        stdin_hdr.addWidget(btn_load_in)
-        sil.addLayout(stdin_hdr)
-        self.stdin_box = QPlainTextEdit(grp_stdin)
-        self.stdin_box.setPlaceholderText("Optional stdin text fed identically to every implementation…")
-        self.stdin_box.setAccessibleName("Benchmark standard input")
-        sil.addWidget(self.stdin_box, 1)
-        right_col.addWidget(grp_stdin, 1)
-        cols.addLayout(right_col, 1)
-        root.addLayout(cols, 1)
+        self.stdin_box = QPlainTextEdit(self)
+        self.stdin_box.setPlaceholderText("Type or load the input all versions get")
+        self.stdin_box.setAccessibleName("Input for every run")
+        self.stdin_box.setTabChangesFocus(True)
+        self.stdin_box.setMinimumHeight(62)
+        self.body.addLayout(field("Input for every run (optional)", self.stdin_box, self), 1)
 
-        footer = QHBoxLayout()
-        self.lbl_warn = QLabel("", self)
-        self.lbl_warn.setWordWrap(True)
-        footer.addWidget(self.lbl_warn, 1)
-        btns = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
-            self,
-        )
-        self.btn_run = btns.button(QDialogButtonBox.StandardButton.Ok)
-        self.btn_run.setText("Start Benchmark")
-        self.btn_run.setObjectName("primaryButton")
-        btns.accepted.connect(self._on_accept)
-        btns.rejected.connect(self.reject)
-        footer.addWidget(btns)
-        root.addLayout(footer)
+        self.lbl_warn = InfoLine("", "warning", parent=self)
+        self.body.addWidget(self.lbl_warn)
 
+        self.btn_load = self.add_button("Load input file", "ghostButton")
+        self.btn_load.clicked.connect(self._load_input_file)
+        self.buttons.addStretch(1)
+        self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
+        self.btn_run = self.add_button("Start benchmark", "primaryButton")
+        self.btn_run.clicked.connect(self._on_accept)
+        self.versions.changed.connect(self._sync_validation)
         self._sync_validation()
 
     @property
@@ -207,45 +126,27 @@ class BenchmarkDialog(QDialog):
     def input_bytes(self) -> bytes:
         return self._input_bytes
 
-    def _checked_paths(self) -> list[str]:
-        selected: list[str] = []
-        for idx in range(self.impl_list.count()):
-            it = self.impl_list.item(idx)
-            if it is not None and it.checkState() == Qt.CheckState.Checked:
-                p = it.data(Qt.ItemDataRole.UserRole)
-                if isinstance(p, str):
-                    selected.append(p)
-        return selected
-
     def _sync_validation(self) -> None:
-        checked = self._checked_paths()
-        ok = len(checked) >= 2
+        ok = len(self.versions.checked()) >= 2
         self.btn_run.setEnabled(ok)
-        self.lbl_warn.setText(
-            "" if ok else "Check at least two runnable source files in src/ to run a comparison."
-        )
+        self.lbl_warn.setText("" if ok else "Tick at least two versions to compare.")
+        self.lbl_warn.setVisible(not ok)
 
     def _load_input_file(self) -> None:
         chosen, _ = QFileDialog.getOpenFileName(
-            self,
-            "Select Benchmark Input File",
-            "",
-            "Text & Data Files (*.txt *.in *.csv *.*)",
-        )
-        if chosen:
-            try:
-                content = Path(chosen).read_text(encoding="utf-8", errors="replace")
-                self.stdin_box.setPlainText(content)
-            except OSError:
-                return
+            self, "Load input file", "", "Text and data files (*.txt *.in *.csv);;All files (*.*)")
+        if not chosen:
+            return
+        try:
+            self.stdin_box.setPlainText(Path(chosen).read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            self.lbl_warn.setText(f"{Path(chosen).name} could not be read. Check that it is still there.")
+            self.lbl_warn.show()
 
     def _on_accept(self) -> None:
-        checked = self._checked_paths()
+        checked = self.versions.checked()
         if len(checked) < 2:
             return
-        baseline = str(self.baseline_combo.currentData() or checked[0])
-        if baseline not in checked:
-            baseline = checked[0]
         n_val = int(self.spin_size.value())
         self._input_bytes = self.stdin_box.toPlainText().encode("utf-8")
         self._result_spec = BenchmarkSpec(
@@ -254,7 +155,7 @@ class BenchmarkDialog(QDialog):
             repetitions=int(self.spin_reps.value()),
             warmups=int(self.spin_warmups.value()),
             timeout_s=float(self.spin_timeout.value()),
-            baseline=baseline,
+            baseline=self.versions.baseline,
         )
         self.accept()
 

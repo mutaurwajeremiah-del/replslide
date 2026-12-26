@@ -93,11 +93,11 @@ def test_complexity_studio_fits_the_laptop(win) -> None:
     _pump()
     assert page.isVisible()
     assert not _cut(page)
-    names = page.impl_list
-    for i in range(names.count()):
-        text = names.item(i).data(Qt.ItemDataRole.UserRole)
-        assert names.viewport().width() >= names.fontMetrics().horizontalAdvance(text) + 34, f"{text} can be read"
+    for path in page.versions.paths():
+        name = page.versions.row(path).lbl_title
+        assert name.width() >= name.fontMetrics().horizontalAdvance(name.text()), f"{path} can be read"
     page._show_page(1)
+    page.table.show()
     _pump()
     assert not _cut(page)
     assert page.chart.height() >= 120

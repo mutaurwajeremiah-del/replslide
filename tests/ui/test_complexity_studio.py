@@ -27,7 +27,7 @@ def test_dialog_runs_study_and_shows_results(app) -> None:
     assert "quick.c overtakes bubble.c" in dlg.lbl_cross.text()
     assert "src/bubble.c" in dlg.csv_text() and "O(n²)" in dlg.csv_text()
     for log in (False, True):
-        dlg.chk_log.setChecked(log)
+        dlg.btn_log.setChecked(log)
         img = QImage(dlg.chart.size(), QImage.Format.Format_ARGB32)
         img.fill(0)
         dlg.chart.render(img)  # paints without errors on both axes
@@ -38,9 +38,7 @@ def test_dialog_runs_study_and_shows_results(app) -> None:
 def test_needs_a_ticked_implementation(app) -> None:
     started = []
     dlg = ComplexityStudioDialog(["a.c"], start_study=lambda *a: started.append(a))
-    from PySide6.QtCore import Qt
-
-    dlg.impl_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+    dlg.versions.box(dlg.versions.paths()[0]).setChecked(False)
     dlg.run()
     assert not started and "Tick at least one" in dlg.lbl_cross.text()
     dlg.close()
@@ -79,7 +77,7 @@ def test_expected_vs_measured_memory_colours_and_projector(app) -> None:
     dlg.spin_to.setValue(100_000)
     dlg.spin_count.setValue(10)
     dlg.show()
-    assert "expected O(n²)" in dlg.impl_list.item(0).text()
+    assert dlg.versions.row("src/bubble.c").lbl_line.text() == "The code suggests O(n²)"
     assert dlg.spec().implementations == ("src/bubble.c", "src/quick.c")
     dlg.run()
     rows = {dlg.table.item(r, 0).text(): [dlg.table.item(r, c).text() for c in range(8)] for r in range(2)}
@@ -88,13 +86,13 @@ def test_expected_vs_measured_memory_colours_and_projector(app) -> None:
     assert rows["src/quick.c"][4:6] == ["O(n log n)", "✓"]
     assert rows["src/bubble.c"][6] == "flat" and rows["src/quick.c"][6] == "O(n)"
     assert rows["src/quick.c"][7] == "O(n)"
-    assert dlg.table.item(0, 0).foreground().color() == colors["src/bubble.c"]
+    assert dlg.chart.series_color(0, "src/bubble.c") == colors["src/bubble.c"]
     assert dlg.chart.series_color(0, "src/quick.c") == colors["src/quick.c"]
 
-    dlg.combo_metric.setCurrentIndex(1)
+    dlg.btn_memory.click()
     assert dlg.chart.graph_metric == MEMORY
     for log in (False, True):
-        dlg.chk_log.setChecked(log)
+        dlg.btn_log.setChecked(log)
         img = QImage(dlg.chart.size(), QImage.Format.Format_ARGB32)
         img.fill(0)
         dlg.chart.render(img)
@@ -133,7 +131,7 @@ def test_runs_per_size_error_bars_band_and_r_export(app) -> None:
     assert "q1_ms" in dlg.csv_text() and "support" in dlg.csv_text()
     assert dlg.btn_r.isEnabled()
     for log in (False, True):
-        dlg.chk_log.setChecked(log)
+        dlg.btn_log.setChecked(log)
         img = QImage(dlg.chart.size(), QImage.Format.Format_ARGB32)
         img.fill(0)
         dlg.chart.render(img)
