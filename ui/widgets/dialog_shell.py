@@ -5,7 +5,19 @@ from typing import Optional
 
 from PySide6.QtCore import QEvent, QPoint, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QPushButton,
+    QTextEdit,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ui import chrome
 
@@ -118,6 +130,28 @@ class DialogShell(RoundWindow):
         root.addSpacing(4)
         root.addLayout(self.buttons)
         self.set_purpose(purpose)
+        self._opened = False
+
+    def showEvent(self, event) -> None:  # noqa: N802
+        if not self._opened:
+            self._opened = True
+            if self.focusWidget() in (None, self.btn_close):
+                self._first_stop().setFocus()
+        super().showEvent(event)
+
+    def _first_stop(self) -> QWidget:
+        """Where the keyboard starts: the first field to type in or list, else the main button."""
+        one = self.nextInFocusChain()
+        while one is not self:
+            if isinstance(one, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractItemView)) and one.isEnabled() \
+                    and one.focusPolicy() & Qt.FocusPolicy.TabFocus and one.isVisibleTo(self) \
+                    and not getattr(one, "isReadOnly", lambda: False)():
+                return one
+            one = one.nextInFocusChain()
+        buttons = [b for b in (self.buttons.itemAt(i).widget() for i in range(self.buttons.count()))
+                   if isinstance(b, QPushButton) and b.isEnabled() and b.isVisibleTo(self)]
+        main = [b for b in buttons if b.objectName() == "primaryButton"]
+        return (main or buttons or [self.btn_close])[-1]
 
     def set_purpose(self, text: str) -> None:
         self.lbl_purpose.setText(text)

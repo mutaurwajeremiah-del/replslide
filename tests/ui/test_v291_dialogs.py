@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QPushButton, QWidget
 
 from application.find_in_project import SearchHit
 from contracts.view_states import SlideSummary
+from ui.widgets.dialog_shell import DialogShell
 
 
 def _pump(n: int = 4) -> None:
@@ -202,3 +203,44 @@ def test_search_moves_with_the_arrow_keys_and_closes_with_esc(search) -> None:
     assert not search.findChildren(QPushButton, "primaryButton")
     QTest.keyClick(search.ed_query, Qt.Key.Key_Escape)
     assert not search.isVisible()
+
+
+def _opened(make) -> tuple[DialogShell, object]:
+    dlg = DialogShell("A window", "What it is for.")
+    made = make(dlg)
+    dlg.show()
+    dlg.activateWindow()
+    QTest.qWait(60)
+    return dlg, made
+
+
+def test_a_window_opens_ready_to_type_or_to_confirm(app) -> None:
+    """Every window used to open with a blue ring around its closing cross."""
+    from PySide6.QtWidgets import QLineEdit
+
+    def with_field(dlg):
+        box = QLineEdit(dlg)
+        dlg.body.addWidget(box)
+        dlg.add_button("Save", "primaryButton")
+        return box
+
+    def only_buttons(dlg):
+        dlg.add_button("Skip", "ghostButton")
+        return dlg.add_button("Next", "primaryButton")
+
+    def only_close(dlg):
+        return dlg.add_button("Close")
+
+    for make in (with_field, only_buttons, only_close):
+        dlg, wanted = _opened(make)
+        assert dlg.focusWidget() is wanted, make.__name__
+        dlg.close()
+        dlg.deleteLater()
+
+
+def test_the_closing_cross_comes_last_with_the_tab_key(app) -> None:
+    dlg, button = _opened(lambda d: d.add_button("Close"))
+    QTest.keyClick(button, Qt.Key.Key_Tab)
+    assert dlg.focusWidget() is dlg.btn_close
+    dlg.close()
+    dlg.deleteLater()
