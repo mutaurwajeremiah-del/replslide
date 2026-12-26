@@ -1372,11 +1372,11 @@ class WorkspaceController:
                         "Switch to quick_sort.c or python_sort.py and run a live test.",
                     ),
                     (
-                        "Empirical Timing vs Asymptotics",
+                        "Measured time and growth",
                         (
                             "Wall-clock measurements include startup and I/O overhead",
                             "Always check output correctness before timing trials",
-                            "Open Tools -> Benchmark to compare C and Python on identical input",
+                            "Open Tools > Benchmark to compare C and Python on identical input",
                         ),
                         "Remind students: empirical runtime hints at scaling, not formal proof.",
                     ),
@@ -1462,11 +1462,11 @@ class WorkspaceController:
             "}\n"
         )
         notes_md = (
-            "# Lecture Notes — Sorting & Empirical Timing\n\n"
+            "# Lecture Notes — Sorting and timing\n\n"
             "1. Walk through Slides 1–2 and highlight the loop invariant.\n"
             "2. Run `src/main.c` (`Ctrl+F5`) and inspect output in **Terminal**.\n"
             "3. Compare `src/main.c` against `references/sort_ref.c` in **Problems** (notice the early-exit `swapped` flag).\n"
-            "4. Run **Tools → Benchmark** comparing `src/main.c` and `src/sort_demo.py`.\n"
+            "4. Run **Tools > Benchmark** comparing `src/main.c` and `src/sort_demo.py`.\n"
         )
 
         store = AtomicFileStore(root, backup_dir=".pw/backups")

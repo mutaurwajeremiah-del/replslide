@@ -12,10 +12,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
+from application import sample_extras as extras
 from contracts.commands import ProjectSpec
 from core.atomicio import atomic_write_text
 from core.recents import RecentEntry
 from domain.cues import Cue, CueKind
+from domain.equation_history import link_marker
 from domain.whiteboard import ShapeItem, Stroke, TextItem, WhiteboardDoc, save_board
 from infrastructure.persistence.atomic_file_store import AtomicFileStore
 from infrastructure.persistence.project_repository import JsonProjectRepository
@@ -57,7 +59,7 @@ SAMPLE_PROJECTS: tuple[SampleProjectInfo, ...] = (
         id="sorting_showdown",
         folder_name="Sorting_Showdown",
         display_name="Sorting Showdown",
-        subtitle="C + Python sorting implementations, slide builds, @viz output, cues, and benchmark setup.",
+        subtitle="One sort in C, Python, Java and JavaScript: watch it, time it, replay the lesson.",
         workspace_type="code_and_presentation",
         language="c",
         primary_file="src/main.c",
@@ -66,7 +68,7 @@ SAMPLE_PROJECTS: tuple[SampleProjectInfo, ...] = (
         id="monte_carlo_pi",
         folder_name="Monte_Carlo_Pi",
         display_name="Monte Carlo π",
-        subtitle="Python + C π estimator, LaTeX Markdown notes, unit-circle whiteboard, and N scaling benchmark.",
+        subtitle="Maths on the slides, in the notes and on the whiteboard, with a program that finds π.",
         workspace_type="code_and_presentation",
         language="python",
         primary_file="src/monte_carlo_pi.py",
@@ -75,7 +77,7 @@ SAMPLE_PROJECTS: tuple[SampleProjectInfo, ...] = (
         id="binary_search_traced",
         folder_name="Binary_Search_Traced",
         display_name="Binary Search, Traced",
-        subtitle="Python + C++ binary search for Execution Lens, static Big-O examples, Pace-Along reference, and poll cues.",
+        subtitle="Step through a search, then ask the class: questions, a quiz and example student work.",
         workspace_type="code_and_presentation",
         language="python",
         primary_file="src/binary_search.py",
@@ -111,7 +113,7 @@ TEMPLATES: tuple[TemplateInfo, ...] = (
     TemplateInfo(
         id="python_first",
         title="Python First Lesson",
-        subtitle="Guided Python exercises with Pace-Along reference.",
+        subtitle="Guided Python exercises, with the finished code to type from.",
         motif="python_lesson",
         badge="Py",
         workspace_type="code_and_presentation",
@@ -144,7 +146,7 @@ TEMPLATES: tuple[TemplateInfo, ...] = (
     TemplateInfo(
         id="maths_chalk_talk",
         title="Maths Chalk Talk",
-        subtitle="LaTeX equations, whiteboard sketch, Chalk Talk split.",
+        subtitle="Equations in the notes and a sketch on the whiteboard.",
         motif="chalk_talk",
         badge="Math",
         workspace_type="notes_only",
@@ -155,7 +157,7 @@ TEMPLATES: tuple[TemplateInfo, ...] = (
     TemplateInfo(
         id="lab_practical",
         title="Lab Practical",
-        subtitle="Starter TODOs, expected output, and Lesson Pack reference.",
+        subtitle="A starter with gaps, the expected output, and the finished code.",
         motif="lab_practical",
         badge="Lab",
         workspace_type="code_and_presentation",
@@ -166,7 +168,7 @@ TEMPLATES: tuple[TemplateInfo, ...] = (
     TemplateInfo(
         id="interactive_class",
         title="Interactive Class",
-        subtitle="Poll slides, QR join notes, and Classroom Share cues.",
+        subtitle="Poll slides, and notes on how students join with the QR code.",
         motif="interactive_class",
         badge="Slides",
         workspace_type="presentation_only",
@@ -220,6 +222,11 @@ def _mark_manifest_extra(root: Path, updates: dict[str, Any], cues: Optional[Seq
     atomic_write_text(manifest_path, json.dumps(raw, indent=2) + "\n")
 
 
+def _line_of(code: str, words: str) -> int:
+    """The line, counted from 1, where ``words`` first appears."""
+    return next(n for n, line in enumerate(code.splitlines(), start=1) if words in line)
+
+
 def _quarter_circle_whiteboard() -> WhiteboardDoc:
     doc = WhiteboardDoc()
     doc.items.append(ShapeItem(id="sq1", kind="rect", p1=(80.0, 50.0), p2=(300.0, 270.0), color="accent", width=2.5))
@@ -231,7 +238,7 @@ def _quarter_circle_whiteboard() -> WhiteboardDoc:
         for theta in (i * (math.pi / 2.0) / 24.0 for i in range(25))
     ]
     doc.items.append(Stroke(id="arc1", points=arc_pts, color="live", width=3.0))
-    doc.items.append(TextItem(id="txt1", text="Unit Quarter-Circle: Area = π / 4", pos=(84.0, 22.0), size=16.0, color="text"))
+    doc.items.append(TextItem(id="txt1", text="Quarter circle: area = π / 4", pos=(84.0, 22.0), size=16.0, color="text"))
     doc.items.append(TextItem(id="txt2", text="x² + y² ≤ 1  →  π ≈ 4 · (inside / N)", pos=(320.0, 140.0), size=15.0, color="accent"))
     return doc
 
@@ -338,40 +345,40 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
     if sample_id == "sorting_showdown":
         slides = [
             (
-                "Sorting Showdown — O(n²) vs O(n log n)",
+                "Sorting Showdown",
                 (
-                    "Compare C Bubble Sort against Python Timsort on identical inputs",
-                    "Step through @viz bar animations and inspect live medians",
-                    "Use Spotlight (Ctrl+Shift+L) to focus attention on loop bounds",
+                    "The same eight numbers, sorted in four languages",
+                    "Watch each swap in Visualizer",
+                    "Which one is faster, and when does it matter?",
                 ),
-                "Introduce the two implementations and today's empirical benchmark.",
+                "Run src/main.c and open Visualizer. Spotlight (Ctrl+Shift+L) keeps eyes on one place.",
             ),
             (
-                "Bubble Sort Loop Invariant",
+                "Bubble sort, one pass at a time",
                 (
-                    "Inner loop bubbles the largest remaining value to n - 1 - i",
-                    "Without an early-exit flag, even sorted input costs n(n-1)/2 comparisons",
-                    "Check Problems to compare src/main.c with references/sort_ref.c",
+                    "Each pass moves the largest number left to the end",
+                    "Without an early exit, a sorted list costs just as much",
+                    "The finished code stops as soon as nothing moves",
                 ),
-                "Open src/main.c and highlight lines 10-19.",
+                "Open src/main.c at sort_array. Problems shows what the finished code does differently.",
             ),
             (
-                "Stdin Format for Benchmarks & Complexity Studio",
+                "How long does it take?",
                 (
-                    "Line 1: N (count of integers); Line 2: N space-separated integers",
-                    "When run interactively with no piped stdin, runs a built-in 8-item @viz demo",
-                    "Open Tools -> Empirical Complexity Studio to plot runtime vs N",
+                    "Twice as many numbers, four times the work: O(n²)",
+                    "Python's own sort grows far more slowly: O(n log n)",
+                    "Both programs read the count first, then the numbers",
                 ),
-                "Run Tools -> Benchmark or Complexity Studio straight away.",
+                "Compare src/bubble_bench.c and src/sort_demo.py in Benchmark, then in Complexity Studio.",
             ),
             (
-                "Takeaways: Constants vs Asymptotics",
+                "What to remember",
                 (
-                    "Compiled C wins at tiny N due to lower interpreter overhead",
-                    "O(n log n) overtakes O(n²) decisively once N crosses a few hundred",
-                    "Empirical curves illustrate scaling — mathematical proof establishes Big-O",
+                    "For a few numbers, compiled C wins",
+                    "For many numbers, the better method wins in any language",
+                    "Measuring shows the trend; a proof explains it",
                 ),
-                "Wrap up with the crossover point on the projector.",
+                "Finish on the point where the two curves cross.",
             ),
         ]
         root = _create_standalone_folder(
@@ -389,27 +396,29 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
         store = AtomicFileStore(root, backup_dir=".pw/backups")
         c_code = (
             "/* Sorting Showdown (C17)\n"
-            " * Stdin format (when piped by Benchmark / Complexity Studio):\n"
-            " *   N on line 1, followed by N integers.\n"
-            " * Interactive Run (Ctrl+F5): sorts built-in demo data and emits @viz frames.\n"
+            " * Press Ctrl+F5 to run it, then open Visualizer to watch every swap.\n"
+            " * bubble_bench.c is the same sort without the pictures, for timing.\n"
             " */\n"
-            "#include <stdio.h>\n"
-            "#include <stdlib.h>\n\n"
+            "#include <stdio.h>\n\n"
             "static void swap_int(int *a, int *b) {\n"
             "    int tmp = *a;\n"
             "    *a = *b;\n"
             "    *b = tmp;\n"
+            "}\n\n"
+            "static void show_swap(int j) {\n"
+            '    printf("@viz array swap=%d,%d\\n", j, j + 1);\n'
             "}\n\n"
             "void sort_array(int *arr, int n) {\n"
             "    for (int i = 0; i < n - 1; ++i) {\n"
             "        for (int j = 0; j < n - 1 - i; ++j) {\n"
             "            if (arr[j] > arr[j + 1]) {\n"
             "                swap_int(&arr[j], &arr[j + 1]);\n"
+            "                show_swap(j);\n"
             "            }\n"
             "        }\n"
             "    }\n"
             "}\n\n"
-            "static void emit_viz(const int *arr, int n) {\n"
+            "static void show_numbers(const int *arr, int n) {\n"
             '    printf("@viz array [");\n'
             "    for (int i = 0; i < n; ++i) {\n"
             '        printf("%d%s", arr[i], (i + 1 == n) ? "]\\n" : ",");\n'
@@ -418,9 +427,8 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             "int main(void) {\n"
             "    int demo[] = {42, 17, 8, 99, 23, 4, 15, 16};\n"
             "    int n = (int)(sizeof(demo) / sizeof(demo[0]));\n"
-            "    emit_viz(demo, n);\n"
+            "    show_numbers(demo, n);\n"
             "    sort_array(demo, n);\n"
-            "    emit_viz(demo, n);\n"
             "    for (int i = 0; i < n; ++i) {\n"
             '        printf("%d%s", demo[i], (i + 1 == n) ? "\\n" : " ");\n'
             "    }\n"
@@ -428,7 +436,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             "}\n"
         )
         c_bench = (
-            "/* Quadratic Bubble Sort reading 'N then N values' from stdin for Complexity Studio. */\n"
+            "/* The same bubble sort for Benchmark and Complexity Studio: reads how many numbers, then the numbers. */\n"
             "#include <stdio.h>\n"
             "#include <stdlib.h>\n\n"
             "void bubble_stdin(int *a, int n) {\n"
@@ -455,7 +463,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             "}\n"
         )
         py_sort = (
-            '"""Sorting Showdown (Python): works interactively with @viz AND with piped N+values stdin."""\n'
+            '"""The sort that comes with Python. Run it to see the result, or time it in Benchmark and Complexity Studio."""\n'
             "import sys\n\n\n"
             "def sort_array(values: list[int]) -> list[int]:\n"
             "    return sorted(values)\n\n\n"
@@ -484,12 +492,16 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             "    *a = *b;\n"
             "    *b = tmp;\n"
             "}\n\n"
+            "static void show_swap(int j) {\n"
+            '    printf("@viz array swap=%d,%d\\n", j, j + 1);\n'
+            "}\n\n"
             "void sort_array(int *arr, int n) {\n"
             "    for (int i = 0; i < n - 1; ++i) {\n"
             "        bool swapped = false;\n"
             "        for (int j = 0; j < n - 1 - i; ++j) {\n"
             "            if (arr[j] > arr[j + 1]) {\n"
             "                swap_int(&arr[j], &arr[j + 1]);\n"
+            "                show_swap(j);\n"
             "                swapped = true;\n"
             "            }\n"
             "        }\n"
@@ -502,23 +514,39 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
         notes = (
             "## Slide 1\n"
             "# Sorting Showdown\n\n"
-            "- Press `Ctrl+F5` to run `src/main.c` and watch `@viz` bars animate.\n"
-            "- Compare `src/bubble_bench.c` ($O(n^2)$) vs `src/sort_demo.py` ($O(n \\log n)$) in **Complexity Studio**.\n\n"
+            "Press `Ctrl+F5` to run `src/main.c`, then open **Visualizer** to watch every swap.\n\n"
+            "### Try these\n\n"
+            "Find any of them with **Search** (`Alt+Q`).\n\n"
+            "- **Benchmark**: time `src/bubble_bench.c` against `src/sort_demo.py`.\n"
+            "- **Complexity Studio**: draw both curves and see where they cross.\n"
+            "- **Session replay**: a short lesson is already recorded. Play it, or make a video of it.\n"
+            "- **Clip Studio**: turn this lesson into a short video for your class.\n"
+            "- **Other languages**: run `src/SortDemo.java` or `src/sort_demo.js`.\n"
+            "- **Make a lesson pack**: one zip for students, without the answers.\n\n"
             "## Slide 2\n"
-            "- Open **Problems** (`Ctrl+J`) to inspect the reference difference (`swapped` early-exit flag).\n\n"
+            "Open **Problems** (`Ctrl+J`): the finished code has a `swapped` flag that `src/main.c` does not have yet.\n\n"
+            "- **Draw on the slide** (`Ctrl+Shift+M`): circle the numbers that just moved.\n"
+            "- **Spotlight** (`Ctrl+Shift+L`): keep every eye on one line.\n\n"
             "## Slide 3\n"
-            "- Stdin format: `N` on line 1, followed by `N` space-separated integers.\n\n"
+            "Bubble sort grows as $O(n^2)$, Python's own sort as $O(n \\log n)$.\n\n"
+            "Both programs read how many numbers there are, then the numbers.\n\n"
             "## Slide 4\n"
-            "- Discuss constant-factor advantage in C vs asymptotic $O(n \\log n)$ advantage in Python.\n"
+            "For a few numbers C wins. For many numbers the better method wins, in any language.\n"
         )
         store.write_text("src/main.c", c_code)
         store.write_text("src/bubble_bench.c", c_bench)
         store.write_text("src/sort_demo.py", py_sort)
+        store.write_text("src/SortDemo.java", extras.JAVA_SORT)
+        store.write_text("src/sort_demo.js", extras.JS_SORT)
         store.write_text("notes/notes.md", notes)
+        store.write_text(".pw/session_timeline.jsonl", extras.recorded_session("src/main.c", c_code))
         _attach_ref_direct(root, "sort_ref.c", ref_c)
+        at = _line_of(c_code, "void sort_array")
         cues = [
-            Cue(id="cue_s2", slide=2, kind=CueKind.OPEN_FILE, file="src/main.c", line_start=15, line_end=24, label="Focus Bubble Sort loop"),
-            Cue(id="cue_s3", slide=3, kind=CueKind.OPEN_FILE, file="src/sort_demo.py", line_start=5, line_end=18, label="Show stdin benchmark reader"),
+            Cue(id="cue_s1", slide=1, kind=CueKind.RUN_FILE, file="src/main.c", label="Run the sort"),
+            Cue(id="cue_s2", slide=2, kind=CueKind.OPEN_FILE, file="src/main.c", line_start=at, line_end=at + 9, label="Show the sort"),
+            Cue(id="cue_s3", slide=3, kind=CueKind.BOTTOM_TAB, tab="problems", label="Compare with the finished code"),
+            Cue(id="cue_s4", slide=4, kind=CueKind.SPOTLIGHT, pane="stage", x=0.5, y=0.45, label="Point at the main idea"),
         ]
         _mark_manifest_extra(root, {"is_sample": True, "sample_id": sample_id}, cues=cues)
         return root
@@ -526,22 +554,22 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
     if sample_id == "monte_carlo_pi":
         slides = [
             (
-                "Estimating π by Monte Carlo Sampling",
+                "Finding π with random points",
                 (
-                    "Sample N uniform points (x, y) in the unit square [0, 1] × [0, 1]",
-                    "Count M points falling inside the unit quarter-circle x² + y² ≤ 1",
-                    "Estimate π ≈ 4 · (M / N) with standard error shrinking as 1 / √N",
+                    "Drop N points into a square",
+                    "Count the M points that land inside the quarter circle",
+                    "π is about 4 × M ÷ N",
                 ),
-                "Switch to Notes or Whiteboard to sketch the quarter-circle ratio.",
+                "Open the whiteboard and draw a few points before running the program.",
             ),
             (
-                "Convergence Rate & Runtime Scaling",
+                "How good is the answer?",
                 (
-                    "Each 10× extra digit of accuracy requires 100× more samples N",
-                    "Compare vectorised NumPy / Python against compiled C17",
-                    "Run Empirical Complexity Studio with 'Just N' input format",
+                    "One more correct digit needs 100 times as many points",
+                    "The error shrinks like 1 ÷ √N",
+                    "Python and C agree; C gets there sooner",
                 ),
-                "Run src/monte_carlo_pi.py then compare with src/monte_carlo_pi.c.",
+                "Run src/monte_carlo_pi.py, then src/monte_carlo_pi.c.",
             ),
         ]
         root = _create_standalone_folder(
@@ -558,7 +586,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
         )
         store = AtomicFileStore(root, backup_dir=".pw/backups")
         py_mc = (
-            '"""Monte Carlo π estimator — uses NumPy when installed, stdlib random otherwise."""\n'
+            '"""Finds π with random points. Uses NumPy when it is installed, plain Python when it is not."""\n'
             "import math\n"
             "import random\n"
             "import sys\n\n"
@@ -594,7 +622,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             "    main()\n"
         )
         c_mc = (
-            "/* Monte Carlo pi estimator in C17 (reads optional N from stdin, defaults to 25000). */\n"
+            "/* Finds pi with 25,000 random points. Change n to try more. */\n"
             "#include <math.h>\n"
             "#include <stdint.h>\n"
             "#include <stdio.h>\n\n"
@@ -604,7 +632,6 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             "}\n\n"
             "int main(void) {\n"
             "    int n = 25000;\n"
-            "    /* When piped 'Just N', read N; otherwise run immediately with 25,000 samples. */\n"
             "    uint64_t rng = 42ULL;\n"
             "    int inside = 0;\n"
             "    for (int i = 0; i < n; ++i) {\n"
@@ -617,43 +644,65 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
             "    return 0;\n"
             "}\n"
         )
+        mean, error = extras.EQUATIONS
         notes = (
             "## Slide 1\n"
-            "# Monte Carlo Estimation of $\\pi$\n\n"
-            "Draw $N$ independent points $(X_i, Y_i) \\sim \\mathrm{Uniform}([0,1]^2)$. "
-            "The probability of landing in the quarter-disk is $p = \\frac{\\pi}{4}$, yielding:\n\n"
-            "$$\\hat{\\pi}_N = \\frac{4}{N} \\sum_{i=1}^{N} \\mathbf{1}\\{X_i^2 + Y_i^2 \\le 1\\}$$\n\n"
+            "# Finding $\\pi$ with random points\n\n"
+            "A point $(X_i, Y_i)$ lands inside the quarter circle with probability $p = \\frac{\\pi}{4}$, so:\n\n"
+            f"$${mean.final_latex}$${link_marker(mean.id)}\n\n"
+            "### Try these\n\n"
+            "Find any of them with **Search** (`Alt+Q`).\n\n"
+            "- **Whiteboard** (`Alt+3`): the quarter circle is drawn. Add points to it.\n"
+            "- **Math Ink**: write an equation by hand and have it typed for you.\n"
+            "- **Equation**: build one with buttons, or use **Formula from a picture**.\n"
+            "- **Equation history**: find both equations on this page again.\n"
+            "- **Rehearsal and check**: go through the lesson once and see what needs fixing.\n"
+            "- **Layout: Board and slides**: more room for writing.\n\n"
             "## Slide 2\n"
-            "### Standard Error Scaling\n\n"
-            "$$\\mathrm{SE}(\\hat{\\pi}_N) = 4 \\sqrt{\\frac{p(1-p)}{N}} = \\mathcal{O}(N^{-1/2})$$\n\n"
-            "- Switch to **Whiteboard** (`Alt+3`) to inspect and annotate the unit quarter-circle diagram.\n"
+            "### How the error shrinks\n\n"
+            f"$${error.final_latex}$${link_marker(error.id)}\n\n"
+            "Ten times more accurate means a hundred times more points.\n"
         )
         store.write_text("src/monte_carlo_pi.py", py_mc)
         store.write_text("src/monte_carlo_pi.c", c_mc)
         store.write_text("notes/notes.md", notes)
+        store.write_text(".pw/equations/history.jsonl", extras.equation_history())
         save_board(root / ".pw" / "whiteboard.json", _quarter_circle_whiteboard())
-        _mark_manifest_extra(root, {"is_sample": True, "sample_id": sample_id})
+        cues = [
+            Cue(id="cue_mc1", slide=1, kind=CueKind.WORKBENCH_MODE, mode="board", label="Draw the quarter circle"),
+            Cue(id="cue_mc2", slide=2, kind=CueKind.RUN_FILE, file="src/monte_carlo_pi.py", label="Find π"),
+        ]
+        _mark_manifest_extra(root, {"is_sample": True, "sample_id": sample_id}, cues=cues)
         return root
 
     # binary_search_traced
     slides = [
         (
-            "Binary Search — Halving the Search Space",
+            "Binary search: throw away half",
             (
-                "Maintain the invariant: if target exists, it lies in arr[lo .. hi]",
-                "Each comparison discards half of the remaining candidates: O(log n)",
-                "Trace lo, mid, and hi step-by-step in Execution Lens",
+                "The list is sorted, so look in the middle first",
+                "Too small? Keep the right half. Too big? Keep the left half",
+                "Watch lo, mid and hi move in Execution Lens",
             ),
-            "Trace src/binary_search.py with Execution Lens.",
+            "Run src/binary_search.py line by line. It pauses where the guess is made.",
         ),
         (
-            "O(log n) vs O(n) Linear Scan & Live Class Poll",
+            "What will it print?",
             (
-                "At N = 1,000,000, linear scan takes up to 1,000,000 steps; binary search takes ≤ 20",
-                "Check the status bar static Big-O indicator on both Python files",
-                "Open Classroom Share to run the mid-calculation overflow poll",
+                "Read the program and choose an answer",
+                "Talk to the person next to you, then choose again",
+                "Run it and see",
             ),
-            "Ask students why lo + (hi - lo) // 2 avoids fixed-width integer overflow in C++.",
+            "Use Pause and predict. The question is ready to pick from this lesson.",
+        ),
+        (
+            "Why bother?",
+            (
+                "Among 1,000,000 numbers, checking each one can take 1,000,000 looks",
+                "Binary search needs 20 at most",
+                "In C++, lo + (hi - lo) / 2 also avoids numbers that are too big",
+            ),
+            "Compare src/linear_scan.py, then start the class quiz.",
         ),
     ]
     root = _create_standalone_folder(
@@ -670,7 +719,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
     )
     store = AtomicFileStore(root, backup_dir=".pw/backups")
     py_bs = (
-        '"""Binary Search, Traced — step through lo, mid, hi in Execution Lens."""\n\n\n'
+        '"""Binary search. Run it line by line to watch lo, mid and hi move."""\n\n\n'
         "def binary_search(arr: list[int], target: int) -> int:\n"
         "    lo = 0\n"
         "    hi = len(arr) - 1\n"
@@ -692,7 +741,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
         "    main()\n"
     )
     py_linear = (
-        '"""O(n) linear scan comparison file for the static Big-O estimator."""\n\n\n'
+        '"""Checks every number in turn. The status bar shows how its time grows."""\n\n\n'
         "def linear_search(arr: list[int], target: int) -> int:\n"
         "    for idx, value in enumerate(arr):\n"
         "        if value == target:\n"
@@ -702,7 +751,7 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
         "    print(linear_search([2, 5, 11, 17, 23, 31, 47], 47))\n"
     )
     cpp_bs = (
-        "// C++17 Binary Search implementation\n"
+        "// The same search in C++\n"
         "#include <iostream>\n"
         "#include <vector>\n\n"
         "int binary_search_vec(const std::vector<int>& arr, int target) {\n"
@@ -737,22 +786,37 @@ def _populate_sample(sample_id: str, parent_dir: Path, repo: JsonProjectReposito
     )
     notes = (
         "## Slide 1\n"
-        "# Binary Search, Traced\n\n"
-        "- Open **Tools → Execution Lens** (`Trace with Execution Lens`) to watch `lo`, `mid`, `hi` update.\n"
-        "- Try **Pace-Along** (`Ctrl+Shift+Space`) backed by `references/binary_search_ref.py`.\n\n"
+        "# Binary search\n\n"
+        "Choose **Run line by line**. **Execution Lens** shows `lo`, `mid` and `hi` as they change.\n\n"
+        "### Try these\n\n"
+        "Find any of them with **Search** (`Alt+Q`).\n\n"
+        "- **Visualizer**: run `src/binary_search_picture.py` and watch the range shrink.\n"
+        "- **Type the next line for me** (`Ctrl+Shift+Space`): the finished code types itself as you talk.\n"
+        "- **Share with the class**: students join on their phones. Nothing goes on the internet.\n"
+        "- **Start a poll** or **Class quiz**: three questions are ready in this lesson.\n"
+        "- **Student work**: two example answers are waiting. One has a mistake in it.\n"
+        "- **Use a phone as remote**: change slides while you walk around.\n"
+        "- **Open course**: `course/course.json` puts the three samples in order.\n\n"
         "## Slide 2\n"
-        "### Classroom Share Quick Poll\n\n"
-        "- **Question**: For $N = 1024$ sorted items, what is the maximum number of comparisons?\n"
-        "  - A) 10   B) 11   C) 512   D) 1024\n"
+        "Choose **Pause and predict** and pick the first question. Let students answer, talk, and answer again before you run it.\n\n"
+        "## Slide 3\n"
+        "For 1,024 sorted numbers, binary search looks at 11 at most.\n"
     )
     store.write_text("src/binary_search.py", py_bs)
     store.write_text("src/linear_scan.py", py_linear)
     store.write_text("src/binary_search.cpp", cpp_bs)
+    store.write_text("src/binary_search_picture.py", extras.BINARY_SEARCH_PICTURE)
     store.write_text("notes/notes.md", notes)
     _attach_ref_direct(root, "binary_search_ref.py", ref_py)
+    extras.write_class_files(
+        root, [(i.id, i.display_name, i.folder_name) for i in SAMPLE_PROJECTS],
+        "src/binary_search.py", _line_of(py_bs, "if guess == target"),
+    )
+    at = _line_of(py_bs, "def binary_search")
     cues = [
-        Cue(id="cue_bs1", slide=1, kind=CueKind.OPEN_FILE, file="src/binary_search.py", line_start=4, line_end=17, label="Open binary_search.py"),
-        Cue(id="cue_bs2", slide=2, kind=CueKind.OPEN_FILE, file="src/linear_scan.py", line_start=1, line_end=9, label="Compare O(n) linear scan"),
+        Cue(id="cue_bs1", slide=1, kind=CueKind.OPEN_FILE, file="src/binary_search.py", line_start=at, line_end=at + 12, label="Show the search"),
+        Cue(id="cue_bs2", slide=2, kind=CueKind.RUN_FILE, file="src/binary_search.py", label="Run it and see"),
+        Cue(id="cue_bs3", slide=3, kind=CueKind.OPEN_FILE, file="src/linear_scan.py", line_start=4, line_end=8, label="Show the slow way"),
     ]
     _mark_manifest_extra(root, {"is_sample": True, "sample_id": sample_id}, cues=cues)
     return root
@@ -858,7 +922,7 @@ def materialize_template(controller: "WorkspaceController", template_id: str) ->
 
     elif template_id == "python_first":
         slides = [
-            ("Python First Lesson", ("Functions, lists, and clean loops", "Type along or use Pace-Along"), "Warm welcome."),
+            ("Python First Lesson", ("Functions, lists, and clean loops", "Type along, or let the app type the next line"), "Warm welcome."),
             ("Guided Exercise", ("Complete summarize_scores()", "Test with Ctrl+F5"), "Step through exercise."),
         ]
         deck = _write_deck(root / ".pw" / "_tpl_py.pptx", "Python First Lesson", slides, builds=True)
@@ -883,7 +947,7 @@ def materialize_template(controller: "WorkspaceController", template_id: str) ->
             '    print(summarize_scores([78, 85, 92, 88]))\n'
         )
         store.write_text("src/main.py", starter)
-        store.write_text("notes/notes.md", "## Slide 1\n- Use **Pace-Along** (`Ctrl+Shift+Space`) to type from `lesson_solution.py`.\n")
+        store.write_text("notes/notes.md", "## Slide 1\n- **Type the next line for me** (`Ctrl+Shift+Space`) types from `lesson_solution.py`.\n")
         ref_tmp = root / ".pw" / "lesson_solution.py"
         atomic_write_text(ref_tmp, ref)
         controller.attach_reference_file(ref_tmp, copy=True)
@@ -893,7 +957,7 @@ def materialize_template(controller: "WorkspaceController", template_id: str) ->
     elif template_id == "algorithm_race":
         slides = [
             ("Algorithm Race", ("Two implementations, identical stdin contract", "Measure medians & fit Big-O curves"), "Explain race rules."),
-            ("Empirical Complexity", ("Open Tools -> Empirical Complexity Studio", "Compare O(n²) vs O(n log n)"), "Run live study."),
+            ("How does the time grow?", ("Open Tools > Complexity", "Compare O(n²) vs O(n log n)"), "Run live study."),
         ]
         deck = _write_deck(root / ".pw" / "_tpl_race.pptx", "Algorithm Race", slides, builds=True)
         controller.attach_presentation_file(deck, mode="copy")
@@ -968,7 +1032,7 @@ def materialize_template(controller: "WorkspaceController", template_id: str) ->
         store.write_text("src/main.py", viz_py)
         store.write_text(
             "notes/notes.md",
-            "## Slide 1\n- Open **Tools → Visualizer** or **Execution Lens** and press `Ctrl+F5`.\n",
+            "## Slide 1\n- Open **Tools > Visualizer** or **Execution Lens** and press `Ctrl+F5`.\n",
         )
         controller.open_file("src/main.py")
 
@@ -1008,7 +1072,7 @@ def materialize_template(controller: "WorkspaceController", template_id: str) ->
         )
         store.write_text("src/main.py", todo_py)
         store.write_text("expected_output.txt", "6\n")
-        store.write_text("notes/notes.md", "## Slide 1\n- Ready for **File → Export → Student Lesson Pack…**.\n")
+        store.write_text("notes/notes.md", "## Slide 1\n- Ready for **File > Export > Lesson pack**.\n")
         ref_tmp = root / ".pw" / "practical_solution.py"
         atomic_write_text(ref_tmp, sol_py)
         controller.attach_reference_file(ref_tmp, copy=True)
@@ -1017,16 +1081,16 @@ def materialize_template(controller: "WorkspaceController", template_id: str) ->
 
     elif template_id == "interactive_class":
         slides = [
-            ("Join Live Session", ("Scan the Classroom Share QR code on screen", "Follow notes and answer quick polls"), "Show Class Join Slide (Ctrl+Alt+J)."),
-            ("Concept Check Poll #1", ("Which data structure gives O(1) average lookup?", "A) Sorted array  B) Hash table  C) Linked list"), "Launch the poll from Classroom -> Poll."),
+            ("Join Live Session", ("Scan the QR code on the screen", "Follow notes and answer quick polls"), "Show Class Join Slide (Ctrl+Alt+J)."),
+            ("Concept Check Poll #1", ("Which data structure gives O(1) average lookup?", "A) Sorted array  B) Hash table  C) Linked list"), "Start the poll from Classroom > Poll."),
             ("Discussion & Wrap-up", ("Review live class distribution", "Connect back to today's invariant"), "Discuss poll results."),
         ]
         deck = _write_deck(root / ".pw" / "_tpl_ic.pptx", "Interactive Class", slides, builds=True)
         controller.attach_presentation_file(deck, mode="copy")
         deck.unlink(missing_ok=True)
         notes = (
-            "## Slide 1\n- Start **Classroom Share** (`Classroom → Share`) and press `Ctrl+Alt+J`.\n\n"
-            "## Slide 2\n- Launch **Start Poll…** with options A/B/C.\n"
+            "## Slide 1\n- Choose **Classroom > Share** and press `Ctrl+Alt+J`.\n\n"
+            "## Slide 2\n- Choose **Classroom > Poll** and give the answers A, B and C.\n"
         )
         store.write_text("notes/notes.md", notes)
 
