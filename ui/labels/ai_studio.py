@@ -54,6 +54,62 @@ BRIDGE_PRIVACY_TEXT: str = (
     "that website receives it, including excerpts from your attached files."
 )
 
+# Changing a lesson that is already built (2.9.2)
+CHANGE_BAR: str = "Changing"
+CHANGE_START_NEW: str = "Start a new lesson"
+CHANGE_PLACEHOLDER: str = "Ask for a change to this lesson"
+CHANGE_DESCRIPTION: str = "Only what you ask for is changed, and Undo brings the lesson back."
+CHANGE_RUNNING: str = "Changing your lesson"
+CHANGE_DONE: str = "What changed"
+CHANGE_NONE: str = "Nothing was changed"
+CHANGE_FAILED: str = "The change did not finish"
+CHANGE_REPLACED: str = "Lesson replaced"
+CHANGE_REPLACED_LINE: str = "Your previous lesson was replaced by this one."
+CHANGE_STOP: str = "Stop"
+CHANGE_STOPPING: str = "Stopping…"
+CHANGE_STOPPED: str = "Stopped. Nothing was changed."
+CHANGE_STEP_LIMIT: str = "It stopped after many steps. Check the lesson, then ask again for anything left."
+CHANGE_UNDO: str = "Undo"
+CHANGE_UNDO_TIP: str = "Put the lesson and its files back as they were before this change"
+CHANGE_UNDONE: str = "Undone. The lesson is as it was before."
+
+# A model on this computer
+LOCAL_MODEL_LABEL: str = "Model on this computer"
+LOCAL_LOOKING: str = "Looking for models on this computer…"
+LOCAL_NOT_RUNNING: str = "Start Ollama, then open this again."
+LOCAL_NONE: str = "Ollama has no models yet. Download one with: ollama pull llama3.2:3b"
+LOCAL_PICK: str = "Pick a model."
+LOCAL_SLOW: str = "A model on this computer can take several minutes."
+
+# Pasted answers
+PASTE_FOUND: str = "What was in the answer"
+PASTE_FIX: str = "Copy a fix request"
+PASTE_FIX_COPIED: str = "Fix request copied. Paste it into the chatbot, then paste its new answer here."
+PASTE_CHANGE_LABEL: str = "Change the lesson with this reply"
+
+# The teacher's own assistant (MCP)
+ASSISTANT_OPEN: str = "Use your own assistant (MCP)…"
+ASSISTANT_TITLE: str = "Use your own assistant"
+ASSISTANT_INTRO: str = (
+    "An assistant that supports MCP, such as Claude Desktop or Claude Code, can edit this lesson with "
+    "ReplSlide's tools. Add one of these to it."
+)
+ASSISTANT_PRIVACY: str = (
+    "It sees this lesson and its attached files, so they go wherever your assistant sends them. "
+    "It cannot run, present or share anything."
+)
+ASSISTANT_SETTINGS: str = "Assistant settings"
+ASSISTANT_COMMAND: str = "Assistant command"
+ASSISTANT_COPY_SETTINGS: str = "Copy settings"
+ASSISTANT_COPY_COMMAND: str = "Copy command"
+ASSISTANT_CLOSE: str = "Close"
+ASSISTANT_COPIED: str = "Copied."
+ASSISTANT_NO_FOLDER: str = "Open a lesson folder first: the assistant works on the files in it."
+
+# What the model is told about the class
+CLASS_NOTES_LABEL: str = "About this class"
+CLASS_NOTES_HINT: str = "For example: they have never met recursion"
+
 # Composer & skills (R2-4, R2-5)
 TEACHING_CONTEXT_LABEL: str = "Teaching context"
 ADVANCED_SETTINGS_LABEL: str = "Advanced settings"

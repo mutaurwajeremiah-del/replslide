@@ -139,7 +139,7 @@ _PLACEMENT: dict[str, dict[str, tuple[str, str]]] = {
                              "ai_studio.image_provider ai_studio.image_fallback"),
         **_place("Privacy", "ai_studio.allow_external_transmission ai_studio.allow_external_research "
                             "ai_studio.privacy_banner_dismissed ai_studio.onboarded"),
-        **_place("Lesson defaults", "ai_studio.audience ai_studio.learner_band ai_studio.technical_depth ai_studio.tone",
+        **_place("Lesson defaults", "ai_studio.audience ai_studio.class_notes ai_studio.learner_band ai_studio.technical_depth ai_studio.tone",
                  "Audience"),
         **_place("Lesson defaults", "ai_studio.teaching_mode ai_studio.duration_min ai_studio.deck_theme "
                                     "ai_studio.interactivity_level ai_studio.presentation_style", "Lesson format"),

@@ -236,3 +236,71 @@ def test_a_change_is_recorded_with_its_size(tmp_path):
     _change(svc)
     entry = svc.call_log()[-1]
     assert entry["kind"] == "change" and entry["input_tokens"] == 900 and entry["output_tokens"] == 12
+
+
+def test_a_change_uses_the_settings_and_files_chosen_now(tmp_path):
+    svc = _lesson(tmp_path / "p")
+    wire = _wire_up(svc, _says("Nothing to change."))
+    extra = tmp_path / "week4.md"
+    extra.write_text("# Recursion\n- a smaller window each call\n", encoding="utf-8")
+    now = StudioSettings(provider_id="openai_compatible", allow_external_transmission=True, audience="Night class nurses")
+    request = svc.change_request(now, [str(extra)])
+    assert request.prompt == svc.state.request.prompt
+    manifest = svc.change_manifest(ASK, request)
+    assert manifest.file_names == ["week4.md"] and "Night class nurses" in manifest.preview
+    token = ConsentToken(manifest.digest, manifest.provider_id, True)
+    svc.change_lesson(ASK, consent_token=token, request=request)
+    assert "Night class nurses" in json.dumps(wire.body(0))
+
+
+def test_stopping_while_the_model_is_answering_is_a_stop_not_an_error(tmp_path):
+    svc = _lesson(tmp_path)
+    before = _deck(svc)
+    stop = []
+
+    def mid_request():
+        stop.append(True)
+        return _http(500)()
+
+    _wire_up(svc, mid_request)
+    result = _change(svc, cancelled=lambda: bool(stop))
+    assert result.stopped == "cancelled" and result.changes == [] and _deck(svc) == before
+
+
+def test_each_saved_version_has_its_own_mark(tmp_path):
+    for svc in (_lesson(tmp_path), AIStudioService(secrets=MemorySecretStore({}))):
+        if svc.state.lesson_plan is None:  # one with no project folder keeps its versions in memory
+            assert svc.undo_mark() == ""
+            continue
+        first = svc.lesson_document()
+        svc.apply_pasted_change(json.dumps(dict(first, takeaway="One")), "one")
+        one = svc.undo_mark()
+        svc.apply_pasted_change(json.dumps(dict(first, takeaway="Two")), "two")
+        two = svc.undo_mark()
+        assert one and two and one != two
+        svc.undo_change()
+        assert svc.undo_mark() == one
+        svc.apply_pasted_change(json.dumps(dict(first, takeaway="Three")), "three")
+        assert svc.undo_mark() not in (one, two)
+
+
+def test_a_pasted_answer_is_checked_before_anything_is_built(tmp_path):
+    svc = AIStudioService(secrets=MemorySecretStore({}))
+    found, why, fix = svc.check_pasted(json.dumps(DRAFT))
+    assert "3 slides" in found and why == "" and fix == ""
+    found, why, fix = svc.check_pasted('{"name": "x"}')
+    assert found == "" and "nothing was built" in why and "send the same answer again" in fix
+    found, why, fix = svc.check_pasted("Sure! Here is your lesson.")
+    assert found == "" and "no JSON" in why and "there was no JSON object" in fix
+
+
+def test_undoing_a_rebuild_brings_back_the_request_it_was_built_from(tmp_path):
+    svc = _lesson(tmp_path)
+    asked, planned, sources = svc.state.request.prompt, svc.state.plan.title, len(svc.state.sources)
+    again = StudioRequest("A 20 minute lecture on stacks with slides", settings=svc.state.request.settings)
+    svc.create_plan(again)
+    svc.create_plan(again)  # planning twice before building must not lose the built version
+    svc.gather_research(again)
+    svc.build_artifacts(tmp_path, bridge_reply=json.dumps(DRAFT))
+    svc.undo_change()
+    assert (svc.state.request.prompt, svc.state.plan.title, len(svc.state.sources)) == (asked, planned, sources)

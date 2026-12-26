@@ -2214,6 +2214,7 @@ class WorkspaceController:
             model = ""
         return StudioSettings(
             audience=str(self.settings.get("ai_studio.audience") or "First-year university students"),
+            class_notes=str(self.settings.get("ai_studio.class_notes") or ""),
             learner_band=band,
             teaching_mode=mode,
             duration_min=int(self.settings.get("ai_studio.duration_min") or 50),

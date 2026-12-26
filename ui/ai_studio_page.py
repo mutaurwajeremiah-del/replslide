@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -35,8 +36,10 @@ from PySide6.QtWidgets import (
 from application.ai_studio.attachments import FILE_DIALOG_FILTER, read_attachment
 from application.ai_studio.bridge import CHATBOTS
 from application.ai_studio.builders import build_complexity_study_spec, build_lesson_package_options
+from application.ai_studio.capabilities import capability
 from application.ai_studio.consent import ConsentToken
 from application.ai_studio.service import API_KEY_NAMES, AIStudioService
+from contracts.errors import AppError
 from domain.ai_studio.models import (
     IntentKind,
     LearnerBand,
@@ -46,6 +49,7 @@ from domain.ai_studio.models import (
     looks_like_api_key,
 )
 from ui import chrome
+from ui.ai_studio_changes import AssistantDialog, ChangeBar, ChangeCard, ChangeView, LocalModelPicker, PasteProblem
 from ui.dialogs.ai_studio_dialog import (
     PROVIDER_LABELS,
     STYLE_CHOICES,
@@ -55,6 +59,7 @@ from ui.dialogs.ai_studio_dialog import (
     ProviderStatusBlock,
     _BuildWorker,
     _CallWorker,
+    _Relay,
     format_validation_badges,
 )
 from ui.labels import ai_studio as ai_labels
@@ -80,6 +85,12 @@ class _ChatMessage:
     artifact_key: str = ""
     command_items: list[tuple[str, str, str]] = field(default_factory=list)
     collapsed: bool = False
+    change: Optional[ChangeView] = None  # role "change"
+    # role "bridge": what was pasted, why it could not be used, and whether it changes the lesson
+    reply: str = ""
+    why: str = ""
+    fix: str = ""
+    for_change: bool = False
 
 
 @dataclass
@@ -88,6 +99,7 @@ class _ChatSession:
     title: str
     pinned: bool = False
     messages: list[_ChatMessage] = field(default_factory=list)
+    fresh: bool = False  # the teacher asked for a new lesson here, not a change to the one built
 
 
 class _CollapsibleCard(QFrame):
@@ -135,6 +147,25 @@ class _CollapsibleCard(QFrame):
         chrome.set_icon_name(self.btn_toggle, "chevron-down" if show else "chevron-right")
 
 
+def _feature(cap_id: str, why: str) -> tuple[str, str, str]:
+    """(name, why, command) of a suggested feature; no command when the app does not have it."""
+    try:
+        cap = capability(cap_id)
+    except KeyError:
+        return cap_id, why, ""
+    return cap.name, why, cap.command_id
+
+
+def _stays_here(manifest) -> bool:
+    """A model running on this computer, as opposed to one Ollama only passes the text on to."""
+    host = manifest.destination_host.rsplit(":", 1)[0].strip("[]").lower()
+    return (
+        manifest.provider_id == "ollama_local"
+        and host in ("127.0.0.1", "localhost", "::1")
+        and not any("leaves this computer" in c for c in manifest.data_categories)
+    )
+
+
 class _BridgeCard(QFrame):
     """Inline 3-step Bridge card (copy prompt -> open provider -> paste reply) (R2-3).
 
@@ -151,6 +182,11 @@ class _BridgeCard(QFrame):
         on_status: Callable[[str], None],
         *,
         collapsed: bool = False,
+        reply: str = "",
+        why: str = "",
+        fix: str = "",
+        on_reply: Optional[Callable[[str], None]] = None,
+        for_change: bool = False,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -230,9 +266,17 @@ class _BridgeCard(QFrame):
         self.ed_reply = QPlainTextEdit(self.active_body)
         self.ed_reply.setPlaceholderText('Paste the chatbot reply here (e.g. {"schema": 1, ...})')
         self.ed_reply.setMaximumHeight(110)
+        self.ed_reply.setPlainText(reply)
+        if on_reply is not None:
+            self.ed_reply.textChanged.connect(lambda: on_reply(self.ed_reply.toPlainText()))
         abl.addWidget(self.ed_reply)
 
-        self.btn_build = QPushButton(ai_labels.BRIDGE_BUILD_LABEL, self.active_body)
+        problem = PasteProblem(why, fix, on_status, self.active_body)
+        self.lbl_found, self.btn_fix = problem.label, problem.button
+        abl.addWidget(problem)
+
+        label = ai_labels.PASTE_CHANGE_LABEL if for_change else ai_labels.BRIDGE_BUILD_LABEL
+        self.btn_build = QPushButton(label, self.active_body)
         self.btn_build.setObjectName("primaryButton")
         self.btn_build.clicked.connect(lambda: self.build_requested.emit(self.ed_reply.toPlainText().strip()))
         abl.addWidget(self.btn_build)
@@ -394,6 +438,7 @@ class AIStudioPage(QWidget):
     """Full-window Claude-style AI Studio workspace embedded in MainWindow.pages."""
 
     back_requested = Signal()
+    _change_step = Signal(str)  # a step of a running change, sent from its worker thread
 
     def __init__(
         self,
@@ -442,6 +487,12 @@ class AIStudioPage(QWidget):
         self._active_chat_idx = 0
         self.build_progress_card: Optional[_BuildProgressCard] = None
         self._artifact_previews: dict[str, str] = {}
+        self._running: Optional[ChangeView] = None  # the change being made now
+        self._stop_change = threading.Event()
+        self._building = False  # a pasted reply is being built
+        self._replacing = False  # the build in hand replaces a lesson, so offer Undo after it
+        self._last_build_request: Optional[StudioRequest] = None  # what to hand the fallback service
+        self._change_step.connect(self._on_change_step)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -514,6 +565,7 @@ class AIStudioPage(QWidget):
         self._refresh_chats_list()
         self._render_thread()
         self._refresh_provider_badges()
+        self._refresh_local_models()
 
     # -- Left Sidebar -------------------------------------------------------------------
 
@@ -693,6 +745,11 @@ class AIStudioPage(QWidget):
         cmp_l.setContentsMargins(10, 6, 10, 6)
         cmp_l.setSpacing(4)
 
+        self.change_bar = ChangeBar(self.composer)
+        self.change_bar.new_requested.connect(self._start_fresh)
+        self.change_bar.hide()
+        cmp_l.addWidget(self.change_bar)
+
         self.attach_bar = QHBoxLayout()
         self.attach_bar.setContentsMargins(4, 0, 4, 0)
         self.attach_bar_widget = QWidget(self.composer)
@@ -806,6 +863,14 @@ class AIStudioPage(QWidget):
         for th in ("studio_light", "slate_clean", "high_contrast", "chalk_dark"):
             self.cmb_theme.addItem(th.replace("_", " ").title(), th)
         self.cmb_theme.setCurrentIndex(max(0, self.cmb_theme.findData(self._settings.design_theme)))
+        self.ed_class_notes = QLineEdit(self._settings.class_notes, self.advanced_fold)
+        self.ed_class_notes.setPlaceholderText(ai_labels.CLASS_NOTES_HINT)
+        self.ed_class_notes.setAccessibleName(ai_labels.CLASS_NOTES_LABEL)
+        self.ed_class_notes.setCursorPosition(0)
+        self.ed_class_notes.editingFinished.connect(
+            lambda: self._save_setting("ai_studio.class_notes", self.ed_class_notes.text().strip())
+        )
+        adv_form.addRow(f"{ai_labels.CLASS_NOTES_LABEL}:", self.ed_class_notes)
         adv_form.addRow("Teaching approach:", self.cmb_mode)
         adv_form.addRow("Technical depth:", self.cmb_depth)
         adv_form.addRow("Tone:", self.cmb_tone)
@@ -887,6 +952,7 @@ class AIStudioPage(QWidget):
         self.bottom_composer_layout.setSpacing(8)
         self.bottom_composer_dock.hide()
         cl.addWidget(self.bottom_composer_dock)
+        self._prompt_hint = self.prompt_edit.placeholderText()
 
         self._composer_in_hero: Optional[bool] = None
         self._place_composer(in_hero=True)
@@ -1021,6 +1087,15 @@ class AIStudioPage(QWidget):
         p_form.addRow("", krow)
         p_form.addRow("", self.chk_external)
         p_lay.addLayout(p_form)
+        self.local_row = LocalModelPicker(self.provider_popover)
+        self.local_row.hide()
+        self.cmb_local, self.lbl_local_note = self.local_row.combo, self.local_row.note
+        self.cmb_local.activated.connect(self._pick_local_model)
+        p_lay.addWidget(self.local_row)
+        self.btn_assistant = QPushButton(ai_labels.ASSISTANT_OPEN, self.provider_popover)
+        self.btn_assistant.setObjectName("ghostButton")
+        self.btn_assistant.clicked.connect(self._show_assistant)
+        p_lay.addWidget(self.btn_assistant)
 
         self.options_popover = StudioPopover(self)
         o_lay = QVBoxLayout(self.options_popover)
@@ -1057,6 +1132,7 @@ class AIStudioPage(QWidget):
         self.chk_external.toggled.connect(
             lambda on: (self._save_setting("ai_studio.allow_external_transmission", bool(on)), self._refresh_provider_badges())
         )
+        self.cmb_provider.currentIndexChanged.connect(lambda _i: self._refresh_local_models())
         self.refresh_why_skills()
 
     def _save_setting(self, key: str, value: Any) -> None:
@@ -1095,6 +1171,11 @@ class AIStudioPage(QWidget):
             elif key == "ai_studio.audience":
                 self.ed_audience.setText(str(value))
                 self.ed_audience.setCursorPosition(0)
+            elif key in ("ai_studio.fallback_provider", "ai_studio.endpoint", "ai_studio.image_provider", "ai_studio.image_fallback"):
+                self._settings = replace(self._settings, **{key.split(".", 1)[1]: str(value)})
+            elif key == "ai_studio.class_notes":
+                self.ed_class_notes.setText(str(value))
+                self.ed_class_notes.setCursorPosition(0)
             elif key == "ai_studio.model":
                 self.ed_model.setText("" if looks_like_api_key(str(value)) else str(value))
             elif key == "ai_studio.privacy_banner_dismissed":
@@ -1116,7 +1197,7 @@ class AIStudioPage(QWidget):
         self.btn_mode_build.setChecked(mode == "build")
         self.btn_mode_ask.setChecked(mode == "ask")
         self.btn_bridge.setChecked(mode == "bridge")
-        self.lbl_mode_description.setText(ai_labels.MODE_DESCRIPTIONS[mode])
+        self._refresh_change_bar()
 
     def _on_bridge_mode_clicked(self) -> None:
         self.set_mode("bridge")
@@ -1146,7 +1227,7 @@ class AIStudioPage(QWidget):
             self._refresh_preview_default()
 
     def new_lesson(self) -> None:
-        sess = _ChatSession(str(uuid.uuid4())[:8], f"{ai_labels.LESSONS_HEADING[:-1]} {len(self._chats) + 1}")
+        sess = _ChatSession(str(uuid.uuid4())[:8], f"{ai_labels.LESSONS_HEADING[:-1]} {len(self._chats) + 1}", fresh=True)
         self._chats.insert(0, sess)
         self._active_chat_idx = 0
         self.build_progress_card = None
@@ -1181,6 +1262,7 @@ class AIStudioPage(QWidget):
         self.send_message()
 
     def _show_provider_popover(self) -> None:
+        self._refresh_local_models()  # Ollama may have been started, or a model added, since last time
         self.provider_popover.popup_beside(self.btn_provider_pop, side="below")
 
     def _show_options_popover(self) -> None:
@@ -1239,6 +1321,7 @@ class AIStudioPage(QWidget):
         settings = StudioSettings(
             provider_id=str(self.cmb_provider.currentData() or "local_offline"),
             audience=self.ed_audience.text().strip() or "First-year university students",
+            class_notes=self.ed_class_notes.text().strip(),
             learner_band=LearnerBand(str(self.cmb_band.currentData() or "novice")),
             teaching_mode=TeachingMode(str(self.cmb_mode.currentData() or "intuition_first")),
             duration_min=int(self.spn_duration.value()),
@@ -1267,13 +1350,22 @@ class AIStudioPage(QWidget):
         if not self.chk_external.isChecked():
             self.lbl_status.setText("Sending to online AI is off — enable it under Provider first.")
             return None
+        local = _stays_here(manifest)
+        files = ", ".join(manifest.file_names)
+        about_files = (
+            f"Text from these attached files can be sent: {files}. The files themselves are not."
+            if files else "Nothing from your files is sent."
+        )
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
-        box.setWindowTitle("Confirm External AI Transmission")
+        box.setWindowTitle(
+            "Confirm: send to the model on this computer" if local else "Confirm External AI Transmission"
+        )
         box.setText(
             f"{manifest.summary}\n\nDestination: {manifest.destination_host}\n"
-            f"Categories: {', '.join(manifest.data_categories)}\n"
-            "No files are sent. Use Show Details to read the exact message.\nProceed?"
+            + ("It runs on this computer; nothing leaves it.\n" if local else "")
+            + f"Categories: {', '.join(manifest.data_categories)}\n"
+            f"{about_files}\nUse Show Details to read the exact message.\nProceed?"
         )
         box.setDetailedText(manifest.preview or "(nothing beyond the categories listed)")
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
@@ -1288,7 +1380,14 @@ class AIStudioPage(QWidget):
         if not text:
             self.lbl_status.setText("Type a teaching request first.")
             return
-        if self._worker_thread is not None:
+        if self._busy():
+            return
+        if self._mode == "bridge":  # sends nothing: the teacher copies the request into a chatbot
+            self._take_prompt(text)
+            self._insert_bridge_card(text)
+            return
+        if self._changing():
+            self._send_change(text)
             return
         req = self._collect_request(text)
         provider = self._service.get_provider(req)
@@ -1303,13 +1402,8 @@ class AIStudioPage(QWidget):
             if token is None:
                 return
 
-        self.prompt_edit.clear()
+        self._take_prompt(text)
         sess = self._current_chat()
-        if sess.title.startswith("New lesson") or sess.title.startswith("Lesson "):
-            sess.title = text[:34] + ("…" if len(text) > 34 else "")
-            self._refresh_chats_list()
-        sess.messages.append(_ChatMessage("user", "You", text))
-        self._render_thread()
 
         if self._mode == "ask":
             self._set_busy(True, "Asking advisor…")
@@ -1319,14 +1413,34 @@ class AIStudioPage(QWidget):
             )
             return
 
-        if self._mode == "bridge":
-            self._insert_bridge_card(text)
-            return
+        self._build(req, token)
 
+    def _build(self, req: StudioRequest, token: Optional[ConsentToken]) -> None:
+        self._replacing = bool(self._service.state.built_files)
+        self._last_build_request = req
         self._set_busy(True, "Planning, gathering research & building artifacts…")
-        sess.messages.append(_ChatMessage("progress", "Build progress", ""))
+        self._current_chat().messages.append(_ChatMessage("progress", "Build progress", ""))
         self._render_thread()
         self._start_build_worker(req, token, stage=None)
+
+    def _offer_build_fallback(self, err: str) -> None:
+        """The service failed: offer the teacher's fallback, which asks before sending too."""
+        last, self._last_build_request = self._last_build_request, None
+        alt = self._service.fallback_request(last) if last is not None else None
+        if alt is None:
+            return
+        failed = PROVIDER_LABELS.get(last.settings.provider_id, last.settings.provider_id)
+        name = PROVIDER_LABELS.get(alt.settings.provider_id, alt.settings.provider_id)
+        answer = QMessageBox.question(self, "AI Studio", f"{failed} could not build the lesson:\n{err}\n\nTry {name} instead?")
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        provider = self._service.get_provider(alt)
+        token: Optional[ConsentToken] = None
+        if provider.requires_network:
+            token = self._confirm_external(self._service.prepare_transmission_manifest(alt), provider.provider_id)
+            if token is None:
+                return
+        self._build(alt, token)
 
     def _start_build_worker(
         self,
@@ -1353,7 +1467,7 @@ class AIStudioPage(QWidget):
             self.build_progress_card.set_stage(stage_key, status, message)
 
     def retry_stage(self, stage_key: str) -> None:
-        if self._worker_thread is not None:
+        if self._busy():
             return
         req = self._service.state.request or self._collect_request(
             self.prompt_edit.toPlainText().strip() or "Prepare a 50-minute introductory lecture"
@@ -1424,14 +1538,25 @@ class AIStudioPage(QWidget):
                 sess.messages.append(
                     _ChatMessage("step", "Step 4 · Validate", f"{s_txt}  ·  {c_txt}", json.dumps(st.validation.to_dict(), indent=2))
                 )
+            sess.fresh = False  # the next message can change what was just built
+            if self._replacing and self._service.undo_mark():
+                view = ChangeView(
+                    title=ai_labels.CHANGE_REPLACED, changes=[ai_labels.CHANGE_REPLACED_LINE],
+                    finished=True, mark=self._service.undo_mark(),
+                )
+                sess.messages.append(_ChatMessage("change", view.title, "", change=view))
+        self._replacing = False
         self._refresh_artifacts_summary()
         self._refresh_preview_default()
         self._render_thread()
+        if err:
+            self._offer_build_fallback(err)
 
     def wait_for_workers(self, timeout_ms: int = 3000) -> None:
         """Stop/wait on any background QThreads cleanly before window teardown."""
         if self._worker is not None:
             self._worker.cancel()
+        self._stop_change.set()
         wt = self._worker_thread
         if wt is not None:
             try:
@@ -1449,7 +1574,9 @@ class AIStudioPage(QWidget):
         self._threads = []
 
     def _cancel_build(self) -> None:
-        if self._worker is not None:
+        if self._running is not None:
+            self._stop_running()
+        elif self._worker is not None:
             self._worker.cancel()
             self.lbl_status.setText("Cancelling build…")
 
@@ -1460,14 +1587,20 @@ class AIStudioPage(QWidget):
             self.lbl_status.setText(ai_labels.BRIDGE_DESCRIBE_FIRST)
             self.prompt_edit.setFocus()
             return
-        req = self._collect_request(prompt_text)
-        bridge_txt = self._service.bridge_prompt(req)
+        changing = self._changing()
+        if changing:
+            request = self._service.change_request(self._collect_request(prompt_text).settings, self._attached)
+            bridge_txt = self._service.change_prompt(prompt_text, request)
+        else:
+            bridge_txt = self._service.bridge_prompt(self._collect_request(prompt_text))
         sess = self._current_chat()
         # Only one active Bridge card per lesson: collapse older ones (R2-3)
         for m in sess.messages:
             if m.role == "bridge":
                 m.collapsed = True
-        sess.messages.append(_ChatMessage("bridge", ai_labels.BRIDGE_TITLE, prompt_text, bridge_txt, collapsed=False))
+        sess.messages.append(
+            _ChatMessage("bridge", ai_labels.BRIDGE_TITLE, prompt_text, bridge_txt, collapsed=False, for_change=changing)
+        )
         self._render_thread()
 
     def _expand_bridge_message(self, target_msg: _ChatMessage) -> None:
@@ -1481,18 +1614,225 @@ class AIStudioPage(QWidget):
         if not reply:
             self.lbl_status.setText("Paste the chatbot reply inside the Bridge card first.")
             return
+        if self._busy():
+            return
+        found, why, fix = self._service.check_pasted(reply)
+        msg = self._open_bridge_message()
+        if msg is not None:
+            msg.reply, msg.why, msg.fix = reply, why, fix
+        if why:
+            self.lbl_status.setText(why)
+            self._render_thread()
+            return
         req = self._collect_request(prompt_text or "Lesson from Bridge reply")
-        self._set_busy(True, "Building from pasted chatbot reply (offline)…")
+        self._current_chat().messages.append(_ChatMessage("step", ai_labels.PASTE_FOUND, found))
+        self._render_thread()
+        self._replacing = bool(self._service.state.built_files)
+        self._last_build_request = None  # a pasted reply has no service to fall back from
+        self._building = True
+        self._set_busy(True, f"{found} Building from the pasted reply (nothing is sent)…")
 
         def job():
             self._service.create_plan(req)
             self._service.gather_research(req)
             return self._service.build_artifacts(output_dir=self._output_dir, bridge_reply=reply)
 
-        def done(_res, err: str) -> None:
-            self._on_build_finished(_res, err)
+        self._run_async(job, self._on_bridge_built)
 
-        self._run_async(job, done)
+    def _on_bridge_built(self, state, err: str) -> None:
+        self._building = False
+        self._on_build_finished(state, err)
+
+    def _open_bridge_message(self) -> Optional[_ChatMessage]:
+        return next((m for m in reversed(self._current_chat().messages) if m.role == "bridge" and not m.collapsed), None)
+
+    def _use_reply(self, msg: _ChatMessage, reply: str) -> None:
+        if msg.for_change:
+            self._change_from_reply(msg, reply)
+        else:
+            self._build_from_bridge(reply, msg.body)
+
+    def _change_from_reply(self, msg: _ChatMessage, reply: str) -> None:
+        if not reply:
+            self.lbl_status.setText("Paste the chatbot reply inside the Bridge card first.")
+            return
+        if self._busy():
+            return
+        msg.reply = reply
+        _found, why, fix = self._service.check_pasted(reply)
+        msg.why, msg.fix = why, fix
+        if why:
+            self.lbl_status.setText(why)
+            self._render_thread()
+            return
+        view = ChangeView(request=msg.body, stoppable=False)
+        self._current_chat().messages.append(_ChatMessage("change", "Change", msg.body, change=view))
+        self._running = view
+        self._set_busy(True, "Changing the lesson from the pasted reply (nothing is sent)…")
+        self._render_thread()
+        instruction = msg.body
+        self._run_async(lambda: self._service.apply_pasted_change(reply, instruction), self._on_change_done)
+
+    # -- Changing the lesson that is there ------------------------------------------------
+
+    def _busy(self) -> bool:
+        return self._worker_thread is not None or self._running is not None or self._building
+
+    def _changing(self) -> bool:
+        """Does the next message change the lesson that is there, rather than make a new one?"""
+        if self._current_chat().fresh or self._service.state.lesson_plan is None:
+            return False
+        if self._mode == "bridge":
+            return True
+        return self._mode == "build" and str(self.cmb_provider.currentData()) != "local_offline"
+
+    def _refresh_change_bar(self) -> None:
+        on = self._changing()
+        self.change_bar.setVisible(on)
+        if on:
+            lesson = self._service.state.lesson_plan
+            self.change_bar.show_for(lesson.topic or lesson.title)
+        self.prompt_edit.setPlaceholderText(ai_labels.CHANGE_PLACEHOLDER if on else self._prompt_hint)
+        self.why_skills_box.setVisible(not on)
+        self.lbl_mode_description.setText(
+            ai_labels.CHANGE_DESCRIPTION if on and self._mode == "build" else ai_labels.MODE_DESCRIPTIONS[self._mode]
+        )
+
+    def _start_fresh(self) -> None:
+        self._current_chat().fresh = True
+        self._refresh_change_bar()
+        self.prompt_edit.setFocus()
+
+    def _take_prompt(self, text: str) -> None:
+        """Move what was typed out of the box and into the chat."""
+        self.prompt_edit.clear()
+        sess = self._current_chat()
+        if sess.title.startswith("New lesson") or sess.title.startswith("Lesson "):
+            sess.title = text[:34] + ("…" if len(text) > 34 else "")
+            self._refresh_chats_list()
+        sess.messages.append(_ChatMessage("user", "You", text))
+        self._render_thread()
+
+    def _send_change(self, text: str) -> None:
+        try:
+            request = self._service.change_request(self._collect_request(text).settings, self._attached)
+            provider = self._service.get_provider(request)
+            token: Optional[ConsentToken] = None
+            if provider.requires_network:
+                token = self._confirm_external(self._service.change_manifest(text, request), provider.provider_id)
+                if token is None:
+                    return
+        except (AppError, OSError) as exc:
+            self.lbl_status.setText(str(exc))
+            return
+        self._take_prompt(text)
+        view = ChangeView(request=text)
+        self._current_chat().messages.append(_ChatMessage("change", "Change", text, change=view))
+        self._running = view
+        stop = self._stop_change = threading.Event()
+        slow = f" {ai_labels.LOCAL_SLOW}" if provider.provider_id == "ollama_local" else ""
+        self._set_busy(True, f"Changing the lesson…{slow}")
+        self._render_thread()
+        self._run_async(
+            lambda: self._service.change_lesson(
+                text, request=request, consent_token=token, cancelled=stop.is_set, on_step=self._change_step.emit
+            ),
+            self._on_change_done,
+        )
+
+    def _on_change_step(self, line: str) -> None:
+        if self._running is not None:
+            self._running.steps.append(line)
+            self._render_thread()
+
+    def _stop_running(self) -> None:
+        if self._running is None or not self._running.stoppable:
+            return
+        self._stop_change.set()
+        self._running.stopping = True
+        self.lbl_status.setText(ai_labels.CHANGE_STOPPING)
+        self._render_thread()
+
+    def _on_change_done(self, result, err: str) -> None:
+        view, self._running = self._running, None
+        if view is None:
+            return
+        view.finished = True
+        unfinished = bool(err) or result is None or result.stopped == "cancelled"
+        if err or result is None:
+            view.title, view.note = ai_labels.CHANGE_FAILED, err or ai_labels.CHANGE_FAILED
+        elif result.stopped == "cancelled":
+            view.title, view.note = ai_labels.CHANGE_NONE, ai_labels.CHANGE_STOPPED
+        else:
+            view.title = ai_labels.CHANGE_DONE if result.changes else ai_labels.CHANGE_NONE
+            view.changes, view.answer = list(result.changes), result.answer
+            view.suggestions = [_feature(cap_id, why) for cap_id, why in result.suggestions]
+            view.note = ai_labels.CHANGE_STEP_LIMIT if result.stopped == "step_limit" else ""
+            view.mark = self._service.undo_mark() if result.changes else ""
+        if unfinished and view.stoppable and not self.prompt_edit.toPlainText().strip():
+            self.prompt_edit.setPlainText(view.request)  # so it can be sent again
+        self._set_busy(False, view.title)
+        self._refresh_artifacts_summary()
+        self._refresh_preview_default()
+        self._render_thread()
+
+    def _undo(self, view: ChangeView) -> None:
+        if self._busy():
+            return
+        try:
+            self._service.undo_change()
+        except (AppError, OSError) as exc:
+            self.lbl_status.setText(str(exc))
+            return
+        view.mark, view.note = "", ai_labels.CHANGE_UNDONE
+        self.lbl_status.setText(ai_labels.CHANGE_UNDONE)
+        self._refresh_artifacts_summary()
+        self._refresh_preview_default()
+        self._render_thread()
+
+    # -- A model on this computer, and the teacher's own assistant -----------------------
+
+    def _refresh_local_models(self) -> None:
+        local = str(self.cmb_provider.currentData()) == "ollama_local"
+        self.local_row.setVisible(local)
+        if not local:
+            return
+        self.lbl_local_note.setText(ai_labels.LOCAL_LOOKING)
+        endpoint = self._settings.endpoint
+        self._run_async(lambda: self._service.local_models(endpoint), self._on_local_models)
+
+    def _on_local_models(self, models, err: str) -> None:
+        self.cmb_local.clear()
+        if err or models is None:
+            self.lbl_local_note.setText(f"{err} {ai_labels.LOCAL_NOT_RUNNING}".strip())
+            return
+        for m in models:
+            size = f"{m.size_bytes / 1e9:.0f} GB" if m.size_bytes else ""
+            self.cmb_local.addItem(" · ".join(p for p in (m.name, m.parameters, size) if p), m)
+        current = self.ed_model.text().strip()
+        at = next((i for i, m in enumerate(models) if m.name == current), -1)
+        self.cmb_local.setCurrentIndex(at)
+        if not models:
+            self.lbl_local_note.setText(ai_labels.LOCAL_NONE)
+        else:
+            self.lbl_local_note.setText(self._service.local_speed_note(models[at]) if at >= 0 else ai_labels.LOCAL_PICK)
+
+    def _pick_local_model(self, row: int) -> None:
+        model = self.cmb_local.itemData(row)
+        if model is None:
+            return
+        self.cmb_local.setCurrentIndex(row)
+        self.ed_model.setText(model.name)
+        self._save_model_setting()
+        self.lbl_local_note.setText(self._service.local_speed_note(model))
+
+    def _show_assistant(self) -> None:
+        folder = self._service.project_root
+        if folder is None:
+            self.lbl_status.setText(ai_labels.ASSISTANT_NO_FOLDER)
+            return
+        self.provider_popover.close()
+        AssistantDialog(folder, parent=self).exec()
 
     def _run_async(self, fn: Callable[[], object], done: Callable[[Any, str], None]) -> None:
         self._threads = [(t, w) for (t, w) in self._threads if not t.isFinished()]
@@ -1500,7 +1840,7 @@ class AIStudioPage(QWidget):
         worker = _CallWorker(fn)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.finished.connect(done)
+        worker.finished.connect(_Relay(done, self).deliver)
         worker.finished.connect(thread.quit)
         self._threads.append((thread, worker))
         thread.start()
@@ -1687,7 +2027,8 @@ class AIStudioPage(QWidget):
     def _set_busy(self, busy: bool, message: str) -> None:
         self.progress.setVisible(busy)
         self.lbl_status.set_shimmering(bool(busy))
-        self.btn_stop.setVisible(busy and self._worker is not None)
+        stoppable = self._worker is not None or (self._running is not None and self._running.stoppable)
+        self.btn_stop.setVisible(busy and stoppable)
         self.btn_send.setEnabled(not busy)
         self.lbl_status.setText(message)
 
@@ -1706,6 +2047,7 @@ class AIStudioPage(QWidget):
         band = str(self.cmb_band.currentData() or "novice")
         mins = int(self.spn_duration.value())
         self.lbl_setting_chips.setText(f"{band} · {mins}m")
+        self._refresh_change_bar()
 
     def _refresh_chats_list(self) -> None:
         q = self.ed_search_chats.text().strip().lower()
@@ -1770,14 +2112,32 @@ class AIStudioPage(QWidget):
                 card = _CollapsibleCard(msg, parent=self.thread_items_container)
                 card.preview_requested.connect(self._show_artifact_preview)
                 self.thread_items_layout.addWidget(card)
+            elif msg.role == "change" and msg.change is not None:
+                view = msg.change
+                ccard = ChangeCard(
+                    view,
+                    can_undo=bool(view.mark) and not self._busy() and view.mark == self._service.undo_mark(),
+                    can_open=self._on_run_command is not None,
+                    parent=self.thread_items_container,
+                )
+                ccard.stop_requested.connect(self._stop_running)
+                ccard.undo_requested.connect(lambda v=view: self._undo(v))
+                if self._on_run_command is not None:
+                    ccard.open_requested.connect(self._on_run_command)
+                self.thread_items_layout.addWidget(ccard)
             elif msg.role == "bridge":
                 bcard = _BridgeCard(
                     msg.detail,
                     self.lbl_status.setText,
                     collapsed=msg.collapsed,
+                    reply=msg.reply,
+                    why=msg.why,
+                    fix=msg.fix,
+                    on_reply=lambda text, m=msg: setattr(m, "reply", text),
+                    for_change=msg.for_change,
                     parent=self.thread_items_container,
                 )
-                bcard.build_requested.connect(lambda r, p=msg.body: self._build_from_bridge(r, p))
+                bcard.build_requested.connect(lambda r, m=msg: self._use_reply(m, r))
                 bcard.expand_requested.connect(lambda m=msg: self._expand_bridge_message(m))
                 self.thread_items_layout.addWidget(bcard)
             else:
@@ -1789,7 +2149,9 @@ class AIStudioPage(QWidget):
                 hdr = QLabel(msg.title, card)
                 hdr.setObjectName("crumbSection")
                 cl.addWidget(hdr)
-                body = QLabel(msg.body, card)
+                body = QLabel(card)
+                body.setTextFormat(Qt.TextFormat.PlainText)  # what a model says is never markup
+                body.setText(msg.body)
                 body.setWordWrap(True)
                 body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
                 cl.addWidget(body)
@@ -1800,4 +2162,5 @@ class AIStudioPage(QWidget):
                         b.clicked.connect(lambda _c=False, cid=cmd_id: self._on_run_command(cid))
                         cl.addWidget(b)
                 self.thread_items_layout.addWidget(card)
+        self._refresh_change_bar()
         self.thread_scroll.verticalScrollBar().setValue(self.thread_scroll.verticalScrollBar().maximum())

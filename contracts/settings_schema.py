@@ -149,6 +149,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("ai_studio.allow_external_transmission", "AI Studio", "Allow sending content to external AI providers (requires confirmation)", False, APP, "bool"),
     SettingSpec("ai_studio.allow_external_research", "AI Studio", "Allow external research lookups", False, APP, "bool"),
     SettingSpec("ai_studio.audience", "AI Studio", "Default target audience", "First-year university students", APP, "str"),
+    SettingSpec("ai_studio.class_notes", "AI Studio", "About your class (sent with AI requests)", "", APP, "str"),
     SettingSpec("ai_studio.learner_band", "AI Studio", "Default learner level", "novice", APP, "enum", choices=("novice", "intermediate", "advanced")),
     SettingSpec("ai_studio.teaching_mode", "AI Studio", "Default teaching approach", "intuition_first", APP, "enum", choices=("intuition_first", "formal_first", "worked_example", "socratic", "demonstration", "problem_based", "retrieval", "technical_workshop")),
     SettingSpec("ai_studio.duration_min", "AI Studio", "Default lesson duration (min)", 50, APP, "int", minimum=5, maximum=240),

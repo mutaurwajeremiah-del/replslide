@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -38,6 +39,7 @@ class History:
     def __init__(self, folder: Optional[Path] = None) -> None:
         self._folder = Path(folder) if folder is not None else None
         self._held: List[Snapshot] = []
+        self._marks: List[str] = []
 
     def _entries(self) -> List[Path]:
         if self._folder is None or not self._folder.is_dir():
@@ -45,8 +47,10 @@ class History:
         return sorted(p for p in self._folder.iterdir() if p.name.isdigit() and (p / "entry.json").is_file())
 
     def push(self, label: str, state: Dict[str, Any], files: Dict[str, bytes]) -> None:
+        mark = uuid.uuid4().hex
         if self._folder is None:
             self._held = [*self._held, (label, state, dict(files))][-KEEP:]
+            self._marks = [*self._marks, mark][-KEEP:]
             return
         entries = self._entries()
         target = self._folder / f"{int(entries[-1].name) + 1 if entries else 1:05d}"
@@ -55,9 +59,18 @@ class History:
         for i, (path, data) in enumerate(sorted(files.items())):
             atomic_write_bytes(target / f"f{i}", data)
             listed.append({"path": path, "blob": f"f{i}"})
-        atomic_write_text(target / "entry.json", json.dumps({"label": label, "state": state, "files": listed}, ensure_ascii=False))
+        atomic_write_text(target / "entry.json", json.dumps({"label": label, "mark": mark, "state": state, "files": listed}, ensure_ascii=False))
         for old in self._entries()[:-KEEP]:
             shutil.rmtree(old, ignore_errors=True)  # our own snapshots only
+
+    def mark(self) -> str:
+        """Names the newest version, so a card can tell whether Undo would still take back its change."""
+        if self._folder is None:
+            return self._marks[-1] if self._marks else ""
+        entries = self._entries()
+        if not entries:
+            return ""
+        return str(json.loads((entries[-1] / "entry.json").read_text(encoding="utf-8")).get("mark", ""))
 
     def label(self) -> str:
         """What the next undo would take back ("" when there is nothing)."""
@@ -70,6 +83,8 @@ class History:
 
     def pop(self) -> Optional[Snapshot]:
         if self._folder is None:
+            if self._marks:
+                self._marks.pop()
             return self._held.pop() if self._held else None
         entries = self._entries()
         if not entries:

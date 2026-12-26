@@ -10,7 +10,7 @@ import dataclasses
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from application.ai_studio.agent import AgentResult, run_agent
 from application.ai_studio.attachments import prompt_excerpt, sent_passages, wrap_untrusted_data
@@ -27,7 +27,7 @@ from application.ai_studio.tools import FILE_CHAR_CAP, TOOL_SPECS, LessonWorkspa
 from contracts.errors import AppError, ValidationError
 from core.atomicio import atomic_write_bytes, atomic_write_text
 from domain.ai_studio.deck_spec import DeckSpec, SlideSpec
-from domain.ai_studio.models import IssueSeverity, LearningObjective, StudioProjectState, ValidationIssue
+from domain.ai_studio.models import IssueSeverity, LearningObjective, StudioProjectState, StudioRequest, StudioSettings, ValidationIssue
 from infrastructure.powerpoint.pptx_builder import build_pptx_from_deck_spec
 
 CHANGE_SYSTEM_PROMPT = (
@@ -185,8 +185,14 @@ class FollowUpMixin:
             raise ValidationError("AI_NOTHING_BUILT", "Build a lesson first, then ask for changes.")
         return request
 
-    def _change_message(self, instruction: str) -> str:
+    def change_request(self, settings: StudioSettings, files: Sequence[str] = ()) -> StudioRequest:
+        """The lesson's own request, with the settings chosen now and any file attached since."""
         request = self._request_for_change()
+        attached = list(dict.fromkeys([*request.attached_files, *files]))
+        return dataclasses.replace(request, settings=settings, attached_files=attached)
+
+    def _change_message(self, instruction: str, request: Optional[StudioRequest] = None) -> str:
+        request = request or self._request_for_change()
         s = request.settings
         names = ", ".join(a.name for a in self.attachments(request) if a.ok) or "none"
         return "\n".join(
@@ -203,10 +209,10 @@ class FollowUpMixin:
             ]
         )
 
-    def _rewrite_message(self, instruction: str) -> str:
-        request = self._request_for_change()
+    def _rewrite_message(self, instruction: str, request: Optional[StudioRequest] = None) -> str:
+        request = request or self._request_for_change()
         excerpt = prompt_excerpt(self.attachments(request), query=instruction)
-        return self._change_message(instruction) + (f"\n{excerpt}" if excerpt else "")
+        return self._change_message(instruction, request) + (f"\n{excerpt}" if excerpt else "")
 
     def change_manifest(self, instruction: str, request=None) -> TransmissionManifest:
         """Everything one change may send: the lesson, the request, the tools and file passages."""
@@ -217,7 +223,7 @@ class FollowUpMixin:
             "descriptions of ReplSlide's tools": TOOL_SPECS,
             "one plain request instead, if the model cannot use tools": [
                 OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX,
-                self._rewrite_message(instruction),
+                self._rewrite_message(instruction, request),
             ],
         }
         categories = ["your change request", "the current lesson", "lesson settings"]
@@ -230,7 +236,7 @@ class FollowUpMixin:
             provider_id=provider.provider_id,
             destination_host=provider.destination_host,
             system_prompt=CHANGE_SYSTEM_PROMPT,
-            user_prompt=self._change_message(instruction),
+            user_prompt=self._change_message(instruction, request),
             extra_payload=extra,
             file_names=[a.name for a in files],
             categories=categories,
@@ -243,13 +249,26 @@ class FollowUpMixin:
         self,
         instruction: str,
         *,
+        request: Optional[StudioRequest] = None,
         consent_token: Optional[ConsentToken] = None,
         cancelled: Callable[[], bool] = lambda: False,
         on_step: Callable[[str], None] = lambda _line: None,
         timeout_s: float = 120.0,
     ) -> ChangeResult:
         self.refresh()
-        request = self._request_for_change()
+        request = request or self._request_for_change()
+        try:
+            outcome = self._ask_for_change(instruction, request, consent_token, cancelled, on_step, timeout_s)
+        except AppError as exc:
+            if exc.info.code != "AI_CANCELLED":
+                raise
+            return ChangeResult(stopped="cancelled")
+        if outcome.changes:  # the next change starts from what this one was asked with
+            self.state.request = request
+            self._persist()
+        return outcome
+
+    def _ask_for_change(self, instruction, request, consent_token, cancelled, on_step, timeout_s) -> ChangeResult:
         provider = self.get_provider(request)
         if not provider.requires_network:
             raise AppError(
@@ -274,7 +293,7 @@ class FollowUpMixin:
         try:
             run = self.logged_call(
                 "change", provider, request.settings.model_id,
-                lambda: run_agent(ask, self._change_message(instruction), workspace.run, cancelled=cancelled, on_step=on_step),
+                lambda: run_agent(ask, self._change_message(instruction, request), workspace.run, cancelled=cancelled, on_step=on_step),
             )
         except AppError as exc:
             said = str(exc).lower()
@@ -285,7 +304,7 @@ class FollowUpMixin:
                 "change", provider, request.settings.model_id,
                 lambda: provider.generate_structured(
                     system_prompt=OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX,
-                    user_prompt=self._rewrite_message(instruction),
+                    user_prompt=self._rewrite_message(instruction, request),
                     consent_token=consent_token, timeout_s=timeout_s, cancelled=cancelled,
                 ),
             )
@@ -306,9 +325,9 @@ class FollowUpMixin:
         outcome.changes = self.apply_document(before, workspace.doc, instruction, provider.provider_id, request.settings.model_id or "default")
         return outcome
 
-    def change_prompt(self, instruction: str) -> str:
+    def change_prompt(self, instruction: str, request: Optional[StudioRequest] = None) -> str:
         """The message to copy into a chatbot for a change."""
-        return bridge_prompt(OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX, self._rewrite_message(instruction))
+        return bridge_prompt(OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX, self._rewrite_message(instruction, request))
 
     def apply_pasted_change(self, reply: str, instruction: str) -> ChangeResult:
         payload, problem = read_pasted(reply)
@@ -523,12 +542,17 @@ class FollowUpMixin:
         return self._memory_history
 
     def snapshot(self, label: str) -> None:
+        self._built_from = None
         files = {p: Path(p).read_bytes() for p in self.state.built_files.values() if Path(p).is_file()}
         self._history().push(label, self.state.to_dict(), files)
 
     def undo_label(self) -> str:
         """The change the next undo takes back ("" when there is none)."""
         return self._history().label()
+
+    def undo_mark(self) -> str:
+        """Names the version the next undo goes back to ("" when there is none)."""
+        return self._history().mark()
 
     def undo_change(self) -> str:
         """Put the lesson and its files back as they were before the last change."""

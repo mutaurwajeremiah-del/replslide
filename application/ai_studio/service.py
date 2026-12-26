@@ -6,7 +6,7 @@ import json
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from application.ai_studio.attachments import AttachmentText, prompt_excerpt, read_attachments, sent_passages
 from application.ai_studio.drafted import citation_ok, code_artifacts
@@ -36,7 +36,7 @@ from application.ai_studio.outline import (
     build_outline_user_prompt,
     parse_outline,
 )
-from application.ai_studio.reply_repair import read_pasted
+from application.ai_studio.reply_repair import describe_found, fix_request, read_pasted
 from application.ai_studio.pedagogy_engine import build_lesson_plan, lint_pedagogy
 from application.ai_studio.provider_status import ProviderStatusSummary, describe_provider_status
 from application.ai_studio.research_library import library_sources, videos_from_prompt
@@ -94,6 +94,19 @@ _NO_CHOICE = ("", "none", "same_as_text")
 TEST_SYSTEM_PROMPT = 'Reply with ONE JSON object and nothing else: {"ok": true, "model": "<your model name>"}'
 TEST_USER_PROMPT = "Connection test from the ReplSlide teaching app. No lesson content is included."
 
+#: why nothing can be built from a pasted chatbot reply, by what ``read_pasted`` found
+NOT_BUILT: Dict[str, str] = {
+    "no_json": "The pasted reply has no JSON object in it. Paste the chatbot's whole answer (it should start with '{').",
+    "unreadable": (
+        "ReplSlide couldn't read the JSON in the pasted reply; part of it may be missing or changed. Copy the "
+        "chatbot's whole answer again, or ask it to put the JSON in a code block and copy that block."
+    ),
+    "no_sections": (
+        "The pasted answer has no objectives, slides, misconceptions or polls, so nothing was built. "
+        "Ask the chatbot to send the lesson again."
+    ),
+}
+
 
 class AIStudioService(FollowUpMixin):
     """Coordinates Create -> Plan -> Research -> Build -> Preview -> Validate -> Package."""
@@ -123,7 +136,13 @@ class AIStudioService(FollowUpMixin):
     def last_pptx_qa(self) -> Optional[PptxQaReport]:
         return self._last_qa
 
+    @property
+    def project_root(self) -> Optional[Path]:
+        return self._project_root
+
     def bind_project(self, project_root: Optional[Path]) -> None:
+        #: the state the files on disk were built from, once planning has moved on from it
+        self._built_from: Optional[Dict[str, Any]] = None
         self._project_root = Path(project_root) if project_root is not None else None
         self._storage = AIStudioStorage(self._project_root) if self._project_root is not None else None
         self._stamp = self._state_stamp()
@@ -286,6 +305,16 @@ class AIStudioService(FollowUpMixin):
         return dataclasses.replace(
             manifest, data_categories=[*manifest.data_categories, warning], summary=f"{manifest.summary} Note: {warning}."
         )
+
+    def check_pasted(self, reply: str) -> Tuple[str, str, str]:
+        """(what the answer holds, why nothing can be built from it, a fix request to copy)."""
+        payload, problem = read_pasted(reply)
+        if not problem:
+            draft, issues = parse_outline(payload)
+            if draft.teaches:
+                return describe_found(draft, issues), "", ""
+            problem = "no_sections"
+        return "", NOT_BUILT.get(problem, NOT_BUILT["unreadable"]), fix_request(problem)
 
     def bridge_prompt(self, request: StudioRequest) -> str:
         """The text the teacher copies into a free chatbot (External Assistant Bridge)."""
@@ -585,6 +614,8 @@ class AIStudioService(FollowUpMixin):
         self._set_stage_run("plan", "running", summary="Planning lesson…")
         try:
             plan = plan_from_request(request, auto_route=True)
+            if self.state.built_files and self._built_from is None:
+                self._built_from = self.state.to_dict()  # Undo goes back to this, not to the new plan
             self.state.request = request
             self.state.plan = plan
             sel = select_skills(self.skills, plan.intent.value, plan.selected_modules, request.prompt)
@@ -697,7 +728,7 @@ class AIStudioService(FollowUpMixin):
         assert plan is not None
 
         hand_edits = self.keep_teacher_edits()
-        previous = self.state.to_dict() if self.state.built_files else None
+        previous = (self._built_from or self.state.to_dict()) if self.state.built_files else None
         previous_files = {p: Path(p).read_bytes() for p in self.state.built_files.values() if Path(p).is_file()}
         previous_code = {a.project_rel_path: a.source_code for a in self.state.code_artifacts}
         self._set_stage_run("build", "running", summary="Building lesson artifacts…")
@@ -724,21 +755,12 @@ class AIStudioService(FollowUpMixin):
             drafted_by = provider.provider_id
             if bridge_reply is not None:
                 payload, problem = read_pasted(bridge_reply)
-                if problem == "no_json":
-                    raise ValueError("The pasted reply has no JSON object in it. Paste the chatbot's whole answer (it should start with '{').")
                 if problem:
-                    raise ValueError(
-                        "ReplSlide couldn't read the JSON in the pasted reply; part of it may be missing or "
-                        "changed. Copy the chatbot's whole answer again, or ask it to put the JSON in a code "
-                        "block and copy that block."
-                    )
+                    raise ValueError(NOT_BUILT.get(problem, NOT_BUILT["unreadable"]))
                 drafted_by, model_used = BRIDGE_PROVIDER_ID, BRIDGE_MODEL_ID
                 draft, outline_issues = parse_outline(payload)
                 if not draft.teaches:
-                    raise ValueError(
-                        "The pasted answer has no objectives, slides, misconceptions or polls, so nothing was built. "
-                        "Ask the chatbot to send the lesson again."
-                    )
+                    raise ValueError(NOT_BUILT["no_sections"])
                 drafted_code, outline_issues = self._adopt_draft(request, lesson, draft, outline_issues, drafted_by, model_used)
             elif provider.requires_network:
                 manifest = self.prepare_transmission_manifest(request)
@@ -904,6 +926,7 @@ class AIStudioService(FollowUpMixin):
             self.remember_written()
             if previous is not None:
                 self._history().push("Built the lesson again", previous, previous_files)
+            self._built_from = None
             self._paid_reply = None  # saved: the next build is a new request
             self._set_stage_run("build", "done", summary=f"Built {len(built)} artifact(s)")
             self.validate_all(reset_content_approval=True)
