@@ -1472,6 +1472,8 @@ class AnimatedFold(QFrame):
             _motion.animate_icon_swap(self.header, "chevron-down" if self._open else "chevron-right", role="muted", size=13)
         else:
             chrome.set_icon_name(self.header, "chevron-down" if self._open else "chevron-right", role="muted")
+        self.header.setAccessibleName(f"{self.title}, {'expanded' if self._open else 'collapsed'}")
+        halfway = self._height_anim.state() == QPropertyAnimation.State.Running
         self._height_anim.stop()
         if not animate or _motion.is_reduced_motion() or _motion.is_motion_suppressed():
             self._content.setMinimumHeight(0)
@@ -1490,13 +1492,13 @@ class AnimatedFold(QFrame):
         full_h = max(1, self._content.sizeHint().height())
         if self._open:
             self.body.show()
-            cur_h = self.body.height() if self.body.maximumHeight() < 16777215 else 0
+            cur_h = self.body.maximumHeight() if halfway else 0
             self._content.setMinimumHeight(full_h)
             self._height_anim.setDuration(_motion.duration_for("dur-base"))
             self._height_anim.setStartValue(cur_h)
             self._height_anim.setEndValue(full_h)
         else:
-            cur_h = self.body.height() if self.body.isVisible() else full_h
+            cur_h = self.body.maximumHeight() if halfway else self.body.height() if self.body.isVisible() else full_h
             self._content.setMinimumHeight(full_h)
             self._height_anim.setDuration(_motion.duration_for("dur-base", exiting=True))
             self._height_anim.setStartValue(max(0, cur_h))

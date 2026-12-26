@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable, Optional, Sequence, Tuple
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QTextCursor, QTextFormat
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -13,20 +13,16 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
-    QFormLayout,
     QFrame,
     QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QSpinBox,
-    QTableWidget,
-    QTableWidgetItem,
     QTextEdit,
     QVBoxLayout,
     QWidget,
@@ -34,10 +30,8 @@ from PySide6.QtWidgets import (
 
 from application.benchmark_service import ImplementationSpec
 from application.find_in_project import SearchHit
-from contracts.commands import COMMAND_TABLE, BenchmarkSpec
-from contracts.view_states import EnvironmentViewState, RuntimeEnv
+from contracts.commands import BenchmarkSpec
 from ui import chrome
-from ui.labels.shell import COMMAND_HELP
 from ui.widgets.controls import SearchField
 from ui.widgets.dialog_shell import DialogShell
 from ui.widgets.find_results import FindResults
@@ -57,13 +51,6 @@ def _monospace_font(point_size: float = 0.0) -> QFont:
         font.setPointSizeF(point_size)
     font.setStyleHint(QFont.StyleHint.Monospace)
     return font
-
-
-def _runtime_line(tool: Optional[RuntimeEnv]) -> str:
-    """Java and Node.js are looked for only when a file needs them; say which case it is."""
-    if tool is None:
-        return "Not looked for yet (checked when you open a file that needs it)"
-    return f"Found ({tool.version})" if tool.found else tool.note
 
 
 class BenchmarkDialog(QDialog):
@@ -482,296 +469,6 @@ class FindInProjectDialog(DialogShell):
         hits = self._search_fn(q, self.chk_case.isChecked(), self.chk_word.isChecked())
         self.results.show_hits(hits)
         self.lbl_summary.setText(find_summary(hits))
-
-
-class SelectToolchainDialog(QDialog):
-    """Select active Python interpreter and C/C++ compiler for runs and benchmarks."""
-
-    def __init__(
-        self,
-        *,
-        python_options: Sequence[Tuple[str, str]],
-        compiler_options: Sequence[Tuple[str, str]],
-        current_python: str,
-        current_compiler: str,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Select Compiler & Python Interpreter")
-        self.setModal(True)
-        self.setMinimumWidth(520)
-
-        root = QVBoxLayout(self)
-        form = QFormLayout()
-
-        self.py_combo = QComboBox(self)
-        self.py_combo.setAccessibleName("Python interpreter")
-        for label, val in python_options:
-            self.py_combo.addItem(label, val)
-        idx_py = self.py_combo.findData(current_python)
-        if idx_py >= 0:
-            self.py_combo.setCurrentIndex(idx_py)
-        form.addRow("Python interpreter:", self.py_combo)
-
-        self.cc_combo = QComboBox(self)
-        self.cc_combo.setAccessibleName("C and C++ compiler")
-        for label, val in compiler_options:
-            self.cc_combo.addItem(label, val)
-        idx_cc = self.cc_combo.findData(current_compiler)
-        if idx_cc >= 0:
-            self.cc_combo.setCurrentIndex(idx_cc)
-        form.addRow("C / C++ compiler:", self.cc_combo)
-
-        root.addLayout(form)
-
-        btns = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
-            self,
-        )
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        root.addWidget(btns)
-
-    @property
-    def selected_python(self) -> str:
-        return str(self.py_combo.currentData() or "auto")
-
-    @property
-    def selected_compiler(self) -> str:
-        return str(self.cc_combo.currentData() or "auto")
-
-
-class EnvironmentDetailsDialog(QDialog):
-    """Detailed machine readiness report with non-prescriptive install guidance."""
-
-    reprobe_requested = Signal()
-
-    def __init__(
-        self,
-        env: EnvironmentViewState,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Machine Readiness")
-        self.setModal(True)
-        self.resize(620, 420)
-
-        root = QVBoxLayout(self)
-        self.box = QPlainTextEdit(self)
-        self.box.setReadOnly(True)
-        self.box.setAccessibleName("Environment details")
-        root.addWidget(self.box, 1)
-        self.set_environment(env)
-
-        row = QHBoxLayout()
-        btn_reprobe = QPushButton("Re-probe Machine", self)
-        btn_reprobe.clicked.connect(self.reprobe_requested.emit)
-        row.addWidget(btn_reprobe)
-        row.addStretch(1)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.accept)
-        btns.accepted.connect(self.accept)
-        row.addWidget(btns)
-        root.addLayout(row)
-
-    def set_environment(self, env: EnvironmentViewState) -> None:
-        lines = [
-            "=== ReplSlide — Machine Readiness ===",
-            "",
-            f"Microsoft PowerPoint : {'Found (' + env.powerpoint.version + ')' if env.powerpoint.found else 'Not detected — Outline/PDF modes remain available'}",
-            f"  Note               : {env.powerpoint.note or 'Ready'}",
-            "",
-            f"Python 3 Interpreter : {'Found (' + env.python.version + ')' if env.python.found else 'Not detected on PATH'}",
-            f"  Executable         : {env.python.path or '—'}",
-            "",
-            f"C / C++ Compiler     : {'Found (' + env.c_compiler.name + ' ' + env.c_compiler.version + ')' if env.c_compiler.found else 'Not detected on PATH (install MinGW-w64 GCC, LLVM Clang, or MSVC Build Tools to compile C/C++)'}",
-            f"  Executable         : {env.c_compiler.path or '—'}",
-            "",
-            f"Java (JDK)           : {_runtime_line(env.jdk)}",
-            f"Node.js              : {_runtime_line(env.node)}",
-            "",
-            f"LibreOffice (PDF)    : {'Found (' + env.libreoffice.version + ')' if env.libreoffice.found else 'Not installed (optional static slide fallback)'}",
-            f"QtPdf Renderer       : {'Available' if env.qtpdf_available else 'Not available'}",
-        ]
-        self._env_lines = lines
-        self._render()
-
-    def set_math_lines(self, lines: list[str]) -> None:
-        """P3-31: maths tools block (R, LaTeX, Python maths stack) appended to the report."""
-        self._math_lines = list(lines)
-        self._render()
-
-    def _render(self) -> None:
-        lines = list(getattr(self, "_env_lines", []))
-        math = getattr(self, "_math_lines", [])
-        if math:
-            lines += ["", *math]
-        self.box.setPlainText("\n".join(lines))
-
-
-class DiagnosticReportDialog(QDialog):
-    """Preview redacted diagnostic report Markdown and copy to clipboard (R-096)."""
-
-    def __init__(
-        self,
-        report_markdown: str,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Diagnostic Report (Redacted)")
-        self.setModal(True)
-        self.resize(700, 480)
-        self._report = report_markdown
-
-        root = QVBoxLayout(self)
-        lbl = QLabel(
-            "User profile paths and credentials have been redacted. Review below before copying:",
-            self,
-        )
-        lbl.setWordWrap(True)
-        root.addWidget(lbl)
-
-        self.viewer = QPlainTextEdit(self)
-        self.viewer.setReadOnly(True)
-        self.viewer.setPlainText(report_markdown)
-        self.viewer.setAccessibleName("Redacted diagnostic report")
-        root.addWidget(self.viewer, 1)
-
-        row = QHBoxLayout()
-        self.btn_copy = QPushButton("Copy to Clipboard", self)
-        self.btn_copy.setObjectName("primaryButton")
-        self.btn_copy.clicked.connect(self._copy)
-        row.addWidget(self.btn_copy)
-        self.lbl_copied = QLabel("", self)
-        row.addWidget(self.lbl_copied)
-        row.addStretch(1)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.accept)
-        btns.accepted.connect(self.accept)
-        row.addWidget(btns)
-        root.addLayout(row)
-
-    def _copy(self) -> None:
-        cb = QGuiApplication.clipboard()
-        if cb is not None:
-            cb.setText(self._report)
-            self.lbl_copied.setText("Copied to clipboard.")
-
-
-class HelpShortcutsDialog(QDialog):
-    """Searchable keyboard shortcuts & classroom quick-start reference (F1)."""
-
-    def __init__(
-        self,
-        overrides: Optional[dict[str, str]] = None,
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Help & Keyboard Shortcuts")
-        self.setModal(True)
-        self.resize(840, 560)
-        self._overrides = dict(overrides or {})
-
-        root = QVBoxLayout(self)
-        self.filter_edit = QLineEdit(self)
-        self.filter_edit.setPlaceholderText("Search commands or shortcuts (e.g. Spotlight, F5, Run)…")
-        self.filter_edit.setAccessibleName("Filter shortcuts")
-        self.filter_edit.textChanged.connect(self._apply_filter)
-        root.addWidget(self.filter_edit)
-
-        self.table = QTableWidget(len(COMMAND_TABLE), 3, self)
-        self.table.setHorizontalHeaderLabels(["Command", "Shortcut", "Works in"])
-        self.table.setAccessibleName("Keyboard shortcuts reference")
-        self.table.verticalHeader().setVisible(False)
-        chrome.narrow_columns(self.table)
-        from PySide6.QtWidgets import QHeaderView
-
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        for row, spec in enumerate(COMMAND_TABLE):
-            sc = self._overrides.get(spec.id, spec.shortcut or "—")
-            what = COMMAND_HELP.get(spec.id, "")
-            label = f"{spec.label}: {what}" if what else spec.label
-            for col, txt in enumerate((label, sc or "—", spec.scope)):
-                it = QTableWidgetItem(txt)
-                it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                self.table.setItem(row, col, it)
-        self.table.setColumnWidth(1, 190)
-        self.table.setColumnWidth(2, 170)
-        hh.sectionResized.connect(lambda i, _o, _n: self.table.resizeRowsToContents() if i == 0 else None)
-        root.addWidget(self.table, 1)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.accept)
-        btns.accepted.connect(self.accept)
-        root.addWidget(btns)
-
-    def _apply_filter(self, needle: str) -> None:
-        q = needle.strip().lower()
-        for row in range(self.table.rowCount()):
-            match = not q or any(
-                q in (self.table.item(row, col).text().lower() if self.table.item(row, col) else "")
-                for col in range(self.table.columnCount())
-            )
-            self.table.setRowHidden(row, not match)
-
-
-class AboutLicensesDialog(QDialog):
-    """About ReplSlide and open-source dynamic linking / licence notices."""
-
-    def __init__(
-        self,
-        app_version: str,
-        third_party_text: str = "",
-        parent: Optional[QWidget] = None,
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("About ReplSlide & Licences")
-        self.setModal(True)
-        self.resize(660, 460)
-
-        root = QVBoxLayout(self)
-        hdr = QLabel(f"ReplSlide v{app_version}", self)
-        hf = QFont(self.font())
-        hf.setPixelSize(18)
-        hf.setWeight(QFont.Weight.DemiBold)
-        hdr.setFont(hf)
-        root.addWidget(hdr)
-
-        sub = QLabel(
-            "Native offline Windows classroom environment for side-by-side live coding and presentations.\n"
-            "Built with Python & Qt for Python (PySide6, dynamically linked under LGPLv3).",
-            self,
-        )
-        sub.setWordWrap(True)
-        root.addWidget(sub)
-
-        self.lic_box = QTextEdit(self)
-        self.lic_box.setReadOnly(True)
-        self.lic_box.setAccessibleName("Third-party licence notices")
-        default_notice = (
-            "ReplSlide — MIT License.\n\n"
-            "Third-Party Components & Attribution:\n"
-            "• PySide6 / Qt 6 — Licensed under the GNU Lesser General Public License v3 (LGPLv3), "
-            "dynamically linked as unmodified shared libraries (.dll / .pyd).\n"
-            "• Lucide Icons — ISC License (Copyright © Lucide Contributors) and MIT License "
-            "for Feather-derived icons (Copyright © Cole Bemis).\n"
-            "• pywin32 — PSF License; Send2Trash — BSD License.\n"
-            "• Architectural & snippet format references: microsoft/vscode (MIT), "
-            "storytold/deckcraft (MIT OR Apache-2.0), geovens/gInk (MIT).\n"
-            "See THIRD_PARTY_NOTICES.md in the application directory for full license texts."
-        )
-        if third_party_text:
-            self.lic_box.setMarkdown(third_party_text.replace("`", ""))  # code marks only add a second font
-        else:
-            self.lic_box.setPlainText(default_notice)
-        root.addWidget(self.lic_box, 1)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.accept)
-        btns.accepted.connect(self.accept)
-        root.addWidget(btns)
 
 
 class ToastBanner(QFrame):

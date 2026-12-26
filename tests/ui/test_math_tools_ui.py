@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication
 from application.workspace_controller import WorkspacePaths
 from bootstrap import create_application
 from contracts.view_states import MathToolItem, MathToolsViewState
-from ui.dialogs.system_dialogs import EnvironmentDetailsDialog
+from ui.dialogs.help_dialogs import EnvironmentDetailsDialog
 
 ITEMS = (
     MathToolItem("r", "R", True, "4.6.2", r"C:\Program Files\R\R-4.6.2\bin\Rscript.exe", "Includes the Rmath maths library."),
@@ -48,8 +48,8 @@ def test_home_card_and_environment_dialog(tmp_path: Path) -> None:
 
         dlg = EnvironmentDetailsDialog(w.controller.environment_view())
         dlg.set_math_lines(w._math_report_lines(w.controller.math_tools_view()))
-        text = dlg.box.toPlainText()
-        assert "Maths tools" in text and "Rscript.exe" in text and "SymPy 1.14.0" in text and "PowerPoint" in text
+        text = dlg.report_text()
+        assert "Rscript.exe" in text and "SymPy 1.14.0" in text and "PowerPoint" in text
         dlg.close()
     finally:
         w._confirm_unsaved_before_close = lambda *_a, **_k: True

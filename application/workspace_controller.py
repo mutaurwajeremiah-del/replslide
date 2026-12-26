@@ -88,6 +88,7 @@ from contracts.ports import Clock, Scheduler
 from contracts.view_states import (
     MathToolsViewState,
     RuntimeEnv,
+    plain_version,
     AnnotationViewState,
     BenchmarkViewState,
     Caret,
@@ -2305,12 +2306,17 @@ class WorkspaceController:
 
     def toolchain_choices(self) -> Tuple[list[Tuple[str, str]], list[Tuple[str, str]]]:
         """Return (python_options, compiler_options) as (label, setting_value) pairs."""
-        py_opts: list[Tuple[str, str]] = [("Auto-detect best Python", "auto")]
+        def automatic(best: str) -> list[Tuple[str, str]]:
+            return [(f"Automatic ({best})" if best else "Automatic", "auto")]
+
+        py = self.detector.pick_python(self._interpreters, preferred=None)
+        cc = self.detector.pick_compiler(self._compilers, preferred=None)
+        py_opts = automatic(py.version if py is not None else "")
         for interp in self._interpreters:
-            py_opts.append((f"Python {interp.version} ({interp.source}) — {interp.path}", str(interp.path)))
-        cc_opts: list[Tuple[str, str]] = [("Auto-detect best C/C++ compiler", "auto")]
+            py_opts.append((f"Python {interp.version}, {interp.path}", str(interp.path)))
+        cc_opts = automatic(f"{cc.kind.upper()} {plain_version(cc.version)}" if cc is not None else "")
         for comp in self._compilers:
-            cc_opts.append((f"{comp.kind.upper()} {comp.version} — {comp.path}", str(comp.path)))
+            cc_opts.append((f"{comp.kind.upper()} {plain_version(comp.version)}, {comp.path}", str(comp.path)))
         return py_opts, cc_opts
 
     # -- Notes, Whiteboard, Images, Archive, Find-in-Project --------------

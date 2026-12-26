@@ -3478,6 +3478,12 @@ class MainWindow(QMainWindow):
     def _on_settings_action(self, key: str) -> None:
         if key == "appearance.projector_preset":
             self._toggle_projector_preset()
+        elif key == "ai_studio.picture_keys":
+            from ui.dialogs.ai_studio_extras import PictureKeysDialog
+
+            dlg = PictureKeysDialog(self.controller.ai_studio, getattr(self, "_settings_dlg", None) or self)
+            dlg.exec()
+            dlg.deleteLater()
         elif key == "advanced.copy_diagnostic_report":
             self._open_diagnostic_report_dialog()
         elif key == "advanced.show_first_run_notices_again":
@@ -3939,10 +3945,14 @@ class MainWindow(QMainWindow):
     def _open_help_dialog(self) -> None:
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
         dlg = HelpShortcutsDialog(overrides, self)
+        change: list[bool] = []
+        dlg.change_requested.connect(lambda: change.append(True))
         try:
             dlg.exec()
         finally:
             dlg.deleteLater()
+        if change:
+            self._open_shortcut_editor()
 
     def _reload_shortcuts_from_settings(self) -> None:  # v2x-neon:
         self._build_menus()  # v2x-neon:
@@ -3958,6 +3968,7 @@ class MainWindow(QMainWindow):
 
     def _open_about_dialog(self) -> None:
         dlg = AboutLicensesDialog(APP_VERSION, self._third_party_notices, self)
+        dlg.updates_requested.connect(lambda: self.execute_command("help.check_updates"))
         try:
             dlg.exec()
         finally:

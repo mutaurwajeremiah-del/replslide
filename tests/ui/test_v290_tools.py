@@ -144,10 +144,10 @@ def test_machine_readiness_opens_its_window_in_a_lesson(win, monkeypatch) -> Non
 
 
 def test_the_window_has_the_same_name_as_the_button(win) -> None:
-    from ui.dialogs.system_dialogs import EnvironmentDetailsDialog
+    from ui.dialogs.help_dialogs import EnvironmentDetailsDialog
 
     dlg = EnvironmentDetailsDialog(win.controller.environment_view(), win)
-    assert dlg.windowTitle() == "Machine Readiness"
+    assert dlg.windowTitle() == "Machine readiness"
     dlg.deleteLater()
 
 
@@ -176,11 +176,11 @@ def test_the_pages_themselves_explain_too(win) -> None:
 
 
 def test_help_explains_them_as_well(win) -> None:
-    from ui.dialogs.system_dialogs import HelpShortcutsDialog
+    from ui.dialogs.help_dialogs import HelpShortcutsDialog
 
     dlg = HelpShortcutsDialog({}, win)
     dlg.filter_edit.setText("moving bars")
-    assert sum(not dlg.table.isRowHidden(r) for r in range(dlg.table.rowCount())) == 1
+    assert len(dlg.list.shown_ids()) == 1
     dlg.deleteLater()
 
 

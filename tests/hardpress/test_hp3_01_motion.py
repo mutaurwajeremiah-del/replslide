@@ -10,8 +10,7 @@ from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from ui import motion
-from ui.dialogs.settings_dialog import _Fold
-from ui.widgets.shared_chrome import PopoverItem, StudioPopover
+from ui.widgets.shared_chrome import AnimatedFold, PopoverItem, StudioPopover
 from ui.dialogs.system_dialogs import ToastBanner
 
 
@@ -26,8 +25,8 @@ def test_fold_interrupt_retarget_and_single_animation(app, errors) -> None:
     motion.set_reduced_motion_provider(lambda: False)
     host = QWidget()
     content = QLabel("Line 1\nLine 2\nLine 3\nLine 4", host)
-    fold = _Fold("Section", host)
-    fold.form.addRow(content)
+    fold = AnimatedFold("Section", host)
+    fold.content_layout.addWidget(content)
     try:
         host.show()
         QApplication.processEvents()

@@ -32,18 +32,17 @@ def test_shortcut_editor_search_conflicts_scopes_reset_and_json_persistence(tmp_
 
     dlg = ShortcutEditorDialog(store, on_saved=lambda: saved_calls.append(1))
     try:
-        # 1. Search filters table rows accurately
+        # 1. Search shows only the rows that match
         dlg.set_search_text("Bottom Panel")
-        visible = [r for r in range(dlg.table.rowCount()) if not dlg.table.isRowHidden(r)]
-        assert len(visible) >= 1
-        assert any("Bottom Panel" in dlg.table.item(r, 0).text() for r in visible)
+        assert "view.toggle_bottom_panel" in dlg.list.shown_ids()
+        assert "file.save" not in dlg.list.shown_ids()
         dlg.set_search_text("")
 
         # 2. Rebind & live conflict banner (assign file.open_project to existing Ctrl+N -> file.new_project)
         dlg.set_command_shortcut("file.open_project", "Ctrl+N")
         assert dlg.current_conflicts()
         assert not dlg.banner_conflict.isHidden()
-        assert "Conflict warning:" in dlg.lbl_conflict.text()
+        assert dlg.lbl_conflict.text().startswith("Ctrl+N is used by")
 
         # 3. Reset single restores default and clears conflict
         dlg.reset_command("file.open_project")

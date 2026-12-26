@@ -136,8 +136,23 @@ class DialogShell(RoundWindow):
         if not self._opened:
             self._opened = True
             if self.focusWidget() in (None, self.btn_close):
-                self._first_stop().setFocus()
+                first = self._first_stop()
+                first.setFocus()
+                if isinstance(first, QPushButton):  # Enter already works; the ring waits for the keyboard
+                    self._ring(first, False)
+                    first.installEventFilter(self)
         super().showEvent(event)
+
+    @staticmethod
+    def _ring(button: QWidget, on: bool) -> None:
+        button.setProperty("quiet", not on)
+        chrome.repolish((button,))
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if event.type() in (QEvent.Type.KeyPress, QEvent.Type.FocusOut) and watched.property("quiet"):
+            self._ring(watched, True)
+            watched.removeEventFilter(self)
+        return super().eventFilter(watched, event)
 
     def _first_stop(self) -> QWidget:
         """Where the keyboard starts: the first field to type in or list, else the main button."""
@@ -149,9 +164,9 @@ class DialogShell(RoundWindow):
                 return one
             one = one.nextInFocusChain()
         buttons = [b for b in (self.buttons.itemAt(i).widget() for i in range(self.buttons.count()))
-                   if isinstance(b, QPushButton) and b.isEnabled() and b.isVisibleTo(self)]
+                   if isinstance(b, QPushButton) and b.isEnabled() and b.isVisibleTo(self) and b.focusPolicy() & Qt.FocusPolicy.TabFocus]
         main = [b for b in buttons if b.objectName() == "primaryButton"]
-        return (main or buttons or [self.btn_close])[-1]
+        return (main or buttons or [self.btn_close if self.btn_close.focusPolicy() & Qt.FocusPolicy.TabFocus else self])[-1]
 
     def set_purpose(self, text: str) -> None:
         self.lbl_purpose.setText(text)

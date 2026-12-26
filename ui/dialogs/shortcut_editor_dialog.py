@@ -1,8 +1,6 @@
-"""Keyboard Shortcut Editor dialog (v2.x B7).
+"""Keyboard shortcuts (v2.9.1): pick a command, then press the keys you want.
 
-Searchable command->key table with scope overrides (global|presenter|editor),
-live conflict warnings, per-command and full resets, JSON export/import, and persistence.
-Zero hex colour literals and zero infrastructure imports.
+Right-click a command for where its keys work, to remove them, or to put them back. Nothing is kept until Save.
 """
 
 from __future__ import annotations
@@ -10,22 +8,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
-    QLineEdit,
+    QMenu,
     QMessageBox,
-    QPushButton,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 
@@ -42,12 +34,15 @@ from contracts.commands import COMMAND_BY_ID, COMMAND_TABLE
 from contracts.errors import AppError, ValidationError
 from core.atomicio import atomic_write_text
 from core.settings import SettingsStore
-from ui import chrome
 from ui.dialogs.settings_dialog import KeyCaptureDialog
+from ui.widgets.controls import SearchField
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.shortcut_list import AREAS, ShortcutList, name_of
+
+_WORKS = {"global": "Everywhere", "presenter": "Only while presenting", "editor": "Only while editing"}
 
 
-class ShortcutEditorDialog(QDialog):
-    """Dedicated shortcut editor with search, conflict warning, scopes, and JSON export/import."""
+class ShortcutEditorDialog(DialogShell):
 
     def __init__(
         self,
@@ -56,10 +51,8 @@ class ShortcutEditorDialog(QDialog):
         on_saved: Callable[[], None] = lambda: None,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Keyboard Shortcuts")
-        self.setObjectName("shortcutEditorDialog")
-        self.resize(860, 560)
+        super().__init__("Keyboard shortcuts", "Pick a command, then press the keys you want.", parent=parent)
+        self.resize(680, 526)
         self._store = store
         self._on_saved = on_saved
 
@@ -75,193 +68,104 @@ class ShortcutEditorDialog(QDialog):
         }
         self._conflicts: list[Conflict] = []
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(10)
-
-        hdr = QLabel(
-            "Double-click a shortcut to rebind, or click Scope to change scope. Global shortcuts never "
-            "hijack typing in the code editor or terminal input unless Ctrl+Alt is held.",
-            self,
-        )
-        hdr.setObjectName("captionLabel")
-        hdr.setWordWrap(True)
-        root.addWidget(hdr)
-
-        top_bar = QHBoxLayout()
-        top_bar.setSpacing(8)
-        self.search_edit = QLineEdit(self)
-        self.search_edit.setPlaceholderText("Search commands, categories, shortcuts, or scopes…")
-        self.search_edit.setAccessibleName("Filter keyboard shortcuts")
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.search_edit = SearchField(self)
+        self.search_edit.setPlaceholderText("Search commands or keys")
+        self.search_edit.setAccessibleName("Search commands or keys")
         self.search_edit.textChanged.connect(self._apply_filter)
-        top_bar.addWidget(self.search_edit, 1)
-
-        self.btn_edit = QPushButton("Edit Shortcut…", self)
-        self.btn_edit.setAccessibleName("Edit selected command shortcut")
-        self.btn_edit.clicked.connect(self._edit_selected)
-        top_bar.addWidget(self.btn_edit)
-
-        self.scope_combo = QComboBox(self)
-        self.scope_combo.setAccessibleName("Selected command scope")
-        for scope_name in CANONICAL_SCOPES:
-            self.scope_combo.addItem(scope_name, scope_name)
-        self.scope_combo.currentIndexChanged.connect(self._on_selected_scope_changed)
-        top_bar.addWidget(self.scope_combo)
-
-        self.btn_reset_one = QPushButton("Reset", self)
-        self.btn_reset_one.setAccessibleName("Reset selected command shortcut and scope")
-        self.btn_reset_one.clicked.connect(self._reset_selected)
-        top_bar.addWidget(self.btn_reset_one)
-        root.addLayout(top_bar)
+        top.addWidget(self.search_edit, 1)
+        self.cmb_area = QComboBox(self)
+        self.cmb_area.setAccessibleName("Part of the app")
+        self.cmb_area.addItem("All areas", "")
+        for area in AREAS:
+            self.cmb_area.addItem(area, area)
+        self.cmb_area.setFixedWidth(150)
+        self.cmb_area.currentIndexChanged.connect(self._apply_filter)
+        top.addWidget(self.cmb_area)
+        self.body.addLayout(top)
 
         self.banner_conflict = QFrame(self)
         self.banner_conflict.setObjectName("bannerWarning")
-        bl = QHBoxLayout(self.banner_conflict)
-        bl.setContentsMargins(10, 6, 10, 6)
+        inside = QHBoxLayout(self.banner_conflict)
+        inside.setContentsMargins(12, 8, 12, 8)
         self.lbl_conflict = QLabel("", self.banner_conflict)
         self.lbl_conflict.setWordWrap(True)
-        bl.addWidget(self.lbl_conflict, 1)
+        inside.addWidget(self.lbl_conflict, 1)
         self.banner_conflict.hide()
-        root.addWidget(self.banner_conflict)
+        self.body.addWidget(self.banner_conflict)
 
-        self.table = QTableWidget(len(COMMAND_TABLE), 4, self)
-        self.table.setHorizontalHeaderLabels(["Command", "Category", "Shortcut", "Scope"])
-        self.table.setAlternatingRowColors(True)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().setVisible(False)
-        chrome.narrow_columns(self.table)
-        hdr_view = self.table.horizontalHeader()
-        hdr_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hdr_view.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        hdr_view.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hdr_view.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.cellDoubleClicked.connect(self._on_cell_double_clicked)
-        self.table.currentCellChanged.connect(lambda row, *_rest: self._sync_selection_controls(row))
-        root.addWidget(self.table, 1)
+        self.list = ShortcutList(self)
+        self.list.setToolTip("Click a command to change its keys. Right-click it for more.")
+        self.list.picked.connect(self._change)
+        self.list.more.connect(self._on_more)
+        self.body.addWidget(self.list, 1)
+        self.lbl_nothing = QLabel("", self)
+        self.lbl_nothing.setObjectName("softText")
+        self.lbl_nothing.hide()
+        self.body.addWidget(self.lbl_nothing)
 
-        footer = QHBoxLayout()
-        footer.setSpacing(8)
-        self.btn_reset_all = QPushButton("Reset All", self)
+        self.btn_reset_all = self.add_button("Reset all", "ghostButton", name="Reset all shortcuts")
         self.btn_reset_all.clicked.connect(self.reset_all)
-        footer.addWidget(self.btn_reset_all)
-
-        self.btn_export = QPushButton("Export JSON…", self)
-        self.btn_export.clicked.connect(self._on_export_clicked)
-        footer.addWidget(self.btn_export)
-
-        self.btn_import = QPushButton("Import JSON…", self)
+        self.btn_import = self.add_button("Import", "ghostButton", name="Import shortcuts from a file")
         self.btn_import.clicked.connect(self._on_import_clicked)
-        footer.addWidget(self.btn_import)
-
-        footer.addStretch(1)
-
-        self.btn_cancel = QPushButton("Cancel", self)
+        self.btn_export = self.add_button("Export", "ghostButton", name="Export shortcuts to a file")
+        self.btn_export.clicked.connect(self._on_export_clicked)
+        self.buttons.addStretch(1)
+        self.btn_cancel = self.add_button("Cancel", "ghostButton")
         self.btn_cancel.clicked.connect(self.reject)
-        footer.addWidget(self.btn_cancel)
-
-        self.btn_save = QPushButton("Save", self)
-        self.btn_save.setObjectName("primaryButton")
+        self.btn_save = self.add_button("Save", "primaryButton")
         self.btn_save.setDefault(True)
         self.btn_save.clicked.connect(self._on_save_clicked)
-        footer.addWidget(self.btn_save)
-        root.addLayout(footer)
+        self._refresh()
 
-        self._populate_table()
-        if COMMAND_TABLE:
-            self.table.selectRow(0)
-            self._sync_selection_controls(0)
-
-    # -- Table & conflict evaluation -------------------------------------------------------
+    # -- what is shown -------------------------------------------------------------------------
 
     def _effective_map(self) -> dict[str, str]:
-        return {
-            cmd.id: self._overrides.get(cmd.id, cmd.shortcut or "")
-            for cmd in COMMAND_TABLE
-        }
+        return {cmd.id: self._overrides.get(cmd.id, cmd.shortcut or "") for cmd in COMMAND_TABLE}
 
-    def _populate_table(self) -> None:
-        self.table.setUpdatesEnabled(False)
-        try:
-            for row, cmd in enumerate(COMMAND_TABLE):
-                lbl_item = QTableWidgetItem(cmd.label)
-                lbl_item.setToolTip(cmd.id)
-                self.table.setItem(row, 0, lbl_item)
-
-                cat = cmd.id.split(".", 1)[0].replace("_", " ").title()
-                self.table.setItem(row, 1, QTableWidgetItem(cat))
-
-                sc = self._overrides.get(cmd.id, cmd.shortcut or "")
-                sc_item = QTableWidgetItem(sc or "—")
-                sc_item.setData(Qt.ItemDataRole.UserRole, cmd.id)
-                self.table.setItem(row, 2, sc_item)
-
-                scope_val = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
-                self.table.setItem(row, 3, QTableWidgetItem(scope_val))
-        finally:
-            self.table.setUpdatesEnabled(True)
-        self._refresh_rows_and_conflicts()
-        self._apply_filter(self.search_edit.text())
-
-    def _sync_selection_controls(self, row: int) -> None:
-        if not (0 <= row < len(COMMAND_TABLE)):
-            self.scope_combo.setEnabled(False)
-            self.btn_reset_one.setEnabled(False)
-            return
-        cmd = COMMAND_TABLE[row]
-        self.scope_combo.setEnabled(True)
-        scope_val = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
-        idx = self.scope_combo.findData(scope_val)
-        if idx >= 0 and self.scope_combo.currentIndex() != idx:
-            self.scope_combo.blockSignals(True)
-            self.scope_combo.setCurrentIndex(idx)
-            self.scope_combo.blockSignals(False)
-        self.btn_reset_one.setEnabled(cmd.id in self._overrides or cmd.id in self._scopes)
-
-    def _refresh_rows_and_conflicts(self) -> None:
+    def _refresh(self) -> None:
         by_cmd = self._effective_map()
-        self.table.setUpdatesEnabled(False)
-        try:
-            for row, cmd in enumerate(COMMAND_TABLE):
-                sc = by_cmd[cmd.id]
-                sc_item = self.table.item(row, 2)
-                if sc_item is not None:
-                    sc_item.setText(sc or "—")
-                scope_item = self.table.item(row, 3)
-                if scope_item is not None:
-                    scope_item.setText(self._scopes.get(cmd.id, canonical_scope(cmd.scope)))
-        finally:
-            self.table.setUpdatesEnabled(True)
-        self._sync_selection_controls(self.table.currentRow())
-
-        conflicts = audit_shortcuts(
-            {cid: sc for cid, sc in by_cmd.items() if sc},
-            scope_overrides=self._scopes,
-        )
+        self.list.show_keys(by_cmd)
+        self._apply_filter()
+        self.btn_reset_all.setEnabled(bool(self._overrides or self._scopes))
+        conflicts = audit_shortcuts({cid: keys for cid, keys in by_cmd.items() if keys}, scope_overrides=self._scopes)
         self._conflicts = [c for c in conflicts if c.kind != "altgr_risk"]
-        if not self._conflicts:
-            self.banner_conflict.hide()
-            self.lbl_conflict.setText("")
-        else:
-            lines = []
-            for c in self._conflicts[:4]:
-                names = ", ".join(COMMAND_BY_ID[cid].label if cid in COMMAND_BY_ID else cid for cid in c.commands)
-                lines.append(f"{c.shortcut} ({names}): {c.message}")
-            if len(self._conflicts) > 4:
-                lines.append(f"…and {len(self._conflicts) - 4} more conflict(s).")
-            self.lbl_conflict.setText("Conflict warning: " + " | ".join(lines))
-            self.banner_conflict.show()
+        lines = []
+        for c in self._conflicts[:4]:
+            names = " and ".join(name_of(COMMAND_BY_ID[cid].label) if cid in COMMAND_BY_ID else cid for cid in c.commands)
+            lines.append(f"{c.shortcut} is used by {names}." if len(c.commands) > 1 else f"{c.shortcut}, {names}: {c.message}")
+        if len(self._conflicts) > 4:
+            lines.append(f"And {len(self._conflicts) - 4} more like this.")
+        self.lbl_conflict.setText("\n".join(lines))
+        self.banner_conflict.setVisible(bool(lines))
 
-    def _apply_filter(self, query: str) -> None:
-        q = query.strip().casefold()
-        by_cmd = self._effective_map()
-        for row, cmd in enumerate(COMMAND_TABLE):
-            cat = cmd.id.split(".", 1)[0]
-            sc = by_cmd[cmd.id]
-            scope = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
-            hay = f"{cmd.label} {cmd.id} {cat} {sc} {scope}".casefold()
-            self.table.setRowHidden(row, bool(q) and q not in hay)
+    def _apply_filter(self, *_args) -> None:
+        typed = self.search_edit.text()
+        found = self.list.narrow(typed, str(self.cmb_area.currentData() or ""))
+        self.lbl_nothing.setText("" if found else "No command matches that.")
+        self.lbl_nothing.setVisible(not found)
+
+    def _on_more(self, command_id: str, at: QPoint) -> None:
+        self.menu_for(command_id).popup(at)
+
+    def menu_for(self, command_id: str) -> QMenu:
+        """Everything that can be done with one command."""
+        cmd = COMMAND_BY_ID[command_id]
+        menu = QMenu(self)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.addAction("Change keys", lambda: self._change(command_id))
+        remove = menu.addAction("Remove shortcut", lambda: self.set_command_shortcut(command_id, ""))
+        remove.setEnabled(bool(self._effective_map()[command_id]))
+        back = menu.addAction(f"Back to {cmd.shortcut}" if cmd.shortcut else "Back to no keys", lambda: self.reset_command(command_id))
+        back.setEnabled(command_id in self._overrides or command_id in self._scopes)
+        menu.addSeparator()
+        works = self._scopes.get(command_id, canonical_scope(cmd.scope))
+        for scope, said in _WORKS.items():
+            act = menu.addAction(said, lambda sc=scope: self.set_command_scope(command_id, sc))
+            act.setCheckable(True)
+            act.setChecked(scope == works)
+        return menu
 
     # -- Public mutation API (used by UI and tests) ----------------------------------------
 
@@ -282,7 +186,7 @@ class ShortcutEditorDialog(QDialog):
             self._overrides.pop(command_id, None)
         else:
             self._overrides[command_id] = cleaned
-        self._refresh_rows_and_conflicts()
+        self._refresh()
 
     def set_command_scope(self, command_id: str, scope: str) -> None:
         if command_id not in COMMAND_BY_ID:
@@ -295,17 +199,17 @@ class ShortcutEditorDialog(QDialog):
             self._scopes.pop(command_id, None)
         else:
             self._scopes[command_id] = norm
-        self._refresh_rows_and_conflicts()
+        self._refresh()
 
     def reset_command(self, command_id: str) -> None:
         self._overrides.pop(command_id, None)
         self._scopes.pop(command_id, None)
-        self._refresh_rows_and_conflicts()
+        self._refresh()
 
     def reset_all(self) -> None:
         self._overrides.clear()
         self._scopes.clear()
-        self._refresh_rows_and_conflicts()
+        self._refresh()
 
     def export_to_path(self, path: Path | str) -> None:
         payload = export_bindings_json(self._overrides, self._scopes)
@@ -323,7 +227,7 @@ class ShortcutEditorDialog(QDialog):
         overrides, scopes = import_bindings_json(raw)
         self._overrides = dict(overrides)
         self._scopes = dict(scopes)
-        self._refresh_rows_and_conflicts()
+        self._refresh()
 
     def save_changes(self) -> None:
         self._store.set("keyboard.overrides", dict(self._overrides))
@@ -332,78 +236,60 @@ class ShortcutEditorDialog(QDialog):
 
     # -- Slots -----------------------------------------------------------------------------
 
-    def _on_selected_scope_changed(self, _idx: int) -> None:
-        row = self.table.currentRow()
-        if 0 <= row < len(COMMAND_TABLE):
-            self.set_command_scope(COMMAND_TABLE[row].id, str(self.scope_combo.currentData()))
+    def _change(self, command_id: str) -> None:
+        cmd = COMMAND_BY_ID[command_id]
+        keys_now = self._effective_map()
+        current = keys_now[command_id]
 
-    def _reset_selected(self) -> None:
-        row = self.table.currentRow()
-        if 0 <= row < len(COMMAND_TABLE):
-            self.reset_command(COMMAND_TABLE[row].id)
+        def used_by(keys: str) -> str:
+            if keys == current:
+                return ""
+            return next((name_of(COMMAND_BY_ID[cid].label) for cid, k in keys_now.items() if k == keys and cid != command_id), "")
 
-    def _on_cell_double_clicked(self, row: int, col: int) -> None:
-        if not (0 <= row < len(COMMAND_TABLE)):
-            return
-        if col == 3:
-            cmd = COMMAND_TABLE[row]
-            cur = self._scopes.get(cmd.id, canonical_scope(cmd.scope))
-            nxt = CANONICAL_SCOPES[(CANONICAL_SCOPES.index(cur) + 1) % len(CANONICAL_SCOPES)]
-            self.set_command_scope(cmd.id, nxt)
-            return
-        self._prompt_row(row)
-
-    def _edit_selected(self) -> None:
-        row = self.table.currentRow()
-        if row >= 0:
-            self._prompt_row(row)
-
-    def _prompt_row(self, row: int) -> None:
-        if not (0 <= row < len(COMMAND_TABLE)):
-            return
-        cmd = COMMAND_TABLE[row]
-        cur = self._overrides.get(cmd.id, cmd.shortcut or "")
-        dlg = KeyCaptureDialog(cmd.label, cur, self)
+        dlg = KeyCaptureDialog(cmd.label, current, self, used_by=used_by)
         try:
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return
-            candidate = dlg.chord.strip()
+            chosen = dlg.chord.strip()
         finally:
             dlg.deleteLater()
-        if candidate:
+        if chosen:
             try:
-                candidate = str(parse_chord(candidate))
+                chosen = str(parse_chord(chosen))
             except ValidationError as exc:
-                QMessageBox.warning(self, "Invalid Shortcut", exc.info.safe_message)
+                QMessageBox.warning(self, "These keys can't be used", exc.info.safe_message)
                 return
-        self.set_command_shortcut(cmd.id, candidate)
+            for other, keys in keys_now.items():
+                if keys == chosen and other != command_id:
+                    self.set_command_shortcut(other, "")  # the window said so
+        self.set_command_shortcut(command_id, chosen)
 
     def _on_export_clicked(self) -> None:
         dest, _ = QFileDialog.getSaveFileName(
             self,
-            "Export Keyboard Shortcuts",
+            "Export shortcuts",
             "replslide_shortcuts.json",
-            "JSON Files (*.json)",
+            "Shortcut files (*.json)",
         )
         if dest:
             try:
                 self.export_to_path(dest)
             except AppError as exc:  # read-only, or held by OneDrive or an antivirus scan
-                QMessageBox.warning(self, "Export Shortcuts", exc.info.safe_message)
+                QMessageBox.warning(self, "Export shortcuts", exc.info.safe_message)
 
     def _on_import_clicked(self) -> None:
         src, _ = QFileDialog.getOpenFileName(
             self,
-            "Import Keyboard Shortcuts",
+            "Import shortcuts",
             "",
-            "JSON Files (*.json)",
+            "Shortcut files (*.json)",
         )
         if not src:
             return
         try:
             self.import_from_path(src)
         except AppError as exc:
-            QMessageBox.warning(self, "Import Shortcuts", exc.info.safe_message)
+            QMessageBox.warning(self, "Import shortcuts", exc.info.safe_message)
 
     def _on_save_clicked(self) -> None:
         self.save_changes()

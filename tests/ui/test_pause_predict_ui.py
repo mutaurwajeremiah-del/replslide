@@ -35,7 +35,7 @@ def _pump(n: int = 3) -> None:
 
 def _fill(dlg, why: str = "The biggest value bubbles to the end first.") -> bool:
     dlg.question.setText("What does bubble pass 1 print?")
-    dlg.options.setPlainText("\n".join(OPTIONS))
+    dlg.answers.set_texts(OPTIONS)
     dlg.explanation.setPlainText(why)
     dlg._accept()
     return dlg.result() == dlg.DialogCode.Accepted
@@ -181,7 +181,7 @@ def test_bad_question_is_refused_in_the_dialog() -> None:
     QApplication.instance() or QApplication([])
     dlg = StartPredictDialog(None)
     dlg.question.setText("Q?")
-    dlg.options.setPlainText("same\nSame")
+    dlg.answers.set_texts(["same", "Same"])
     dlg._accept()
     assert dlg.result() != dlg.DialogCode.Accepted and "two different" in dlg.lbl_error.text()
     assert find_questions(None) == ()

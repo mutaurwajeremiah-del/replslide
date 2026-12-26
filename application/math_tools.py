@@ -66,7 +66,7 @@ def report_lines(state: MathToolsViewState) -> list[str]:
     """Plain-text block for the Machine Readiness dialog."""
     lines = ["=== Maths tools ===", ""]
     if not state.items:
-        lines.append("Checking…" if state.probing else "Not checked yet. Click Re-probe Machine.")
+        lines.append("Checking…" if state.probing else "Not checked yet. Press Check again.")
         return lines
     names = {"r": "R (statistics)", "latex": "LaTeX", "pystack": "Python maths libs"}
     seen_stack = False

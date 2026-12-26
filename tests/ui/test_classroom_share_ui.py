@@ -50,7 +50,7 @@ def test_share_flow_and_auto_stop(tmp_path: Path) -> None:
         st = c.share.view_state()
         assert ui.indicator.isVisible() and st.pin in ui.indicator.chip.text()
         info = ui.show_info()
-        assert st.pin[:3] in info.lbl_pin.text() and info.lbl_url.text() == st.url
+        assert st.pin[:3] in info.lbl_pin.text() and info.lbl_url.accessibleName() == st.url
         info.close()
         # Code goes to phones only while the lecturer shows it (the frame pump reports this).
         c.share.set_presenting("code")

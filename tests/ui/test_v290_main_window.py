@@ -378,11 +378,10 @@ def test_extension_descriptions_can_be_read_in_full(win) -> None:
     d.setModal(False)
     d.show()
     _pump()
-    t = d.table
-    for r in range(t.rowCount()):
-        it = t.item(r, 4)
-        need = t.fontMetrics().boundingRect(0, 0, t.columnWidth(4) - 8, 9999, Qt.TextFlag.TextWordWrap, it.text())
-        assert t.rowHeight(r) >= need.height(), it.text()
+    assert len(d.rows) >= 4
+    for row in d.rows.values():
+        line = row.lbl_line
+        assert line.height() >= line.heightForWidth(line.width()), line.text()
     d.close()
 
 

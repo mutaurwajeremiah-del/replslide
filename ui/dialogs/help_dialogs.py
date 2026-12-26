@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 
 from contracts.commands import COMMAND_TABLE
 from contracts.errors import AppError
-from contracts.view_states import EnvironmentViewState, RuntimeEnv
+from contracts.view_states import EnvironmentViewState, RuntimeEnv, plain_version
 from core.atomicio import atomic_write_text
 from ui import chrome
 from ui.labels.shell import COMMAND_HELP
@@ -231,13 +231,13 @@ class EnvironmentDetailsDialog(DialogShell):
         env = self._env
         self.cards.clear()
         pp, py, cc, lo = env.powerpoint, env.python, env.c_compiler, env.libreoffice
-        self._add("presentation", "Microsoft PowerPoint", pp.note or "Live slides and animations work" if pp.found
+        self._add("presentation", "Microsoft PowerPoint", "Live slides and animations work" if pp.found
                   else "Slides are shown as pictures or text without it", "Ready" if pp.found else "Missing",
                   "" if pp.found else "Install Microsoft PowerPoint, then press Check again. LibreOffice also works, without animations.")
         self._add("file-code", f"Python {py.version}".strip(), py.path if py.found else "Needed to run Python files",
                   "Ready" if py.found else "Missing",
                   "" if py.found else "Install Python 3 from python.org and tick \u201cAdd python.exe to PATH\u201d, then press Check again.")
-        self._add("cpu", f"{cc.name} {cc.version}".strip() if cc.found else "C and C++ compiler",
+        self._add("cpu", f"{cc.name.upper()} {plain_version(cc.version)}".strip() if cc.found else "C and C++ compiler",
                   cc.path if cc.found else "Install GCC, Clang or MSVC to run C", "Ready" if cc.found else "Missing",
                   "" if cc.found else "Install MinGW-w64 GCC, LLVM Clang or the Microsoft C++ Build Tools, then press Check again.")
         for name, tool, how in (("Java", env.jdk, "Install a JDK, for example Temurin, then press Check again."),
@@ -310,7 +310,7 @@ class DiagnosticReportDialog(DialogShell):
         self.resize(560, 420)
         self._report = report_markdown
         self.viewer = QPlainTextEdit(self)
-        self.viewer.setObjectName("codeSide")
+        self.viewer.setObjectName("reportText")
         self.viewer.document().setDocumentMargin(10)
         self.viewer.setReadOnly(True)
         self.viewer.setPlainText(report_markdown)

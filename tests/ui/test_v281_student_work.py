@@ -72,7 +72,7 @@ def test_a_student_hands_in_code_and_the_lecturer_sees_it(handing_in) -> None:
     status, body = Phone(w.controller).hand_in("print('hi')\n")
     assert status == 200 and body["ok"]
     win = w.student_work.window
-    assert win.list_subs.count() == 1 and "Tariro Moyo" in win.list_subs.item(0).text()
+    assert win.list_subs.count() == 1 and "Tariro Moyo" in win.list_subs.rows()[0].lbl_title.text()
     win.list_subs.setCurrentRow(0)
     assert win.txt_sub.toPlainText() == "print('hi')\n"
     root = w.controller.projects.root / "submissions"
@@ -84,7 +84,7 @@ def test_a_student_hands_in_code_and_the_lecturer_sees_it(handing_in) -> None:
 def test_real_names_are_accepted_and_shown_as_typed(handing_in, name) -> None:
     status, _ = Phone(handing_in.controller).hand_in(name=name)
     assert status == 200
-    assert " ".join(name.split()) in handing_in.student_work.window.list_subs.item(0).text()
+    assert " ".join(name.split()) in handing_in.student_work.window.list_subs.rows()[0].lbl_title.text()
 
 
 def test_a_full_size_program_fits_through_the_network_limit(handing_in) -> None:
@@ -133,7 +133,7 @@ def test_stopping_the_share_closes_hand_ins_and_the_quiz(handing_in) -> None:
     w.controller.share.stop()
     QApplication.processEvents()
     assert not w.controller.submissions.active
-    assert w.student_work.window.btn_open.text() == "Accept code"
+    assert not w.student_work.window.btn_open.isChecked()
 
 
 def test_earlier_sessions_can_be_read_after_a_restart(handing_in) -> None:
@@ -226,7 +226,7 @@ def test_without_a_share_the_buttons_explain_what_to_do(teacher_win) -> None:
     teacher_win.execute_command("share.submissions")
     teacher_win.student_work.window.btn_open.click()
     assert not teacher_win.controller.submissions.active
-    assert "Classroom Share" in teacher_win.student_work.window.lbl_status.text()
+    assert "Start sharing" in teacher_win.student_work.window.lbl_status.text()
 
 
 def test_a_destroyed_window_is_not_updated(handing_in, caplog) -> None:
