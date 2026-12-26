@@ -55,7 +55,7 @@ def test_starting_share_projects_the_join_slide_not_a_laptop_dialog(shared) -> N
     QApplication.processEvents()
     st = w.controller.share.view_state()
     assert ui.join_visible and shown == []
-    assert ui.join.lbl_url.text() == st.url and st.pin[:3] in ui.join.lbl_pin.text()
+    assert ui.join.lbl_url.text() in st.url and ui.join.lbl_url.accessibleName() == st.url and st.pin[:3] in ui.join.lbl_pin.text()
     assert ui.join.qr is not None
     rect, follow = ui._join_target()
     assert ui.join.geometry() == rect and follow is None  # projector closed: its screen

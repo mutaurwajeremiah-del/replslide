@@ -43,7 +43,7 @@ from contracts.enums import RunState, StreamTag
 from contracts.view_states import RunViewState
 from domain.polls import PollResults
 from domain.predict import PredictQuestion, load_questions
-from ui.activity_card import ActivityCardWindow, CardHost, ShowWatch
+from ui.activity_card import ActivityCardWindow, CardHost, ShowWatch, answered
 
 QUESTION_FILE = Path("polls") / "conceptest_poll.json"
 
@@ -157,7 +157,9 @@ class PredictCardWindow(ActivityCardWindow):
         if st.revealed and st.match_text:
             note = L.output_matches(st.letters[st.matched]) if st.matched is not None else L.PREDICT_NO_MATCH
         self.set_content(st.question, tuple(zip(st.letters, st.options)), hint=L.PREDICT_CARD_HINT,
-                         results=_as_results(st) if st.revealed else None, note=note)
+                         results=_as_results(st) if st.revealed else None, note=note,
+                         count=answered(sum(st.shown) if st.revealed else st.total, st.students),
+                         right=st.matched if st.revealed else None)
 
 
 # ---------------------------------------------------------------- lecturer panel

@@ -30,6 +30,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from domain.annotations import spotlight_fade
+
 _POLL_MS = 33
 _FORCED_EVERY = 15  # repaint now and then even if nothing seems to have changed (re-coloured text)
 _LINE_SPACING = 1.28
@@ -522,13 +524,12 @@ class ProjectorCodeView(QWidget):
             (x, y), radius, feather, dim = spot
             t = self.place_mark(QRectF(x - 1, y - 1, 2, 2))
             r = radius * t.m11()
-            f = feather * t.m11()
-            outer = max(1.0, r + f / 2)
+            inner, outer, stops = spotlight_fade(r, feather * t.m11())
             grad = QRadialGradient(t.map(QPointF(x, y)), outer)
-            clear = QColor(dim)
-            clear.setAlpha(0)
-            grad.setColorAt(max(0.0, (r - f / 2) / outer), clear)
-            grad.setColorAt(1.0, dim)
+            shade = QColor(dim)
+            for place, dark in stops:
+                shade.setAlphaF(dim.alphaF() * dark)
+                grad.setColorAt((inner + (outer - inner) * place) / outer, shade)
             p.fillRect(self.rect(), grad)
         ov.paint_marks_placed(p, self.place_mark)
 

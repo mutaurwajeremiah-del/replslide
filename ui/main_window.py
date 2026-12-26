@@ -85,7 +85,7 @@ from contracts.view_states import (
     ProjectViewState,
     RunViewState,
 )
-from domain.annotations import SpotlightConfig
+from domain.annotations import SpotlightConfig, saved_spotlight_feather
 from domain.presentation_state import NavSnapshot, status_bar_text
 from theme.icons import IconProvider
 from theme.palette import ThemeManager, pick_font
@@ -2364,8 +2364,8 @@ class MainWindow(QMainWindow):
             # Apply Spotlight settings across all overlays
             spot_cfg = SpotlightConfig(
                 radius_pct=int(_num("annotation.spotlight_radius_pct", 14)),
-                dim_pct=int(_num("annotation.spotlight_dim_pct", 65)),
-                feather_px=int(_num("annotation.spotlight_feather_px", 28)),
+                dim_pct=int(_num("annotation.spotlight_dim_pct", 75)),
+                feather_px=saved_spotlight_feather(s.get("annotation.spotlight_feather_px")),
                 ring=bool(s.get("annotation.spotlight_ring")),
                 input_mode=SpotlightInputMode(
                     str(s.get("annotation.spotlight_input_mode") or "mouse_follow")

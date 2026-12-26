@@ -99,7 +99,7 @@ def test_activities_row_starts_a_round_beside_the_notes_with_the_projector_fixed
     # private: no share, so the panel says hands; no counts on the card before Reveal
     assert ui.panel.lbl_students.text() == L.PREDICT_PHONES_OFF
     assert ui.panel.lbl_private.isVisible() and not ui.card.bars.isVisible()
-    assert "<b>A</b>" in ui.card.lbl_options.text() and "[12, 8, 42]" in ui.card.lbl_options.text()
+    assert "A: [12, 8, 42]" in ui.card.options.accessibleDescription()
 
 
 def test_hands_reveal_vote_again_and_output_match(show) -> None:

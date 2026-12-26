@@ -273,7 +273,7 @@
     "fade_ms": 650,
     "spotlight": {
       "dim_rgb": "#000000",
-      "dim_alpha_default": 0.65,
+      "dim_alpha_default": 0.75,
       "dim_alpha_min": 0.3,
       "dim_alpha_max": 0.9,
       "radius_pct_default": 14,
@@ -285,9 +285,9 @@
         "L": 22,
         "XL": 30
       },
-      "feather_px_default": 28,
+      "feather_px_default": 200,
       "feather_px_min": 0,
-      "feather_px_max": 64,
+      "feather_px_max": 240,
       "ring_color": "#FFFFFF",
       "ring_alpha": 0.55,
       "ring_width_px": 2,

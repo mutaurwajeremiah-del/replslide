@@ -29,7 +29,7 @@ from application.polls import PollViewState
 from domain.polls import KINDS, PollResults
 import ui.labels.presenter as PL
 from ui import chrome
-from ui.activity_card import ActivityCardWindow, CardHost, ShowWatch
+from ui.activity_card import ActivityCardWindow, CardHost, ShowWatch, answered
 from ui.chart_style import (
     gradient_pair,
     horizontal_bar_gradient,
@@ -159,15 +159,15 @@ class PollCardWindow(ActivityCardWindow):
         self.setAccessibleName("Poll question on the projector")
         self.bars.setAccessibleName("Poll results")
 
-    def apply(self, r: PollResults) -> None:
+    def apply(self, r: PollResults, joined: int = 0) -> None:
         letters = [(chr(65 + i), o) for i, o in enumerate(r.options)]
         shown = r
         if r.options:  # the letters students voted with
             shown = replace(r, counts=tuple((f"{a}  {label}", n) for (a, _o), (label, n) in zip(letters, r.counts)))
-        self.lbl_title.setText(KINDS[r.kind])
         hint = PL.POLL_CLOSED_HINT if not r.open else PL.POLL_CARD_HINT if r.options else PL.POLL_CARD_TYPE_HINT
         self.set_content(r.question, letters, hint=hint, results=shown if r.revealed else None,
-                         note=PL.POLL_NO_ANSWERS if r.revealed and not r.counts else "")
+                         note=PL.POLL_NO_ANSWERS if r.revealed and not r.counts else "",
+                         count=answered(r.total, joined))
 
 
 class PollStagePanel(QFrame):
@@ -353,7 +353,7 @@ class MainWindowPolls:
         if r is None or not self.card_on or self.c.predict.round is not None:  # Pause & Predict has its own card
             self._card_host.hide()
             return
-        self.card.apply(r)
+        self.card.apply(r, self.c.share.view_state().devices)
         self._card_host.show()
 
     def _on_share(self, st: ShareViewState) -> None:

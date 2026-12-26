@@ -258,8 +258,8 @@ class SpotlightViewState:
     active: bool = False
     pinned: bool = False
     radius_pct: int = 14
-    dim_pct: int = 65
-    feather_px: int = 28
+    dim_pct: int = 75
+    feather_px: int = 200
     ring: bool = False
     input_mode: str = "mouse_follow"
     click_mode: str = "pass_through"

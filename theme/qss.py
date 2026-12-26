@@ -484,6 +484,9 @@ QLineEdit#commandSearchBox:focus, QLineEdit#commandSearchBox:focus:hover {{ bord
 QComboBox {{ padding-right: 28px; }}
 QComboBox:focus {{ padding-right: 27px; }}
 QComboBox::drop-down {{ border: none; width: 26px; subcontrol-origin: padding; subcontrol-position: center right; }}
+QComboBox#ribbonCombo {{ padding-left: 11px; padding-right: 6px; }}
+QComboBox#ribbonCombo:focus {{ padding-left: 10px; padding-right: 5px; }}
+QComboBox#ribbonCombo::drop-down {{ width: 24px; }}
 QComboBox::down-arrow {{ image: {u('chevron-down-muted')}; width: 11px; height: 11px; }}
 QComboBox QAbstractItemView {{ background: {c('surface')}; color: {c('text')}; border: 1px solid {c('border')}; border-radius: {r_sm}px; padding: 6px; outline: 0; selection-background-color: {selected_bg}; selection-color: {c('text')}; }}
 QComboBox#headerCombo {{ min-height: 26px; max-height: 26px; border-radius: 14px; padding: 0 22px 0 8px; font-size: {sub}px; }}

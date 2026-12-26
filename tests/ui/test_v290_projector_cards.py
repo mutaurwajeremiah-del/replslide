@@ -65,8 +65,7 @@ def test_a_poll_shows_its_question_and_options_on_the_projector(class_win) -> No
     card = class_win.polls_ui.card
     assert card.isVisible() and card.geometry() == class_win.stage_mode_window.geometry()
     assert card.lbl_question.text() == "What does this program print?"
-    for text in ("<b>A</b>", "3", "<b>C</b>", "9"):
-        assert text in card.lbl_options.text()
+    assert card.options.accessibleDescription() == "A: 3\nB: 6\nC: 9"
     assert not card.bars.isVisible(), "no counts before Show results"
 
 
@@ -78,10 +77,10 @@ def test_show_results_puts_the_bars_on_the_projector_and_ending_takes_them_off(c
     _pump()
     card = class_win.polls_ui.card
     assert card.bars.isVisible() and [n for _l, n in card.bars.results.counts] == [0, 2, 0]
-    assert not card.lbl_options.isVisible()
+    assert not card.options.isVisible()
     class_win.controller.polls.reveal(False)
     _pump()
-    assert not card.bars.isVisible() and card.lbl_options.isVisible()
+    assert not card.bars.isVisible() and card.options.isVisible()
     class_win.controller.polls.end()
     _pump()
     assert not card.isVisible()
@@ -90,7 +89,7 @@ def test_show_results_puts_the_bars_on_the_projector_and_ending_takes_them_off(c
 def test_a_poll_with_typed_answers_tells_students_to_type(class_win) -> None:
     _start_poll(class_win, options=())
     card = class_win.polls_ui.card
-    assert "type" in card.lbl_hint.text().lower() and not card.lbl_options.isVisible()
+    assert "type" in card.lbl_hint.text().lower() and not card.options.isVisible()
 
 
 def test_pause_and_predict_does_not_also_show_the_poll_card(class_win) -> None:
@@ -172,7 +171,7 @@ def test_the_question_card_fills_the_projector_with_nothing_cut(class_win, size)
     h = card.height()
     assert h == size[1]
     assert QFontMetricsF(card.lbl_question.font()).height() > h * 0.07, "the question is large"
-    assert QFontMetricsF(card.lbl_options.font()).height() > h * 0.06, "the options are large"
+    assert QFontMetricsF(card.options.font_now()).height() > h * 0.06, "the options are large"
     assert _bottom_of_text(card) > 0.7
     for lab in card.findChildren(QLabel):
         if lab.isVisible():

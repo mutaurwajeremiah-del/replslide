@@ -37,6 +37,7 @@ from domain.annotations import (
     SpotlightMachine,
     StrokeBuilder,
     clamp_spotlight_centre,
+    spotlight_fade,
     remap_mark,
     spotlight_bounds,
     spotlight_dirty_rect,
@@ -988,7 +989,8 @@ class AnnotationOverlay(QWidget):
     def _ensure_spotlight_sprite(self, radius_px: float, feather_px: float) -> tuple[QImage, float]:
         """Build or reuse cached pre-rendered cutout mask QImage at current DPR."""
         dpr = max(1.0, float(self.devicePixelRatioF()))
-        half_log = math.ceil(radius_px + feather_px + 4.0)
+        inner, outer, stops = spotlight_fade(radius_px, feather_px)
+        half_log = math.ceil(outer + 4.0)
         side_dev = max(8, int(math.ceil(2.0 * half_log * dpr)))
         r_dev_key = int(round(radius_px * dpr * 2.0))
         f_dev_key = int(round(feather_px * dpr * 2.0))
@@ -1026,15 +1028,12 @@ class AnnotationOverlay(QWidget):
             p.setBrush(QColor(0, 0, 0, 255))
             p.drawEllipse(QPointF(cx_dev, cy_dev), r_dev, r_dev)
         else:
-            r_outer = max(1.0, r_dev + f_dev * 0.5)
-            r_inner = max(0.0, r_dev - f_dev * 0.5)
-            inner_stop = max(0.0, min(0.98, r_inner / r_outer))
-            mid_stop = inner_stop + (1.0 - inner_stop) * 0.5
+            r_outer = outer * dpr
+            start = inner / outer
             grad = QRadialGradient(QPointF(cx_dev, cy_dev), r_outer)
             grad.setColorAt(0.0, QColor(0, 0, 0, 255))
-            grad.setColorAt(inner_stop, QColor(0, 0, 0, 255))
-            grad.setColorAt(mid_stop, QColor(0, 0, 0, 128))
-            grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+            for place, dark in stops:
+                grad.setColorAt(min(1.0, start + (1.0 - start) * place), QColor(0, 0, 0, round(255 * (1.0 - dark))))
             p.setBrush(grad)
             p.drawEllipse(QPointF(cx_dev, cy_dev), r_outer, r_outer)
         p.end()
