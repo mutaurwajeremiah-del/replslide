@@ -8,7 +8,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QToolButton
+from PySide6.QtWidgets import QApplication
 
 from application.workspace_controller import WorkspacePaths
 from bootstrap import create_application
@@ -42,7 +42,7 @@ def test_palette_buttons_insert_and_do_not_steal_focus() -> None:
     _app()
     dlg = EquationDialog()
     try:
-        buttons = {b.toolTip(): b for b in dlg.findChildren(QToolButton)}
+        buttons = {b.toolTip(): b for b in dlg.keys}
         buttons["\\alpha"].click()
         buttons["Sum with limits"].click()
         assert dlg.latex().startswith("\\alpha\\sum")

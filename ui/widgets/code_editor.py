@@ -392,7 +392,6 @@ class CodeEditor(QPlainTextEdit):
     def line_number_area_paint(self, event) -> None:
         """Paint right-aligned line numbers and neutral diagnostic marker dots."""
         painter = QPainter(self.line_area)
-        painter.fillRect(event.rect(), self._color("ed-gutter-bg", QPalette.ColorRole.Base))
         block = self.firstVisibleBlock()
         block_number = block.blockNumber()
         top = self.blockBoundingGeometry(block).translated(self.contentOffset()).top()

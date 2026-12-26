@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import stat
-from typing import Any, Callable, Mapping, Optional, Tuple
+from typing import Any, Callable, Collection, Mapping, Optional, Tuple
 
 from contracts.commands import ProjectSpec
 from contracts.enums import SaveState
@@ -519,8 +519,10 @@ class ProjectService:
             read_only_reason=self._read_only_reason,
         )
 
-    def recover(self, choice: str) -> list[str]:
-        """Handle crash recovery: 'review', 'restore_all' (snapping current disk file first), or 'discard'."""
+    def recover(self, choice: str, *, only: Optional[Collection[str]] = None) -> list[str]:
+        """Handle crash recovery: 'review', 'restore_all' (snapping current disk file first), or 'discard'.
+
+        ``only`` restores just those files; the rest stay on offer."""
         root, _ = self._require_open()
         assert self._journal is not None
 
@@ -540,9 +542,12 @@ class ProjectService:
         if choice == "restore_all":
             self._require_writable()
             candidates = self._compute_pending_recovery()
+            left = [c for c in candidates if only is not None and c.rel_path not in only and c.reason != "file_newer_than_snapshot"]
             store = AtomicFileStore(root, backup_dir=".pw/backups")
             restored: list[str] = []
             for cand in candidates:
+                if cand in left:
+                    continue
                 if cand.reason == "file_newer_than_snapshot":
                     if store.exists(cand.rel_path):
                         current_disk_text = store.read_text(cand.rel_path)
@@ -557,7 +562,7 @@ class ProjectService:
                 restored.append(cand.rel_path)
 
             self._stale_lock_detected = False
-            self._recovery_available = False
+            self._recovery_available = bool(left)
             reloaded = self._repo.load(root)
             self._missing_assets = reloaded.missing_assets
             vs = self.view_state()

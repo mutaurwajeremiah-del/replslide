@@ -14,18 +14,23 @@ from typing import Callable, Optional, Sequence
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
-    QDialog,
+    QFrame,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from contracts.commands import COMMAND_TABLE
+from contracts.commands import COMMAND_TABLE, FORMER_NAMES
 from contracts.view_states import SlideSummary
+from ui import chrome
 from ui.labels import shell as shell_labels
+from ui.widgets.dialog_shell import RoundWindow
+from ui.widgets.palette_rows import HEADING_ROLE, HEADINGS, PaletteRows
 from ui.widgets.shared_chrome import clamp_dialog_to_screen
 
 _GOTO_SLIDE_RE = re.compile(r"^(?:go\s+to\s+)?slide\s+(\d{1,6})$", re.IGNORECASE)  # int() refuses 4,300+ digits
@@ -79,7 +84,7 @@ class PaletteEntry:
     shortcut: str = ""
 
 
-class CommandPaletteDialog(QDialog):
+class CommandPaletteDialog(RoundWindow):
     """Unified floating palette: unified search + '>' commands, '#' slides, '@' symbols."""
 
     command_chosen = Signal(str)
@@ -98,10 +103,10 @@ class CommandPaletteDialog(QDialog):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Command Palette")
+        self.setWindowTitle("Search everything")
         self.setObjectName("commandPalette")
         self.setProperty("instantOpen", True)
-        self.setAccessibleName("Command Palette")
+        self.setAccessibleName("Search everything")
         self._files_provider = files_provider
         self._slides_provider = slides_provider
         self._symbols_provider = symbols_provider
@@ -111,29 +116,54 @@ class CommandPaletteDialog(QDialog):
         self._cached_symbols: Optional[list[tuple[str, str, int, str]]] = None
         self._clamped_once = False
 
-        self.setMinimumSize(580, 400)
+        self.setMinimumSize(580, 420)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 12, 12, 12)
-        lay.setSpacing(8)
+        lay.setContentsMargins(24, 6, 24, 14)
+        lay.setSpacing(4)
 
         self._files_only = False
-        hdr = self.lbl_hint = QLabel(shell_labels.SEARCH_HINT, self)
-        hdr.setObjectName("captionLabel")
-        lay.addWidget(hdr)
-
+        top = QHBoxLayout()
+        top.setContentsMargins(16, 10, 16, 10)
+        top.setSpacing(8)
+        glass = QToolButton(self)
+        glass.setObjectName("paletteGlass")
+        glass.setFixedSize(20, 20)
+        glass.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        glass.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        chrome.bind_icon(glass, "search", size=18)
+        top.addWidget(glass)
         self.ed_query = QLineEdit(self)
+        self.ed_query.setObjectName("paletteQuery")
+        top.addWidget(self.ed_query, 1)
+        esc = QLabel("Esc", self)
+        esc.setObjectName("kbdSmall")
+        esc.setToolTip("Esc closes the search")
+        top.addWidget(esc)
+        lay.addLayout(top)
+        line = QFrame(self)
+        line.setObjectName("shellLine")
+        line.setFixedHeight(1)
+        lay.addWidget(line)
+
         self.ed_query.setPlaceholderText(shell_labels.SEARCH_PLACEHOLDER)
         self.ed_query.setAccessibleName("Command palette search")
         self.ed_query.textChanged.connect(self._refresh)
         self.ed_query.returnPressed.connect(self._activate_current)
         self.ed_query.installEventFilter(self)
-        lay.addWidget(self.ed_query)
 
         self.list_results = QListWidget(self)
+        self.list_results.setObjectName("paletteResults")
+        self.list_results.setItemDelegate(PaletteRows(self.list_results))
+        self.list_results.setMouseTracking(True)
+        self.list_results.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
+        self.list_results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list_results.setAccessibleName("Palette results")
         self.list_results.itemActivated.connect(lambda _it: self._activate_current())
         self.list_results.itemClicked.connect(lambda _it: self._activate_current())
         lay.addWidget(self.list_results, 1)
+        self.lbl_hint = QLabel(shell_labels.SEARCH_HINT, self)
+        self.lbl_hint.setObjectName("captionLabel")
+        lay.addWidget(self.lbl_hint)
 
         clamp_dialog_to_screen(self)
         self.ensurePolished()
@@ -157,7 +187,7 @@ class CommandPaletteDialog(QDialog):
 
     def open_mode(self, initial_text: str = "", *, files_only: bool = False) -> None:
         self._files_only = files_only
-        self.setWindowTitle("Open a file" if files_only else "Command Palette")
+        self.setWindowTitle("Open a file" if files_only else "Search everything")
         self.ed_query.setPlaceholderText(
             shell_labels.FILE_SEARCH_PLACEHOLDER if files_only else shell_labels.SEARCH_PLACEHOLDER)
         self.lbl_hint.setText(shell_labels.FILE_SEARCH_HINT if files_only else shell_labels.SEARCH_HINT)
@@ -241,7 +271,7 @@ class CommandPaletteDialog(QDialog):
         for spec in COMMAND_TABLE:
             enabled, reason = self._enablement_provider(spec.id)
             sc_str = shortcuts.get(spec.id, spec.shortcut or "")
-            hay = f"{spec.label} {spec.id} {spec.scope}"
+            hay = f"{spec.label} {spec.id} {spec.scope} {FORMER_NAMES.get(spec.id, '')}"
             sc = self._fuzzy_score(needle, hay)
             if sc < 0:
                 continue
@@ -298,7 +328,7 @@ class CommandPaletteDialog(QDialog):
                     10_000 + self._recent_boost(key),
                     PaletteEntry(
                         "slide",
-                        f"Go to Slide #{target_num}: {title}",
+                        f"Go to slide {target_num}: {title}",
                         "Hidden" if (found and found.hidden) else "Slide",
                         target_num,
                         key=key,
@@ -444,14 +474,31 @@ class CommandPaletteDialog(QDialog):
         unified.sort(key=lambda pair: -pair[0])
         return [e for _, e in unified[:40]]
 
+    def _grouped(self, text: str, entries: Sequence[PaletteEntry]) -> list[tuple[str, PaletteEntry]]:
+        """One block for each kind, the kind with the best result first. With nothing typed,
+        what was used last comes before everything."""
+        groups: dict[str, list[PaletteEntry]] = {}
+        for entry in entries:
+            recent = not text.strip() and not self._files_only and entry.key in self._recent_keys
+            groups.setdefault("recent" if recent else entry.kind, []).append(entry)
+        return [(name, entry) for name, block in groups.items() for entry in block]
+
+    def heading_at(self, row: int) -> str:
+        return self.list_results.item(row).data(HEADING_ROLE) or ""
+
     def _refresh(self, text: str) -> None:
         self.list_results.setUpdatesEnabled(False)
         try:
             self.list_results.clear()
-            for entry in self._build_entries(text):
+            self.lbl_hint.setVisible(not text.strip())
+            heading = ""
+            for group, entry in self._grouped(text, self._build_entries(text)):
                 lbl = entry.label if not entry.detail else f"{entry.label}  —  {entry.detail}"
                 it = QListWidgetItem(lbl)
                 it.setData(Qt.ItemDataRole.UserRole, entry)
+                if group != heading:
+                    it.setData(HEADING_ROLE, HEADINGS[group])
+                    heading = group
                 if not entry.enabled:
                     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
                 self.list_results.addItem(it)

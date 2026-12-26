@@ -35,7 +35,7 @@ def _prereq_status(
         if not env.powerpoint.found:
             return False, "PowerPoint isn't installed on this machine"
         if com_probe_ok is False:
-            return False, "PowerPoint COM automation failed its probe"
+            return False, "PowerPoint did not answer"
         return True, ""
     if mode is BackendMode.LIBREOFFICE_PDF:
         if not env.libreoffice.found:

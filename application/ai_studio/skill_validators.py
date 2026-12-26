@@ -11,7 +11,7 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 from xml.etree import ElementTree as ET
 
 from application.ai_studio.diagram_layouts import node_count
@@ -36,6 +36,8 @@ class SkillCheckContext:
     intent: str = ""
     #: the skills' folders (schemas are read from them)
     schema_dirs: Dict[str, Path] = field(default_factory=dict)
+    #: the teacher's attached files, which a slide may cite by name
+    files: Tuple[str, ...] = ()
     _slide_text: Optional[List[str]] = None
 
     @property
@@ -287,7 +289,8 @@ def _qa_retention(ctx: SkillCheckContext, cfg: Mapping[str, Any]) -> List[Valida
         lost = [b for b in [*s.bullets, *s.right_bullets] if b.strip() and _norm(b)[:40] not in body]
         if lost:
             out.append(_issue(Q, "QA_TEXT_LOST", f"Slide {i}: {len(lost)} line(s) of the source are missing from the built slide (first: '{lost[0][:50]}').", W, s.slide_id))
-        unknown = [c for c in s.citations if c not in known]
+        # a slide may name the teacher's own file, or a page or line range of it
+        unknown = [c for c in s.citations if c not in known and not any(c == f or c.startswith(f + ",") for f in ctx.files)]
         if unknown and known:
             out.append(_issue(Q, "QA_BROKEN_CITATION", f"Slide {i} cites unknown source(s): {', '.join(unknown[:4])}.", W, s.slide_id))
     return out

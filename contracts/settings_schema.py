@@ -32,15 +32,17 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("general.language", "General", "Language", "en", APP, "enum", choices=("en",)),
     SettingSpec("general.samples_seeded", "General", "Built-in sample projects seeded on first run", False, APP, "bool"),
     SettingSpec("general.pinned_projects", "General", "Pinned project paths on Welcome screen", (), APP, "str_list"),
-    SettingSpec("general.welcome_new_collapsed", "General", "Collapse the New templates strip on Welcome screen", False, APP, "bool"),
+    SettingSpec("general.home_menu_collapsed", "General", "Home menu shows icons only", False, APP, "bool"),
     # Appearance
     SettingSpec("appearance.theme", "Appearance", "Theme", "system", APP, "enum", choices=("system", "light", "dark")),
+    SettingSpec("appearance.accent", "Appearance", "Accent colour", "blue", APP, "enum", choices=("blue", "purple", "green", "amber", "coral", "ivory")),
+    SettingSpec("appearance.background_glow", "Appearance", "Background glow", True, APP, "bool"),
     SettingSpec("appearance.touch_friendly", "Appearance", "Touch-friendly sizing", False, APP, "bool"),
     SettingSpec("appearance.ribbon_layout", "Appearance", "Ribbon layout", "classic", APP, "enum", choices=("classic", "single")),
     SettingSpec("appearance.ribbon_show", "Appearance", "Show ribbon", "auto", APP, "enum", choices=("always", "tabs_only", "auto")),
     SettingSpec("appearance.bottom_panel_state", "Appearance", "Terminal panel on start", "minimised", APP, "enum", choices=("minimised", "compact", "expanded", "max")),
     SettingSpec("appearance.file_list", "Appearance", "File list beside the code", "auto", APP, "enum", choices=("auto", "open", "closed")),
-    SettingSpec("appearance.file_list_width", "Appearance", "File list width (px)", 230, APP, "int", minimum=180, maximum=700),
+    SettingSpec("appearance.file_list_width", "Appearance", "File list width (px)", 196, APP, "int", minimum=180, maximum=700),
     SettingSpec("appearance.ui_scale", "Appearance", "UI scale override", "system", APP, "str"),
     SettingSpec("appearance.projector_preset", "Appearance", "Projector preset (apply/revert)", None, APP, "action"),
     # Editor
@@ -84,7 +86,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("whiteboard.ink_refine_size", "Appearance", "Whiteboard: tidied writing size (px)", 24, APP, "enum", choices=(16, 20, 24, 32, 40)),
     SettingSpec("whiteboard.ink_refine_strength", "Appearance", "Whiteboard: tidy strength", "balanced", APP, "enum", choices=("conservative", "balanced", "enhanced")),
     SettingSpec("presentation.stage_display", "Presentation", "Stage display preference", "primary", APP, "str"),
-    SettingSpec("presenter.notes_font_px", "Presentation", "Presenter View notes text size (px)", 15, APP, "int", minimum=11, maximum=28),  # v2.1 A7
+    SettingSpec("presenter.notes_font_px", "Presentation", "Presenter View notes text size (px)", 16, APP, "int", minimum=11, maximum=28),  # v2.1 A7
     SettingSpec("presenter.splitter_state", "Presentation", "Presenter View preview / notes split", "", APP, "str"),  # v2.1 A7
     SettingSpec("cues.mode", "Presentation", "Lecture cues (Prompt / Auto-Sync / Off)", "prompt", APP, "enum", choices=("prompt", "auto", "off")),
     # Annotation
@@ -94,8 +96,8 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("annotation.palm_rejection", "Annotation", "Palm rejection", True, APP, "bool"),
     SettingSpec("annotation.pen_pressure", "Annotation", "Pen pressure changes width", False, APP, "bool"),
     SettingSpec("annotation.spotlight_radius_pct", "Annotation", "Spotlight radius (% of shorter side)", 14, APP, "int", minimum=5, maximum=35),
-    SettingSpec("annotation.spotlight_dim_pct", "Annotation", "Spotlight dim level (%)", 65, APP, "int", minimum=30, maximum=90),
-    SettingSpec("annotation.spotlight_feather_px", "Annotation", "Spotlight edge feather (px, 0 = hard)", 28, APP, "int", minimum=0, maximum=64),
+    SettingSpec("annotation.spotlight_dim_pct", "Annotation", "Spotlight dim level (%)", 75, APP, "int", minimum=30, maximum=90),
+    SettingSpec("annotation.spotlight_feather_px", "Annotation", "Spotlight edge feather (px, 0 = hard)", 200, APP, "int", minimum=0, maximum=240),
     SettingSpec("annotation.spotlight_input_mode", "Annotation", "Spotlight input mode", "mouse_follow", APP, "enum", choices=("mouse_follow", "touch_pen")),
     SettingSpec("annotation.spotlight_click_mode", "Annotation", "Spotlight click behaviour", "pass_through", APP, "enum", choices=("pass_through", "capture_spotlight")),
     SettingSpec("annotation.spotlight_linger_s", "Annotation", "Spotlight linger after touch/pen lift (s)", 1.5, APP, "float", minimum=0.0, maximum=10.0),
@@ -147,6 +149,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("ai_studio.allow_external_transmission", "AI Studio", "Allow sending content to external AI providers (requires confirmation)", False, APP, "bool"),
     SettingSpec("ai_studio.allow_external_research", "AI Studio", "Allow external research lookups", False, APP, "bool"),
     SettingSpec("ai_studio.audience", "AI Studio", "Default target audience", "First-year university students", APP, "str"),
+    SettingSpec("ai_studio.class_notes", "AI Studio", "About your class (sent with AI requests)", "", APP, "str"),
     SettingSpec("ai_studio.learner_band", "AI Studio", "Default learner level", "novice", APP, "enum", choices=("novice", "intermediate", "advanced")),
     SettingSpec("ai_studio.teaching_mode", "AI Studio", "Default teaching approach", "intuition_first", APP, "enum", choices=("intuition_first", "formal_first", "worked_example", "socratic", "demonstration", "problem_based", "retrieval", "technical_workshop")),
     SettingSpec("ai_studio.duration_min", "AI Studio", "Default lesson duration (min)", 50, APP, "int", minimum=5, maximum=240),
@@ -155,6 +158,13 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("ai_studio.tone", "AI Studio", "Tone", "clear_academic", APP, "enum", choices=("clear_academic", "conversational", "formal", "energetic")),
     SettingSpec("ai_studio.interactivity_level", "AI Studio", "Interactivity", "high", APP, "enum", choices=("low", "medium", "high")),
     SettingSpec("ai_studio.presentation_style", "AI Studio", "Presentation style", "auto", APP, "enum", choices=("auto", "academic_lecture", "technical", "product", "research", "tutorial", "workshop", "demonstration", "concise_reference")),
+    # What the teacher wrote under "Custom" in AI Studio's menus; edited there, not in Settings.
+    SettingSpec("ai_studio.level_note", "AI Studio", "Own words for the level", "", APP, "str"),
+    SettingSpec("ai_studio.approach_note", "AI Studio", "Own words for the teaching approach", "", APP, "str"),
+    SettingSpec("ai_studio.style_note", "AI Studio", "Own words for the lesson style", "", APP, "str"),
+    SettingSpec("ai_studio.depth_note", "AI Studio", "Own words for the technical depth", "", APP, "str"),
+    SettingSpec("ai_studio.tone_note", "AI Studio", "Own words for the tone", "", APP, "str"),
+    SettingSpec("ai_studio.activity_note", "AI Studio", "Own words for the activity in class", "", APP, "str"),
     SettingSpec("ai_studio.math_ink_stage5_enabled", "AI Studio", "Enable Math Ink Stage 5 offline recogniser & geometry cleanup", True, APP, "bool"),
     SettingSpec("ai_studio.privacy_banner_dismissed", "AI Studio", "Dismissed AI Studio privacy banner", False, APP, "bool"),
     SettingSpec("ai_studio.onboarded", "AI Studio", "AI Studio setup guide already shown", False, APP, "bool"),

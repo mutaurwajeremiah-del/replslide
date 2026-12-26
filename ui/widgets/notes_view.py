@@ -5,8 +5,8 @@ import re
 from typing import Any, Optional
 
 import shiboken6
-from PySide6.QtCore import QSettings, QTimer, QUrl, Qt, Signal
-from PySide6.QtGui import QImage, QPalette, QTextCharFormat, QTextCursor, QTextFormat
+from PySide6.QtCore import QEvent, QSettings, QTimer, QUrl, Qt, Signal
+from PySide6.QtGui import QFont, QImage, QPalette, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QPlainTextEdit,
@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QWidget,
 )
+
+from ui.chrome import monospace_font
 
 from application.notes_sections import SECTION_RE, heading_line, insert_section, section_at_line
 
@@ -61,6 +63,9 @@ def preview_markdown(text: str) -> str:
     return _INLINE_MATH.sub(_inline_source, body)
 
 
+_HEADINGS = {1: 1.7, 2: 1.3, 3: 1.15}  # times the text size, as drawn
+
+
 class MathPreview(QTextBrowser):
     """QTextBrowser that serves rendered formulas from memory (P1-5)."""
 
@@ -80,9 +85,57 @@ class MathPreview(QTextBrowser):
         if any(e.rsplit(": ", 1)[-1].startswith("math renderer not installed") for e in errors):
             return None
         self.math_images = {r.url: QImage.fromData(r.png) for r in resources}
-        self.setMarkdown(md)
+        self.show_plain(md)
         self._centre_formulas()
         return errors
+
+    def show_plain(self, markdown: str) -> None:
+        self.setMarkdown(markdown)
+        self._dress()
+
+    def _dress(self) -> None:
+        """Calm headings (Qt makes the first one twice the text) and the app's own code letters."""
+        body = self.document().defaultFont().pixelSize()
+        if body <= 0:
+            return
+        code = monospace_font().family()
+        changes, headings = [], []
+        block = self.document().begin()
+        while block.isValid():
+            level = block.blockFormat().headingLevel()
+            if level:
+                headings.append(block.position())
+            it = block.begin()
+            while not it.atEnd():
+                part = it.fragment()
+                fmt = QTextCharFormat(part.charFormat())
+                if level:
+                    fmt.clearProperty(QTextFormat.Property.FontSizeAdjustment)  # it wins over a size
+                    fmt.setProperty(QTextFormat.Property.FontPixelSize, round(body * _HEADINGS.get(level, 1.0)))
+                    fmt.setFontWeight(QFont.Weight.DemiBold)
+                if part.charFormat().fontFixedPitch():
+                    fmt.setFontFamilies([code])
+                if fmt != part.charFormat():
+                    changes.append((part.position(), part.length(), fmt))
+                it += 1
+            block = block.next()
+        cursor = QTextCursor(self.document())
+        cursor.beginEditBlock()
+        for start, length, fmt in changes:
+            cursor.setPosition(start)
+            cursor.setPosition(start + length, QTextCursor.MoveMode.KeepAnchor)
+            cursor.setCharFormat(fmt)
+        room = QTextBlockFormat()
+        room.setBottomMargin(8)
+        for start in headings:
+            cursor.setPosition(start)
+            cursor.mergeBlockFormat(room)
+        cursor.endEditBlock()
+
+    def changeEvent(self, event) -> None:  # noqa: N802
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:  # the text size buttons
+            self._dress()
 
     def _centre_formulas(self) -> None:
         """Pictures stand on the text line; a formula reads better in the middle of it."""
@@ -349,14 +402,6 @@ class NotesView(QWidget):
     def set_colors(self, colors: dict[str, str]) -> None:
         """Apply the editor and preview colors from active theme tokens."""
         self._colors = dict(colors)
-        editor_bg = self._colors.get("ed-bg", "")
-        text = self._colors.get("text", "")
-        surface = self._colors.get("surface", "")
-        border = self._colors.get("border", "")
-        self.setStyleSheet(
-            f"QPlainTextEdit {{ color: {text}; background: {editor_bg}; border: none; padding: 10px 14px; }}"
-            f"QTextBrowser {{ color: {text}; background: {surface}; border: none; border-left: 1px solid {border}; padding: 10px 18px; }}"
-        )
 
     def _on_text_changed(self) -> None:
         revision = self.revision()
@@ -410,4 +455,4 @@ class NotesView(QWidget):
         if errors is not None:
             return
         self.preview.math_images = {}
-        self.preview.setMarkdown(preview_markdown(self.text()))
+        self.preview.show_plain(preview_markdown(self.text()))

@@ -7,26 +7,21 @@ every equation with its source, candidates, edit trail and final LaTeX.
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, Qt
 from PySide6.QtGui import QGuiApplication, QImage, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QPlainTextEdit,
-    QPushButton,
-    QSplitter,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
-from domain.equation_history import SOURCES, EquationRecord, link_marker, marker_position
+from domain.equation import readable
+from domain.equation_history import EquationRecord, link_marker, marker_position
+from ui.dialogs.help_dialogs import field
+from ui.widgets.card_list import CardList
+from ui.widgets.card_rows import CardRow
+from ui.widgets.controls import SearchField
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.formula_parts import FormulaView
 
 
 def _png_bytes(img: QImage) -> bytes:
@@ -92,103 +87,164 @@ def ink_pixmap(strokes, size: int = 220) -> QPixmap:
     return pm
 
 
-class EquationHistoryDialog(QDialog):
-    def __init__(self, service, notes_text, find_in_notes, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Equation History")
-        self.resize(820, 520)
+def when_words(created: str, now: Optional[datetime] = None) -> str:
+    """"Today, 13:30", "Yesterday", "18 December"."""
+    now = now or datetime.now()
+    try:
+        when = datetime.fromisoformat(created)
+    except ValueError:
+        return created
+    if when.tzinfo is not None:
+        when = when.astimezone().replace(tzinfo=None)
+    days = (now.date() - when.date()).days
+    if days == 0:
+        return f"Today, {when:%H:%M}"
+    if days == 1:
+        return "Yesterday"
+    return f"{when.day} {when:%B}" + ("" if when.year == now.year else f" {when.year}")
+
+
+_FROM = {"editor": "Made in the Equation editor", "ink": "Written by hand", "image": "Read from a picture", "typed": "Typed"}
+
+
+class EquationHistoryDialog(DialogShell):
+    """Every equation put into the notes, to copy, find again or forget."""
+
+    def __init__(self, service, notes_text, find_in_notes, parent: Optional[QWidget] = None, *, renderer=None) -> None:
+        super().__init__("Equation history", parent=parent)
+        self.resize(620, 400)
         self.svc = service
         self._notes_text = notes_text
         self._find = find_in_notes
-        lay = QVBoxLayout(self)
-        self.search = QLineEdit(self)
-        self.search.setPlaceholderText("Search LaTeX, source or recogniser…")
+        self.search = SearchField(self)
+        self.search.setPlaceholderText("Search equations")
         self.search.setAccessibleName("Search equations")
         self.search.textChanged.connect(self.refresh)
-        lay.addWidget(self.search)
-        split = QSplitter(self)
-        self.list = QListWidget(split)
-        self.list.setAccessibleName("Equations")
+        self.body.addWidget(self.search)
+        columns = QHBoxLayout()
+        columns.setSpacing(14)
+        left = QVBoxLayout()
+        self.list = CardList("Equations", self)
+        self.list.setMinimumWidth(214)
         self.list.currentItemChanged.connect(self._show)
-        right = QWidget(split)
-        rl = QVBoxLayout(right)
+        left.addWidget(self.list, 100)
+        left.addStretch(1)
+        columns.addLayout(left, 5)
+
+        self.right = QWidget(self)
+        rl = QVBoxLayout(self.right)
         rl.setContentsMargins(0, 0, 0, 0)
-        self.lbl_source = QLabel(right)
+        rl.setSpacing(10)
+        self.formula = FormulaView(self.right, renderer=renderer)
+        self.formula.setMinimumHeight(96)
+        rl.addWidget(self.formula, 1)
+        self.latex = QLineEdit(self.right)
+        self.latex.setReadOnly(True)
+        rl.addLayout(field("LaTeX", self.latex, self.right))
+        self.lbl_source = QLabel(self.right)
+        self.lbl_source.setObjectName("softText")
         self.lbl_source.setWordWrap(True)
         rl.addWidget(self.lbl_source)
-        self.preview = QLabel(right)
-        self.preview.setMinimumHeight(120)
-        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview.setAccessibleName("Source ink or picture")
-        rl.addWidget(self.preview)
-        self.details = QPlainTextEdit(right)
-        self.details.setReadOnly(True)
-        self.details.setAccessibleName("Candidates, edits and final LaTeX")
-        rl.addWidget(self.details, 1)
         row = QHBoxLayout()
-        self.btn_copy = QPushButton("Copy LaTeX", right)
+        row.setSpacing(4)
+        self.btn_copy = QPushButton("Copy LaTeX", self.right)
         self.btn_copy.clicked.connect(self._copy)
-        self.btn_find = QPushButton("Find in Notes", right)
+        self.btn_find = QPushButton("Find in notes", self.right)
         self.btn_find.clicked.connect(self._find_in_notes)
-        self.btn_delete = QPushButton("Delete Record", right)
-        self.btn_delete.clicked.connect(self._delete)
-        for b in (self.btn_copy, self.btn_find, self.btn_delete):
+        self.btn_details = QPushButton("Details", self.right)
+        self.btn_details.setCheckable(True)
+        self.btn_details.setToolTip("The writing or picture it came from, other readings and later changes")
+        self.btn_details.toggled.connect(self._show_details)
+        for b in (self.btn_copy, self.btn_find, self.btn_details):
+            b.setAutoDefault(False)
             row.addWidget(b)
+        self.btn_find.setObjectName("ghostButton")
+        self.btn_details.setObjectName("ghostButton")
         row.addStretch(1)
         rl.addLayout(row)
-        split.addWidget(self.list)
-        split.addWidget(right)
-        split.setSizes([300, 520])
-        lay.addWidget(split, 1)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        self.preview = QLabel(self.right)
+        self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.preview.setAccessibleName("The writing or picture it came from")
+        self.preview.hide()
+        rl.addWidget(self.preview)
+        self.details = QPlainTextEdit(self.right)
+        self.details.setReadOnly(True)
+        self.details.setMinimumHeight(120)
+        self.details.setAccessibleName("Other readings, changes and the final LaTeX")
+        self.details.hide()
+        rl.addWidget(self.details, 2)
+        columns.addWidget(self.right, 8)
+        self.lbl_empty = QLabel("", self)
+        self.lbl_empty.setObjectName("softText")
+        self.lbl_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_empty.setWordWrap(True)
+        self.lbl_empty.hide()
+        self.body.addLayout(columns, 1)
+        self.body.addWidget(self.lbl_empty, 1)
+        self.btn_delete = self.add_button("Delete", "dangerButton")
+        self.btn_delete.setToolTip("Forget this equation. What is in the notes stays.")
+        self.btn_delete.clicked.connect(self._delete)
+        self.buttons.addStretch(1)
+        self.add_button("Close").clicked.connect(self.reject)
         self.refresh()
 
     def refresh(self) -> None:
+        self.list.blockSignals(True)
         self.list.clear()
         notes = self._notes_text()
         for r in self.svc.find(self.search.text()):
-            linked = marker_position(notes, r.id) >= 0
-            it = QListWidgetItem(f"{r.final_latex}\n{SOURCES[r.source]} · {r.created[:16].replace('T', ' ')}"
-                                 + ("" if linked else " · not in Notes"))
-            it.setData(Qt.ItemDataRole.UserRole, r.id)
-            self.list.addItem(it)
-        if self.list.count():
+            gone = "" if marker_position(notes, r.id) >= 0 else ", not in the notes"
+            row = CardRow("sigma", readable(r.final_latex), when_words(r.created) + gone, self.list)
+            self.list.add(r.id, row, _FROM[r.source])
+        self.list.hug()
+        self.list.blockSignals(False)
+        some = self.list.count() > 0
+        self.list.setVisible(some)
+        self.right.setVisible(some)
+        self.lbl_empty.setVisible(not some)
+        self.lbl_empty.setText("Nothing matches that search." if self.search.text().strip() else
+                               "No equations yet. The ones you insert into the notes are kept here.")
+        if some:
             self.list.setCurrentRow(0)
-        else:
-            self._show(None)
+        self._show()
 
     def current(self) -> Optional[EquationRecord]:
-        it = self.list.currentItem()
-        return self.svc.get(it.data(Qt.ItemDataRole.UserRole)) if it else None
+        return self.svc.get(self.list.key()) if self.list.key() else None
+
+    def _show_details(self, on: bool) -> None:
+        self.details.setVisible(on)
+        self.preview.setVisible(on and not self.preview.pixmap().isNull())
+        self.resize(self.width(), 560 if on else 400)
 
     def _show(self, *_a) -> None:
         r = self.current()
-        for b in (self.btn_copy, self.btn_find, self.btn_delete):
+        for b in (self.btn_copy, self.btn_find, self.btn_details, self.btn_delete):
             b.setEnabled(r is not None)
+        self.preview.clear()
         if r is None:
-            self.lbl_source.setText("No equations recorded yet. Insert one with the Equation Editor, Math Ink or Formula from Image.")
-            self.preview.clear()
+            self.latex.clear()
             self.details.clear()
             return
-        self.lbl_source.setText(f"<b>{SOURCES[r.source]}</b>" + (f" · recogniser {r.recogniser}" if r.recogniser else "")
-                                + (f" · confidence {round(r.confidence * 100)}%" if r.confidence is not None else ""))
+        self.formula.show_formula(r.final_latex)
+        self.latex.setText(r.final_latex)
+        self.latex.setCursorPosition(0)
+        gone = marker_position(self._notes_text(), r.id) < 0
+        self.btn_find.setEnabled(not gone)
+        self.lbl_source.setText(_FROM[r.source] + (f", {round(r.confidence * 100)}% sure" if r.confidence is not None else ""))
         path = self.svc.asset_path(r)
-        self.preview.clear()
         if path is not None and r.asset.endswith(".png"):
-            pm = QPixmap(str(path))
-            self.preview.setPixmap(pm.scaled(440, 140, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            self.preview.setPixmap(QPixmap(str(path)).scaled(340, 90, Qt.AspectRatioMode.KeepAspectRatio,
+                                                             Qt.TransformationMode.SmoothTransformation))
         elif path is not None:
-            self.preview.setPixmap(ink_pixmap(self.svc.ink_strokes(r), 120))
-        lines = [f"Final LaTeX ({'display' if r.display else 'inline'}):", f"  {r.final_latex}", ""]
+            self.preview.setPixmap(ink_pixmap(self.svc.ink_strokes(r), 90))
+        self.preview.setVisible(self.btn_details.isChecked() and not self.preview.pixmap().isNull())
+        lines = []
         if r.candidates:
-            lines.append("Recogniser candidates:")
-            lines += [f"  {round(c * 100):>3}%  {t}" for t, c in r.candidates]
-            lines.append("")
-        lines.append("How it got there:")
-        lines += [f"  {what:<10} {tex}" for what, tex in r.edits]
-        lines += ["", f"Link in Notes: {link_marker(r.id)}"]
+            lines += ["Other readings:"] + [f"  {round(c * 100):>3}%  {t}" for t, c in r.candidates] + [""]
+        lines += ["How it got there:"] + [f"  {what:<10} {tex}" for what, tex in r.edits]
+        if r.recogniser:
+            lines += ["", f"Read by: {r.recogniser}"]
+        lines += ["", f"Link in the notes: {link_marker(r.id)}"]
         self.details.setPlainText("\n".join(lines))
 
     def _copy(self) -> None:
@@ -245,7 +301,8 @@ class MainWindowEquationHistory:
 
     def open(self, *, exec_dialog: bool = True) -> EquationHistoryDialog:
         notes = self.w.workbench.notes_view.editor
-        dlg = EquationHistoryDialog(self.w.controller.equation_history, notes.toPlainText, self.find_in_notes, self.w)
+        dlg = EquationHistoryDialog(self.w.controller.equation_history, notes.toPlainText, self.find_in_notes, self.w,
+                                    renderer=getattr(self.w.controller, "math_renderer", None))
         if exec_dialog:
             dlg.exec()
         return dlg

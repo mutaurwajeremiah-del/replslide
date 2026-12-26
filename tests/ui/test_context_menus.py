@@ -68,7 +68,7 @@ def test_editor_menu_items_and_states(sample) -> None:
     win._refresh_enablement()
     menu = win.context_menus.editor_menu(QPoint(5, 5))
     labels = _labels(menu)
-    for expected in ("Cut", "Copy", "Paste", "Toggle Comment", "Go to Line…", "Accept Suggestion", "Save Checkpoint…"):
+    for expected in ("Cut", "Copy", "Paste", "Comment or uncomment", "Go to line…", "Accept Suggestion", "Save Checkpoint…"):
         assert expected in labels, labels
     assert not _action(menu, "Copy").isEnabled()  # no selection yet
     ed.selectAll()
@@ -77,7 +77,7 @@ def test_editor_menu_items_and_states(sample) -> None:
     _action(menu, "Copy").trigger()
     assert "sort_array" in QGuiApplication.clipboard().text()
     # The cue entry shows exactly when the Cue Engine (P1-1) registers its command.
-    assert ("Add Cue Here" in labels) == (cm.CUE_ADD_HERE in cm.COMMAND_BY_ID)
+    assert ("Add a cue here" in labels) == (cm.CUE_ADD_HERE in cm.COMMAND_BY_ID)
 
 
 def test_editor_menu_shows_cue_entry_when_command_registered(sample, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -85,9 +85,9 @@ def test_editor_menu_shows_cue_entry_when_command_registered(sample, monkeypatch
     from contracts.commands import CommandSpec
 
     patched = dict(cm.COMMAND_BY_ID)
-    patched[cm.CUE_ADD_HERE] = CommandSpec(cm.CUE_ADD_HERE, "Add Cue Here", None, "Editor", "always")
+    patched[cm.CUE_ADD_HERE] = CommandSpec(cm.CUE_ADD_HERE, "Add a cue here", None, "Editor", "always")
     monkeypatch.setattr(cm, "COMMAND_BY_ID", patched)
-    assert "Add Cue Here" in _labels(win.context_menus.editor_menu(QPoint(1, 1)))
+    assert "Add a cue here" in _labels(win.context_menus.editor_menu(QPoint(1, 1)))
 
 
 def test_tab_menu_close_others_and_copy_paths(sample) -> None:
@@ -122,7 +122,7 @@ def test_stage_menu_and_copy_slide_title(sample) -> None:
     win._refresh_enablement()
     menu = win.context_menus.stage_menu(QPoint(10, 10))
     labels = _labels(menu)
-    for expected in ("Next", "Previous", "Go to Slide…", "Blank", "Copy Slide Title"):
+    for expected in ("Next", "Previous", "Go to slide…", "Blank", "Copy Slide Title"):
         assert expected in labels, labels
     title = win.context_menus.current_slide_title()
     st = boot.controller.presentation.view_state()
@@ -168,16 +168,17 @@ def test_problems_row_menu(sample) -> None:
 def test_recent_item_menu(sample) -> None:
     boot, win = sample
     win._refresh_home_data()
+    win.home_view.search_edit.setText("sorting")  # the last lesson is shown large; searching lists it too
     lst = win.home_view.recents_list
     assert lst.count() >= 1
     pos = lst.visualItemRect(lst.item(0)).center()
     menu = win.context_menus.recent_menu(pos)
     labels = _labels(menu)
-    assert labels[0] == "Open" and labels[-1] == "Remove from Recent"
+    assert labels[0] == "Open" and labels[-1] == "Remove from list"
     removed: list[str] = []
     win.home_view.recent_removed.disconnect()
     win.home_view.recent_removed.connect(removed.append)
-    _action(menu, "Remove from Recent").trigger()
+    _action(menu, "Remove from list").trigger()
     assert removed == [lst.item(0).data(Qt.ItemDataRole.UserRole)]
 
 

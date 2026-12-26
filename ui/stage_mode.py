@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPropertyAnimation, QRect, QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QActionGroup, QGuiApplication, QRegion, QScreen
 from PySide6.QtWidgets import (
     QFrame,
@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMenu,
-    QPushButton,
     QSizePolicy,
     QToolButton,
     QVBoxLayout,
@@ -31,7 +30,7 @@ from application.projector_layout import (
 from contracts.enums import BackendMode, SessionState, WindowMode
 from contracts.ports import Clock, Scheduler
 from contracts.view_states import PresentationViewState
-from ui import chrome
+from ui import chrome, motion
 from ui.labels import presenter as L
 from ui.overlays.stage_overlay_window import StageOverlayWindow, raise_topmost, set_window_owner
 from ui.panes.stage_pane import _StageCanvas
@@ -73,6 +72,8 @@ class StageModeWindow(QWidget):
     annotate_toggled = Signal()
     alignment_changed = Signal(object, float)
     slides_region_hidden = Signal()  # the layout has no slide region: park live PowerPoint
+    goto_requested = Signal()
+    timer_requested = Signal()
     source_chosen = Signal(str)  # a "Projector shows" choice made from the pill
     closing = Signal()  # still up: last chance to take PowerPoint's show out of this window
 
@@ -86,6 +87,7 @@ class StageModeWindow(QWidget):
         self.setObjectName("stageModeWindow")
         self.setAccessibleName("ReplSlide Stage projector")
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -153,58 +155,26 @@ class StageModeWindow(QWidget):
 
         # Auto-hiding bottom Presenter Pill
         self.pill = QFrame(self)
-        self.pill.setObjectName("annotationPalette")
+        self.pill.setObjectName("stagePill")
+        self.pill.setFixedHeight(48)
         pl = QHBoxLayout(self.pill)
-        pl.setContentsMargins(12, 6, 12, 6)
-        pl.setSpacing(8)
+        pl.setContentsMargins(10, 8, 10, 8)
+        pl.setSpacing(4)
 
-        self.btn_prev = QPushButton("", self.pill)
-        self.btn_prev.setToolTip("Previous (Left / PageUp)")
-        self.btn_prev.setAccessibleName("Previous step")
-        self.btn_prev.setFixedSize(36, 32)
+        self.btn_prev = self._pill_button("chevron-left", "Previous step", "Previous (Left / PageUp)")
         self.btn_prev.clicked.connect(self.prev_requested.emit)
-        chrome.decorate(self.btn_prev, "chevron-left", role="text", size=18)
-        pl.addWidget(self.btn_prev)
-
-        self.lbl_slide = QLabel("Slide 0 / 0", self.pill)
-        self.lbl_slide.setObjectName("positionLabel")
+        self.lbl_slide = QLabel("0 of 0", self.pill)
+        self.lbl_slide.setObjectName("rowTitle")
+        self.lbl_slide.setAccessibleName("Slide")
         pl.addWidget(self.lbl_slide)
-
-        self.btn_next = QPushButton("", self.pill)
-        self.btn_next.setObjectName("primaryButton")
-        self.btn_next.setToolTip("Next (Right / PageDown / Space)")
-        self.btn_next.setAccessibleName("Next step")
-        self.btn_next.setFixedSize(36, 32)
+        self.btn_next = self._pill_button("chevron-right", "Next step", "Next (Right / PageDown / Space)")
         self.btn_next.clicked.connect(self.next_requested.emit)
-        chrome.decorate(self.btn_next, "chevron-right", role="on-accent", size=18)
-        pl.addWidget(self.btn_next)
-
-        self.lbl_timer = QLabel("00:00", self.pill)
-        self.lbl_timer.setObjectName("mutedLabel")
-        pl.addWidget(self.lbl_timer)
-
-        self.btn_spot = QToolButton(self.pill)
-        self.btn_spot.setToolTip("Spotlight (Ctrl+Shift+L)")
-        self.btn_spot.setAccessibleName("Toggle Spotlight")
-        chrome.decorate(self.btn_spot, "spotlight", size=18)
-        self.btn_spot.clicked.connect(self.spotlight_toggled.emit)
-        pl.addWidget(self.btn_spot)
-
-        # P1-6 (S-02): ink straight from the F11 pill.
-        self.btn_annot = QToolButton(self.pill)
-        self.btn_annot.setCheckable(True)
-        self.btn_annot.setToolTip("Annotate (Ctrl+Shift+M) — 1 red, 2 green, 3 highlight")
-        self.btn_annot.setAccessibleName("Toggle annotation")
-        chrome.decorate(self.btn_annot, "highlighter", size=18)
-        self.btn_annot.clicked.connect(self.annotate_toggled.emit)
-        pl.addWidget(self.btn_annot)
+        self._pill_rule()
 
         # "Projector shows": slides, a live surface, or both side by side.
-        self.btn_source = QToolButton(self.pill)
-        self.btn_source.setToolTip("Students see: what is on the projector (Ctrl+Alt+P for the next view)")
-        self.btn_source.setAccessibleName(L.STUDENTS_SEE)
+        self.btn_source = self._pill_button("monitor", L.STUDENTS_SEE, "")
         self.btn_source.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.btn_source.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.btn_source.setProperty("noArrow", "true")
         self.source_menu = QMenu(self.btn_source)
         self._source_group = QActionGroup(self.source_menu)
         self._source_group.setExclusive(True)
@@ -217,15 +187,29 @@ class StageModeWindow(QWidget):
             self._source_actions[key] = act
             act.triggered.connect(lambda _checked=False, k=key: self.source_chosen.emit(k))
         self.btn_source.setMenu(self.source_menu)
-        self.btn_source.setText(L.students_see(L.STUDENTS_SEE_CHOICES["slides"]))
-        pl.addWidget(self.btn_source)
+        self._say_source(L.students_see(L.STUDENTS_SEE_CHOICES["slides"]))
 
-        self.btn_exit = QPushButton("Exit", self.pill)
-        self.btn_exit.setToolTip("Close the projector (Esc)")
-        self.btn_exit.setObjectName("ghostButton")
-        chrome.decorate(self.btn_exit, "minimize")
+        # P1-6 (S-02): ink straight from the F11 pill.
+        self.btn_annot = self._pill_button("highlighter", "Toggle annotation", "Draw (Ctrl+Shift+M): 1 red, 2 green, 3 highlight")
+        self.btn_annot.setCheckable(True)
+        self.btn_annot.clicked.connect(self.annotate_toggled.emit)
+        self.btn_spot = self._pill_button("spotlight", "Toggle Spotlight", "Spotlight (Ctrl+Shift+L)")
+        self.btn_spot.clicked.connect(self.spotlight_toggled.emit)
+        self.btn_goto = self._pill_button("layout-grid", "Go to slide", "Go to slide (Alt+G)")
+        self.btn_goto.clicked.connect(self.goto_requested.emit)
+        self._pill_rule()
+
+        self.btn_timer = self._pill_button("timer", "Start or pause the timer", "Start or pause the timer")
+        self.btn_timer.clicked.connect(self.timer_requested.emit)
+        self.lbl_timer = QLabel("00:00", self.pill)
+        self.lbl_timer.setObjectName("rowTitle")
+        self.lbl_timer.setAccessibleName("Presenter timer")
+        motion.apply_tabular_digits(self.lbl_timer)
+        pl.addWidget(self.lbl_timer)
+        self._pill_rule()
+
+        self.btn_exit = self._pill_button("x", "Close the projector", "Close the projector (Esc)")
         self.btn_exit.clicked.connect(self.exit_requested.emit)
-        pl.addWidget(self.btn_exit)
 
         self.pill.adjustSize()
         self.pill.raise_()
@@ -235,8 +219,6 @@ class StageModeWindow(QWidget):
         self._pill_opacity = QGraphicsOpacityEffect(self.pill)
         self._pill_opacity.setOpacity(1.0)
         self.pill.setGraphicsEffect(self._pill_opacity)
-        from ui import motion
-
         self._pill_anim = QPropertyAnimation(self._pill_opacity, b"opacity", self)
         self._pill_anim.setEasingCurve(motion.ease_out())
         self._pill_anim.finished.connect(self._on_fade_finished)
@@ -272,6 +254,27 @@ class StageModeWindow(QWidget):
         self.output_view.text.installEventFilter(self)
         self.output_view.viz.installEventFilter(self)
 
+    def _pill_button(self, icon: str, name: str, tip: str) -> QToolButton:
+        b = QToolButton(self.pill)
+        b.setObjectName("floatingBarButton")
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        b.setAccessibleName(name)
+        b.setToolTip(tip)
+        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        chrome.bind_icon(b, icon, role="text", size=16)
+        self.pill.layout().addWidget(b)
+        return b
+
+    def _pill_rule(self) -> None:
+        line = chrome.divider(self.pill)
+        line.setFixedHeight(20)
+        self.pill.layout().addWidget(line)
+
+    def _say_source(self, text: str) -> None:
+        """The button shows only a picture; what students see now is its text and its tooltip."""
+        self.btn_source.setText(text)
+        self.btn_source.setToolTip(f"{text} (Ctrl+Alt+P for the next view)")
+
     # -- projector layout ---------------------------------------------------
 
     @property
@@ -285,7 +288,7 @@ class StageModeWindow(QWidget):
             act.setChecked(True)
         label = L.students_see(SOURCE_LABELS.get(layout.source, layout.source))
         # v2.1: say "following you" in words, not only by a different prefix.
-        self.btn_source.setText(label + (f" · {L.FOLLOWING_YOU.lower()}" if chosen == "follow" else ""))
+        self._say_source(label + (f" · {L.FOLLOWING_YOU.lower()}" if chosen == "follow" else ""))
         self._reposition_pill()
         if layout == self._layout:
             return
@@ -329,6 +332,7 @@ class StageModeWindow(QWidget):
         target = screen if screen is not None else _screen_for(screen_rect)
         self._wanted_screen = target
         self._place_on(target, screen_rect)
+        self.setFocus()  # not a button: Space on the projector means Next
         self._reposition_pill()
         self._wake_controls()
         self._emit_alignment()
@@ -396,7 +400,7 @@ class StageModeWindow(QWidget):
 
     def apply_state(self, state: PresentationViewState) -> None:
         self.canvas.apply_state(state)
-        self.lbl_slide.setText(f"Slide {state.slide_index} / {state.slide_count}")
+        self.lbl_slide.setText(f"{state.slide_index} of {state.slide_count}")
         self.lbl_timer.setText(format_clock(timer_display_seconds(state.timer)))
         self._reposition_pill()
         self._emit_alignment()
@@ -445,7 +449,7 @@ class StageModeWindow(QWidget):
     def _reposition_pill(self) -> None:
         self.pill.adjustSize()
         x = max(8, (self.width() - self.pill.width()) // 2)
-        y = max(8, self.height() - self.pill.height() - 18)
+        y = max(8, self.height() - self.pill.height() - 30)
         if self._live:
             top_left = self.mapToGlobal(self.rect().topLeft())
             self._pill_host.setGeometry(top_left.x() + x, top_left.y() + y, self.pill.width(), self.pill.height())
@@ -517,8 +521,6 @@ class StageModeWindow(QWidget):
     # -- pill visibility + fade (S-05) ---------------------------------------
 
     def _fade(self, target: float) -> None:
-        from ui import motion
-
         self._pill_anim.stop()
         dur = 0 if self.fade_ms <= 0 else min(
             int(self.fade_ms),

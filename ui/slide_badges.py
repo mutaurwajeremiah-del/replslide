@@ -7,20 +7,13 @@ from __future__ import annotations
 from typing import Optional, Sequence
 
 from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPixmap
-from PySide6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPainterPath, QPixmap
+from PySide6.QtWidgets import QApplication, QLabel, QListWidget, QListWidgetItem, QWidget
 
 from contracts.view_states import SlideSummary
 from ui import chrome
+from ui.widgets.controls import SearchField
+from ui.widgets.dialog_shell import DialogShell
 
 HIDDEN_TIP = "Hidden slide: the slideshow skips it, but you can still go to it."
 DIM_OPACITY = 0.38
@@ -91,42 +84,86 @@ def sorter_signature(slides: Sequence[SlideSummary]) -> tuple:
     return tuple((s.index, s.title, s.hidden, s.thumbnail_path) for s in slides)
 
 
-class GoToSlideDialog(QDialog):
-    """Type a number or part of a title; hidden slides are listed, dimmed, with the badge."""
+TILE = QSize(52, 30)
+GAP = 8  # after the tile, before the title
+
+
+def tile_icon(s: SlideSummary) -> QIcon:
+    """The slide's picture for a list row, or a white tile with its number when there is none."""
+    pic = QPixmap(s.thumbnail_path) if s.thumbnail_path else QPixmap()
+    out = QPixmap(QSize(TILE.width() + GAP, TILE.height()) * 2)
+    out.setDevicePixelRatio(2)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+    area = QRectF(0, 0, TILE.width(), TILE.height())
+    path = QPainterPath()
+    path.addRoundedRect(area, 3, 3)
+    p.setClipPath(path)
+    p.setOpacity(DIM_OPACITY if s.hidden else 1.0)
+    p.fillRect(area, Qt.GlobalColor.white)
+    if not pic.isNull():
+        size = pic.size().scaled(TILE, Qt.AspectRatioMode.KeepAspectRatio)
+        p.drawPixmap(QRectF((TILE.width() - size.width()) / 2, (TILE.height() - size.height()) / 2, size.width(), size.height()),
+                     pic, QRectF(pic.rect()))
+    else:
+        font = QFont(QApplication.font())
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.Medium)
+        p.setFont(font)
+        p.setPen(Qt.GlobalColor.black)
+        p.drawText(area, Qt.AlignmentFlag.AlignCenter, str(s.index))
+    p.end()
+    return QIcon(out)
+
+
+class GoToSlideDialog(DialogShell):
+    """Type a number or part of a title; hidden slides are listed, dimmed, and say so."""
 
     def __init__(self, slides: Sequence[SlideSummary], current: int, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Go to Slide")
-        self.resize(420, 460)
+        super().__init__("Go to slide", parent=parent)
+        self.setMinimumWidth(360)
+        self.resize(420, 394)
         self._slides = list(slides)
-        lay = QVBoxLayout(self)
-        self.filter = QLineEdit(self)
-        self.filter.setPlaceholderText("Slide number or title…")
+        self.body.setSpacing(14)
+        self.filter = SearchField(self)
+        self.filter.setPlaceholderText("Slide number or title")
         self.filter.setAccessibleName("Filter slides")
         self.filter.textChanged.connect(self._apply_filter)
-        lay.addWidget(self.filter)
+        self.body.addWidget(self.filter)
         self.list = QListWidget(self)
-        self.list.setIconSize(THUMB_SIZE)
+        self.list.setObjectName("cardList")
+        self.list.setIconSize(QSize(TILE.width() + GAP, TILE.height()))
+        self.list.setSpacing(1)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setAccessibleName("Slides")
-        self.list.itemActivated.connect(lambda _i: self.accept())
-        lay.addWidget(self.list, 1)
+        self.list.itemActivated.connect(lambda _i: self._go())
+        self.body.addWidget(self.list, 1)
         n_hidden = sum(1 for s in self._slides if s.hidden)
         self.lbl_hidden = QLabel(f"{n_hidden} hidden slide{'s' if n_hidden != 1 else ''}: the slideshow skips "
                                  f"{'them' if n_hidden != 1 else 'it'}." if n_hidden else "", self)
         self.lbl_hidden.setObjectName("captionLabel")
         self.lbl_hidden.setVisible(bool(n_hidden))
-        lay.addWidget(self.lbl_hidden)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        btns.button(QDialogButtonBox.StandardButton.Ok).setText("Go")
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        self.body.addWidget(self.lbl_hidden)
+        self.buttons.addStretch(1)
+        self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
+        self.btn_go = self.add_button("Go", "primaryButton")
+        self.btn_go.clicked.connect(self._go)
         for s in self._slides:
-            self.list.addItem(decorate_item(QListWidgetItem(), s, label_width=48))
+            item = decorate_item(QListWidgetItem(), s, label_width=80)
+            title = s.title or "Untitled slide"
+            item.setText((f"{s.index}. {title}" if s.thumbnail_path else title) + (" (hidden)" if s.hidden else ""))
+            item.setIcon(tile_icon(s))
+            item.setSizeHint(QSize(0, 46))
+            self.list.addItem(item)
         if 1 <= current <= self.list.count():
             self.list.setCurrentRow(current - 1)
         self.filter.installEventFilter(self)
         self.filter.setFocus()
+
+    def _go(self) -> None:
+        if self.selected_slide():
+            self.accept()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - arrows in the filter move the list
         from PySide6.QtCore import QEvent
@@ -153,6 +190,7 @@ class GoToSlideDialog(QDialog):
             first = exact
         if first is not None:
             self.list.setCurrentRow(first)
+        self.btn_go.setEnabled(first is not None)
 
     def selected_slide(self) -> int:
         item = self.list.currentItem()

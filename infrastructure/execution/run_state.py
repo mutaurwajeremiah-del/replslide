@@ -430,7 +430,7 @@ def describe_summary(
             )
         return (
             f"Stopped after {duration:g} s (timeout). "
-            "Change the limit in Settings → Run & Build."
+            "Change the limit in Settings > Run and build."
         )
 
     if summary.kind == RunEnd.STOPPED:

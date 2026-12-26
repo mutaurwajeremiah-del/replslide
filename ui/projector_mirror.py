@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from application.projector_layout import MIRROR_CODE, MIRROR_WHITEBOARD
 from ui.projector_code import ProjectorCodeView
+from ui.widgets.board_paper import BoardPaper
 
 # surface name -> widgets to stack top to bottom with their share of the height.
 SurfaceProvider = Callable[[str], Sequence[tuple]]
@@ -70,7 +71,7 @@ class ProjectorMirror(QWidget):
         if self._provider is None or not self._surface or not self.isVisible() or not self.code.isHidden():
             return
         self._frames = [
-            (widget.grab(), max(0.05, float(share)))
+            (widget.picture() if isinstance(widget, BoardPaper) else widget.grab(), max(0.05, float(share)))
             for widget, share in self._provider(self._surface)
             if widget is not None and widget.width() >= 2 and widget.height() >= 2
         ]

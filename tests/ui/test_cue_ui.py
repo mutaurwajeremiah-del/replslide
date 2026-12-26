@@ -142,11 +142,11 @@ def test_add_cue_captures_editor_selection_and_list_dialog_edits(sample) -> None
     assert [c.label for c in ctrl.cues.cues] == ["Show the loop"]
 
     dlg = CueListDialog(win, win.cue_ui)
-    assert dlg.table.rowCount() == 1
-    assert dlg.table.item(0, 2).text() == "OK"
-    dlg.table.selectRow(0)
+    assert dlg.list.count() == 1
+    assert dlg.list.itemWidget(dlg.list.item(0)).chip.text() == "Ready"
+    dlg.list.setCurrentRow(0)
     dlg._delete()
-    assert dlg.table.rowCount() == 0 and ctrl.cues.cues == ()
+    assert dlg.list.count() == 0 and ctrl.cues.cues == ()
     dlg.combo_mode.setCurrentIndex(dlg.combo_mode.findData("off"))
     assert ctrl.settings.get("cues.mode") == "off"
     dlg.close()

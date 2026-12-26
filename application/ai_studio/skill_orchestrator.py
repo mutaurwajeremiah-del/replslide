@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from domain.ai_studio.models import StudioSettings
+from domain.ai_studio.models import StudioSettings, tidy_words
 from domain.ai_studio.skill_manifest import SKILL_STAGES
 
 PIPELINE_STEPS: Tuple[Tuple[str, str], ...] = (
@@ -197,34 +197,96 @@ _STYLE_LABELS = {
 }
 
 
+def who_lines(settings: StudioSettings) -> Tuple[str, str]:
+    """What the class knows and how to teach them, with the teacher's own words where they wrote any."""
+    known = tidy_words(settings.level_note)
+    level = f"level: {settings.learner_band.value}" + (f"; in the teacher's words: {known}" if known else "")
+    return level, f"Teaching approach: {tidy_words(settings.approach_note) or settings.teaching_mode.value}"
+
+
 def preference_lines(settings: StudioSettings) -> List[str]:
     """The teacher's style choices, in words (sent with the request; also shown in the plan)."""
-    return [
-        f"Technical depth: {settings.technical_depth}",
-        f"Tone: {settings.tone.replace('_', ' ')}",
-        f"Interactivity: {settings.interactivity_level}",
-        f"Presentation style: {_STYLE_LABELS.get(settings.presentation_style, settings.presentation_style)}",
+    notes = " ".join(settings.class_notes.split())[:600]
+    return ([f"About this class, in the teacher's words: {notes}"] if notes else []) + [
+        f"Technical depth: {tidy_words(settings.depth_note) or settings.technical_depth}",
+        f"Tone: {tidy_words(settings.tone_note) or settings.tone.replace('_', ' ')}",
+        f"Interactivity: {tidy_words(settings.activity_note) or settings.interactivity_level}",
+        f"Presentation style: {tidy_words(settings.style_note) or _STYLE_LABELS.get(settings.presentation_style, settings.presentation_style)}",
         f"Slide design theme: {settings.design_theme}",
     ]
 
 
-def provider_brief(library, selection: SkillSelection) -> str:
-    """The skills block appended to the provider's system prompt ('' when no skill has a brief).
+BUILD_PREAMBLE = (
+    "Teaching and design skills active for this request. Follow their rules inside the JSON "
+    "you return; the reply must still be the single JSON object described above. Where a rule asks "
+    "for something that shape has no field for (timed blocks, an extension task, which objective "
+    "a question checks), say it in a slide's notes."
+)
+CHANGE_PREAMBLE = (
+    "Teaching and design skills of this lesson. Follow their rules in whatever you write or rewrite. "
+    "They are not a reason to change anything the teacher did not ask for."
+)
+ASSISTANT_PREAMBLE = "The teacher's teaching skills. Follow their rules in anything you write with these tools."
+_OWN_HEADING = "The teacher's own rules. Where one disagrees with a skill above, follow the teacher's:"
 
+#: A small model follows a few rules far better than many, and reads them slowly.
+LOCAL_BRIEF_CHARS = 2000
+_MATTERS_MOST = (
+    "replslide.master-teacher",
+    "replslide.active-learning-designer",
+    "replslide.presentation-design",
+    "replslide.assessment-designer",
+    "replslide.concept-explainer",
+    "replslide.technical-lesson-designer",
+    "replslide.pptx-visual-qa",
+)
+
+
+def provider_brief(
+    library, selection: SkillSelection, *, preamble: str = BUILD_PREAMBLE, budget: Optional[int] = None
+) -> str:
+    """The skills block appended to a system prompt ('' when no skill has a brief).
+
+    The teacher's own and edited skills come last and win. With a ``budget`` (characters) the
+    teacher's are all kept and the built-in ones fill what is left, the most useful first.
     Deterministic for a given selection and skill files, so the consent box shows exactly what
     is later sent.
     """
-    parts: List[str] = []
+    built_in: List[Tuple[str, str]] = []
+    own: List[str] = []
     for a in selection.active:
         pkg = library.get(a.skill_id)
-        if pkg is not None and pkg.brief:
-            parts.append(f"[{pkg.name}] {pkg.brief}")
+        if pkg is None or not pkg.brief:
+            continue
+        line = f"[{pkg.name}] {pkg.brief}"
+        if pkg.origin == "bundled":
+            built_in.append((pkg.id, line))
+        else:
+            own.append(line)
+    if budget is not None:
+        room = budget - sum(len(line) for line in own)
+        rank = {sid: i for i, sid in enumerate(_MATTERS_MOST)}
+        kept = set()
+        for sid, line in sorted(built_in, key=lambda item: rank.get(item[0], len(rank))):
+            if len(line) <= room:
+                kept.add(sid)
+                room -= len(line)
+        built_in = [item for item in built_in if item[0] in kept]
+    parts = [line for _sid, line in built_in]
+    if own:
+        parts += [_OWN_HEADING, *own]
     if not parts:
         return ""
-    return (
-        "\n\nTeaching and design skills active for this request. Follow their rules inside the JSON "
-        "you return; the reply must still be the single JSON object described above.\n" + "\n".join(parts)
-    )
+    return "\n\n" + preamble + "\n" + "\n".join(parts)
+
+
+def extended_selection(library, base: SkillSelection, instruction: str) -> SkillSelection:
+    """``base`` plus the skills the words of ``instruction`` call for; switched-off ones left out."""
+    found = {a.skill_id: a for a in base.active}
+    for extra in select_skills(library, "", (), instruction).active:
+        found.setdefault(extra.skill_id, extra)
+    active = [found[p.id] for p in library.packages() if p.id in found and library.is_enabled(p.id)]
+    return SkillSelection(active=active, skipped=list(base.skipped))
 
 
 def selection_for(library, intent: str, modules: Iterable[str], prompt: str, stored: Optional[dict] = None) -> SkillSelection:

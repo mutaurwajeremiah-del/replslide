@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from ui.labels import shell as shell_labels
 
 # Items that are not commands but window actions with an existing single handler.
-SPECIAL_TRASH_FILE = "special.trash_active_file"  # the existing "Move Active File to Recycle Bin"
+SPECIAL_TRASH_FILE = "special.trash_active_file"  # the existing "Move this file to the Recycle Bin"
 SPECIAL_THEME = "special.theme_toggle"  # mirrors the status-bar theme button (same handler)
 SPECIAL_RECENTS = "special.recent_projects"  # the five most recent projects under Open ▸
 
@@ -66,24 +66,30 @@ def _i(cid: str, label: str = "", icon: str = "", size: str = "small", **kw) -> 
     return RibbonItem(cid, label, icon, size, **kw)
 
 
+LAYOUT_VIEWS = (
+    _i("view.restore_split", "Split", "columns", "large", checkable=True),
+    _i("view.max_workbench", "Code only", "panel-left", "large", checkable=True),
+    _i("view.max_stage", "Slides only", "panel-right", "large", checkable=True),
+)
+
 LAYOUT_PRESETS = (
-    _i("view.layout_presentation_focus", "Presentation focus"),
-    _i("view.layout_balanced", "Balanced"),
-    _i("view.layout_slide_heavy", "Slide heavy"),
-    _i("view.layout_live_coding", "Live coding"),
-    _i("view.layout_chalk_talk", "Chalk talk"),
+    _i("view.layout_presentation_focus", "Bigger slides"),
+    _i("view.layout_balanced", "Half and half"),
+    _i("view.layout_slide_heavy", "Biggest slides"),
+    _i("view.layout_live_coding", "Bigger code"),
+    _i("view.layout_chalk_talk", "Board and slides"),
 )
 
 PROJECTOR_SHOWS = (
     _i("projector.show_follow", "Follow me"),
     _i("projector.show_slides", "Slides"),
     _i("projector.show_code", "Code"),
-    _i("projector.show_code_output", "Code + Output"),
+    _i("projector.show_code_output", "Code and output"),
     _i("projector.show_output", "Output"),
     _i("projector.show_whiteboard", "Whiteboard"),
-    _i("projector.show_image", "Image"),
-    _i("projector.show_slides_code", "Slides + Code"),
-    _i("projector.show_slides_whiteboard", "Slides + Whiteboard"),
+    _i("projector.show_image", "Picture"),
+    _i("projector.show_slides_code", "Slides and code"),
+    _i("projector.show_slides_whiteboard", "Slides and whiteboard"),
 )
 
 # -- Tabs (Build File §3.0: Home · Code · Insert · Slide Show · Classroom · Tools) -------
@@ -96,27 +102,25 @@ HOME_TAB = RibbonTab(
             _i("edit.undo", "Undo", "undo", "large"),
             _i("edit.redo", "Redo", "redo", "large"),
         ), priority=1),
-        RibbonGroup("workbench", "Workbench", (
+        RibbonGroup("workbench", "Work in", (
             _i("bench.mode_code", "Code", "code", "large", checkable=True),
             _i("bench.mode_notes", "Notes", "notebook", "large", checkable=True),
             _i("bench.mode_board", "Whiteboard", "pen-tool", "large", checkable=True),
             _i("bench.mode_image", "Image", "image", "large", checkable=True),
         ), priority=3),
         RibbonGroup("layout", "Layout", (
-            _i("view.restore_split", "Split", "columns", "large", checkable=True),
-            _i("view.max_workbench", "Lab only", "panel-left", "large", checkable=True),
-            _i("view.max_stage", "Stage only", "panel-right", "large", checkable=True),
+            *LAYOUT_VIEWS,
             RibbonItem("", "Custom", "layout-grid", "large", children=LAYOUT_PRESETS),
         ), priority=2),
         RibbonGroup("students_see", shell_labels.STUDENTS_SEE_LABEL, (
             RibbonItem("", shell_labels.STUDENTS_SEE_LABEL, "monitor", "large", children=PROJECTOR_SHOWS),
         ), priority=2),
         RibbonGroup("ink", "Ink", (
-            _i("annot.toggle", "Annotate", "highlighter", "large", checkable=True),
+            _i("annot.toggle", "Draw", "highlighter", "large", checkable=True),
             _i("annot.spotlight_toggle", "Spotlight", "spotlight", "large", checkable=True),
         ), priority=1),
         # Contextual groups (shown at the right end of Home while their mode is on).
-        RibbonGroup("ctx_annotation", "Annotation", (
+        RibbonGroup("ctx_annotation", "Drawing", (
             _i("annot.tool_red", "Red", "pen-tool"),
             _i("annot.tool_green", "Green", "pen-tool"),
             _i("annot.tool_highlight", "Highlight", "highlighter"),
@@ -148,24 +152,24 @@ CODE_TAB = RibbonTab(
     (
         RibbonGroup("find", "Find", (
             _i("edit.find", "Find", "search", "large"),
-            _i("edit.find_in_project", "In project", "search"),
+            _i("edit.find_in_project", "In all files", "search"),
             _i("edit.replace", "Replace", "edit"),
             _i("edit.goto_line", "Go to line", "corner-down-right"),
-            _i("file.quick_open", "Quick Open", "folder-open"),
+            _i("file.quick_open", "Open by name", "folder-open"),
         ), priority=3),
         RibbonGroup("assist", "Code assist", (
             _i("edit.suggest", "Suggest", "sparkles"),
             _i("edit.dismiss", "Dismiss", "x"),
             _i("edit.lsp_complete", "Complete", "list"),
-            _i("edit.tab_moves_focus", "Tab moves focus", "keyboard", checkable=True),
+            _i("edit.tab_moves_focus", "Tab moves on", "keyboard", checkable=True),
             _i("edit.toggle_comment", "Comment", "message-square"),
-            _i("edit.pace_along", "Pace-Along", "timer"),
+            _i("edit.pace_along", "Type next line", "timer"),
         ), priority=3),
         RibbonGroup("panels", "Panels", (
-            _i("view.toggle_explorer", "Explorer", "folder-open", checkable=True),
-            _i("view.search_view", "Search view", "search"),
+            _i("view.toggle_explorer", "Files", "folder-open", checkable=True),
+            _i("view.search_view", "Search files", "search"),
             _i("view.toggle_bottom_panel", "Bottom panel", "panel-bottom", checkable=True),
-            _i("view.code_focus", "Code focus", "maximize", checkable=True),
+            _i("view.code_focus", "Code full screen", "maximize", checkable=True),
         ), priority=2),
         RibbonGroup("zoom", "Zoom", (
             _i("view.zoom_in", "Zoom in", "zoom-in"),
@@ -173,14 +177,14 @@ CODE_TAB = RibbonTab(
             _i("view.zoom_reset", "Reset", "rotate-ccw"),
             _i("view.word_wrap", "Word wrap", "text-wrap", checkable=True),
             _i("editor.next_problem", "Next problem", "alert-triangle"),
-            _i("editor.prev_problem", "Prev problem", "chevron-up"),
+            _i("editor.prev_problem", "Previous problem", "chevron-up"),
         ), priority=2),
         RibbonGroup("tabs", "Tabs and focus", (
             _i("tabs.next", "Next tab", "chevron-right"),
             _i("tabs.prev", "Previous tab", "chevron-left"),
             _i("tabs.close", "Close tab", "x"),
-            _i("focus.next_zone", "Next zone", "chevrons-right"),
-            _i("focus.prev_zone", "Previous zone", "arrow-left"),
+            _i("focus.next_zone", "Next part", "chevrons-right"),
+            _i("focus.prev_zone", "Previous part", "arrow-left"),
         ), priority=1),
         RibbonGroup("theme", "Theme", (
             _i(SPECIAL_THEME, "Theme", "moon", "large"),
@@ -194,14 +198,14 @@ INSERT_TAB = RibbonTab(
     (
         RibbonGroup("equations", "Equations", (
             _i("edit.insert_equation", "Equation", "sigma", "large"),
-            _i("edit.math_ink", "Math ink", "pen-tool", "large"),
-            _i("edit.formula_from_image", "From image", "scan"),
+            _i("edit.math_ink", "Math Ink", "pen-tool", "large"),
+            _i("edit.formula_from_image", "From a picture", "scan"),
             _i("notes.equation_history", "History", "history"),
         ), priority=3),
         RibbonGroup("content", "Content", (
-            _i("notes.add_slide_section", "Slide section", "file-plus", "large"),
-            _i("file.import_image", "Image", "image", "large"),
-            _i("file.attach_reference", "Reference code", "paperclip"),
+            _i("notes.add_slide_section", "Slide heading", "file-plus", "large"),
+            _i("file.import_image", "Picture", "image", "large"),
+            _i("file.attach_reference", "Finished code", "paperclip"),
         ), priority=2),
     ),
 )
@@ -212,10 +216,10 @@ SLIDE_SHOW_TAB = RibbonTab(
     (
         RibbonGroup("start", "Start", (
             _i("present.start", "From start", "presentation", "large"),
-            _i("present.start_current", "From current", "play", "large"),
+            _i("present.start_current", "From this slide", "play", "large"),
         ), priority=3),
         RibbonGroup("navigate", "Navigate", (
-            _i("present.prev", "Previous", "chevron-left"),
+            _i("present.prev", "Back", "chevron-left"),
             _i("present.next", "Next", "chevron-right"),
             _i("present.first", "First", "chevron-up"),
             _i("present.last", "Last", "chevron-down"),
@@ -237,18 +241,18 @@ SLIDE_SHOW_TAB = RibbonTab(
             _i("cue.list", "List", "list"),
         ), priority=2),
         RibbonGroup("projector", "Projector", (
-            _i("view.stage_mode", "Stage mode", "monitor", "large"),
+            _i("view.stage_mode", "Projector window", "monitor", "large"),
             _i("view.projector_preset", "Classroom sizing", "presentation", checkable=True),
             _i("view.presenter_view", "Presenter view", "layers"),
             _i("projector.next_source", "Next view", "refresh"),
             _i("projector.code_larger", "Larger code", "zoom-in"),
             _i("projector.code_smaller", "Smaller code", "zoom-out"),
             _i("view.speaker_notes", "Speaker notes", "sticky-note", checkable=True),
-            _i("view.slide_sorter", "Slide sorter", "layout-grid"),
+            _i("view.slide_sorter", "All slides", "layout-grid"),
         ), priority=2),
         RibbonGroup("session", "Session", (
             _i("session.record", "Record", "circle"),
-            _i("session.add_chapter", "Chapter", "bookmark"),
+            _i("session.add_chapter", "Mark moment", "bookmark"),
             _i("session.replay", "Replay", "history"),
         ), priority=1),
     ),
@@ -265,13 +269,13 @@ CLASSROOM_TAB = RibbonTab(
         ), priority=3),
         RibbonGroup("interactive", "Interactive", (
             _i("share.poll", "Poll", "bar-chart", "large"),
-            _i("share.predict", "Pause & Predict", "timer", "large"),  # v2x-claude: A11 (3.1.13)
+            _i("share.predict", "Pause and predict", "timer", "large"),  # v2x-claude: A11 (3.1.13)
             _i("share.quiz", "Quiz", "help-circle", "large"),
-            _i("share.submissions", "Student code", "file-code", "large"),
+            _i("share.submissions", "Student work", "file-code", "large"),
         ), priority=3),
-        RibbonGroup("remote", "Remote", (
-            _i("share.remote", "Remote", "mouse-pointer"),
-            _i("share.remote_revoke", "Revoke", "lock"),
+        RibbonGroup("remote", "Phone", (
+            _i("share.remote", "Use a phone", "smartphone"),
+            _i("share.remote_revoke", "Disconnect", "x-circle"),
         ), priority=1),
     ),
 )
@@ -295,10 +299,10 @@ TOOLS_TAB = RibbonTab(
             _i("tools.language_services", "Language services", "server"),
         ), priority=2),
         RibbonGroup("readiness", "Readiness", (
-            _i("tools.machine_readiness", "Machine Readiness", "shield-check", "large"),
-            _i("tools.preflight", "Preflight", "list-checks"),
+            _i("tools.machine_readiness", "Machine readiness", "shield-check", "large"),
+            _i("tools.preflight", "Rehearsal", "list-checks"),
         ), priority=2),
-        RibbonGroup("addins", "Add-ins", (
+        RibbonGroup("addins", "Extras", (
             _i("tools.extensions", "Extensions", "puzzle", "large"),
         ), priority=1),
     ),
@@ -328,20 +332,20 @@ FILE_MENU: tuple[MenuEntry, ...] = (
         MenuEntry(SPECIAL_RECENTS, "Recent projects"),
     )),
     MenuEntry("file.save", "Save", "save"),
-    MenuEntry("file.save_all", "Save All", "save"),
+    MenuEntry("file.save_all", "Save all", "save"),
     SEP,
     MenuEntry("", "Attach", "paperclip", children=(
-        MenuEntry("file.attach_presentation", "Presentation…", "presentation"),
-        MenuEntry("file.attach_reference", "Reference…", "book-open"),
+        MenuEntry("file.attach_presentation", "Slides…", "presentation"),
+        MenuEntry("file.attach_reference", "Finished code…", "book-open"),
     )),
-    MenuEntry("file.import_image", "Import Image…", "image"),
+    MenuEntry("file.import_image", "Add a picture…", "image"),
     MenuEntry("", "Export", "download", children=(
         MenuEntry("file.export_project", "Project…", "download"),
-        MenuEntry("file.export_lesson", "Student Lesson Pack…", "book-open"),
+        MenuEntry("file.export_lesson", "Lesson pack…", "book-open"),
     )),
-    MenuEntry("file.close_project", "Close Project", "x"),
+    MenuEntry("file.close_project", "Close project", "x"),
     SEP,
-    MenuEntry(SPECIAL_TRASH_FILE, "Move Active File to Recycle Bin", "trash", danger=True),
+    MenuEntry(SPECIAL_TRASH_FILE, "Move this file to the Recycle Bin", "trash", danger=True),
     SEP,
     MenuEntry("file.settings", "Settings…", "settings"),
     MenuEntry("file.quit", "Quit", "x-circle"),
@@ -350,58 +354,58 @@ FILE_MENU: tuple[MenuEntry, ...] = (
 RUN_MENU: tuple[MenuEntry, ...] = (
     MenuEntry(
         "run.run",
-        "Run",
+        "Run program",
         "play",
-        description="Compile (if needed) and execute the active program.",
+        description="Run the file you are working on.",
     ),
     MenuEntry(
         "run.build",
-        "Build",
+        "Build program",
         "hammer",
-        description="Compile without running to check for errors.",
+        description="Check for mistakes without running.",
     ),
     MenuEntry(
         "run.stop",
-        "Stop",
+        "Stop program",
         "square-filled",
-        description="Stop the running program and all of its child processes.",
+        description="Stop the program and anything it started.",
     ),
     SEP,
     MenuEntry(
         "run.trace",
-        "Trace with Execution Lens",
+        "Run line by line",
         "eye",
-        description="Run step-by-step and record variable changes in Execution Lens.",
+        description="See every variable as it changes, in Execution Lens.",
     ),
     MenuEntry(
         "run.toggle_breakpoint",
-        "Toggle Breakpoint",
+        "Pause at this line",
         "circle",
-        description="Make Continue stop at this line.",
+        description="Running line by line stops here first.",
     ),
     MenuEntry(
         "run.clear_console",
-        "Clear Console",
+        "Clear the terminal",
         "x",
-        description="Clear visible Terminal output while keeping run history.",
+        description="Empty the screen. Earlier runs are kept.",
     ),
     SEP,
     MenuEntry(
         "run.select_toolchain",
-        "Select Compiler/Interpreter…",
+        "Compiler and Python…",
         "cpu",
-        description="Pick the C/C++ compiler or Python interpreter for this project.",
+        description="Choose what runs this lesson's code.",
     ),
 )
 
 HELP_MENU: tuple[MenuEntry, ...] = (
     MenuEntry("help.help", "Help", "help-circle"),
-    MenuEntry("view.keyboard_shortcuts", "Keyboard Shortcuts…", "keyboard"),
+    MenuEntry("view.keyboard_shortcuts", "Keyboard shortcuts…", "keyboard"),
     MenuEntry("view.notifications", "Notifications", "info"),
-    MenuEntry("help.focus_tip", "Focus tip", "info"),
+    MenuEntry("help.focus_tip", "Silence notifications", "info"),
     SEP,
-    MenuEntry("help.restore_samples", "Restore sample projects", "refresh"),
-    MenuEntry("tools.diagnostic_report", "Diagnostic report…", "info"),
+    MenuEntry("help.restore_samples", "Restore the sample lessons", "refresh"),
+    MenuEntry("tools.diagnostic_report", "Copy the problem report", "info"),
     SEP,
     MenuEntry("help.check_updates", "Check for updates…", "refresh"),
     MenuEntry("help.about", "About ReplSlide", "info"),

@@ -55,13 +55,13 @@ def test_starting_share_projects_the_join_slide_not_a_laptop_dialog(shared) -> N
     QApplication.processEvents()
     st = w.controller.share.view_state()
     assert ui.join_visible and shown == []
-    assert ui.join.lbl_url.text() == st.url and st.pin[:3] in ui.join.lbl_pin.text()
+    assert ui.join.lbl_url.text() in st.url and ui.join.lbl_url.accessibleName() == st.url and st.pin[:3] in ui.join.lbl_pin.text()
     assert ui.join.qr is not None
     rect, follow = ui._join_target()
     assert ui.join.geometry() == rect and follow is None  # projector closed: its screen
     assert ui.indicator.btn_join.text() == "Hide Join Slide"
     pv = w.presenter.view
-    assert not pv.btn_join.isHidden() and pv.btn_join.text() == "Hide Join Slide"
+    assert not pv.btn_join.isHidden() and pv.btn_join.isChecked()
 
 
 def test_hide_and_show_from_the_laptop_keep_sharing(shared) -> None:
@@ -70,7 +70,7 @@ def test_hide_and_show_from_the_laptop_keep_sharing(shared) -> None:
     ui.indicator.btn_join.click()
     assert not ui.join_visible and w.controller.share.active
     assert ui.indicator.btn_join.text() == "Show Join Slide"
-    assert w.presenter.view.btn_join.text() == "Show Join Slide"
+    assert not w.presenter.view.btn_join.isChecked()
     w.execute_command("share.join_slide")  # Ctrl+Alt+J
     assert ui.join_visible
     w.presenter.view.btn_join.click()  # the Presenter View button
@@ -106,7 +106,7 @@ def test_stopping_share_removes_it_and_toggle_needs_a_share(shared) -> None:
     assert not ui.join_visible and w.presenter.view.btn_join.isHidden()
     toasts = []
     w.toast.show_toast = lambda m, *a, **k: toasts.append(m)
-    assert ui.toggle_join_slide() is False and "Start Classroom Share" in toasts[-1]
+    assert ui.toggle_join_slide() is False and "Share with the class" in toasts[-1]
 
 
 def test_it_covers_and_follows_the_open_projector(shared) -> None:

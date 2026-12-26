@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from application.ai_studio.builders import build_complexity_study_spec, build_lesson_package_options
-from application.ai_studio.consent import ConsentToken
+from application.ai_studio.consent import ConsentToken, shown_before_sending
 from application.ai_studio.provider_status import PROVIDER_DISPLAY_NAMES, ProviderStatusSummary
 from application.ai_studio.service import API_KEY_NAMES, AIStudioService
 from domain.ai_studio.models import (
@@ -277,7 +277,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.btn_setup_guide.clicked.connect(lambda: self._run_onboarding())
         bl.addWidget(self.btn_setup_guide)
         self.btn_skills = QPushButton("Skills…", self.banner)
-        self.btn_skills.setToolTip("Skill Studio: which teaching and design skills AI Studio uses, and how")
+        self.btn_skills.setToolTip("Skills: which teaching and design skills AI Studio uses, and how")
         self.btn_skills.clicked.connect(self.open_skill_studio)
         bl.addWidget(self.btn_skills)
         root.addWidget(self.banner)
@@ -404,7 +404,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         form.addRow("If it fails, try:", self.cmb_fallback)
 
         self.ed_model = QLineEdit(self._settings.model_id, w)
-        self.ed_model.setPlaceholderText("Optional model name, e.g. gemini-2.5-flash (empty = provider default). Not your key.")
+        self.ed_model.setPlaceholderText("Optional model name, e.g. gemini-3.8-flash (empty = provider default). Not your key.")
         form.addRow("Model ID:", self.ed_model)
 
         self.chk_external = QCheckBox("Allow sending prompt/context to external provider (prompts before sending)", w)
@@ -545,7 +545,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         self.txt_package.setReadOnly(True)
         lay.addWidget(self.txt_package, 1)
         row = QHBoxLayout()
-        self.btn_open_packager = QPushButton("Open Student Lesson Packager…", w)
+        self.btn_open_packager = QPushButton("Make a lesson pack…", w)
         self.btn_open_packager.clicked.connect(self._open_packager)
         self.btn_export_spec = QPushButton("Export DeckSpec JSON…", w)
         self.btn_export_spec.clicked.connect(self._export_deckspec)
@@ -559,6 +559,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
     def _collect_request(self) -> StudioRequest:
         settings = StudioSettings(
             audience=self.ed_audience.text().strip() or "First-year university students",
+            class_notes=self._settings.class_notes,
             learner_band=LearnerBand(self.cmb_band.currentData()),
             teaching_mode=TeachingMode(self.cmb_mode.currentData()),
             duration_min=int(self.spn_duration.value()),
@@ -757,12 +758,17 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Confirm External AI Transmission")
+        files = ", ".join(manifest.file_names)
+        about_files = (
+            f"Text from these attached files can be sent: {files}. The files themselves are not."
+            if files else "No files are sent."
+        )
         box.setText(
             f"{manifest.summary}\n\nDestination: {manifest.destination_host}\n"
             f"Categories: {', '.join(manifest.data_categories)}\n"
-            "No files are sent. Use Show Details to read the exact message.\nProceed?"
+            f"{about_files}\nUse Show Details to read the exact message.\nProceed?"
         )
-        box.setDetailedText(manifest.preview or "(nothing beyond the categories listed)")
+        box.setDetailedText(shown_before_sending(manifest))
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.setDefaultButton(QMessageBox.StandardButton.No)
         return box
@@ -934,7 +940,7 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
             return
         try:
             self._on_start_poll(lp.polls[0])
-            self.lbl_status.setText("Started poll on Classroom Share.")
+            self.lbl_status.setText("The poll is open on students' phones.")
         except Exception as exc:
             self.lbl_status.setText(f"Poll error: {exc}")
 

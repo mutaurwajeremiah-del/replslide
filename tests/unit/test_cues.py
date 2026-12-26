@@ -81,7 +81,7 @@ def test_broken_reasons() -> None:
     ok = dict(file_exists=lambda p: p == "src/main.c", checkpoint_exists=lambda c: c == "cp1")
     assert broken_reason(_cue(), **ok) is None
     assert "missing" in broken_reason(_cue(file="src/gone.c"), **ok)
-    assert broken_reason(_cue(kind=CueKind.RESTORE_CHECKPOINT, checkpoint_id="x"), **ok) == "checkpoint was deleted"
+    assert broken_reason(_cue(kind=CueKind.RESTORE_CHECKPOINT, checkpoint_id="x"), **ok) == "the checkpoint was deleted"
     assert "unknown mode" in broken_reason(_cue(kind=CueKind.WORKBENCH_MODE, mode="chalk"), **ok)
     assert "unknown tab" in broken_reason(_cue(kind=CueKind.BOTTOM_TAB, tab="debug"), **ok)
     assert "only 3 slides" in broken_reason(_cue(slide=9), slide_count=3, **ok)

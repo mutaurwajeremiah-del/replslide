@@ -6,11 +6,13 @@ right muted / accent / disabled colour without per-widget theme code.
 """
 from __future__ import annotations
 
+import html
 import weakref
 from typing import Iterable, Optional, Sequence
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtGui import Qt as QtText
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -27,14 +29,22 @@ from theme.icons import IconProvider
 
 # role -> (normal colour key, checked colour key, hover colour key)
 _ROLES: dict[str, tuple[str, str, str]] = {
-    "muted": ("text-muted", "accent", "text"),
-    "text": ("text", "accent", "text"),
+    "muted": ("text-muted", "text", "text"),
+    "text": ("text", "text", "text"),
     "accent": ("accent", "accent", "accent-hover"),
     "on-accent": ("on-accent", "on-accent", "on-accent"),
     "success": ("success", "success", "success"),
     "error": ("error", "error", "error"),
     "warning": ("warning", "warning", "warning"),
     "live": ("live", "live", "live"),
+    # File kinds in the Files panel, the same whether the row is chosen or not.
+    "file-c": ("ed-keyword", "ed-keyword", "ed-keyword"),
+    "file-python": ("warning", "warning", "warning"),
+    "file-java": ("ed-control", "ed-control", "ed-control"),
+    "file-js": ("ed-function", "ed-function", "ed-function"),
+    "file-slides": ("error", "error", "error"),
+    "file-notes": ("success", "success", "success"),
+    "file-picture": ("live", "live", "live"),
 }
 
 _BOUND: "weakref.WeakKeyDictionary[QAbstractButton, tuple[str, str, int]]" = weakref.WeakKeyDictionary()
@@ -64,6 +74,7 @@ def _make_icon(provider: IconProvider, name: str, role: str, colors: dict[str, s
         icon.addPixmap(draw(c_on, dpr), QIcon.Mode.Normal, QIcon.State.On)
         icon.addPixmap(draw(c_hover, dpr), QIcon.Mode.Active, QIcon.State.Off)
         icon.addPixmap(draw(c_on, dpr), QIcon.Mode.Active, QIcon.State.On)
+        icon.addPixmap(draw(c_on, dpr), QIcon.Mode.Selected, QIcon.State.Off)  # else Qt tints it with the accent
         icon.addPixmap(draw(c_dis, dpr), QIcon.Mode.Disabled, QIcon.State.Off)
         icon.addPixmap(draw(c_dis, dpr), QIcon.Mode.Disabled, QIcon.State.On)
     _ICON_CACHE[cache_key] = icon
@@ -238,12 +249,12 @@ def decorate(button: QAbstractButton, icon: str, *, role: str = "muted", size: i
     return button
 
 
-def segmented(parent: QWidget, buttons: Sequence[QAbstractButton], *, spacing: int = 2) -> QFrame:
+def segmented(parent: QWidget, buttons: Sequence[QAbstractButton], *, spacing: int = 0) -> QFrame:
     """Wrap buttons into a pill-shaped segmented control frame."""
     frame = QFrame(parent)
     frame.setObjectName("segmented")
     lay = QHBoxLayout(frame)
-    lay.setContentsMargins(2, 2, 2, 2)
+    lay.setContentsMargins(3, 3, 3, 3)
     lay.setSpacing(spacing)
     for b in buttons:
         b.setParent(frame)
@@ -259,6 +270,11 @@ def divider(parent: QWidget) -> QFrame:
     return line
 
 
+def plain_tip(text: str) -> str:
+    """Words for a tooltip, letter by letter: Qt would read a name such as "<img ...>" as a page."""
+    return f"<qt>{html.escape(text)}</qt>" if QtText.mightBeRichText(text) else text
+
+
 def chip(parent: QWidget, text: str, kind: str = "chip") -> QLabel:
     """Small rounded status pill. kind: chip | chipAccent | chipSuccess | chipWarning | chipError | chipLive."""
     lbl = QLabel(text, parent)
@@ -268,11 +284,16 @@ def chip(parent: QWidget, text: str, kind: str = "chip") -> QLabel:
     return lbl
 
 
+def set_object_name(w: QWidget, name: str) -> None:
+    """Give a widget another style from the stylesheet, at once."""
+    if w.objectName() != name:
+        w.setObjectName(name)
+        w.style().unpolish(w)
+        w.style().polish(w)
+
+
 def set_chip_kind(lbl: QLabel, kind: str) -> None:
-    if lbl.objectName() != kind:
-        lbl.setObjectName(kind)
-        lbl.style().unpolish(lbl)
-        lbl.style().polish(lbl)
+    set_object_name(lbl, kind)
 
 
 def repolish(widgets: Iterable[QWidget]) -> None:
@@ -284,24 +305,18 @@ def repolish(widgets: Iterable[QWidget]) -> None:
 class PaneHeader(QFrame):
     """36 px "SECTION / Title" header strip used above the workbench and stage."""
 
-    def __init__(self, section: str, title: str = "", parent: Optional[QWidget] = None) -> None:
+    def __init__(self, title: str = "", parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("paneHeader")
-        self.setFixedHeight(36)
+        self.setFixedHeight(48)
         self.row = QHBoxLayout(self)
-        self.row.setContentsMargins(12, 0, 6, 0)
-        self.row.setSpacing(8)
-        self.lbl_section = QLabel(section.upper(), self)
-        self.lbl_section.setObjectName("crumbSection")
-        self.lbl_sep = QLabel("/", self)
-        self.lbl_sep.setObjectName("crumbSep")
+        self.row.setContentsMargins(16, 0, 10, 0)
+        self.row.setSpacing(10)
         self.lbl_title = QLabel(title, self)
         self.lbl_title.setObjectName("crumbTitle")
         self.lbl_title.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         self.lbl_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lbl_title.setMinimumWidth(40)
-        self.row.addWidget(self.lbl_section)
-        self.row.addWidget(self.lbl_sep)
         self.row.addWidget(self.lbl_title, 1000)
         self.row.addStretch(1)  # room the title does not need, so what follows it stays beside it
         self._full_title = title

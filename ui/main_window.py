@@ -8,6 +8,7 @@ import shiboken6
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -29,7 +30,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QSplitter,
     QStackedWidget,
     QTextEdit,
     QToolButton,
@@ -51,6 +51,7 @@ from application.projector_layout import (
     normalize_source,
     resolve_layout,
 )
+from application.teaching_scenes import load_scenes
 from application.workspace_controller import APP_VERSION, WorkspaceController
 from contracts.commands import COMMAND_BY_ID, COMMAND_TABLE
 from contracts.enums import (
@@ -85,7 +86,7 @@ from contracts.view_states import (
     ProjectViewState,
     RunViewState,
 )
-from domain.annotations import SpotlightConfig
+from domain.annotations import SpotlightConfig, saved_spotlight_feather
 from domain.presentation_state import NavSnapshot, status_bar_text
 from theme.icons import IconProvider
 from theme.palette import ThemeManager, pick_font
@@ -101,6 +102,8 @@ from domain.layout_presets import preset as layout_preset, split_sizes
 from ui.layout_presets import WorkspaceProfileCoordinator, WorkspaceProfilePicker, build_layout_preset_button  # v2x-neon:
 from ui.code_focus import CodeFocus
 from ui.complexity_hint import ComplexityHints
+from application import ribbon_map as rm
+import ui.labels.shell as shell_labels
 from ui.labels.workflow import (
     STATUS_NO_PROBLEMS,
     problem_summary_counts,
@@ -127,7 +130,7 @@ from ui.dialogs import (
     SettingsDialog,
     ToastBanner,
 )
-from ui.display_manager import DisplayManager
+from ui.display_manager import DisplayManager, battery_saver_on
 from ui import chrome
 from ui.home_view import HomeView
 from ui.overlays.annotation_overlay import AnnotationOverlay
@@ -135,6 +138,9 @@ from ui.overlays.stage_overlay_window import StageOverlayWindow, set_window_topm
 from ui.live_show_host import EmbedTarget
 from ui.studio_art import apply_windows_titlebar_theme
 from ui.panes.bottom_panel import BottomPanel
+from ui.widgets.show_bar import ShowBar
+from ui.widgets.glow import BACKDROP, ONE_CORNER, SlideLight, glow_allowed, install_backdrop, install_panel
+from ui.widgets.panel_splitter import GAP, PanelSplitter
 from ui.widgets.viz_view import VisualizerView
 from ui.panes.stage_pane import StagePane
 from ui.panes.workbench_pane import WorkbenchPane
@@ -234,6 +240,9 @@ def qt_event_to_chord(event: QKeyEvent) -> Optional[KeyChord]:
         return None
 
 
+_SHORTCUT_KEYS = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier
+
+
 def _reserve_button_label_widths(buttons) -> None:
     """Give dialog buttons their label width plus 16 px of padding per side."""
     for button in buttons:
@@ -288,6 +297,8 @@ class MainWindow(QMainWindow):
         self._projector_active = False
         self._projector_theme = "light"
         self._saved_h_sizes: Optional[list[int]] = None
+        self._held_view: Optional[tuple[FocusZone, WorkbenchMode]] = None  # what Follow me keeps showing
+        self._blank_over = False  # "Blank" covers a view that is not the slides; that view comes back after it
         self._focus_zone = FocusZone.WORKBENCH
         self._actions: dict[str, QAction] = {}
         self._find_in_project_dlg: Optional[FindInProjectDialog] = None
@@ -319,6 +330,8 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.set_key_router(self._handle_routed_keypress)
         self.stage_mode_window.next_requested.connect(lambda: self.execute_command("present.next"))
         self.stage_mode_window.prev_requested.connect(lambda: self.execute_command("present.prev"))
+        self.stage_mode_window.goto_requested.connect(lambda: self.execute_command("present.goto"))
+        self.stage_mode_window.timer_requested.connect(lambda: self.execute_command("present.timer_toggle"))
         self.stage_mode_window.spotlight_toggled.connect(
             lambda: self.execute_command("annot.spotlight_toggle")
         )
@@ -494,6 +507,10 @@ class MainWindow(QMainWindow):
     # -- Shell Construction -----------------------------------------------
 
     def _build_central_shell(self) -> None:
+        self.slide_light = SlideLight(self)
+        self._samples_root: Optional[Path] = None  # another place for the samples than Documents
+        self._present_when_ready: Optional[Path] = None  # Home's Present, waiting for the slides
+        self.backdrop = install_backdrop(self, self.slide_light, lights=ONE_CORNER)  # starts on Home
         container = QWidget(self)
         cl = QVBoxLayout(container)
         cl.setContentsMargins(0, 0, 0, 0)
@@ -512,9 +529,24 @@ class MainWindow(QMainWindow):
 
         if self.controller.safe_mode:
             self.lbl_top_banner.setText(
-                "Safe Mode active — PowerPoint COM automation and classroom extensions are disabled for this session."
+                "Safe mode: PowerPoint and extensions stay off until you start the app normally."
             )
             self.top_mode_banner.show()
+
+        # The bar of a running show, over every page while the laptop shows the app or the code.
+        self.show_bar_row = QWidget(container)
+        sbl = QVBoxLayout(self.show_bar_row)
+        sbl.setContentsMargins(16, 4, 16, 4)
+        self.show_bar = ShowBar(self.show_bar_row, scenes=load_scenes())
+        install_panel(self.show_bar, self.slide_light, radius=24)
+        sbl.addWidget(self.show_bar)
+        self.show_bar_row.hide()
+        cl.addWidget(self.show_bar_row)
+        self.show_bar.my_screen_chosen.connect(lambda mode: self.presenter.set_mode(mode))
+        self.show_bar.view_chosen.connect(lambda key: self.presenter.choose_view(key))
+        self.show_bar.scene_requested.connect(lambda sid: self.presenter.apply_scene(sid))
+        self.show_bar.command_requested.connect(self.execute_command)
+        self.show_bar.end_show_requested.connect(lambda: self._end_show_from_presenter())
 
         self.pages = QStackedWidget(container)
         self.home_view = HomeView(self.tokens, self.icons, self.pages)
@@ -541,10 +573,9 @@ class MainWindow(QMainWindow):
         self.project_banner.hide()
         wpl.addWidget(self.project_banner)
 
-        self.v_splitter = QSplitter(Qt.Orientation.Vertical, self.workspace_page)
-        self.v_splitter.setChildrenCollapsible(False)
-        self.v_splitter.setHandleWidth(3)
-        self.h_splitter = QSplitter(Qt.Orientation.Horizontal, self.v_splitter)
+        self.v_splitter = PanelSplitter(Qt.Orientation.Vertical, self.workspace_page)
+        self.h_splitter = PanelSplitter(Qt.Orientation.Horizontal, self.v_splitter)
+        self.h_splitter.setChildrenCollapsible(True)  # Lab only and Stage only fold the other side
 
         self.workbench = WorkbenchPane(
             self.tokens,
@@ -569,11 +600,7 @@ class MainWindow(QMainWindow):
         )
         self.h_splitter.addWidget(self.workbench)
         self.h_splitter.addWidget(self.stage)
-        self.h_splitter.setHandleWidth(3)
         self._build_command_bar(wpl)
-        self.workbench.maximize_toggled.connect(
-            lambda on: self.execute_command("view.max_workbench" if on else "view.restore_split")
-        )
         self.h_splitter.setStretchFactor(0, 5)
         self.h_splitter.setStretchFactor(1, 5)
 
@@ -591,7 +618,13 @@ class MainWindow(QMainWindow):
         self.v_splitter.setStretchFactor(1, 0)
         self._apply_startup_bottom_panel_state()
 
-        wpl.addWidget(self.v_splitter, 1)
+        panels = QHBoxLayout()
+        panels.setContentsMargins(GAP, 2, GAP, 2)
+        panels.addWidget(self.v_splitter)
+        wpl.addLayout(panels, 1)
+        radius = self.tokens.radius("panel")
+        for panel in (self.workbench.explorer_sidebar, self.workbench.code_panel, self.stage, self.bottom_panel):
+            install_panel(panel, self.slide_light, radius=radius)
         self.pages.addWidget(self.workspace_page)
 
         # Page 2: Full-window AI Studio workspace (Slice G, spec 2.10)
@@ -616,6 +649,7 @@ class MainWindow(QMainWindow):
             privacy_banner_dismissed=bool(self.controller.settings.get("ai_studio.privacy_banner_dismissed")),
             on_dismiss_privacy_banner=lambda: self.controller.settings.set("ai_studio.privacy_banner_dismissed", True),
             on_open_skills=lambda: self._open_skill_studio(),
+            light=self.slide_light,
             parent=self.pages,
         )
         self.ai_studio_page.back_requested.connect(self._leave_ai_studio_page)
@@ -658,14 +692,9 @@ class MainWindow(QMainWindow):
         # Interactive, so Lane B's disabled placeholder slot would only show a second, dead button.
         rc.classroom_pause_predict_slot.hide()
         rc.pages["classroom"].invalidate_fit_cache()
-        # The workbench's mode switcher and Build/Run/Annotate cluster now live in the ribbon as
-        # command buttons. The old widgets stay alive (hidden) because they hold pane state.
-        switcher, cluster = self.workbench.detach_commands()
-        self._legacy_command_holder = QWidget(self.workspace_page)
-        holder_l = QHBoxLayout(self._legacy_command_holder)
-        holder_l.addWidget(switcher)
-        holder_l.addWidget(cluster)
-        self._legacy_command_holder.hide()
+        # The workbench's Build/Run/Annotate cluster lives in the ribbon as command buttons. The
+        # old widgets stay alive (hidden) because they hold pane state.
+        self.workbench.action_cluster.hide()
 
         def first(cid: str):
             return rc.pages["home"].groups["layout"].buttons[
@@ -681,39 +710,51 @@ class MainWindow(QMainWindow):
         self.btn_present = rc.command_row.btn_present
         self.btn_present.clicked.connect(self.stage._on_start_or_end_clicked)
         self.command_row = rc.command_row
-        # v2x-luna: add the small, non-blocking readiness chip beside Present.
-        from ui.widgets.ready_to_present import ReadyToPresentChip
-
-        self.ready_to_present_chip = ReadyToPresentChip(
-            self.command_row,
-            controller=self.controller,
-        )
-        command_layout = self.command_row.layout()
-        command_layout.insertWidget(
-            command_layout.indexOf(self.btn_present),
-            self.ready_to_present_chip,
-            0,
-            Qt.AlignmentFlag.AlignVCenter,
-        )
         self.command_bar = rc  # code focus hides the whole chrome (P2-16)
-        self.workspace_picker = WorkspaceProfilePicker(rc.utility_row)  # v2x-neon:
-        rc.mount_utility_left(self.workspace_picker)  # v2x-neon:
+        self.workspace_picker = WorkspaceProfilePicker(self)  # its menu is "Set up for" in the layout menu
+        self.workspace_picker.hide()
         self.workspace_profile_coordinator = WorkspaceProfileCoordinator(self, self.workspace_picker)  # v2x-neon:
-        self._refresh_shell_chips()  # v2x-neon:
+        self.layout_menu = QMenu(self.command_row.btn_layout)
+        self.layout_menu.aboutToShow.connect(self._fill_layout_menu)
+        self.command_row.btn_layout.setMenu(self.layout_menu)
         page_layout.insertWidget(0, rc)
+
+    def _fill_layout_menu(self) -> None:
+        """The three views, the ready-made splits, and the "Set up for" arrangements."""
+        menu, checks = self.layout_menu, self._ribbon_checked_state()
+        menu.clear()
+        for group in (rm.LAYOUT_VIEWS, rm.LAYOUT_PRESETS):
+            for item in group:
+                act = menu.addAction(item.label)
+                act.setCheckable(item.command_id in checks)
+                act.setChecked(bool(checks.get(item.command_id)))
+                act.triggered.connect(lambda _c=False, cid=item.command_id: self.execute_command(cid))
+            menu.addSeparator()
+        menu.addMenu(self.workspace_picker.menu).setText(shell_labels.WORKSPACE_PICKER_LABEL.rstrip(":"))
 
     def _refresh_shell_chips(self) -> None:  # v2x-neon:
         from ui.widgets.ribbon import format_projector_chip, format_toolchain_chip  # v2x-neon:
-        if not hasattr(self, "ribbon_chrome"):  # v2x-neon:
-            return  # v2x-neon:
+        if not hasattr(self, "lbl_projector_status"):
+            return
         active_path = getattr(self, "_caption_active", "") or ""  # v2x-neon:
         if hasattr(self.controller, "environment_view"):  # v2x-neon:
             env = self.controller.environment_view()  # v2x-neon:
             tc_text, tc_ok = format_toolchain_chip(env, active_path)  # v2x-neon:
-            self.ribbon_chrome.set_toolchain_chip(tc_text, tc_ok, self._toolchain_status_full_text())  # v2x-neon:
+            self.btn_toolchain.setText(tc_text.split(" · ")[0])
+            self._set_status_warning(self.btn_toolchain, not tc_ok)
         if hasattr(self, "display_manager"):  # v2x-neon:
             proj_text, proj_conn = format_projector_chip(self.display_manager.descriptors())  # v2x-neon:
-            self.ribbon_chrome.set_projector_chip(proj_text, proj_conn)  # v2x-neon:
+            self.lbl_projector_status.setText(shell_labels.PROJECTOR_LABEL if proj_conn else proj_text)
+            self.lbl_projector_status.setToolTip(proj_text)
+            self._set_status_warning(self.lbl_projector_status, not proj_conn)
+            self.lbl_projector_status.setProperty("good", proj_conn)
+            chrome.repolish((self.lbl_projector_status,))
+
+    @staticmethod
+    def _set_status_warning(w: QWidget, on: bool) -> None:
+        if bool(w.property("warning")) != on:
+            w.setProperty("warning", on)
+            chrome.repolish((w,))
 
     def _host_contextual_tools(self) -> None:
         from ui.widgets.ribbon import regrid_strip
@@ -996,7 +1037,13 @@ class MainWindow(QMainWindow):
         ):
             self.controller.settings.set("appearance.bottom_panel_state", key)
 
+    def _sync_status_timer(self) -> None:
+        """The slide controls show the slide number and time; the status bar does while they are hidden."""
+        for w in (self.lbl_status_timer, self.lbl_slide_status):
+            w.setVisible(self.stage.isHidden())
+
     def _sync_layout_buttons(self) -> None:
+        self._sync_status_timer()
         self.stage.set_maximised(self.workbench.isHidden() and not self.stage.isHidden())  # P3-29
         if not hasattr(self, "btn_layout_split"):
             return
@@ -1004,9 +1051,6 @@ class MainWindow(QMainWindow):
         for btn in self.ribbon_chrome.all_buttons():
             if btn.command_id in ("view.restore_split", "view.max_workbench", "view.max_stage"):
                 btn.apply_state(enabled=btn.isEnabled(), reason=btn._reason, checked=checks[btn.command_id])
-        self.workbench.btn_maximize.blockSignals(True)
-        self.workbench.btn_maximize.setChecked(self.stage.isHidden())
-        self.workbench.btn_maximize.blockSignals(False)
 
     def _build_menus(self) -> None:
         """One QAction per command (state + trigger), with no visible menu bar (spec 2.4).
@@ -1031,9 +1075,9 @@ class MainWindow(QMainWindow):
             act.triggered.connect(lambda _checked=False, cid=spec.id: self.execute_command(cid))
             self._actions[spec.id] = act
 
-        # The existing "Move Active File to Recycle Bin" action (File dropdown, danger section).
+        # The existing "Move this file to the Recycle Bin" action (File dropdown, danger section).
         if not hasattr(self, "_act_trash_file"):
-            self._act_trash_file = QAction("Move Active File to Recycle Bin", self)
+            self._act_trash_file = QAction("Move this file to the Recycle Bin", self)
             self._act_trash_file.triggered.connect(self._move_active_file_to_trash)
         if hasattr(self, "ribbon_chrome"):
             self.ribbon_chrome.set_shortcuts(self._command_shortcuts())
@@ -1041,12 +1085,13 @@ class MainWindow(QMainWindow):
     def _build_status_bar(self) -> None:
         sb = self.statusBar()
         sb.setObjectName("mainStatusBar")
-        sb.setFixedHeight(24)
-        sb.setSizeGripEnabled(True)
+        sb.setFixedHeight(28)
+        sb.setSizeGripEnabled(False)  # the window's own edges resize it
 
         self.btn_home_nav = QToolButton(sb)
-        self.btn_home_nav.setText("Home")
         chrome.decorate(self.btn_home_nav, "home", size=14)
+        self.btn_home_nav.setObjectName("statusIcon")
+        self.btn_home_nav.setToolTip("Home")
         self.btn_home_nav.setAccessibleName("Switch between Home and Workspace")
         self.btn_home_nav.clicked.connect(self._toggle_home_page)
         sb.addWidget(self.btn_home_nav)
@@ -1060,44 +1105,40 @@ class MainWindow(QMainWindow):
         self.btn_problems = ShakeableToolButton(sb)
         # v2x-luna: use the shared plain-language status label.
         self.btn_problems.setText(STATUS_NO_PROBLEMS)
-        chrome.decorate(self.btn_problems, "alert-triangle", size=13)
         self.btn_problems.setAccessibleName("Problems summary")
         # v2x-luna: expose the full count breakdown.
         self.btn_problems.setToolTip(problem_summary_tooltip(0, 0, 0, 0))
         self.btn_problems.clicked.connect(self._open_problems_panel)
         sb.addWidget(self.btn_problems)
 
-        self.lbl_caret = QLabel("Ln 1, Col 1", sb)
+        self.lbl_caret = QLabel("Line 1, column 1", sb)
         self.lbl_caret.setAccessibleName("Cursor line and column")
-        self.lbl_caret.setToolTip("Click to Go to Line (Ctrl+G)")
+        self.lbl_caret.setToolTip("Click to go to a line (Ctrl+G)")
         self.lbl_caret.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_caret.mousePressEvent = lambda _e: self.execute_command("edit.goto_line")  # type: ignore[method-assign]
         sb.addPermanentWidget(self.lbl_caret)
-
-        self.lbl_encoding = QLabel("UTF-8", sb)
-        sb.addPermanentWidget(self.lbl_encoding)
-
-        self.btn_toolchain = QToolButton(sb)
-        self.btn_toolchain.setText("Toolchain: probing…")
-        chrome.decorate(self.btn_toolchain, "terminal", size=14)
-        self.btn_toolchain.setAccessibleName("Active compiler or interpreter")
-        self.btn_toolchain.clicked.connect(lambda: self.execute_command("run.select_toolchain"))
-        sb.addPermanentWidget(self.btn_toolchain)
 
         # Expected Big O of the file in front, read from the code on save.
         self.complexity_hints = ComplexityHints(self, sb, notify=lambda text: self.toast.show_toast(text))
         sb.addPermanentWidget(self.complexity_hints.button)
 
-        # While presenting on a second screen from the whole app or Code Focus: one click
-        # back to the Presenter View (Ctrl+Alt+V).
-        self.btn_presenter_back = QToolButton(sb)
-        self.btn_presenter_back.setText("Presenter View")
-        chrome.decorate(self.btn_presenter_back, "presentation", size=14)
-        self.btn_presenter_back.setAccessibleName("Back to the Presenter View")
-        self.btn_presenter_back.setToolTip("Back to the Presenter View (Ctrl+Alt+V)")
-        self.btn_presenter_back.clicked.connect(lambda: self.execute_command("view.presenter_view"))
-        self.btn_presenter_back.hide()
-        sb.addPermanentWidget(self.btn_presenter_back)
+        self.btn_toolchain = QToolButton(sb)
+        self.btn_toolchain.setText("Looking for a compiler…")
+        self.btn_toolchain.setAccessibleName("Active compiler or interpreter")
+        self.btn_toolchain.clicked.connect(lambda: self.execute_command("run.select_toolchain"))
+        sb.addPermanentWidget(self.btn_toolchain)
+
+        from ui.widgets.ready_to_present import ReadyToPresentChip
+
+        self.ready_to_present_chip = ReadyToPresentChip(sb, controller=self.controller)
+        self.ready_to_present_chip.can_present = lambda: self.btn_present.isEnabled()
+        self.ready_to_present_chip.present_requested.connect(lambda: self.btn_present.click())
+        sb.addPermanentWidget(self.ready_to_present_chip)
+
+        self.lbl_projector_status = QLabel(shell_labels.NO_PROJECTOR_LABEL, sb)
+        self.lbl_projector_status.setAccessibleName("Projector connection status")
+        self.lbl_projector_status.setToolTip("External display / projector status")
+        sb.addPermanentWidget(self.lbl_projector_status)
 
         self.lbl_slide_status = QLabel("No presentation", sb)
         self.lbl_slide_status.setAccessibleName("Slide status")
@@ -1118,7 +1159,6 @@ class MainWindow(QMainWindow):
 
         self.btn_theme_toggle = QToolButton(sb)
         self.btn_theme_toggle.setText("Theme")
-        chrome.decorate(self.btn_theme_toggle, "moon", size=14)
         self.btn_theme_toggle.setAccessibleName("Cycle Light and Dark theme")
         self.btn_theme_toggle.clicked.connect(self._cycle_theme)
         sb.addPermanentWidget(self.btn_theme_toggle)
@@ -1163,9 +1203,14 @@ class MainWindow(QMainWindow):
         self.home_view.template_requested.connect(self._open_new_project_from_template)
         self.home_view.reveal_requested.connect(self._reveal_project_folder)
         self.home_view.pin_toggled.connect(self._set_project_pinned)
-        self.home_view.new_collapsed_changed.connect(
-            lambda collapsed: self.controller.settings.set("general.welcome_new_collapsed", bool(collapsed))
+        self.home_view.menu_collapsed_changed.connect(
+            lambda collapsed: self.controller.settings.set("general.home_menu_collapsed", bool(collapsed))
         )
+        self.home_view.present_requested.connect(self._present_from_home)
+        self.home_view.new_course_requested.connect(lambda: self.execute_command("file.new_course"))
+        self.home_view.open_course_requested.connect(lambda: self.execute_command("file.open_course"))
+        self.home_view.shortcuts_requested.connect(lambda: self.execute_command("view.keyboard_shortcuts"))
+        self.home_view.cover_changed.connect(lambda: self._refresh_light())
         self.home_view.copy_report_requested.connect(lambda: self.execute_command("tools.diagnostic_report"))
 
         # Workbench signals
@@ -1308,11 +1353,11 @@ class MainWindow(QMainWindow):
         self.workbench.set_mode(WorkbenchMode.NOTES)
         st = self.controller.presentation.view_state()
         sources = {
-            "file": ("Open Picture…", self._pick_formula_picture),
-            "image": ("Image Mode Picture", lambda: QImage(str(self.workbench.current_image_path() or ""))
+            "file": ("Open picture", self._pick_formula_picture),
+            "image": ("Picture in the Image view", lambda: QImage(str(self.workbench.current_image_path() or ""))
                       if hasattr(self.workbench, "current_image_path") else QImage()),
             "paste": ("Paste", lambda: QApplication.clipboard().image()),
-            "slide": ("Current Slide Picture", lambda: QImage(st.current_still_path or "")),
+            "slide": ("This slide's picture", lambda: QImage(st.current_still_path or "")),
         }
         dlg = FormulaImportDialog(
             self.controller.formula_import, self, sources=sources,
@@ -1330,7 +1375,7 @@ class MainWindow(QMainWindow):
         return dlg
 
     def _pick_formula_picture(self) -> QImage:
-        path, _ = QFileDialog.getOpenFileName(self, "Formula Picture", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
+        path, _ = QFileDialog.getOpenFileName(self, "Open a picture of a formula", "", "Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.webp)")
         return QImage(path) if path else QImage()
 
     def insert_equation_text(self, text: str) -> None:
@@ -1733,7 +1778,6 @@ class MainWindow(QMainWindow):
     def _on_project_state(self, state: ProjectViewState) -> None:
         self.setWindowTitle(f"{state.name} — ReplSlide")
         self.ribbon_chrome.set_project_name(state.name)
-        self.workbench.set_project_name(state.name)
         self.pages.setCurrentIndex(1)
         if hasattr(self, "ai_studio_page"):
             self.ai_studio_page.set_output_dir(self.controller.projects.root)
@@ -1749,10 +1793,9 @@ class MainWindow(QMainWindow):
             self._split_initialised = True
             total = max(800, self.width() - 6)
             remembered = layout_preset(str(self.controller.settings.get("view.layout_preset") or ""))
-            left = int(total * (remembered.workbench_share if remembered else 0.48))
+            left = int(total * (remembered.workbench_share if remembered else 0.555))
             self.h_splitter.setSizes([left, total - left])
             self._apply_startup_bottom_panel_state()
-        self.btn_home_nav.setText("Home")
 
         save_labels = {
             SaveState.SAVED: "Saved",
@@ -1791,7 +1834,7 @@ class MainWindow(QMainWindow):
     def _on_editor_state(self, state: EditorViewState) -> None:
         self.workbench.apply_editor_state(state, self.controller.buffer_text)
         self.lens_glue.on_editor_state(state)
-        self.lbl_caret.setText(f"Ln {state.caret.line}, Col {state.caret.col}")
+        self.lbl_caret.setText(f"Line {state.caret.line}, column {state.caret.col}")
         self.complexity_hints.on_editor_state(state)
         if state.active_path != getattr(self, "_caption_active", None):
             self._caption_active = state.active_path
@@ -1813,6 +1856,12 @@ class MainWindow(QMainWindow):
 
     def _on_presentation_state(self, state: PresentationViewState) -> None:
         self.stage.apply_state(state)
+        self._refresh_light(state)
+        if self._present_when_ready is not None:
+            self._present_if_ready()
+        if self._blank_over and state.blank is BlankKind.NONE:  # lifted by the bar, a key or the clicker, or the show ended
+            self._blank_over = False
+            self._refresh_projector_layout()
         running = state.session_state is SessionState.RUNNING
         was_running = getattr(self, "_show_was_running", False)
         self._show_was_running = running
@@ -1845,25 +1894,6 @@ class MainWindow(QMainWindow):
         self.btn_present.setToolTip(
             "End the slide show (Esc)" if running else "Start slide show from the current slide (F5)"
         )
-        sb = self.statusBar()
-        pres_prop = "true" if running else "false"
-        if sb.property("presenting") != pres_prop:
-            sb.setProperty("presenting", pres_prop)
-            for w in (sb, *sb.findChildren(QLabel), *sb.findChildren(QToolButton)):
-                w.style().unpolish(w)
-                w.style().polish(w)
-                w.update()
-            icon_role = "on-accent" if running else "muted"
-            for btn in (
-                self.btn_home_nav,
-                self.btn_problems,
-                self.btn_toolchain,
-                self.complexity_hints.button,
-                self.btn_presenter_back,
-                self.btn_notifications,
-                self.btn_theme_toggle,
-            ):
-                chrome.set_icon_role(btn, icon_role)
         if self.stage_mode_window.isVisible():
             self.stage_mode_window.apply_state(state)
 
@@ -1892,6 +1922,7 @@ class MainWindow(QMainWindow):
             else "No presentation"
         )
         self.lbl_status_timer.setText(format_clock(state.timer.elapsed_s))
+        self._sync_status_timer()
 
         # Attach or detach external StageOverlayWindow over PowerPoint HWND when COM_LIVE RUNNING
         hwnd = self.controller.presentation.window_handle()
@@ -1915,6 +1946,8 @@ class MainWindow(QMainWindow):
         self._refresh_enablement()
 
     def _on_run_state(self, state: RunViewState) -> None:
+        if state.state is not RunState.IDLE:
+            self.bottom_panel.show()  # "Code only" hides it until a program has something to say
         running = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
         self.workbench.set_run_active(running)
         if hasattr(self, "ribbon_chrome"):
@@ -2039,14 +2072,6 @@ class MainWindow(QMainWindow):
 
     def _on_environment_state(self, env: EnvironmentViewState) -> None:
         self.home_view.set_environment(env)
-        parts: list[str] = []
-        if env.c_compiler.found:
-            cver = (env.c_compiler.version or "").split()
-            short = next((tok for tok in reversed(cver) if tok[:1].isdigit()), cver[0] if cver else "")
-            parts.append(f"{env.c_compiler.name.upper()} {short}".strip())
-        if env.python.found:
-            parts.append(f"Python {(env.python.version or '').split()[0] if env.python.version else ''}".strip())
-        self.btn_toolchain.setText(" · ".join(parts) if parts else "No toolchain")
         tip_lines = []
         if env.c_compiler.found:
             tip_lines.append(f"C/C++: {env.c_compiler.name} {env.c_compiler.version}")
@@ -2083,6 +2108,9 @@ class MainWindow(QMainWindow):
         etype = event.type()
         if etype != QEvent.Type.KeyPress and etype != QEvent.Type.MouseButtonPress:
             return False
+        if self._held_view is not None and isinstance(watched, QWidget):
+            if etype == QEvent.Type.MouseButtonPress or (event.text().strip() and not event.modifiers() & _SHORTCUT_KEYS):
+                self._follow_again(watched)
         if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_routed_keypress(event):
                 return True
@@ -2292,8 +2320,16 @@ class MainWindow(QMainWindow):
             proj_cfg = self.tokens.projector() if self._projector_active else {}
             if self._projector_active:
                 pref = getattr(self, "_projector_theme", "light")
-            self.theme_manager.apply(pref, touch=touch_ui, projector=self._projector_active)
+            self.theme_manager.apply(
+                pref, touch=touch_ui, projector=self._projector_active, accent=str(s.get("appearance.accent") or "blue")
+            )
+            self.slide_light.set_enabled(glow_allowed(
+                wanted=s.get("appearance.background_glow") is not False,
+                high_contrast=self.display_manager.high_contrast,
+                battery_saver=battery_saver_on(),
+            ))
             if hasattr(self, "ribbon_chrome"):
+                self.ribbon_chrome.command_row.set_touch(touch_ui)
                 r_layout = str(s.get("appearance.ribbon_layout") or "classic")
                 r_show = str(s.get("appearance.ribbon_show") or "auto")
                 if getattr(self, "_last_ribbon_display", None) != (r_layout, r_show):
@@ -2337,8 +2373,8 @@ class MainWindow(QMainWindow):
             # Apply Spotlight settings across all overlays
             spot_cfg = SpotlightConfig(
                 radius_pct=int(_num("annotation.spotlight_radius_pct", 14)),
-                dim_pct=int(_num("annotation.spotlight_dim_pct", 65)),
-                feather_px=int(_num("annotation.spotlight_feather_px", 28)),
+                dim_pct=int(_num("annotation.spotlight_dim_pct", 75)),
+                feather_px=saved_spotlight_feather(s.get("annotation.spotlight_feather_px")),
                 ring=bool(s.get("annotation.spotlight_ring")),
                 input_mode=SpotlightInputMode(
                     str(s.get("annotation.spotlight_input_mode") or "mouse_follow")
@@ -2390,6 +2426,7 @@ class MainWindow(QMainWindow):
         annot_colors = self.theme_manager.annotation_colors()
         spot_tokens = self.tokens.spotlight()
         chrome.retint_icons(self.icons, colors)
+        self.slide_light.set_colors(colors)
         if hasattr(self, "ribbon_chrome"):
             self.ribbon_chrome.invalidate_fit_cache()
         self.home_view.set_colors(colors)
@@ -2408,7 +2445,6 @@ class MainWindow(QMainWindow):
         self.external_stage_overlay.overlay.set_spotlight_tokens(spot_tokens)
         self.stage_mode_window.apply_theme(colors, annot_colors, spot_tokens)
         self.btn_theme_toggle.setText("Dark" if mode == "dark" else "Light")
-        chrome.set_icon_name(self.btn_theme_toggle, "moon" if mode == "dark" else "sun")
         self.btn_theme_toggle.setToolTip(f"Theme: {mode.capitalize()} — click to switch")
         self.stage._update_capability_banner(self.stage._state)
         apply_windows_titlebar_theme(self, mode == "dark")
@@ -2433,9 +2469,9 @@ class MainWindow(QMainWindow):
         # Resizing every widget takes a moment: say so first and show a busy cursor, so the
         # press never looks ignored.
         if self._projector_active:
-            self.toast.show_toast("Projector Preset ON — high-visibility classroom sizing enabled.")
+            self.toast.show_toast("Classroom sizing is on: larger text and buttons.")
         else:
-            self.toast.show_toast("Projector Preset OFF — restored personal workspace sizing.")
+            self.toast.show_toast("Classroom sizing is off.")
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
@@ -2656,7 +2692,21 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.mirror.code.set_size_pct(pct)
         self.toast.show_toast(f"Code on the projector: {pct}%")
 
+    def hold_projector_view(self) -> None:
+        """Changing My screen moves the focus and the Lab, but must not change what students see.
+        Follow me goes on from the lecturer's next click or typing."""
+        if self.stage_mode_window.isVisible() and self._held_view is None:
+            self._held_view = (self._focus_zone, self.workbench.mode)
+
+    def _follow_again(self, widget: QWidget) -> None:
+        if self.isAncestorOf(widget) and not self.show_bar_row.isAncestorOf(widget):
+            self._held_view = None
+            self._detect_focus_zone(widget)
+            self._refresh_projector_layout_if_open()
+
     def _set_projector_source(self, key: str) -> None:
+        self._held_view = None
+        self._blank_over = False
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
         # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
@@ -2682,12 +2732,23 @@ class MainWindow(QMainWindow):
             else:
                 self.polls_ui.start()
 
+    def blank_over_this_view(self) -> None:
+        """Only the slides can go blank, so they take the place of the chosen view until the blank is
+        lifted. The choice itself stays saved."""
+        self._held_view = None
+        self._blank_over = True
+        self._refresh_projector_layout()
+
+    def students_see_choice(self) -> str:
+        return "slides" if self._blank_over else normalize_source(self.controller.settings.get("display.projector_source"))
+
     def _refresh_projector_layout(self, *_args) -> None:
-        chosen = normalize_source(self.controller.settings.get("display.projector_source"))
+        chosen = self.students_see_choice()
+        zone, mode = self._held_view or (self._focus_zone, self.workbench.mode)
         layout = resolve_layout(
             chosen,
-            zone=self._focus_zone,
-            workbench_mode=self.workbench.mode,
+            zone=zone,
+            workbench_mode=mode,
             has_slides=bool(self.controller.presentation.view_state().deck_name),
         )
         self.stage_mode_window.set_projector_layout(layout, chosen)
@@ -2730,10 +2791,6 @@ class MainWindow(QMainWindow):
     def _refresh_projector_caption(self) -> None:
         if hasattr(self, "complexity_hints"):
             self.stage_mode_window.set_caption(self._projector_caption_html())
-
-    def _on_presenter_control_changed(self, dual: bool, mode: str) -> None:
-        """The Presenter View's Control menu: show the way back while it is out of sight."""
-        self.btn_presenter_back.setVisible(dual and mode != "slides")
 
     def _show_chart_on_projector(self, chart) -> None:
         """Complexity Studio: draw its graph full size on the projector (Output view)."""
@@ -2819,6 +2876,7 @@ class MainWindow(QMainWindow):
 
     def _exit_stage_mode(self) -> None:
         self._projector_for_show = False
+        self._held_view = None
         if self.stage_mode_window.isVisible():
             self._unpin_show()
             self.stage_mode_window.close()
@@ -2974,13 +3032,16 @@ class MainWindow(QMainWindow):
     # -- Project, File, & Dialog Operations -------------------------------
 
     def _refresh_home_data(self) -> None:
-        from application.samples_and_templates import is_sample_project_path
+        from application.samples_and_templates import is_sample_project_path, sample_entries
 
         entries = self.controller.recent_projects()
+        samples = sample_entries(self._samples_dir()) if self.controller.settings.get("general.samples_seeded") else []
         settings = self.controller.settings
         self.home_view.set_pinned([str(p) for p in (settings.get("general.pinned_projects") or ())])
         self.home_view.set_sample_paths([e.path for e in entries if not e.missing and is_sample_project_path(e.path)])
-        self.home_view.set_new_collapsed(bool(settings.get("general.welcome_new_collapsed")))
+        self.home_view.set_menu_collapsed(bool(settings.get("general.home_menu_collapsed")))
+        self.home_view.set_previews(self.controller.lesson_previews(samples))
+        self.home_view.set_sample_lessons(samples)
         self.home_view.set_recents(entries)
         self.home_view.set_environment(self.controller.environment_view())
         self.home_view.set_math_tools(self.controller.math_tools_view())
@@ -2988,19 +3049,28 @@ class MainWindow(QMainWindow):
     # -- v2.0 welcome screen actions ---------------------------------------
 
     def _samples_dir(self) -> Path:
-        return Path.home() / "Documents" / "ReplSlide Projects" / "Samples"
+        return self._samples_root or Path.home() / "Documents" / "ReplSlide Projects" / "Samples"
 
     def seed_sample_projects(self, samples_dir: Optional[Path] = None) -> list[Path]:
         """First run only: copy the 3 sample projects in. Never overwrites, never re-creates."""
         from application.samples_and_templates import seed_samples_once
 
+        self._samples_root = samples_dir or self._samples_root
         try:
-            created = seed_samples_once(self.controller, samples_dir or self._samples_dir())
+            created = seed_samples_once(self.controller, self._samples_dir())
         except (OSError, AppError) as exc:
             logging.getLogger(__name__).warning("Could not seed sample projects: %s", exc)
             return []
         self._refresh_home_data()
         return created
+
+    def _restore_one_sample(self, path: Path) -> None:
+        from application.samples_and_templates import restore_sample
+
+        try:
+            restore_sample(self.controller, path)
+        except (OSError, AppError) as exc:
+            logging.getLogger(__name__).warning("Could not make the sample again: %s", exc)
 
     def _restore_sample_projects(self) -> None:
         from application.samples_and_templates import restore_missing_samples
@@ -3008,13 +3078,13 @@ class MainWindow(QMainWindow):
         try:
             restored = restore_missing_samples(self.controller, self._samples_dir())
         except (OSError, AppError) as exc:
-            QMessageBox.warning(self, "Restore Sample Projects", f"The samples could not be restored: {exc}")
+            QMessageBox.warning(self, "Restore the sample lessons", f"The samples could not be restored: {exc}")
             return
         self._refresh_home_data()
         if restored:
             self.toast.show_toast(f"Restored {len(restored)} sample project(s). Your own projects were not touched.")
         else:
-            self.toast.show_toast("All 3 sample projects are already there. Nothing was changed.")
+            self.toast.show_toast("All 3 sample lessons are already there. Nothing was changed.")
 
     def _show_template_gallery(self) -> None:
         if self.controller.projects.root is not None and self.pages.currentIndex() != 0:
@@ -3047,20 +3117,17 @@ class MainWindow(QMainWindow):
         self._open_new_project_dialog(template_id=template_id)
 
     def _on_page_changed(self, index: int) -> None:
+        self.backdrop.set_lights(BACKDROP if index == 1 else ONE_CORNER)
+        self._refresh_light()
         on_home = index == 0
         on_workspace = index == 1
         # Spec 2.1 / 2.10: studio chrome status bar shows only in the Workspace (not Welcome or full-window AI Studio).
         self.menuBar().hide()
         self.statusBar().setVisible(on_workspace)
-        for w in (self.lbl_caret, self.lbl_encoding, self.lbl_slide_status, self.lbl_status_timer, self.btn_problems):
+        for w in (self.lbl_caret, self.btn_problems):
             w.setVisible(on_workspace)
+        self._sync_status_timer()
         has_project = self.controller.projects.root is not None
-        if on_home and has_project:
-            self.btn_home_nav.setText("Back to workspace")
-            chrome.set_icon_name(self.btn_home_nav, "chevron-left")
-        else:
-            self.btn_home_nav.setText("Home")
-            chrome.set_icon_name(self.btn_home_nav, "home")
         self.btn_home_nav.setEnabled(has_project or not on_home)
 
     def _toggle_home_page(self) -> None:
@@ -3105,7 +3172,7 @@ class MainWindow(QMainWindow):
                             self,
                             "Reference Not Attached",
                             f"The reference file '{dlg.reference_path}' could not be found, so it "
-                            "was not attached. Use File → Attach → Reference… to add it later.",
+                            "was not attached. Use File > Attach > Finished code to add it later.",
                         )
                 self._post_open_ui_sync(res.recovery)
         finally:
@@ -3156,7 +3223,7 @@ class MainWindow(QMainWindow):
             self._post_open_ui_sync(res.recovery)
         except AppError as exc:
             self.controller.record_error_code(exc.info.code)
-            QMessageBox.warning(self, "Cannot Open Project", exc.info.safe_message)
+            QMessageBox.warning(self, "This project can't be opened", exc.info.safe_message)
 
     def _open_sample_project(self) -> None:
         if not self._leave_current_project():
@@ -3165,13 +3232,15 @@ class MainWindow(QMainWindow):
             res = self.controller.create_or_open_sample_project()
         except AppError as exc:  # its project.pw.json was damaged (an edit, a OneDrive conflict)
             self.controller.record_error_code(exc.info.code)
-            QMessageBox.warning(self, "Cannot Open Project", exc.info.safe_message)
+            QMessageBox.warning(self, "This project can't be opened", exc.info.safe_message)
             return
         self._post_open_ui_sync(res.recovery)
         self.toast.show_toast("Loaded Sample Project: Sorting Algorithms Lesson.")
 
     def _open_recent_path(self, path_str: str) -> None:
         p = Path(path_str)
+        if not p.exists() and p.parent == self._samples_dir():
+            self._restore_one_sample(p)
         if not p.is_dir():
             resp = QMessageBox.question(
                 self,
@@ -3182,6 +3251,38 @@ class MainWindow(QMainWindow):
                 self._remove_recent_path(path_str)
             return
         self._open_project_folder(p)
+
+    def _present_from_home(self, path_str: str) -> None:
+        """Home's Present: open the lesson, then start the show from the slide it was left on."""
+        self._open_recent_path(path_str)
+        root = self.controller.projects.root
+        if self.pages.currentIndex() == 1 and root is not None and Path(path_str).resolve() == root.resolve():
+            self._wait_to_present(root)
+            self._present_if_ready()
+
+    def _wait_to_present(self, root: Optional[Path]) -> None:
+        self._present_when_ready = root
+        self._present_until = time.monotonic() + 60  # PowerPoint can be slow to start
+
+    def _present_if_ready(self) -> None:
+        state = self.controller.presentation.view_state()
+        if (self.controller.projects.root != self._present_when_ready  # another lesson was opened meanwhile
+                or state.session_state is SessionState.ERROR or time.monotonic() > self._present_until):
+            self._present_when_ready = None  # a show must never start by itself later on
+            return
+        if state.session_state is SessionState.READY and state.slide_count > 0:
+            self._present_when_ready = None
+            # After this event, so the lesson has gone back to its last slide first.
+            QTimer.singleShot(0, lambda: self.execute_command("present.start_current"))
+
+    def _refresh_light(self, state: Optional[PresentationViewState] = None) -> None:
+        """The soft light follows the slide on screen, or on Home the lesson shown large."""
+        if self.pages.currentIndex() == 0:
+            self.slide_light.set_slide(*self.home_view.cover_light())
+            return
+        state = state or self.controller.presentation.view_state()
+        shown = next((sl for sl in state.slides if sl.index == state.slide_index), None)
+        self.slide_light.set_slide((shown.thumbnail_path if shown else "") or "")
 
     def _remove_recent_path(self, path_str: str) -> None:
         self.controller.remove_recent_project(path_str)
@@ -3284,7 +3385,7 @@ class MainWindow(QMainWindow):
         if dest:
             count = self.controller.export_project_zip(Path(dest))
             root = self.controller.projects.root
-            left_out = " Student code was left out." if root is not None and (root / "submissions").is_dir() else ""
+            left_out = " Student work was left out." if root is not None and (root / "submissions").is_dir() else ""
             self.toast.show_toast(f"Exported {count} project files to {Path(dest).name}.{left_out}")
 
     def _import_project_archive(self) -> None:
@@ -3402,6 +3503,12 @@ class MainWindow(QMainWindow):
     def _on_settings_action(self, key: str) -> None:
         if key == "appearance.projector_preset":
             self._toggle_projector_preset()
+        elif key == "ai_studio.picture_keys":
+            from ui.dialogs.ai_studio_extras import PictureKeysDialog
+
+            dlg = PictureKeysDialog(self.controller.ai_studio, getattr(self, "_settings_dlg", None) or self)
+            dlg.exec()
+            dlg.deleteLater()
         elif key == "advanced.copy_diagnostic_report":
             self._open_diagnostic_report_dialog()
         elif key == "advanced.show_first_run_notices_again":
@@ -3650,7 +3757,7 @@ class MainWindow(QMainWindow):
         dlg = RecoveryDialog(candidates, self, diff_for=self.controller.recovery_diff_for)  # v2x-claude A14
         try:
             if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.choice in ("restore_all", "discard"):
-                restored = self.controller.recover_project(dlg.choice)
+                restored = self.controller.recover_project(dlg.choice, dlg.picked if candidates else None)
                 if dlg.choice == "restore_all":
                     # Reload active editor view if restored
                     self.workbench.apply_editor_state(
@@ -3658,11 +3765,9 @@ class MainWindow(QMainWindow):
                         self.controller.buffer_text,
                     )
                     if restored:
-                        self.toast.show_toast(f"Restored {len(restored)} file(s) from recovery journal.")
-                    else:
-                        self.toast.show_toast("Kept newer disk files untouched.")
+                        self.toast.show_toast(f"Restored {len(restored)} file{'' if len(restored) == 1 else 's'}.")
                 else:
-                    self.toast.show_toast("Discarded recovery snapshots.")
+                    self.toast.show_toast("Discarded the saved copies.")
         finally:
             dlg.deleteLater()
 
@@ -3865,10 +3970,14 @@ class MainWindow(QMainWindow):
     def _open_help_dialog(self) -> None:
         overrides = dict(self.controller.settings.get("keyboard.overrides") or {})
         dlg = HelpShortcutsDialog(overrides, self)
+        change: list[bool] = []
+        dlg.change_requested.connect(lambda: change.append(True))
         try:
             dlg.exec()
         finally:
             dlg.deleteLater()
+        if change:
+            self._open_shortcut_editor()
 
     def _reload_shortcuts_from_settings(self) -> None:  # v2x-neon:
         self._build_menus()  # v2x-neon:
@@ -3884,6 +3993,7 @@ class MainWindow(QMainWindow):
 
     def _open_about_dialog(self) -> None:
         dlg = AboutLicensesDialog(APP_VERSION, self._third_party_notices, self)
+        dlg.updates_requested.connect(lambda: self.execute_command("help.check_updates"))
         try:
             dlg.exec()
         finally:
@@ -3900,11 +4010,19 @@ class MainWindow(QMainWindow):
             marker.write_text("1", encoding="utf-8")
         except OSError:
             pass
+        self._show_welcome()
+
+    def _show_welcome(self) -> None:
+        from application.samples_and_templates import SAMPLE_PROJECTS
+
         dlg = FirstRunNoticeDialog(self.controller.environment_view(), self)
         try:
             dlg.exec()
+            sample = dlg.wants_sample
         finally:
             dlg.deleteLater()
+        if sample:
+            self._open_recent_path(str(self._samples_dir() / SAMPLE_PROJECTS[0].folder_name))
 
     # -- Tab, Checkpoint, Problem, & Stage Callbacks ----------------------
 
@@ -4012,7 +4130,10 @@ class MainWindow(QMainWindow):
         if st.slides:  # P3-30: list with titles and hidden-slide badges
             from ui.slide_badges import GoToSlideDialog
 
-            dlg = GoToSlideDialog(st.slides, st.slide_index, self)
+            smw = self.stage_mode_window
+            over = smw.isVisible() and smw.screen() is self.screen()  # one screen: the slide covers this window
+            dlg = GoToSlideDialog(st.slides, st.slide_index, smw if over else self)
+            dlg.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, over)
             try:
                 if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.selected_slide():
                     self.controller.presentation.goto_slide(dlg.selected_slide())
@@ -4021,7 +4142,7 @@ class MainWindow(QMainWindow):
             return
         n, ok = QInputDialog.getInt(
             self,
-            "Go to Slide",
+            "Go to slide",
             f"Slide number (1–{st.slide_count}):",
             max(1, st.slide_index),
             1,
@@ -4099,9 +4220,9 @@ class MainWindow(QMainWindow):
     def _on_tab_moves_focus_changed(self, on: bool) -> None:
         self.controller._tab_moves_focus = on
         self.toast.show_toast(
-            "Tab Moves Focus ON (Ctrl+M to return Tab to code editing)."
+            "Tab now moves between controls. Ctrl+M gives Tab back to the code."
             if on
-            else "Tab Moves Focus OFF — Tab inserts indentation / accepts suggestions."
+            else "Tab writes in the code again."
         )
         self._refresh_enablement()
 

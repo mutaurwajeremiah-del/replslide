@@ -5,12 +5,12 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QCursor, QIcon, QPainter
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMenu,
     QPushButton,
     QStackedWidget,
@@ -21,11 +21,62 @@ from PySide6.QtWidgets import (
 )
 
 from ui import chrome
+from ui.widgets.controls import SearchField
+from ui.widgets.shared_chrome import token_qcolor
 from ui.labels.workflow import (
     EXPLORER_FILTER_ACCESSIBLE_NAME,
     EXPLORER_FILTER_PLACEHOLDER,
     EXPLORER_RECENT_SECTION,
 )
+
+
+_ICONS: dict[str, tuple[str, str]] = {  # what a file is: its icon and colour
+    **dict.fromkeys((".c", ".h", ".cpp", ".cc", ".cxx", ".hpp"), ("file-code", "file-c")),
+    ".py": ("file-code", "file-python"),
+    ".java": ("file-code", "file-java"),
+    **dict.fromkeys((".js", ".mjs", ".cjs"), ("file-code", "file-js")),
+    **dict.fromkeys((".pptx", ".ppt", ".pdf"), ("presentation", "file-slides")),
+    **dict.fromkeys((".md", ".txt"), ("book-open", "file-notes")),
+    **dict.fromkeys((".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp"), ("image", "file-picture")),
+}
+
+
+def file_icon(path: str) -> QIcon:
+    name, role = _ICONS.get(Path(path).suffix.lower(), ("file-code", "muted"))
+    return chrome.icon(name, role=role, size=15)
+
+
+class _FileTree(QTreeWidget):
+    """The chosen row, and the one under the pointer, are one grey pill over the whole width."""
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("fileTree")
+        self.setIndentation(14)
+        self.setIconSize(QSize(15, 15))
+        self.setMouseTracking(True)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # names shorten instead
+
+    def drawRow(self, painter, option, index) -> None:  # noqa: N802
+        chosen = self.selectionModel().isSelected(index)
+        under = self.viewport().mapFromGlobal(QCursor.pos())
+        if chosen or (self.viewport().underMouse() and option.rect.contains(under)):
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(token_qcolor("surface-active" if chosen else "surface-hover", chrome.current_colors()))
+            pill = QRectF(option.rect).adjusted(0, 1, 0, -1)
+            painter.drawRoundedRect(pill, pill.height() / 2, pill.height() / 2)
+            painter.restore()
+        super().drawRow(painter, option, index)
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        super().mouseMoveEvent(event)
+        self.viewport().update()
+
+    def leaveEvent(self, event) -> None:  # noqa: N802
+        super().leaveEvent(event)
+        self.viewport().update()
 
 
 class ExplorerSidebar(QFrame):
@@ -36,7 +87,6 @@ class ExplorerSidebar(QFrame):
     new_file_requested = Signal()
     rename_file_requested = Signal(str)
     delete_file_requested = Signal(str)
-    close_requested = Signal()
     default_open_requested = Signal()  # a lesson with several source files was opened
 
     def __init__(
@@ -47,26 +97,29 @@ class ExplorerSidebar(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("explorerSidebar")
-        self.setAccessibleName("Project Explorer and Search sidebar")
+        self.setAccessibleName("Files and search")
         self._search_fn = search_fn
         self._active_path = ""
         self._file_paths: tuple[str, ...] = ()
         self._recent_paths: list[str] = []
         self._project_key: Optional[str] = None
         self._default_explorer_opened = False
+        self._icon_colors: dict[str, str] = {}
 
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 6, 6, 6)
-        lay.setSpacing(6)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
 
         # Header switcher: Explorer | Search + New File
         hdr = QHBoxLayout()
         hdr.setSpacing(4)
-        self.btn_tab_explorer = QPushButton("Explorer", self)
+        self.btn_tab_explorer = QPushButton("Files", self)
+        self.btn_tab_explorer.setObjectName("panelTab")
         self.btn_tab_explorer.setCheckable(True)
         self.btn_tab_explorer.setChecked(True)
         self.btn_tab_explorer.clicked.connect(lambda: self.show_view("explorer"))
         self.btn_tab_search = QPushButton("Search", self)
+        self.btn_tab_search.setObjectName("panelTab")
         self.btn_tab_search.setCheckable(True)
         self.btn_tab_search.clicked.connect(lambda: self.show_view("search"))
         self.btn_new = chrome.tool_button(self, icon="plus", tip="New File", size=14)
@@ -75,10 +128,6 @@ class ExplorerSidebar(QFrame):
         hdr.addWidget(self.btn_tab_search)
         hdr.addStretch(1)
         hdr.addWidget(self.btn_new)
-        self.btn_close = chrome.tool_button(self, icon="x", tip="Hide the file list (Ctrl+B)", size=14)
-        self.btn_close.setAccessibleName("Hide the file list")
-        self.btn_close.clicked.connect(self.close_requested.emit)
-        hdr.addWidget(self.btn_close)
         lay.addLayout(hdr)
         self._header = hdr
 
@@ -90,13 +139,13 @@ class ExplorerSidebar(QFrame):
         explorer_layout = QVBoxLayout(explorer_page)
         explorer_layout.setContentsMargins(0, 0, 0, 0)
         explorer_layout.setSpacing(6)
-        self.ed_filter = QLineEdit(explorer_page)
+        self.ed_filter = SearchField(explorer_page)
         self.ed_filter.setPlaceholderText(EXPLORER_FILTER_PLACEHOLDER)
         self.ed_filter.setAccessibleName(EXPLORER_FILTER_ACCESSIBLE_NAME)
         self.ed_filter.textChanged.connect(self._rebuild_tree)
         explorer_layout.addWidget(self.ed_filter)
 
-        self.tree = QTreeWidget(explorer_page)
+        self.tree = _FileTree(explorer_page)
         self.tree.setHeaderHidden(True)
         self.tree.setAccessibleName("Project files")
         self.tree.itemActivated.connect(self._on_tree_item)
@@ -111,7 +160,7 @@ class ExplorerSidebar(QFrame):
         sl = QVBoxLayout(search_page)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(6)
-        self.ed_search = QLineEdit(search_page)
+        self.ed_search = SearchField(search_page)
         self.ed_search.setPlaceholderText("Search across files…")
         self.ed_search.setAccessibleName("Search across project files")
         self._debounce = QTimer(self)
@@ -137,13 +186,21 @@ class ExplorerSidebar(QFrame):
     def event(self, event) -> bool:
         if event.type() in (QEvent.Type.Polish, QEvent.Type.StyleChange, QEvent.Type.FontChange):
             QTimer.singleShot(0, self, self._fit_header)
+            QTimer.singleShot(0, self, self._retint)
         return super().event(event)
 
     def _fit_header(self) -> None:
         """Never narrower than its own buttons, whatever the font."""
         for b in (self.btn_tab_explorer, self.btn_tab_search):
             b.setMinimumWidth(b.sizeHint().width())
-        self.setMinimumWidth(max(180, self._header.minimumSize().width() + 12))
+        self.setMinimumWidth(max(180, self._header.minimumSize().width() + 16))
+
+    def _retint(self) -> None:
+        """The file colours of the theme that is on now."""
+        colors = chrome.current_colors()
+        if colors != self._icon_colors:
+            self._icon_colors = colors
+            self._rebuild_tree()
 
     def show_view(self, which: str) -> None:
         is_search = which == "search"
@@ -223,6 +280,7 @@ class ExplorerSidebar(QFrame):
             self.tree.addTopLevelItem(recent_root)
             for rel in recent_paths:
                 leaf = QTreeWidgetItem([Path(rel).name])
+                leaf.setIcon(0, file_icon(rel))
                 leaf.setData(0, Qt.ItemDataRole.UserRole, rel)
                 leaf.setToolTip(0, rel)
                 recent_root.addChild(leaf)
@@ -247,6 +305,7 @@ class ExplorerSidebar(QFrame):
                     dirs[key] = node
                 parent_item = dirs[key]
             leaf = QTreeWidgetItem([parts[-1] if parts else rel])
+            leaf.setIcon(0, file_icon(rel))
             leaf.setData(0, Qt.ItemDataRole.UserRole, rel)
             leaf.setToolTip(0, rel)
             if parent_item is None:

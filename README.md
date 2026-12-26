@@ -15,7 +15,7 @@ The name says what it joins: the **REPL** you code in and the **slides** you tea
 |---|---|
 | **ReplSlide** | The desktop app |
 | **ReplSlide Projects** | Your lecture folders: slides, code, notes and boards together |
-| **ReplSlide Stage** | The projector view on the extended display (`F11`) |
+| **Projector window** | What students see on the second display (`F11`) |
 | **Lab** | The code workspace: Code, Notes, Whiteboard and Image modes |
 
 ## Download
@@ -32,10 +32,10 @@ Unzip it and run `ReplSlide.exe`. No installer, no internet and no account neede
 - Without PowerPoint, slides still show as stills (via LibreOffice) or as a text outline.
 
 ### A projector that shows what you choose
-- **ReplSlide Stage** opens full screen on the second display (and opens by itself when you
+- The **projector window** opens full screen on the second display (and opens by itself when you
   press Present with a projector connected).
-- **Projector shows:** Slides, Code, Code + Output, Whiteboard, Image, Slides + Code or
-  Slides + Whiteboard. The live PowerPoint show is placed in the slides half of the projector.
+- **Students see:** slides, code, code and output, whiteboard, a picture, slides and code, or
+  slides and whiteboard. The live PowerPoint show is placed in the slides half of the projector.
 - **Follow me** switches the projector to whatever you are working in, as you work. Speaker
   notes are never projected.
 - Ink, highlights and Spotlight you draw over code or the whiteboard appear on the projector live.
@@ -46,7 +46,7 @@ Unzip it and run `ReplSlide.exe`. No installer, no internet and no account neede
 - Run and build with your own installed `python`, `gcc`, `clang` or `cl`, with an
   interactive terminal, a Problems list and a step-by-step Execution Lens.
 - Benchmark several implementations and chart the results (Complexity Studio).
-- Session Replay: scrub back through everything you typed during the lecture.
+- Session replay: play back through everything you typed during the lecture.
 
 ### Pointing things out
 - Spotlight, pen, highlighter, box, arrow and pinned marks over slides, code, whiteboard
@@ -56,11 +56,40 @@ Unzip it and run `ReplSlide.exe`. No installer, no internet and no account neede
 ### In the classroom
 - Presenter view with notes and timer on the laptop while the room sees the projector.
 - Lecture cues: slides can switch the workspace to the right file or board for you.
-- Classroom Share and quick polls over the local network (QR code to join, no internet).
+- Share with the class: polls, quizzes and student work over the local network (QR code to join, no internet).
 - Lesson packs and short explainer clips exported for students.
-- Rehearsal tools: Preflight check, Pace-Along typing and slide timings.
+- Rehearsal and check before class, finished code that types itself as you talk, and slide timings.
 
-Everything works offline. Nothing is uploaded anywhere.
+### AI Studio: drafting a lesson (optional)
+- Describe a lesson and get an editable PowerPoint deck, speaker notes, polls and short code
+  examples. Attach your own files and the relevant pages are found and cited.
+- Choose who writes it:
+
+  | Choice | Cost | What leaves your computer |
+  |---|---|---|
+  | No AI (built-in outline) | Free | Nothing |
+  | A free chatbot, by copy and paste | Free | What you paste into it |
+  | A model on this computer (Ollama) | Free, can be slow | Nothing (Ollama "cloud" models do send) |
+  | Your own Claude, OpenAI or Gemini key | Paid to the provider | What the consent box lists |
+
+- Ask for changes in your own words ("make slide 3 simpler", "add a poll"). Only what you asked
+  for changes, and every change can be undone. Files you edited by hand are copied aside first.
+- AI-written code is never run for you, and nothing is presented or shared without your click.
+  Check facts and code before you teach from them.
+
+### Use your own assistant (MCP)
+An assistant that speaks the Model Context Protocol (Claude Desktop, Claude Code, Cursor and
+others) can build and edit a lesson with ReplSlide's own tools. Add this to its settings, with
+your lesson folder:
+
+```json
+{"mcpServers": {"replslide": {"command": "C:\\path\\to\\ReplSlide.exe", "args": ["--mcp", "C:\\path\\to\\lesson folder"]}}}
+```
+
+The assistant sees that lesson and the files attached to it, so they go wherever the assistant
+sends its conversations. It cannot run code, present or share anything.
+
+Everything else works offline, and nothing is uploaded unless you choose it in AI Studio.
 
 ## Run from source
 
@@ -86,12 +115,12 @@ Useful flags: `python app.py --safe` (no PowerPoint automation or extensions) an
 |---|---|
 | Start the show / from the current slide | `F5` / `Shift+F5` |
 | Next / previous build or slide | `PageDown` / `PageUp` (during a show), `Alt+Right` / `Alt+Left` |
-| Open or close the projector (ReplSlide Stage) | `F11` |
-| Projector: next view | `Ctrl+Alt+P` |
-| Spotlight / annotate | `Ctrl+Shift+L` / `Ctrl+Shift+M` |
+| Open or close the projector window | `F11` |
+| Students see: next view | `Ctrl+Alt+P` |
+| Spotlight / draw | `Ctrl+Shift+L` / `Ctrl+Shift+M` |
 | Run / build / stop | `Ctrl+F5` / `Ctrl+Shift+B` / `Ctrl+Shift+F5` |
 | Code, Notes, Whiteboard, Image | `Alt+1` … `Alt+4` |
-| All commands and shortcuts | `F1` |
+| Search everything / all commands and shortcuts | `Alt+Q` / `F1` |
 
 ## Development
 

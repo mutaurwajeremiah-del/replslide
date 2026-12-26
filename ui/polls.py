@@ -11,13 +11,11 @@ from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -29,7 +27,7 @@ from application.polls import PollViewState
 from domain.polls import KINDS, PollResults
 import ui.labels.presenter as PL
 from ui import chrome
-from ui.activity_card import ActivityCardWindow, CardHost, ShowWatch
+from ui.activity_card import ActivityCardWindow, CardHost, ShowWatch, answered
 from ui.chart_style import (
     gradient_pair,
     horizontal_bar_gradient,
@@ -37,42 +35,57 @@ from ui.chart_style import (
     rounded_right_bar_path,
     token_color,
 )
+from ui.dialogs.help_dialogs import field
 from ui.file_colors import palette_gradient_hex
+from ui.widgets.answer_rows import AnswerRows
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.info_line import InfoLine
 
 
-class StartPollDialog(QDialog):
+class StartPollDialog(DialogShell):
     def __init__(self, parent: Optional[QWidget] = None, *, question: str = "") -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Start Poll")
-        self.resize(480, 380)
-        lay = QVBoxLayout(self)
+        super().__init__("Start a poll", "Answers are anonymous. Only the totals are kept.", parent=parent)
+        self.setFixedWidth(500)
         self.kind = QComboBox(self)
+        self.kind.setAccessibleName("Type of poll")
         for k, label in KINDS.items():
             self.kind.addItem(label, k)
-        lay.addWidget(self.kind)
-        lay.addWidget(QLabel("Question:", self))
+        self.body.addLayout(field("Type", self.kind, self))
         self.question = QLineEdit(question, self)
+        self.question.setAccessibleName("Question")
         self.question.setPlaceholderText("What does this program print?")
-        lay.addWidget(self.question)
-        lay.addWidget(QLabel("Options, one per line (leave empty for a short typed answer):", self))
-        self.options = QPlainTextEdit(self)
-        self.options.setPlaceholderText("3\n6\n9\nIt does not compile")
-        lay.addWidget(self.options, 1)
-        note = QLabel("Students answer anonymously on the Classroom Share page. Only the totals are kept.", self)
-        note.setObjectName("captionLabel")
-        note.setWordWrap(True)
-        lay.addWidget(note)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        ok = btns.button(QDialogButtonBox.StandardButton.Ok)
-        ok.setText("Start Poll")
-        ok.setObjectName("primaryButton")
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        self.body.addLayout(field("Question", self.question, self))
+        self.answers = AnswerRows(self)
+        self.answers.set_hint("Leave these empty for a short typed answer")
+        self.body.addLayout(field("Answers", self.answers, self))
+        self.lbl_error = InfoLine("", "warning", parent=self)
+        self.lbl_error.hide()
+        self.body.addWidget(self.lbl_error)
+        self.body.addStretch(1)
+        self.buttons.addStretch(1)
+        self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
+        self.btn_start = self.add_button("Start poll", "primaryButton")
+        self.btn_start.clicked.connect(self._start)
+        self.answers.resized.connect(self.fit_height)
+        self.fit_height()
 
     def values(self):
-        opts = [l for l in self.options.toPlainText().splitlines() if l.strip()]
-        return self.question.text(), str(self.kind.currentData()), opts
+        return self.question.text().strip(), str(self.kind.currentData()), self.answers.texts()
+
+    def _start(self) -> None:
+        question, _kind, answers = self.values()
+        if not question:
+            wrong = "Type the question first."
+        elif len(answers) == 1:
+            wrong = "Give at least two answers, or none for a short typed one."
+        elif len({a.lower() for a in answers}) != len(answers):
+            wrong = "Two answers are the same."
+        else:
+            self.accept()
+            return
+        self.lbl_error.say(wrong, "warning")
+        self.lbl_error.show()
+        self.fit_height()
 
 
 class _Bars(QWidget):
@@ -159,15 +172,15 @@ class PollCardWindow(ActivityCardWindow):
         self.setAccessibleName("Poll question on the projector")
         self.bars.setAccessibleName("Poll results")
 
-    def apply(self, r: PollResults) -> None:
+    def apply(self, r: PollResults, joined: int = 0) -> None:
         letters = [(chr(65 + i), o) for i, o in enumerate(r.options)]
         shown = r
         if r.options:  # the letters students voted with
             shown = replace(r, counts=tuple((f"{a}  {label}", n) for (a, _o), (label, n) in zip(letters, r.counts)))
-        self.lbl_title.setText(KINDS[r.kind])
         hint = PL.POLL_CLOSED_HINT if not r.open else PL.POLL_CARD_HINT if r.options else PL.POLL_CARD_TYPE_HINT
         self.set_content(r.question, letters, hint=hint, results=shown if r.revealed else None,
-                         note=PL.POLL_NO_ANSWERS if r.revealed and not r.counts else "")
+                         note=PL.POLL_NO_ANSWERS if r.revealed and not r.counts else "",
+                         count=answered(r.total, joined))
 
 
 class PollStagePanel(QFrame):
@@ -353,7 +366,7 @@ class MainWindowPolls:
         if r is None or not self.card_on or self.c.predict.round is not None:  # Pause & Predict has its own card
             self._card_host.hide()
             return
-        self.card.apply(r)
+        self.card.apply(r, self.c.share.view_state().devices)
         self._card_host.show()
 
     def _on_share(self, st: ShareViewState) -> None:
@@ -362,7 +375,7 @@ class MainWindowPolls:
 
     def start(self) -> bool:
         if not self.c.share.active:
-            self.w.toast.show_toast("Start Classroom Share first (Classroom → Share), then start a poll.")
+            self.w.toast.show_toast("Start sharing with the class first, so students can answer on their phones.")
             return False
         dlg = StartPollDialog(self.w)
         if not self.choose(dlg):

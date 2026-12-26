@@ -170,7 +170,7 @@ def plan_package(project_root: Path, opts: PackageOptions) -> PackagePlan:
         if Path(ref).is_file():
             entries.append(PackageEntry(f"reference/{_safe_member(Path(ref).name, 'reference')}", Path(ref), "reference"))
         else:
-            warnings.append(f"Reference {Path(ref).name} is missing and was left out.")
+            warnings.append(f"The answer {Path(ref).name} is missing and was left out.")
     entries.append(PackageEntry("TOOLCHAIN.md", toolchain_readme(opts.languages).encode("utf-8"), "toolchain"))
     if opts.include_private_notes and opts.notes_markdown.strip():
         entries.append(PackageEntry("notes/notes.md", opts.notes_markdown.encode("utf-8"), "notes"))
@@ -182,7 +182,7 @@ def plan_package(project_root: Path, opts: PackageOptions) -> PackagePlan:
                 entries.append(PackageEntry(f"final/{_safe_member(src.name, 'file')}", src, "final"))
         cur = _inside(root, opts.starting_checkpoint[0]) if opts.starting_checkpoint is not None else None
         if opts.starting_checkpoint is not None and cur is None:
-            warnings.append(f"{opts.starting_checkpoint[0]} is outside the project, so there is no diff.")
+            warnings.append(f"{opts.starting_checkpoint[0]} is outside the project, so its changes are left out.")
         elif opts.starting_checkpoint is not None and cur is not None:
             rel, start_text = opts.starting_checkpoint
             now = cur.read_text(encoding="utf-8", errors="replace") if cur.is_file() else ""
@@ -194,7 +194,7 @@ def plan_package(project_root: Path, opts: PackageOptions) -> PackagePlan:
             )
             entries.append(PackageEntry(f"final/{_safe_member(cur.name, 'file')}.diff", (diff or "No changes.\n").encode("utf-8"), "diff"))
         else:
-            warnings.append("No starting checkpoint chosen, so there is no diff.")
+            warnings.append("What changed is left out: choose a saved version to compare with.")
         if opts.notes_html.strip():
             entries.append(PackageEntry("notes/notes.html", opts.notes_html.encode("utf-8"), "notes"))
         for name, png in opts.board_pngs.items():

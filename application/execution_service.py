@@ -313,7 +313,7 @@ class ExecutionService:
             raise MissingDependencyError(
                 "NO_C_COMPILER",
                 "No C compiler found. Python still works. "
-                "Choose a compiler in Settings → Run & Build.",
+                "Choose a compiler in Settings > Run and build.",
                 recovery_action="choose_another_compiler",
             )
 
@@ -412,7 +412,7 @@ class ExecutionService:
                 raise MissingDependencyError(
                     "NO_PYTHON",
                     "No Python interpreter found. Choose an interpreter "
-                    "in Settings → Run & Build.",
+                    "in Settings > Run and build.",
                     recovery_action="choose_another_interpreter",
                 )
 
@@ -452,7 +452,7 @@ class ExecutionService:
             raise MissingDependencyError(
                 "NO_C_COMPILER",
                 "No C compiler found. Python still works. "
-                "Choose a compiler in Settings → Run & Build.",
+                "Choose a compiler in Settings > Run and build.",
                 recovery_action="choose_another_compiler",
             )
 

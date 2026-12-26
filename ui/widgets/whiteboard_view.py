@@ -541,8 +541,12 @@ class WhiteboardView(QGraphicsView):
         self.horizontalScrollBar().setValue(0)
         self.verticalScrollBar().setValue(0)
 
+    def paper(self) -> str:
+        """The board's own colour."""
+        return self._colors.get("ed-bg") or self._colors.get("surface") or "white"
+
     def _grid_brush(self) -> QBrush:
-        bg = QColor(self._colors.get("ed-bg") or self._colors.get("surface") or "white")
+        bg = QColor(Qt.GlobalColor.transparent)  # the board's paper is painted behind the view
         dot = QColor(self._colors.get("border") or "gray")
         dpr = max(1.0, float(self.devicePixelRatioF()))
         key = (bg.rgba(), dot.rgba(), dpr)
@@ -565,7 +569,7 @@ class WhiteboardView(QGraphicsView):
         return QBrush(self._grid_tile)
 
     def drawBackground(self, painter: QPainter, rect: QRectF) -> None:  # noqa: N802
-        """Board surface with a subtle dot grid (one tiled fill, cached by the view)."""
+        """A subtle dot grid on whatever is behind the board (one tiled fill, cached by the view)."""
         painter.save()
         painter.setBrushOrigin(QPointF(0.0, 0.0))
         painter.fillRect(rect, self._grid_brush())

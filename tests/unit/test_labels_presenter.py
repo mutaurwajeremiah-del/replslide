@@ -19,8 +19,8 @@ def test_projector_and_laptop_choices_match_section_3_0() -> None:
     assert L.STUDENTS_SEE == "Students see"
     assert L.MY_SCREEN == "My screen"
     assert list(L.STUDENTS_SEE_CHOICES.values()) == [
-        "Follow me", "Slides", "Code", "Code + Output", "Output",
-        "Whiteboard", "Image", "Slides + Code", "Slides + Whiteboard",
+        "Follow me", "Slides", "Code", "Code and output", "Output",
+        "Whiteboard", "Picture", "Slides and code", "Slides and whiteboard",
     ]
     assert tuple(L.STUDENTS_SEE_CHOICES) == PROJECTOR_SOURCES
     assert L.STUDENTS_SEE_CHOICES == SOURCE_LABELS  # the projector's own menu says the same
@@ -33,7 +33,7 @@ def test_badge_heading_scenes_activities_buttons() -> None:
     assert (L.FOLLOWING_YOU, L.FIXED) == ("Following you", "Fixed")
     assert L.preview_heading("HDMI-1") == "Students see now - Projector (HDMI-1)"
     assert [s for s in L.SCENES.values()] == ["Explain", "Show code", "Run it", "Board"]
-    assert [a for a in L.ACTIVITIES.values()] == ["Poll", "Pause & Predict"]
+    assert [a for a in L.ACTIVITIES.values()] == ["Poll", "Pause and predict"]
     assert L.BACK_TO_SLIDES == "Back to slides"
     assert L.run_cue("Run bubble sort") == "Run cue: Run bubble sort"
     assert (L.END_SHOW, L.KEEP_PRESENTING) == ("End show", "Keep presenting")

@@ -2,6 +2,7 @@
 Field names follow E3.1. Fields marked (additive) extend it; nothing was removed or renamed."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Mapping, Optional, Tuple
@@ -258,8 +259,8 @@ class SpotlightViewState:
     active: bool = False
     pinned: bool = False
     radius_pct: int = 14
-    dim_pct: int = 65
-    feather_px: int = 28
+    dim_pct: int = 75
+    feather_px: int = 200
     ring: bool = False
     input_mode: str = "mouse_follow"
     click_mode: str = "pass_through"
@@ -290,6 +291,12 @@ class PythonEnv:
     version: str = ""
     path: str = ""
     note: str = ""
+
+
+def plain_version(text: str) -> str:
+    """The number alone: a compiler's own version line can hold its file name and who built it."""
+    numbers = re.findall(r"(?<![\w.-])\d+(?:\.\d+)+", text)
+    return numbers[-1] if numbers else text
 
 
 @dataclass(frozen=True)

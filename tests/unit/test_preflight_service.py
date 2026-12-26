@@ -92,6 +92,7 @@ def test_steps_timer_escape_toolchain_unplug() -> None:
 
     assert check_toolchain(_facts()).severity is Severity.GREEN
     no_cc = check_toolchain(_facts(environment=EnvironmentViewState(python=PythonEnv(found=True))))
+    assert "GCC 13.2" in check_toolchain(_facts()).detail
     assert no_cc.severity is Severity.RED and "C/C++ compiler" in no_cc.detail
     assert check_toolchain(_facts(project_languages=frozenset())).severity is Severity.GREEN
 

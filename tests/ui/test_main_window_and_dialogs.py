@@ -262,7 +262,11 @@ def test_stage_pane_all_six_capability_banner_variants(isolated_paths: Workspace
         ]
         for st, expected_substr in variants:
             stage.apply_state(st)
-            assert not stage.cap_banner.isHidden()
+            # v2.9.1: good news is the pill in the header; only what needs attention is a banner
+            good_news = stage.cap_banner.objectName() == "bannerSuccess"
+            assert good_news == (st.backend_mode is BackendMode.COM_LIVE and st.error is None)
+            assert stage.cap_banner.isHidden() == good_news
+            assert not good_news or "Live PowerPoint" in stage.mode_combo.currentText()
             assert expected_substr in stage.lbl_cap.text()
     finally:
         win.close()
@@ -294,7 +298,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
 
         # 3. ExtensionsDialog lists built-in packs
         ext_dlg = ExtensionsDialog(boot.controller.extensions, parent=win)
-        assert ext_dlg.table.rowCount() >= 3
+        assert len(ext_dlg.rows) >= 3
         ext_dlg.close()
 
         # 4. BenchmarkDialog requires >= 2 checked implementations
@@ -304,22 +308,22 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         ]
         b_dlg = BenchmarkDialog(impls, parent=win)
         assert b_dlg.btn_run.isEnabled() is True
-        b_dlg.impl_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+        b_dlg.versions.box("src/main.c").setChecked(False)
         assert b_dlg.btn_run.isEnabled() is False
-        b_dlg.impl_list.item(0).setCheckState(Qt.CheckState.Checked)
+        b_dlg.versions.box("src/main.c").setChecked(True)
         b_dlg._on_accept()
         assert b_dlg.benchmark_spec is not None
         assert len(b_dlg.benchmark_spec.implementations) == 2
         b_dlg.close()
 
-        # 5. CompareDialog shows unified diff
+        # 5. CompareDialog marks what differs
         c_dlg = CompareDialog(
             active_name="main.c",
             active_text="int a = 1;\n",
             references=[("ref.c", "int a = 2;\n")],
             parent=win,
         )
-        assert "-int a = 2;" in c_dlg.diff_edit.toPlainText()
+        assert c_dlg.right_edit.toPlainText() == "int a = 2;" and c_dlg.right_edit.marked_lines() == [0]
         c_dlg.close()
 
         # 6. FindInProjectDialog searches project files
@@ -329,7 +333,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         )
         f_dlg.query_edit.setText("sort_array")
         f_dlg.run_search()
-        assert f_dlg.table.rowCount() >= 2
+        assert f_dlg.hit_count() >= 2
         f_dlg.close()
 
         # 7. Recovery, Toolchain, Environment, DiagnosticReport, Help, About
@@ -355,8 +359,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         )
         r_dlg_newer = RecoveryDialog([newer_cand], win)
         assert r_dlg_newer.btn_restore.isEnabled() is False
-        assert "newer than snapshot" in r_dlg_newer.path_list.item(0).text()
-        assert "2026-12-07T12:00:00Z" in r_dlg_newer.path_list.item(0).text()
+        assert "newer than the saved copy from" in r_dlg_newer.rows[0].lbl_line.text()
         r_dlg_newer.close()
 
         py_opts, cc_opts = boot.controller.toolchain_choices()
@@ -370,7 +373,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         tc_dlg.close()
 
         env_dlg = EnvironmentDetailsDialog(boot.controller.environment_view(), win)
-        assert "PowerPoint" in env_dlg.box.toPlainText()
+        assert "PowerPoint" in env_dlg.report_text()
         env_dlg.close()
 
         rep_md = boot.controller.build_diagnostic_report_markdown()
@@ -381,8 +384,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
 
         h_dlg = HelpShortcutsDialog({}, win)
         h_dlg.filter_edit.setText("Spotlight")
-        visible_rows = [r for r in range(h_dlg.table.rowCount()) if not h_dlg.table.isRowHidden(r)]
-        assert len(visible_rows) >= 3
+        assert len(h_dlg.list.shown_ids()) >= 3
         h_dlg.close()
 
         ab_dlg = AboutLicensesDialog("1.0.0", "", win)

@@ -14,12 +14,12 @@ STUDENTS_SEE_CHOICES = {
     "follow": "Follow me",
     "slides": "Slides",
     "code": "Code",
-    "code_output": "Code + Output",
+    "code_output": "Code and output",
     "output": "Output",
     "whiteboard": "Whiteboard",
-    "image": "Image",
-    "slides_code": "Slides + Code",
-    "slides_whiteboard": "Slides + Whiteboard",
+    "image": "Picture",
+    "slides_code": "Slides and code",
+    "slides_whiteboard": "Slides and whiteboard",
 }
 
 # Keys are ui.presenter_window SLIDES / APP / CODE.
@@ -77,6 +77,10 @@ CODE_LARGER = "Larger code on the projector (Ctrl+Alt+=)"
 CODE_SMALLER = "Smaller code on the projector (Ctrl+Alt+-)"
 
 
+LIVE = "Live"
+MORE_VIEWS = "More"
+
+
 def projector_chip(output: str) -> str:
     return f"Projector: {output}, connected"
 
@@ -89,11 +93,11 @@ NO_CUE = "No cue on this slide"
 END_SHOW = "End show"
 KEEP_PRESENTING = "Keep presenting"
 END_SHOW_QUESTION = "End the show? The projector closes and the slides stop."
-PREV = "Previous"
+PREV = "Back"
 NEXT = "Next"
 BLANK = "Blank"
 SPOTLIGHT = "Spotlight"
-ANNOTATE = "Annotate"
+ANNOTATE = "Draw"
 UNDO_INK = "Undo ink"
 CLEAR_INK = "Clear ink"
 SHOW_JOIN_SLIDE = "Join slide"
@@ -114,12 +118,15 @@ ELAPSED = "Elapsed"
 REMAINING = "Remaining"
 OVER_BY = "Over by"
 TARGET = "Target"
-SET_TARGET = "Set target"
+SET_TARGET = "Set length"
 PAUSE = "Pause"
 RESUME = "Resume"
 RESET = "Reset"
 NOTES = "Notes"
 NEXT_UP = "Next"
+CUE_LINE = "The cue on this slide"
+END_OF_SHOW = "End of the slides"
+NO_SLIDE = "No slide"
 
 # -- Teaching Scenes: one click sets both screens. Keys match resources/presenter/scenes.json.
 SCENES_CAPTION = "Scenes"
@@ -134,25 +141,27 @@ SCENES = {
 ACTIVITIES_CAPTION = "Activities"
 ACTIVITIES = {
     "poll": "Poll",
-    "predict": "Pause & Predict",
+    "predict": "Pause and predict",
 }
 
 START_SHARING = "Start sharing"
+PHONE_REMOTE = "Phone remote"
+NOW = "Now"
 QUIZ = "Quiz"
-STUDENT_CODE = "Student code"
+STUDENT_CODE = "Student work"
 RUN = "Run"
 STOP = "Stop"
 
 
 def sharing(phones: int) -> str:
-    return f"Sharing: {phones} phone{'s' if phones != 1 else ''}"
+    return f"{phones} phone{'s' if phones != 1 else ''} joined"
 
 
 def answers(n: int, open_: bool) -> str:
     return f"{n} answer{'s' if n != 1 else ''} · voting {'open' if open_ else 'closed'}"
 
 
-# -- Pause & Predict flow (section 3.1.13)
+# -- Pause and predict flow (section 3.1.13)
 PREDICT_REVOTE = "Vote again"
 PREDICT_REVOTE_TIP = "Discuss with your neighbour, then vote again"
 PREDICT_REVEAL = "Show results"
@@ -174,15 +183,15 @@ POLL_END = "End poll"
 POLL_CLOSE = "Close voting"
 POLL_SAVE = "Save totals"
 PREDICT_SHOW_CARD = "Question on projector"
-PREDICT_PHONES_OFF = "Classroom Share is off: count hands"
+PREDICT_PHONES_OFF = "Sharing is off: count hands"
 PREDICT_WHY = "Why"
 PREDICT_START = "Start"
 PREDICT_QUESTION = "Question"
-PREDICT_OPTIONS = "Options (one per line)"
-PREDICT_EXPLANATION = "Why the answer is right (only you see this)"
+PREDICT_OPTIONS = "Answers"
+PREDICT_EXPLANATION = "Why it\u2019s right (only you see this)"
 PREDICT_TYPE_NEW = "Type a new question"
-PREDICT_SAVED = "Pause & Predict totals saved (no names or devices)."
-PREDICT_NOT_SAVED = ("Pause & Predict totals not saved yet: another program has the results file open. "
+PREDICT_SAVED = "Pause and predict totals saved (no names or devices)."
+PREDICT_NOT_SAVED = ("Pause and predict totals not saved yet: another program has the results file open. "
                      "They will be saved with the next round.")
 PREDICT_HANDS_TIP = "Type how many hands went up for each option; they add to the phone votes."
 
@@ -192,7 +201,7 @@ def slide_position(index: int, count: int) -> str:
 
 
 def slide_position_short(index: int, count: int) -> str:
-    return f"{index} / {count}"
+    return f"{index} of {count}"
 
 
 def output_matches(letter: str) -> str:
@@ -214,7 +223,7 @@ def stage_live(output: str) -> str:
 
 BACKEND_OUTLINE = "Outline preview"
 BACKEND_OUTLINE_TIP = "An approximate drawing of the slide text; the real slide may look different."
-BACKEND_POWERPOINT = "PowerPoint render"
+BACKEND_POWERPOINT = "Live PowerPoint"
 BACKEND_PICTURES = "Slide pictures"
 BACKEND_PDF = "Slide pictures (PDF)"
 BACKEND_POWERPOINT_TIP = "PowerPoint draws the slides, with its animations."

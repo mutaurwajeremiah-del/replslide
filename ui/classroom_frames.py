@@ -22,6 +22,8 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QObject, QPoint, QRec
 from PySide6.QtGui import QColor, QImage, QPainter, QRegion
 from PySide6.QtWidgets import QWidget
 
+from ui.widgets.board_paper import BoardPaper
+
 from contracts.enums import WorkbenchMode
 
 logger = logging.getLogger(__name__)
@@ -210,7 +212,8 @@ class ClassroomFramePump(QObject):
         host = wb.wb_host if surface == "whiteboard" else wb.img_host
         if not host.isVisible() or host.width() <= 8:
             return None
-        return host.grab().toImage()
+        picture = host.picture() if isinstance(host, BoardPaper) else host.grab()
+        return picture.toImage()
 
     # ------------------------------------------------------------------ tick
     def tick(self) -> None:

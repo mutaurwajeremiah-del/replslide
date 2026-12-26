@@ -1,73 +1,54 @@
-"""AI Studio setup guide (first open, or the "Setup Guide" button).
+"""AI Studio's Welcome window ("Setup guide").
 
-Four short steps: what AI Studio does and what stays private; how AI should help (offline, an API
-key, a local Ollama model, or a free chatbot account by copy-and-paste); your usual audience and
-teaching style; then a capability test or an offline sample lesson. Every choice is written into
-the AI Studio form, so the guide never hides a setting the teacher cannot see afterwards.
+Four short steps: what AI Studio does and what stays private; how AI should help (offline, a key, a model
+on this computer, or a free chatbot account by copy and paste); the usual class; then a connection test or
+an offline sample lesson. Every choice is written into AI Studio itself, so nothing set here is hidden later.
 """
 from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtWidgets import (
-    QButtonGroup,
-    QComboBox,
-    QDialog,
-    QFormLayout,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QPushButton,
-    QRadioButton,
-    QSpinBox,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QComboBox, QGridLayout, QLineEdit, QVBoxLayout, QWidget
+
+from ui import ai_studio_parts as parts
+from ui.widgets.card_rows import CardRow, RowCard
+from ui.widgets.choice_box import Choice, ChoiceBox
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.length_picker import LengthBox
 
 PATHS = (
-    ("offline", "Offline only: no AI account, nothing leaves this computer", "local_offline"),
-    ("openai", "My OpenAI API key (text and pictures)", "openai_compatible"),
-    ("anthropic", "My Anthropic (Claude) API key", "anthropic"),
-    ("gemini", "My Google Gemini API key (text and pictures)", "gemini"),
-    ("ollama", "A local model with Ollama on this computer", "ollama_local"),
-    ("bridge", "My free ChatGPT / Claude / Gemini account (copy and paste, no key)", "local_offline"),
+    ("offline", "Offline draft", "No AI. Nothing leaves this computer", "local_offline"),
+    ("bridge", "My free ChatGPT, Claude or Gemini account", "Copy and paste, no key", "local_offline"),
+    ("gemini", "Gemini", "Google, needs a key. Text and pictures", "gemini"),
+    ("anthropic", "Claude", "Anthropic, needs a key", "anthropic"),
+    ("openai", "OpenAI", "Needs a key. Text and pictures", "openai_compatible"),
+    ("ollama", "Ollama", "AI that runs on this computer", "ollama_local"),
 )
+KEYED = ("openai", "anthropic", "gemini")
 SAMPLE_PROMPT = (
     "Prepare a 50-minute introductory lecture on eigenvalues for first-year applied mathematics students, "
     "with intuition, a worked example, a Python demo and a poll."
 )
+TITLES = ("Welcome to AI Studio", "How should AI help?", "Your usual class", "Try it")
 
 
-class AIStudioOnboarding(QDialog):
+class AIStudioOnboarding(DialogShell):
     def __init__(self, studio, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent or studio)
-        self.setWindowTitle("AI Studio Setup Guide")
-        self.resize(620, 420)
+        super().__init__(TITLES[0], "Step 1 of 4", parent=parent or studio)
         self.studio = studio
-        root = QVBoxLayout(self)
-        self.lbl_step = QLabel(self)
-        self.lbl_step.setObjectName("captionLabel")
-        root.addWidget(self.lbl_step)
-        self.pages = QStackedWidget(self)
-        root.addWidget(self.pages, 1)
-        self.pages.addWidget(self._page_welcome())
-        self.pages.addWidget(self._page_path())
-        self.pages.addWidget(self._page_style())
-        self.pages.addWidget(self._page_try())
-        nav = QHBoxLayout()
-        self.btn_back = QPushButton("Back", self)
-        self.btn_next = QPushButton("Next", self)
-        self.btn_next.setObjectName("primaryButton")
-        self.btn_skip = QPushButton("Skip Guide", self)
-        nav.addWidget(self.btn_skip)
-        nav.addStretch(1)
-        nav.addWidget(self.btn_back)
-        nav.addWidget(self.btn_next)
-        root.addLayout(nav)
-        self.btn_back.clicked.connect(lambda: self.go(self.pages.currentIndex() - 1))
+        self.setFixedWidth(540)
+        self.pages = [self._page_welcome(), self._page_path(), self._page_style(), self._page_try()]
+        for page in self.pages:
+            page.layout().setContentsMargins(0, 0, 0, 0)
+            self.body.addWidget(page)
+        self.btn_skip = self.add_button("Skip", "ghostButton", name="Skip the guide")
+        self.buttons.addStretch(1)
+        self.btn_back = self.add_button("Back", "plainButton")
+        self.btn_next = self.add_button("Next", "primaryButton")
+        self.btn_back.clicked.connect(lambda: self.go(self.step - 1))
         self.btn_next.clicked.connect(self._next)
         self.btn_skip.clicked.connect(self.reject)
+        self.step = 0
         self.go(0)
 
     # -- pages --------------------------------------------------------------------------------
@@ -75,158 +56,173 @@ class AIStudioOnboarding(QDialog):
     def _page_welcome(self) -> QWidget:
         w = QWidget(self)
         lay = QVBoxLayout(w)
-        text = QLabel(
-            "<h3>Welcome to AI Studio</h3>"
-            "<p>Say what your lecture is about. AI Studio plans it and builds real, editable files: a "
-            "PowerPoint deck, Python and C++ demos, a lesson plan, speaker notes and a poll, then checks them.</p>"
-            "<p>You can attach your own notes, handouts or slides, add free-licensed pictures and videos, "
-            "and ask which ReplSlide features suit the lesson. AI pictures can come from a free service "
-            "(Cloudflare or Pollinations, chosen in the Research tab) whichever AI writes the slides.</p>"
-            "<p><b>Privacy:</b> it works offline. Nothing is sent to an online AI unless you allow it, and "
-            "every time it shows you the exact text first. API keys are kept in Windows Credential Manager, "
-            "never in project files.</p>",
-            w,
-        )
-        text.setWordWrap(True)
-        lay.addWidget(text)
-        lay.addStretch(1)
+        card = RowCard(w)
+        for icon, name, line in (
+            ("sparkles", "Builds real, editable files", "Slides, demos, a lesson plan, notes and a poll"),
+            ("link", "Uses your own material", "Attach notes, handouts or slides"),
+            ("shield-check", "Private by default", "It asks before sending anything and shows you the exact text"),
+        ):
+            card.add_row(CardRow(icon, name, line, card))
+        lay.addWidget(card)
         return w
 
     def _page_path(self) -> QWidget:
         w = QWidget(self)
         lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("<h3>How should AI help?</h3>", w))
-        self.path_group = QButtonGroup(self)
-        self.path_buttons = {}
-        current = str(self.studio.cmb_provider.currentData())
-        for key, label, pid in PATHS:
-            rb = QRadioButton(label, w)
-            self.path_group.addButton(rb)
-            self.path_buttons[key] = rb
-            lay.addWidget(rb)
-            if pid == current and key != "bridge" and not any(b.isChecked() for b in self.path_buttons.values()):
-                rb.setChecked(True)
+        lay.setSpacing(2)
+        self.path_buttons: dict[str, parts.ServiceRow] = {}
+        current = self.studio.cmb_provider.currentData()
+        for key, name, line, _service in PATHS:
+            row = parts.ServiceRow(Choice(name, key, line), w)
+            row.clicked.connect(lambda _c=False, r=row: r.setChecked(True))
+            row.toggled.connect(lambda on, k=key: on and self._on_path(k))
+            self.path_buttons[key] = row
+            lay.addWidget(row)
+        self.lbl_key = parts.label("Key, kept safe by Windows", w)
         self.ed_key = QLineEdit(w)
         self.ed_key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.ed_key.setPlaceholderText("Paste the API key here (saved to Windows Credential Manager)")
+        self.ed_key.setPlaceholderText("Paste it here, or add it later")
+        self.ed_key.setAccessibleName("Key")
+        lay.addSpacing(8)
+        lay.addWidget(self.lbl_key)
+        lay.addSpacing(4)
         lay.addWidget(self.ed_key)
-        note = QLabel("A key is optional: offline mode and the free-account path need none. You can change this later in the Create tab.", w)
-        note.setWordWrap(True)
-        note.setObjectName("captionLabel")
-        lay.addWidget(note)
-        lay.addStretch(1)
+        self.path_buttons[next((k for k, _n, _l, p in PATHS if p == current), "offline")].setChecked(True)
         return w
 
     def _page_style(self) -> QWidget:
         w = QWidget(self)
-        lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("<h3>Your usual class</h3>", w))
-        form = QFormLayout()
+        grid = QGridLayout(w)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(4)
         s = self.studio
-        self.ed_audience = QLineEdit(s.ed_audience.text(), w)
-        form.addRow("Audience:", self.ed_audience)
-        self.cmb_band = QComboBox(w)
-        for i in range(s.cmb_band.count()):
-            self.cmb_band.addItem(s.cmb_band.itemText(i), s.cmb_band.itemData(i))
-        self.cmb_band.setCurrentIndex(s.cmb_band.currentIndex())
-        form.addRow("Learner level:", self.cmb_band)
-        self.cmb_mode = QComboBox(w)
-        for i in range(s.cmb_mode.count()):
-            self.cmb_mode.addItem(s.cmb_mode.itemText(i), s.cmb_mode.itemData(i))
-        self.cmb_mode.setCurrentIndex(s.cmb_mode.currentIndex())
-        form.addRow("Teaching style:", self.cmb_mode)
-        self.spn_duration = QSpinBox(w)
-        self.spn_duration.setRange(5, 240)
-        self.spn_duration.setValue(s.spn_duration.value())
-        form.addRow("Lesson length (min):", self.spn_duration)
-        lay.addLayout(form)
-        lay.addStretch(1)
+        self.ed_audience = QLineEdit(s.guide_class(), w)
+        self.cmb_band = self._copy_of(s.cmb_band, w)
+        self.cmb_mode = self._copy_of(s.cmb_mode, w)
+        self.spn_duration = LengthBox(s.spn_duration.value(), w)
+        for name, field, row, column, wide in (
+            ("Who they are", self.ed_audience, 0, 0, 2), ("Level", self.cmb_band, 3, 0, 1),
+            ("Teaching approach", self.cmb_mode, 3, 1, 1), ("Lesson length", self.spn_duration, 6, 0, 2),
+        ):
+            field.setAccessibleName(name)
+            grid.addWidget(parts.label(name, w), row, column, 1, wide)
+            grid.addWidget(field, row + 1, column, 1, wide)
+        for row in (2, 5):
+            grid.setRowMinimumHeight(row, 6)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
         return w
+
+    @staticmethod
+    def _copy_of(box: QComboBox, parent: QWidget) -> QComboBox:
+        """The same menu, own words included, so passing through the guide changes nothing by itself."""
+        if isinstance(box, ChoiceBox):
+            copy = ChoiceBox(box.choices, name=box.accessibleName(), own_name=box.own_name, own_hint=box.own_hint,
+                             own_example=box.own_example, field=True, parent=parent)
+            copy.choose(box.currentData())
+            copy.set_own_words(box.own_words())
+            return copy
+        copy = QComboBox(parent)
+        for i in range(box.count()):
+            copy.addItem(box.itemText(i), box.itemData(i))
+        copy.setCurrentIndex(box.currentIndex())
+        return copy
 
     def _page_try(self) -> QWidget:
         w = QWidget(self)
         lay = QVBoxLayout(w)
-        lay.addWidget(QLabel("<h3>Try it</h3>", w))
-        self.lbl_try = QLabel("", w)
-        self.lbl_try.setWordWrap(True)
+        lay.setSpacing(12)
+        self.lbl_try = parts.label("", w, "bodyText", wrap=True)
         lay.addWidget(self.lbl_try)
-        self.btn_sample = QPushButton("Build a Sample Lesson (offline)", w)
+        self.btn_sample = parts.button("Build a sample lesson, offline", w, icon="play")
         self.btn_sample.clicked.connect(self._build_sample)
-        self.btn_test = QPushButton("Test My Connection", w)
+        self.btn_test = parts.button("Test the connection", w, icon="activity")
         self.btn_test.clicked.connect(self._test)
         lay.addWidget(self.btn_sample)
         lay.addWidget(self.btn_test)
-        lay.addStretch(1)
         return w
 
-    # -- navigation ---------------------------------------------------------------------------
+    # -- moving through it ----------------------------------------------------------------------
 
     def go(self, index: int) -> None:
-        from ui import motion
-
-        index = max(0, min(self.pages.count() - 1, index))
-        direction = 1 if index >= self.pages.currentIndex() else -1
-        motion.animate_stack_slide(self.pages, index, direction=direction)
-        self.lbl_step.setText(f"Step {index + 1} of {self.pages.count()}")
-        self.btn_back.setEnabled(index > 0)
-        last = index == self.pages.count() - 1
+        self.step = max(0, min(len(self.pages) - 1, index))
+        last = self.step == len(self.pages) - 1
+        for i, page in enumerate(self.pages):
+            page.setVisible(i == self.step)
+        self.lbl_title.setText(TITLES[self.step])
+        self.set_purpose(f"Step {self.step + 1} of {len(self.pages)}")
+        self.btn_back.setVisible(self.step > 0)
+        self.btn_skip.setVisible(not last)
         self.btn_next.setText("Finish" if last else "Next")
         if last:
-            online = self.chosen_path() not in ("offline", "bridge")
-            self.btn_test.setVisible(online)
+            path = self.chosen_path()
+            self.btn_test.setVisible(path not in ("offline", "bridge"))
             self.lbl_try.setText(
-                "Build the sample to see every artifact AI Studio makes, or test your key: it checks text, "
-                "the JSON format ReplSlide needs, and whether pictures are possible."
-                if online
-                else "Build the sample to see every artifact AI Studio makes, all offline."
-                + (" Then use the Free Account tab to draft with your chatbot." if self.chosen_path() == "bridge" else "")
+                "A sample shows you everything AI Studio makes. Nothing is sent."
+                + (" After that, describe your own lesson and follow the steps under it." if path == "bridge" else "")
+                + (" The test checks your key, and whether pictures are possible." if path in KEYED else "")
             )
+        self.fit_height()
 
     def _next(self) -> None:
-        if self.pages.currentIndex() == 1:
+        if self.step == 1:
             self.apply_path()
-        if self.pages.currentIndex() == 2:
+        elif self.step == 2:
             self.apply_style()
-        if self.pages.currentIndex() == self.pages.count() - 1:
+        elif self.step == len(self.pages) - 1:
             self.accept()
             return
-        self.go(self.pages.currentIndex() + 1)
+        self.go(self.step + 1)
+
+    def _on_path(self, key: str) -> None:
+        for k, row in self.path_buttons.items():
+            if k != key:
+                row.setChecked(False)
+        for w in (self.lbl_key, self.ed_key):
+            w.setVisible(key in KEYED)
+        if self.isVisible():
+            self.fit_height()
 
     def chosen_path(self) -> str:
         return next((k for k, b in self.path_buttons.items() if b.isChecked()), "offline")
 
+    # -- writing the choices into AI Studio ---------------------------------------------------------
+
+    def _use_service(self, service: str) -> None:
+        index = self.studio.cmb_provider.findData(service)
+        if index >= 0:
+            self.studio.cmb_provider.setCurrentIndex(index)
+
     def apply_path(self) -> None:
         s = self.studio
         key = self.chosen_path()
-        pid = dict((k, p) for k, _l, p in PATHS)[key]
-        idx = s.cmb_provider.findData(pid)
-        if idx >= 0:
-            s.cmb_provider.setCurrentIndex(idx)
+        self._use_service(next(p for k, _n, _l, p in PATHS if k == key))
         if key not in ("offline", "bridge"):
             s.chk_external.setChecked(True)
         secret = self.ed_key.text().strip()
-        if secret and key in ("openai", "anthropic", "gemini"):
+        if secret and key in KEYED:
             s.ed_api_key.setText(secret)
             s._save_api_key()
-            self.ed_key.clear()
+        self.ed_key.clear()
         if key == "bridge":
-            s.show_tab("Free Account")
+            s.guide_web_account()
 
     def apply_style(self) -> None:
         s = self.studio
-        s.ed_audience.setText(self.ed_audience.text().strip() or s.ed_audience.text())
-        s.cmb_band.setCurrentIndex(self.cmb_band.currentIndex())
-        s.cmb_mode.setCurrentIndex(self.cmb_mode.currentIndex())
+        s.set_guide_class(self.ed_audience.text().strip() or s.guide_class())
+        for mine, theirs in ((self.cmb_band, s.cmb_band), (self.cmb_mode, s.cmb_mode)):
+            if isinstance(mine, ChoiceBox):
+                theirs.set_own_words("")
+                theirs.choose(mine.currentData())
+                theirs.set_own_words(mine.own_words())
+            else:
+                theirs.setCurrentIndex(mine.currentIndex())
         s.spn_duration.setValue(self.spn_duration.value())
 
     def _build_sample(self) -> None:
-        s = self.studio
-        offline = s.cmb_provider.findData("local_offline")
-        if offline >= 0:
-            s.cmb_provider.setCurrentIndex(offline)
-        s.prompt_edit.setPlainText(SAMPLE_PROMPT)
+        self._use_service("local_offline")
         self.accept()
-        s._run_full_build()
+        self.studio.guide_build(SAMPLE_PROMPT)
 
     def _test(self) -> None:
         self.accept()

@@ -37,7 +37,7 @@ from contracts.enums import (
     SpotlightInputMode,
 )
 from contracts.view_states import SpotlightViewState
-from domain.annotations import SpotlightConfig
+from domain.annotations import SPOTLIGHT_FEATHER_PX, SpotlightConfig
 from theme.icons import IconProvider
 from ui import chrome
 
@@ -127,8 +127,8 @@ class AnnotationPalette(QFrame):
 
         # Shapes and the Spotlight tool.
         self.btn_spot = self._make_tool_btn("Spotlight", "Spotlight focus cutout (4 / Ctrl+Shift+L)", AnnotationTool.SPOTLIGHT)
-        self.btn_box = self._make_tool_btn("Box", "Highlight Box (5)", AnnotationTool.BOX)
-        self.btn_arrow = self._make_tool_btn("Arrow", "Pointer Arrow (6)", AnnotationTool.ARROW)
+        self.btn_box = self._make_tool_btn("Box", "Box (5)", AnnotationTool.BOX)
+        self.btn_arrow = self._make_tool_btn("Arrow", "Arrow (6)", AnnotationTool.ARROW)
         grid.addWidget(self.btn_box, 0, 2)
         grid.addWidget(self.btn_arrow, 1, 2)
         grid.addWidget(self.btn_spot, 0, 3)
@@ -281,7 +281,7 @@ class AnnotationPalette(QFrame):
         row_b.addWidget(QLabel("Dim", self.spot_more))
         self.slider_dim = QSlider(Qt.Orientation.Horizontal, self.spot_more)
         self.slider_dim.setRange(30, 90)
-        self.slider_dim.setValue(65)
+        self.slider_dim.setValue(self._config.dim_pct)
         self.slider_dim.setFixedWidth(64)
         self.slider_dim.setAccessibleName("Spotlight dim percentage")
         self.slider_dim.valueChanged.connect(self._emit_spot_config)
@@ -301,7 +301,7 @@ class AnnotationPalette(QFrame):
         self.input_mode_combo = QComboBox(self.spot_frame)
         self.input_mode_combo.setObjectName("ribbonCombo")
         self.input_mode_combo.setAccessibleName("Spotlight follow mode")
-        self.input_mode_combo.addItem("Mouse follow", SpotlightInputMode.MOUSE_FOLLOW.value)
+        self.input_mode_combo.addItem("Mouse", SpotlightInputMode.MOUSE_FOLLOW.value)
         self.input_mode_combo.addItem("Touch & pen", SpotlightInputMode.TOUCH_PEN.value)
         self.input_mode_combo.currentIndexChanged.connect(self._emit_spot_config)
         row_b.addWidget(self.input_mode_combo)
@@ -310,7 +310,7 @@ class AnnotationPalette(QFrame):
         self.click_mode_combo.setObjectName("ribbonCombo")
         self.click_mode_combo.setAccessibleName("Spotlight click mode")
         self.click_mode_combo.addItem("Pass-through", SpotlightClickMode.PASS_THROUGH.value)
-        self.click_mode_combo.addItem("Capture clicks", SpotlightClickMode.CAPTURE_SPOTLIGHT.value)
+        self.click_mode_combo.addItem("Keep clicks", SpotlightClickMode.CAPTURE_SPOTLIGHT.value)
         self.click_mode_combo.currentIndexChanged.connect(self._emit_spot_config)
         row_b.addWidget(self.click_mode_combo)
 
@@ -321,7 +321,7 @@ class AnnotationPalette(QFrame):
         self.spin_idle.setSpecialValueText("Off")
         self.spin_idle.setSuffix(" s")
         self.spin_idle.setAccessibleName("Spotlight idle auto-off seconds")
-        self.spin_idle.setFixedWidth(76)
+        self.spin_idle.setFixedWidth(84)
         self.spin_idle.valueChanged.connect(self._emit_spot_config)
         row_b.addWidget(self.spin_idle)
 
@@ -492,7 +492,7 @@ class AnnotationPalette(QFrame):
     def _emit_spot_config(self) -> None:
         if self._updating:
             return
-        feather = 28 if self.chk_soft.isChecked() else 0
+        feather = SPOTLIGHT_FEATHER_PX if self.chk_soft.isChecked() else 0
         cfg = replace(
             self._config,
             radius_pct=int(self.slider_radius.value()),

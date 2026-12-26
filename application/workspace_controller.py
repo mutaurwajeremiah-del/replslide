@@ -10,7 +10,8 @@ import time
 import zipfile
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Callable, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Collection, Mapping, Optional, Sequence, Tuple
+from core.pathsafe import normalize_for_compare
 from core.xmltext import xml_escape
 
 from application.autosave_service import AutosaveService
@@ -51,9 +52,10 @@ from application.math_ink_service import MathInkService
 from application.ai_studio.builders import export_diagram_to_whiteboard
 from application.ai_studio.service import AIStudioService
 from application.complexity_service import run_study, study_failure_reason
-from domain.ai_studio.models import LearnerBand, StudioSettings, TeachingMode, looks_like_api_key
+from domain.ai_studio.models import OWN_WORDS, LearnerBand, StudioSettings, TeachingMode, looks_like_api_key
 from infrastructure.ai_studio.secrets_store import default_secret_store
 from domain.benchmark import records_to_csv
+from application.lesson_preview import LessonPreview, read_preview
 from application.lesson_packager import PackageOptions, SlideInfo
 from application.lesson_template_service import LessonTemplateService
 from application.student_work_page import STUDENT_WORK_JS
@@ -86,6 +88,7 @@ from contracts.ports import Clock, Scheduler
 from contracts.view_states import (
     MathToolsViewState,
     RuntimeEnv,
+    plain_version,
     AnnotationViewState,
     BenchmarkViewState,
     Caret,
@@ -163,7 +166,7 @@ from infrastructure.powerpoint.window_geometry import (
 
 logger = logging.getLogger(__name__)
 
-APP_VERSION = "2.9.0"
+APP_VERSION = "2.9.1"
 
 
 @dataclass(frozen=True)
@@ -745,6 +748,7 @@ class WorkspaceController:
         self.checkpoints = CheckpointService(clock)
 
         self._buffers: dict[str, _MemBuffer] = {}
+        self._last_slide_seen: Optional[int] = None
         self._buffer_epoch = 0
         self._analysis_timers: dict[str, TimerHandle] = {}
         self._autosave: Optional[AutosaveService] = None
@@ -1231,7 +1235,7 @@ class WorkspaceController:
                 logger.warning("COM backend init failed (%s), falling back to outline.", exc)
                 return StdlibOutlineBackend(), BackendChoice(
                     mode=BackendMode.OUTLINE_ONLY,
-                    reason=f"PowerPoint COM unavailable ({exc}); using outline mode.",
+                    reason=f"PowerPoint did not start ({exc}). The outline is shown instead.",
                     alternatives=(),
                 )
 
@@ -1263,6 +1267,16 @@ class WorkspaceController:
 
     def recent_projects(self) -> list[RecentEntry]:
         return self.recents.entries()
+
+    def lesson_previews(self, more: Sequence[RecentEntry] = ()) -> dict[str, LessonPreview]:
+        """What Home shows of each recent lesson and of ``more``, read without opening them."""
+        root = self.projects.root
+        out: dict[str, LessonPreview] = {}
+        for entry in (*self.recents.entries(), *more):
+            if not entry.missing and entry.path not in out:
+                is_open = root is not None and normalize_for_compare(entry.path) == normalize_for_compare(str(root))
+                out[entry.path] = read_preview(Path(entry.path), slide=self._last_slide_seen if is_open else None)
+        return out
 
     def remove_recent_project(self, path: str) -> None:
         self.recents.remove(path)
@@ -1358,11 +1372,11 @@ class WorkspaceController:
                         "Switch to quick_sort.c or python_sort.py and run a live test.",
                     ),
                     (
-                        "Empirical Timing vs Asymptotics",
+                        "Measured time and growth",
                         (
                             "Wall-clock measurements include startup and I/O overhead",
                             "Always check output correctness before timing trials",
-                            "Open Tools -> Benchmark to compare C and Python on identical input",
+                            "Open Tools > Benchmark to compare C and Python on identical input",
                         ),
                         "Remind students: empirical runtime hints at scaling, not formal proof.",
                     ),
@@ -1448,11 +1462,11 @@ class WorkspaceController:
             "}\n"
         )
         notes_md = (
-            "# Lecture Notes — Sorting & Empirical Timing\n\n"
+            "# Lecture Notes — Sorting and timing\n\n"
             "1. Walk through Slides 1–2 and highlight the loop invariant.\n"
             "2. Run `src/main.c` (`Ctrl+F5`) and inspect output in **Terminal**.\n"
             "3. Compare `src/main.c` against `references/sort_ref.c` in **Problems** (notice the early-exit `swapped` flag).\n"
-            "4. Run **Tools → Benchmark** comparing `src/main.c` and `src/sort_demo.py`.\n"
+            "4. Run **Tools > Benchmark** comparing `src/main.c` and `src/sort_demo.py`.\n"
         )
 
         store = AtomicFileStore(root, backup_dir=".pw/backups")
@@ -1775,7 +1789,7 @@ class WorkspaceController:
         if manifest is None or root is None or self.projects.read_only:
             return
         changed = False
-        slide = getattr(self, "_last_slide_seen", None)
+        slide = self._last_slide_seen
         if slide is not None and manifest.ui.last_slide != slide:
             manifest.ui.last_slide = slide
             changed = True
@@ -2202,6 +2216,7 @@ class WorkspaceController:
             model = ""
         return StudioSettings(
             audience=str(self.settings.get("ai_studio.audience") or "First-year university students"),
+            class_notes=str(self.settings.get("ai_studio.class_notes") or ""),
             learner_band=band,
             teaching_mode=mode,
             duration_min=int(self.settings.get("ai_studio.duration_min") or 50),
@@ -2210,6 +2225,7 @@ class WorkspaceController:
             tone=str(self.settings.get("ai_studio.tone") or "clear_academic"),
             interactivity_level=str(self.settings.get("ai_studio.interactivity_level") or "high"),
             presentation_style=str(self.settings.get("ai_studio.presentation_style") or "auto"),
+            **{name: str(self.settings.get(f"ai_studio.{name}") or "") for name in OWN_WORDS},
             provider_id=str(self.settings.get("ai_studio.provider") or "local_offline"),
             model_id=model,
             endpoint=str(self.settings.get("ai_studio.endpoint") or ""),
@@ -2264,9 +2280,9 @@ class WorkspaceController:
             return []
         return self.projects.pending_recovery_candidates()
 
-    def recover_project(self, choice: str) -> list[str]:
+    def recover_project(self, choice: str, only: Optional[Collection[str]] = None) -> list[str]:
         """Execute crash recovery ('restore_all' or 'discard') and reload open buffers."""
-        restored = self.projects.recover(choice)
+        restored = self.projects.recover(choice, only=only)
         if choice == "restore_all" and self.projects.root is not None:
             root = self.projects.root
             self._buffer_epoch += 1
@@ -2291,12 +2307,17 @@ class WorkspaceController:
 
     def toolchain_choices(self) -> Tuple[list[Tuple[str, str]], list[Tuple[str, str]]]:
         """Return (python_options, compiler_options) as (label, setting_value) pairs."""
-        py_opts: list[Tuple[str, str]] = [("Auto-detect best Python", "auto")]
+        def automatic(best: str) -> list[Tuple[str, str]]:
+            return [(f"Automatic ({best})" if best else "Automatic", "auto")]
+
+        py = self.detector.pick_python(self._interpreters, preferred=None)
+        cc = self.detector.pick_compiler(self._compilers, preferred=None)
+        py_opts = automatic(py.version if py is not None else "")
         for interp in self._interpreters:
-            py_opts.append((f"Python {interp.version} ({interp.source}) — {interp.path}", str(interp.path)))
-        cc_opts: list[Tuple[str, str]] = [("Auto-detect best C/C++ compiler", "auto")]
+            py_opts.append((f"Python {interp.version}, {interp.path}", str(interp.path)))
+        cc_opts = automatic(f"{cc.kind.upper()} {plain_version(cc.version)}" if cc is not None else "")
         for comp in self._compilers:
-            cc_opts.append((f"{comp.kind.upper()} {comp.version} — {comp.path}", str(comp.path)))
+            cc_opts.append((f"{comp.kind.upper()} {plain_version(comp.version)}, {comp.path}", str(comp.path)))
         return py_opts, cc_opts
 
     # -- Notes, Whiteboard, Images, Archive, Find-in-Project --------------

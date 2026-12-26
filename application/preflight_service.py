@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Callable, Iterable, Iterator, Mapping, Optional, Sequence
 
+from application.compiler_name import compiler_name
 from application.keyboard_router import (
     EscapeAction,
     RoutingContext,
@@ -79,96 +80,96 @@ class PreflightFacts:
 
 def check_deck(f: PreflightFacts) -> CheckResult:
     st = f.presentation
-    title = "Deck and backend"
+    title = "Slides"
     if not st.deck_name:
         return CheckResult("deck", title, Severity.AMBER, "No presentation is attached to this project.",
                            "Attach your .pptx so slides show next to the code.", "file.attach_presentation")
     if st.session_state is SessionState.ERROR:
         msg = st.error.safe_message if st.error else "The presentation backend reported an error."
         return CheckResult("deck", title, Severity.RED, f"{st.deck_name}: {msg}",
-                           "Retry, or switch the Stage to Stills / Outline from the mode menu.")
+                           "Try again, or show slide pictures or the outline instead.")
     mode = st.backend_mode
     if mode is BackendMode.NONE:
-        return CheckResult("deck", title, Severity.RED, f"{st.deck_name} is attached but no backend can show it.",
-                           "Install PowerPoint or LibreOffice, or use Outline mode.", "tools.machine_readiness")
+        return CheckResult("deck", title, Severity.RED, f"{st.deck_name} is attached, but nothing on this PC can show it.",
+                           "Install PowerPoint or LibreOffice, or teach from the outline.", "tools.machine_readiness")
     names = {
-        BackendMode.COM_LIVE: "live PowerPoint (animations play)",
-        BackendMode.COM_STILLS: "PowerPoint slide images (no animations)",
-        BackendMode.LIBREOFFICE_PDF: "LibreOffice PDF stills (no animations)",
-        BackendMode.OUTLINE_ONLY: "Outline only (titles and bullets)",
+        BackendMode.COM_LIVE: "PowerPoint shows them, with animations",
+        BackendMode.COM_STILLS: "Shown as pictures, without animations",
+        BackendMode.LIBREOFFICE_PDF: "Shown as pictures from LibreOffice, without animations",
+        BackendMode.OUTLINE_ONLY: "Outline only: titles and points",
     }
     sev = Severity.GREEN if mode is BackendMode.COM_LIVE else Severity.AMBER
-    fix = "" if sev is Severity.GREEN else "Animations won't play in this mode. Install desktop PowerPoint for live builds."
-    return CheckResult("deck", title, sev, f"{st.deck_name} · {st.slide_count} slides · {names.get(mode, mode.value)}", fix)
+    fix = "" if sev is Severity.GREEN else "Animations will not play this way. They need PowerPoint on this PC."
+    return CheckResult("deck", title, sev, f"{st.deck_name}, {st.slide_count} slide{'' if st.slide_count == 1 else 's'}. {names.get(mode, mode.value)}.", fix)
 
 
 def check_displays(f: PreflightFacts) -> CheckResult:
-    title = "Displays"
+    title = "Projector"
     if not f.displays:
         return CheckResult("displays", title, Severity.RED, "No display was detected.", "Check the display cable.")
     desc = ", ".join(f"{d.name} {d.width}×{d.height}" for d in f.displays)
     if len(f.displays) == 1:
         return CheckResult("displays", title, Severity.AMBER, f"One display: {desc}.",
-                           "Connect the projector now if you'll use one, then run Preflight again. "
+                           "Connect the projector if you will use one, then check again. "
                            "Presenter View needs two screens.")
     small = [d for d in f.displays if not d.is_primary and (d.width < 1024 or d.height < 720)]
     if small:
         d = small[0]
         return CheckResult("displays", title, Severity.AMBER, f"{len(f.displays)} displays: {desc}.",
-                           f"{d.name} is only {d.width}×{d.height}. Turn on the Projector Preset (Alt+Shift+P) for larger text.",
+                           f"{d.name} is only {d.width}×{d.height}. Turn on larger text for it (Alt+Shift+P).",
                            "view.projector_preset")
     return CheckResult("displays", title, Severity.GREEN, f"{len(f.displays)} displays: {desc}.")
 
 
 def check_scaling(f: PreflightFacts) -> CheckResult:
-    title = "Projector scaling"
+    title = "Screen scaling"
     scales = {round(d.dpr, 2) for d in f.displays}
     if len(f.displays) < 2:
         return CheckResult("scaling", title, Severity.GREEN, "Only one display; nothing to compare.")
     if len(scales) > 1:
         detail = ", ".join(f"{d.name} {int(round(d.dpr * 100))} %" for d in f.displays)
         return CheckResult("scaling", title, Severity.AMBER, f"Displays use different scaling: {detail}.",
-                           "Live PowerPoint alignment can be off between screens with different scaling. "
+                           "Live slides can sit slightly off between them. "
                            "Set both to the same scale in Windows Display settings, or present on the projector (F11).")
     return CheckResult("scaling", title, Severity.GREEN, f"All displays use {int(round(next(iter(scales)) * 100))} % scaling.")
 
 
 def check_steps(report: Optional[StepReport]) -> CheckResult:
-    title = "Every slide steps cleanly"
+    title = "Every slide opens"
     if report is None:
         return CheckResult("steps", title, Severity.AMBER, "Skipped: no deck is open.")
     if report.not_run_reason:
         return CheckResult("steps", title, Severity.AMBER, report.not_run_reason,
-                           "Start the slide show (F5), then run Preflight again to step through live slides.",
+                           "Start the show (F5), then check again to go through every slide.",
                            "present.start")
     if report.error:
         return CheckResult("steps", title, Severity.RED,
                            f"Slide {report.failed_slide} failed: {report.error}",
-                           "Open the deck in PowerPoint and check that slide, or switch to Stills / Outline.")
+                           "Open the deck in PowerPoint and check that slide, or show slide pictures or the outline instead.")
     detail = f"{report.slides_checked} slides opened without errors"
     if report.steps_checked:
-        detail += f" ({report.steps_checked} build steps stepped)"
+        detail += f" ({report.steps_checked} animation steps tried)"
     if report.builds_skipped:
-        found = f"{report.builds_found} build steps were not stepped; " if report.builds_found else ""
-        return CheckResult("steps", title, Severity.GREEN, detail + f". {found}builds are checked once the show runs.")
+        found = f"{report.builds_found} animation steps were not tried. " if report.builds_found else ""
+        return CheckResult("steps", title, Severity.GREEN, detail + f". {found}Animations are checked once the show runs.")
     return CheckResult("steps", title, Severity.GREEN, detail + ".")
 
 
 def check_timer(f: PreflightFacts) -> CheckResult:
     title = "Lecture timer"
     if f.timer_target_min:
-        return CheckResult("timer", title, Severity.GREEN, f"Target length {f.timer_target_min:g} min; the pacing bar warns at 5 and 1 min left.")
-    return CheckResult("timer", title, Severity.AMBER, "No target length is set, so there is no pacing warning.",
-                       "Set Settings → Presentation → Presenter timer target length.", "file.settings")
+        return CheckResult("timer", title, Severity.GREEN, f"The class is {f.timer_target_min:g} min. The time turns amber at 5 min left and red at 1.")
+    return CheckResult("timer", title, Severity.AMBER, "No class length is set, so there is no warning near the end.",
+                       "Set one in Settings, under Presentation.", "file.settings")
 
 
 def check_escape(f: PreflightFacts) -> CheckResult:
     """Esc must leave Stage Mode, then end the show, and no override may steal it."""
-    title = "Esc behaviour"
+    title = "Esc key"
     try:
         bindings = effective_bindings(dict(f.keyboard_overrides))
     except Exception as exc:  # a broken override file
-        return CheckResult("escape", title, Severity.RED, f"Keyboard overrides are invalid ({exc}).",
+        return CheckResult("escape", title, Severity.RED, f"Your own shortcuts could not be read ({exc}).",
                            "Reset keyboard shortcuts in Settings.", "file.settings")
     stolen = bindings.get("Esc")
     stage_mode = escape_action(RoutingContext(zone=FocusZone.STAGE, stage_mode=True, show_running=True))
@@ -176,17 +177,17 @@ def check_escape(f: PreflightFacts) -> CheckResult:
     ok = stage_mode is EscapeAction.EXIT_STAGE_MODE and stage is EscapeAction.END_SHOW
     if not ok or (stolen not in (None, "edit.dismiss", "present.exit")):
         return CheckResult("escape", title, Severity.RED,
-                           f"Esc is remapped to '{stolen}'." if stolen else "Esc does not end the show as expected.",
-                           "Remove the Esc override in Settings → Keyboard.", "file.settings")
+                           f"Esc is set to do something else ({stolen})." if stolen else "Esc does not end the show as expected.",
+                           "Give Esc back its own job in Settings, under Keyboard.", "file.settings")
     return CheckResult("escape", title, Severity.GREEN, "Esc on the projector closes it first, then ends the show.")
 
 
 def check_toolchain(f: PreflightFacts) -> CheckResult:
-    title = "Toolchain"
+    title = "Compiler and Python"
     env = f.environment
     langs = set(f.project_languages)
     if not langs:
-        return CheckResult("toolchain", title, Severity.GREEN, "No code files in src/ yet.")
+        return CheckResult("toolchain", title, Severity.GREEN, "There is no code in this lesson yet.")
     missing = []
     if langs & {"c", "c++"} and not env.c_compiler.found:
         missing.append("a C/C++ compiler")
@@ -196,13 +197,13 @@ def check_toolchain(f: PreflightFacts) -> CheckResult:
         missing.append("Python")
     have = []
     if env.c_compiler.found and langs & {"c", "c++"}:
-        have.append(f"{env.c_compiler.name} {env.c_compiler.version}".strip())
+        have.append(compiler_name(env.c_compiler.name, env.c_compiler.version))
     if env.python.found and "python" in langs:
         have.append(f"Python {env.python.version}".strip())
     if missing:
         return CheckResult("toolchain", title, Severity.RED, f"Missing {' and '.join(missing)} for this project.",
-                           "Install it, or pick one in Select Compiler/Interpreter.", "run.select_toolchain")
-    return CheckResult("toolchain", title, Severity.GREEN, "Ready: " + ", ".join(have) + ".")
+                           "Install it, or choose one that is already here.", "run.select_toolchain")
+    return CheckResult("toolchain", title, Severity.GREEN, " and ".join(have))
 
 
 def check_unplug(f: PreflightFacts) -> CheckResult:
@@ -210,7 +211,7 @@ def check_unplug(f: PreflightFacts) -> CheckResult:
 
     Stage Mode re-selects its screen on every topology change and falls back to the
     primary display; with a single display left, Presenter View (P1-2) never opens."""
-    title = "Projector unplug (simulated)"
+    title = "If the projector is unplugged"
     primary = next((d for d in f.displays if d.is_primary), f.displays[0] if f.displays else None)
     if primary is None:
         return CheckResult("unplug", title, Severity.RED, "No display to fall back to.")
@@ -270,7 +271,7 @@ def step_through_presentation(presentation) -> StepReport:
         return StepReport(0, 0)
     if st.backend_mode is BackendMode.COM_LIVE and st.session_state is not SessionState.RUNNING:
         return StepReport(0, 0, builds_skipped=True,
-                          not_run_reason="Live PowerPoint slides can only be stepped while the show runs.")
+                          not_run_reason="PowerPoint slides can only be gone through while the show runs.")
     start = st.slide_index or 1
     checked = 0
     builds = sum(s.build_steps for s in st.slides)

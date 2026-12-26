@@ -100,6 +100,23 @@ class _ErrorLog:
 
 
 @pytest.fixture
+def themed(app):
+    """The app's own lettering and sizes, for tests that measure; put back afterwards."""
+    from pathlib import Path
+
+    from theme.palette import ThemeManager
+    from theme.tokens import ThemeTokens
+
+    before = app.styleSheet(), app.font(), app.palette()
+    tokens = Path(__file__).resolve().parents[2] / "design" / "design_tokens.json"
+    ThemeManager(app, ThemeTokens.load(tokens)).apply("dark")
+    yield
+    app.setStyleSheet(before[0])
+    app.setFont(before[1])
+    app.setPalette(before[2])
+
+
+@pytest.fixture
 def error_logs():
     """Every ERROR log record written during the test."""
     import logging

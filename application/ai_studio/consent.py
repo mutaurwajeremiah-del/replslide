@@ -20,6 +20,7 @@ class TransmissionManifest:
     digest: str
     summary: str
     preview: str = ""  # the exact user message that will be sent (shown before consent)
+    rules: str = ""  # the teaching skill rules sent with it, as instructions to the model
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -51,6 +52,7 @@ def build_transmission_manifest(
     extra_payload: Optional[Dict[str, Any]] = None,
     file_names: Optional[List[str]] = None,
     categories: Optional[List[str]] = None,
+    rules: str = "",
 ) -> TransmissionManifest:
     """Describe exactly what one provider request will send; the digest covers those bytes.
 
@@ -82,7 +84,14 @@ def build_transmission_manifest(
         digest=digest,
         summary=summary,
         preview=user,
+        rules=rules.strip(),
     )
+
+
+def shown_before_sending(manifest: TransmissionManifest) -> str:
+    """The text behind "Show Details" in the check before sending."""
+    message = manifest.preview or "(nothing beyond the categories listed)"
+    return f"{message}\n\n--- Sent with it, as instructions to the model ---\n{manifest.rules}" if manifest.rules else message
 
 
 class ConsentGate:

@@ -1,4 +1,4 @@
-"""2.9.0: running the class from Presenter View and from the small bar."""
+"""2.9.0: running the class from Presenter View and from the bar beside the app."""
 from __future__ import annotations
 
 import os
@@ -54,7 +54,6 @@ def show(shared_win):
         c.share.stop()
         coord.set_mode(SLIDES)
         coord.view.close()
-        coord.control_bar.close()
         win.stage_mode_window.close()
         c.presentation.end_show()
         c.settings.set("display.projector_source", FOLLOW)
@@ -62,29 +61,29 @@ def show(shared_win):
         _pump()
 
 
-# -- 7: the small bar ------------------------------------------------------------
+# -- 7: the bar beside the app ------------------------------------------------------------
 
-def test_the_small_bar_has_the_scenes_and_explain_returns_both_screens(show) -> None:
+def test_the_bar_beside_the_app_has_the_scenes_and_explain_returns_both_screens(show) -> None:
     win, coord = show
     coord.apply_scene("run_it")
     _pump()
-    bar = coord.control_bar
-    assert bar.isVisible() and set(bar.scene_buttons) == {"explain", "show_code", "run_it", "board"}
-    assert bar.scene_buttons["run_it"].isChecked() and not bar.scene_buttons["explain"].isChecked()
-    bar.scene_buttons["board"].click()
+    bar = win.show_bar
+    assert bar.isVisible() and set(bar.scene_actions) == {"explain", "show_code", "run_it", "board"}
+    assert bar.scene_actions["run_it"].isChecked() and not bar.scene_actions["explain"].isChecked()
+    bar.scene_actions["board"].trigger()
     _pump()
     assert win.workbench.mode is WorkbenchMode.BOARD and bar.isVisible()
-    bar.scene_buttons["explain"].click()
+    bar.scene_actions["explain"].trigger()
     _pump()
     assert coord.mode == SLIDES and coord.view.isVisible() and not bar.isVisible()
     assert win.stage_mode_window.projector_layout.source == "slides"
 
 
-def test_the_small_bar_runs_and_stops_the_program(show) -> None:
+def test_the_bar_runs_and_stops_the_program_in_code_only(show) -> None:
     win, coord = show
-    coord.set_mode(APP)
+    coord.set_mode(CODE)
     _pump()
-    bar, ran = coord.control_bar, []
+    bar, ran = win.show_bar, []
     real, win.execute_command = win.execute_command, lambda cid, *a, **k: ran.append(cid)
     try:
         assert bar.btn_run.text() == "Run"
@@ -101,28 +100,21 @@ def test_the_small_bar_runs_and_stops_the_program(show) -> None:
     assert ran == ["run.run", "run.stop"]
 
 
-def test_the_small_bar_switches_between_following_and_fixed(show) -> None:
+def test_the_bar_switches_between_following_and_fixed(show) -> None:
     win, coord = show
     coord.set_mode(APP)
     win._set_projector_source(FOLLOW)
     coord.sync_header()
-    bar, s = coord.control_bar, win.controller.settings
-    assert bar.btn_follow.text() == L.FOLLOWING_YOU
-    bar.btn_follow.click()
+    bar, s = win.show_bar, win.controller.settings
+    assert bar.view_actions[FOLLOW].isChecked()
+    now = win.stage_mode_window.projector_layout.source
+    bar.view_chosen.emit(now)  # the view it shows, kept there
     _pump()
-    assert normalize_source(s.get("display.projector_source")) == win.stage_mode_window.projector_layout.source
-    assert bar.btn_follow.text() == L.FIXED
-    bar.btn_follow.click()
+    assert normalize_source(s.get("display.projector_source")) == now
+    assert not bar.view_actions[FOLLOW].isChecked()
+    bar.view_actions[FOLLOW].trigger()
     _pump()
     assert normalize_source(s.get("display.projector_source")) == FOLLOW
-
-
-def test_the_small_bar_fits_the_laptop(show) -> None:
-    _win, coord = show
-    coord.set_mode(APP)
-    _pump()
-    bar = coord.control_bar
-    assert bar.width() <= 1280 and bar.x() >= 0
 
 
 @pytest.mark.parametrize("where", ["view", "bar"])
@@ -132,7 +124,9 @@ def test_projected_code_can_be_made_larger_from_the_laptop(show, where) -> None:
     if where == "view":
         coord.set_mode(SLIDES)
     _pump()
-    host = coord.view if where == "view" else coord.control_bar
+    host = coord.view.show_bar if where == "view" else win.show_bar
+    host.window().resize(1366, 736)
+    _pump()
     assert host.btn_code_larger.isVisible() and host.btn_code_smaller.isVisible()
     win.controller.settings.set("display.projector_code_size", 100)
     host.btn_code_larger.click()
@@ -210,7 +204,7 @@ def test_sharing_quiz_and_student_code_start_from_presenter_view(show) -> None:
     assert asked == ["share.start", "share.quiz", "share.submissions"]
     win.controller.share.start("127.0.0.1", port=0)
     _pump()
-    assert "sharing" in view.btn_share.text().lower() and "start" not in view.btn_share.text().lower()
+    assert view.btn_share.text() == "0 phones joined"
 
 
 # -- 10: "Students see" is the truth ----------------------------------------------
@@ -219,17 +213,17 @@ def test_students_see_names_what_covers_the_projector(show) -> None:
     win, coord = show
     view = coord.view
     _poll(win)
-    assert view.btn_source.text() == "Students see: Poll"
+    assert view.show_bar.btn_more.text() == "Poll"
     win.controller.polls.end()
     win.share_ui.show_join_slide()
     _pump()
     coord.sync_header()
-    assert view.btn_source.text() == coord.control_bar.btn_source.text() == "Students see: Join slide"
+    assert view.show_bar.btn_more.text() == win.show_bar.btn_more.text() == "Join slide"
     win.share_ui.hide_join_slide()
     coord._toggle_blank()
-    assert view.btn_source.text() == "Students see: Blank screen"
+    assert view.show_bar.views["blank"].isChecked()
     coord._toggle_blank()
-    assert view.btn_source.text().startswith("Students see: Slides")
+    assert view.show_bar.views["slides"].isChecked()
 
 
 def test_no_connected_chip_without_a_projector(show) -> None:
@@ -240,8 +234,8 @@ def test_no_connected_chip_without_a_projector(show) -> None:
     coord.open_for_present()
     _pump()
     assert coord.view.isVisible()
-    assert "connected" not in coord.view.chip_projector.text() or not coord.view.chip_projector.isVisible()
-    assert coord.view.btn_source.text() == "Students see: No projector"
+    assert coord.view.show_bar.lbl_live.text() == L.NO_PROJECTOR
+    assert not any(b.isChecked() for b in coord.view.show_bar.views.values())
 
 
 # -- 11 and 12: ink ----------------------------------------------------------------
@@ -295,44 +289,9 @@ def test_maths_in_the_notes_is_drawn_as_maths(show) -> None:
         nv.set_text(old)
 
 
-def test_the_small_bar_has_its_own_row_and_covers_no_button_of_the_app(show) -> None:
-    win, coord = show
-    win.showNormal()
-    win.setGeometry(0, 0, 1280, 672)
-    coord.set_mode(APP)
-    _pump()
-    bar, rc = coord.control_bar, win.ribbon_chrome
-    row = QRect(rc.utility_row.mapToGlobal(QPoint(0, 0)), rc.utility_row.size())
-    assert row.contains(bar.geometry())
-    tall = rc.utility_row.height()
-    coord.set_mode(SLIDES)
-    _pump()
-    assert rc.utility_row.height() < tall and win.workspace_picker.isVisibleTo(win), "the row is as before"
-    # Dragged aside: the app gets its row back and the bar stays where it was put.
-    coord.set_mode(APP)
-    _pump()
-    bar.moved_by_hand = True
-    bar.moved.emit()
-    _pump()
-    assert rc.utility_row.height() < tall and win.workspace_picker.isVisibleTo(win)
-
-
-def test_the_small_bar_follows_its_row_when_the_window_settles_late(show) -> None:
-    win, coord = show
-    win.showNormal()
-    win.setGeometry(0, 0, 1280, 672)
-    coord.set_mode(APP)
-    _pump()
-    bar, row = coord.control_bar, win.ribbon_chrome.utility_row
-    row.setFixedHeight(row.height() + 40)  # the layout moves the row after the bar was placed
-    _pump()
-    at = QRect(row.mapToGlobal(QPoint(0, 0)), row.size())
-    assert at.contains(bar.geometry()) and abs(at.center().y() - bar.geometry().center().y()) <= 2
-
-
 def test_an_ampersand_shows_in_students_see(show) -> None:
     win, coord = show
     win.controller.predict.start("What prints?", ("1", "2"))
     _pump()
     coord.sync_header()
-    assert coord.view.btn_source.text() == "Students see: Pause && Predict"  # && is drawn as &
+    assert coord.view.show_bar.btn_more.text() == "Pause and predict"  # && is drawn as &

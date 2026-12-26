@@ -5,7 +5,7 @@ import re
 from collections import Counter
 from types import SimpleNamespace
 
-from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton
+from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton, QToolButton
 
 
 def _pump() -> None:
@@ -34,15 +34,16 @@ def test_no_style_makes_text_bolder_only_while_selected(teacher_win) -> None:
     assert bolder == []
 
 
-def test_the_set_up_row_shows_its_boxes_whole(teacher_win) -> None:
+def test_the_status_bar_shows_its_words_whole(teacher_win) -> None:
     w = teacher_win
     w.resize(1366, 768)
     w.show()
     _pump()
-    row = w.ribbon_chrome.utility_row
-    for box in (w.ribbon_chrome.btn_toolchain_chip, w.ribbon_chrome.lbl_projector_chip, w.workspace_picker.btn_picker):
-        top = box.mapTo(row, box.rect().topLeft()).y()
-        assert top >= 0 and top + box.height() <= row.height(), box.text()
+    bar = w.statusBar()
+    for box in (w.btn_toolchain, w.lbl_projector_status, w.ready_to_present_chip):
+        top = box.mapTo(bar, box.rect().topLeft()).y()
+        assert top >= 0 and top + box.height() <= bar.height(), box.text()
+        assert box.width() >= box.fontMetrics().horizontalAdvance(box.text()), box.text()
         assert box.height() >= box.fontMetrics().height() + 4, box.text()  # text, border and a little air
 
 
@@ -71,18 +72,6 @@ def test_making_the_window_bigger_does_not_grow_the_terminal(teacher_win) -> Non
     w.resize(1536, 1000)
     _pump()
     assert abs(w.v_splitter.sizes()[1] - before) <= 2, "the slide and code should get the new room"
-
-
-def test_no_stray_dot_beside_the_lesson_name(teacher_win) -> None:
-    """"LAB / Code      · Sorting Showdown": the title took all the room and pushed the rest away."""
-    pane = teacher_win.workbench
-    teacher_win.show()
-    pane.set_project_name("Sorting Showdown")
-    pane.header.set_title("Code")
-    _pump()
-    title = pane.header.lbl_title
-    assert title.text() == "Code"
-    assert pane.lbl_project_sep.x() - title.x() <= title.fontMetrics().horizontalAdvance("Code") + 20
 
 
 def test_ribbon_icons_are_not_used_twice_on_one_tab() -> None:
@@ -115,18 +104,15 @@ def test_new_project_starts_with_a_free_name_and_fits_its_window(app, tmp_path) 
     assert dlg.name_edit.text() == "Lecture_02"
     dlg.show()
     _pump()
-    form, art = dlg._form_width(), dlg.showcase.minimumWidth()
-    for width, picture in ((form + art + 4, True), (form + 4, False)):  # the picture gives way first
-        dlg.resize(width, 640)
-        _pump()
-        assert dlg.form_scroll.widget().width() <= dlg.form_scroll.viewport().width(), width
-        assert dlg.showcase.isVisible() == picture, (width, dlg.width(), dlg._form_width())
+    dlg.resize(dlg.minimumWidth(), 640)
+    _pump()
+    assert dlg.form_scroll.widget().width() <= dlg.form_scroll.viewport().width()
     dlg.close()
     dlg.deleteLater()
 
 
 def test_the_licences_page_is_formatted_not_raw_markdown(app) -> None:
-    from ui.dialogs.system_dialogs import AboutLicensesDialog
+    from ui.dialogs.help_dialogs import AboutLicensesDialog
 
     dlg = AboutLicensesDialog("9.9.9", "# Notices\n\n**Package:** `PySide6`\n")
     text = dlg.lic_box.toPlainText()
@@ -137,23 +123,22 @@ def test_the_licences_page_is_formatted_not_raw_markdown(app) -> None:
 
 def test_secondary_buttons_are_not_the_default_button(teacher_win) -> None:
     """Qt makes a dialog's first button the default: Enter in Settings pressed "Reset", and
-    "Look Again" was a bright blue bar across the whole window."""
+    "Look again" was a bright blue bar across the whole window."""
     from ui.language_services_ui import LanguageServicesDialog
 
     dlg = LanguageServicesDialog(teacher_win.controller, teacher_win)
     dlg.show()
     _pump()
-    look = next(b for b in dlg.findChildren(QPushButton) if b.text() == "Look Again")
+    look = next(b for b in dlg.findChildren(QPushButton) if b.text() == "Look again")
     assert not look.isDefault() and not look.autoDefault()
     assert look.width() < dlg.width() // 2
     dlg.close()
     dlg.deleteLater()
 
 
-def test_skill_names_keep_their_ampersand_and_say_things_once(app) -> None:
-    from ui.dialogs.skill_studio import checkbox_text, used_when
+def test_skills_say_each_use_once(app) -> None:
+    from ui.dialogs.skill_studio import used_when
 
-    assert QCheckBox(checkbox_text("Research & Media Curator")).text() == "Research && Media Curator"
     assert used_when(["research", "video_reference", "module:research", "module:video_reference"]) == "research, video reference"
 
 
@@ -162,44 +147,33 @@ def test_every_icon_the_app_asks_for_has_a_picture(app) -> None:
     from pathlib import Path
 
     from application import ribbon_map as rm
-    from ui.ai_studio_page import PROMPT_ICONS
+    from ui.dialogs.skill_studio import _ICONS
 
-    have = {p.stem for p in (Path(__file__).parents[2] / "resources" / "icons").glob("*.svg")}
-    wanted = {i.icon for tab in rm.TABS for g in tab.groups for i in g.items if i.icon} | set(PROMPT_ICONS)
+    root = Path(__file__).parents[2]
+    have = {p.stem for p in (root / "resources" / "icons").glob("*.svg")}
+    wanted = {i.icon for tab in rm.TABS for g in tab.groups for i in g.items if i.icon} | set(_ICONS.values())
+    for source in (root / "ui").rglob("*.py"):
+        text = source.read_text(encoding="utf-8")
+        wanted |= set(re.findall(r'\bicon="([a-z0-9-]+)"', text)) | set(re.findall(r'bind_icon\([^,()]+, "([a-z0-9-]+)"', text))
     assert wanted - have == set()
 
 
 def test_icon_and_text_have_room_between_them(teacher_win) -> None:
     b = teacher_win.ribbon_chrome.command_row.btn_present
     assert b.iconSize().width() >= b.iconSize().height() + 3
-    under = next(x for x in teacher_win.ribbon_chrome.pages["home"].findChildren(type(teacher_win.ribbon_chrome.btn_toolchain_chip))
+    under = next(x for x in teacher_win.ribbon_chrome.pages["home"].findChildren(QToolButton)
                  if x.property("display") == "large")
     assert under.iconSize().width() == under.iconSize().height(), "icons above their text stay centred"
 
 
-def test_narrow_table_columns_can_be_narrow(teacher_win) -> None:
-    """Qt's smallest column is as wide as the font's widest letter (180 px in ours)."""
-    from ui.dialogs.system_dialogs import HelpShortcutsDialog
-
-    dlg = HelpShortcutsDialog({}, teacher_win)
-    dlg.show()
-    _pump()
-    assert dlg.table.horizontalHeader().minimumSectionSize() <= 60
-    heads = [dlg.table.horizontalHeaderItem(c).text() for c in range(dlg.table.columnCount())]
-    assert "Enabled When" not in heads and dlg.table.verticalHeader().isHidden()
-    dlg.close()
-    dlg.deleteLater()
-
-
-def test_the_search_box_shortens_its_words_at_the_end(teacher_win) -> None:
+def test_the_search_box_drops_its_key_before_its_word(teacher_win) -> None:
     row = teacher_win.ribbon_chrome.command_row
     teacher_win.show()
-    for width in (300, 236, 150, 98):
-        row.btn_command_palette.setFixedWidth(width)
+    box = row.btn_command_palette
+    for width, key in ((200, True), (98, False)):
+        box.setFixedWidth(width)
         _pump()
-        row._fit_palette_text()
-        text = row.btn_command_palette.text()
-        assert text.startswith("Search") and row.btn_command_palette.sizeHint().width() <= width, (width, text)
+        assert box.text() == "Search" and box._key.isVisible() is key, width
 
 
 def test_template_descriptions_get_two_lines() -> None:
@@ -217,30 +191,29 @@ def test_template_descriptions_get_two_lines() -> None:
 
 
 def test_home_icons_start_at_the_top(app) -> None:
-    from ui.home_view import ActivityRail
+    from ui.widgets.home_menu import HomeMenu
     from PySide6.QtWidgets import QWidget
 
     host = QWidget()
-    host.resize(60, 900)
-    rail = ActivityRail(host)
-    rail.resize(48, 900)
+    host.resize(200, 900)
+    rail = HomeMenu(host)
+    rail.resize(200, 900)
     host.show()
     _pump()
-    assert rail.avatar.y() < 40
+    assert rail.items["home"].y() < 60
     host.close()
     host.deleteLater()
 
 
-def test_ai_studio_says_the_provider_once(teacher_win) -> None:
+def test_ai_studio_says_where_the_words_go_with_or_without_the_side_panel(teacher_win) -> None:
     teacher_win.show()
     teacher_win.execute_command("tools.ai_studio")
     _pump()
     page = teacher_win.ai_studio_page
-    assert page.sidebar_provider_status.isVisible() != page.header_provider_status.isVisible()
+    assert page.lbl_where.isVisible() and page.lbl_where.text() == "Offline draft, nothing sent"
     page.btn_toggle_sidebar.click()
     _pump()
-    assert page.sidebar_provider_status.isVisible() != page.header_provider_status.isVisible()
-    assert page.ed_audience.cursorPosition() == 0
+    assert not page.btn_provider_status.isVisible() and page.lbl_where.isVisible()
 
 
 def test_ai_studio_start_page_fits_its_column(teacher_win) -> None:

@@ -169,7 +169,7 @@ def test_crashed_process_message() -> None:
         (
             RunSummary(RunEnd.TIMED_OUT),
             {"timeout_s": 12.5},
-            "Stopped after 12.5 s (timeout). Change the limit in Settings → Run & Build.",
+            "Stopped after 12.5 s (timeout). Change the limit in Settings > Run and build.",
         ),
         (
             RunSummary(RunEnd.STOPPED),

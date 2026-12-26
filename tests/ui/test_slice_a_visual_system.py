@@ -33,10 +33,10 @@ def test_v2_tokens_radii_typography_motion_and_wcag_contrast() -> None:
     tokens = _tokens()
     assert tokens.validate_contrast() == []
 
-    assert tokens.radius("r-sm") == 6
-    assert tokens.radius("r-md") == 8
-    assert tokens.radius("r-lg") == 12
-    assert tokens.radius("r-xl") == 16
+    assert tokens.radius("r-sm") == 10
+    assert tokens.radius("r-md") == 16
+    assert tokens.radius("r-lg") == 18
+    assert tokens.radius("r-xl") == 22
 
     assert tokens.font_px("caption") == 11
     assert tokens.font_px("label") == 12
@@ -48,7 +48,6 @@ def test_v2_tokens_radii_typography_motion_and_wcag_contrast() -> None:
     assert tokens.motion_ms("t-fast") == 120
     assert tokens.motion_ms("t-med") == 180
     assert tokens.motion_ms("t-slow") == 220
-    assert tokens.motion_ms("rail-hover-delay") == 2000
     assert tokens.effective_motion_ms("t-slow", reduced_motion=False) == 220
     assert tokens.effective_motion_ms("t-slow", reduced_motion=True) == 0
     assert tokens.press_scale() == 0.97

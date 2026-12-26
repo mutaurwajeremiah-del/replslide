@@ -60,7 +60,7 @@ def _problems(w, prefix: str) -> list:
 def test_java_file_runs_and_the_chip_names_the_jdk(teacher_win) -> None:
     w = teacher_win
     _open(w, "src/Main.java", JAVA_OK.format(name="Main", body='System.out.println("caf\\u00e9 " + 6 * 7);'))
-    text, ok = w.ribbon_chrome.btn_toolchain_chip.text(), w.controller.environment_view().jdk.found
+    text, ok = w.btn_toolchain.text(), w.controller.environment_view().jdk.found
     assert ok and text.startswith("JDK ")
     summary, out = _run(w)
     assert summary.exit_code == 0, out
@@ -138,7 +138,7 @@ def test_java_can_be_built_without_running(teacher_win) -> None:
 def test_javascript_runs_and_the_chip_names_node(teacher_win) -> None:
     w = teacher_win
     _open(w, "src/app.js", 'console.log("café", 6 * 7);\n')
-    assert w.ribbon_chrome.btn_toolchain_chip.text().startswith("Node ")
+    assert w.btn_toolchain.text().startswith("Node ")
     summary, out = _run(w)
     assert summary.exit_code == 0, out
     assert "café 42" in out
@@ -160,11 +160,11 @@ def test_missing_java_and_node_are_reported_plainly(teacher_win, monkeypatch) ->
     monkeypatch.setattr(w.controller.detector, "detect_jdk", lambda: JdkInfo("", "", "", note="No JDK found. Install JDK 21."))
     monkeypatch.setattr(w.controller.detector, "detect_node", lambda: NodeInfo("", "", note="No Node.js found."))
     _open(w, "src/Main.java", JAVA_OK.format(name="Main", body=""))
-    assert w.ribbon_chrome.btn_toolchain_chip.text() == shell_labels.NO_JDK_LABEL
+    assert w.btn_toolchain.text() == shell_labels.NO_JDK_LABEL
     blocked = w.controller.command_enablement()["run.run"]
     assert not blocked.enabled and "JDK" in blocked.reason
     _open(w, "src/a.js", "1\n")
-    assert w.ribbon_chrome.btn_toolchain_chip.text() == shell_labels.NO_NODE_LABEL
+    assert w.btn_toolchain.text() == shell_labels.NO_NODE_LABEL
     blocked = w.controller.command_enablement()["run.run"]
     assert not blocked.enabled and "Node.js" in blocked.reason
 

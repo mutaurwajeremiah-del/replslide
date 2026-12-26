@@ -10,6 +10,7 @@ from application.keyboard_router import effective_bindings
 from contracts.settings_schema import SETTINGS_TABLE
 from core.settings import SettingsStore
 from ui.dialogs.settings_dialog import KeyCaptureDialog, SettingsDialog
+from ui.labels.settings import PAGE_NAMES
 
 
 def _dialog(tmp_path: Path):
@@ -48,7 +49,7 @@ def test_category_reset_and_reset_all_require_confirmation(app, tmp_path: Path) 
     assert store.get(spec.key) == (not spec.default)
     assert dlg.reset_category(spec.category) is True
     assert store.get(spec.key) == spec.default
-    assert asked == [f"Reset {spec.category} settings?"] * 2
+    assert asked == [f"Reset {PAGE_NAMES.get(spec.category, spec.category)} settings?"] * 2
     assert dlg.reset_category(spec.category) is False  # nothing to reset: no prompt
     store.set(spec.key, not spec.default)
     dlg.confirm = lambda *_a: False

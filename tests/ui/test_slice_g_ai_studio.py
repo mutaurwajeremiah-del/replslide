@@ -7,7 +7,7 @@ from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog
 
 from application.workspace_controller import WorkspacePaths
 from bootstrap import create_application
@@ -45,7 +45,7 @@ def test_ai_studio_opens_full_window_and_back_returns(ai_win) -> None:
     page = w.ai_studio_page
     assert w.pages.currentWidget() is page and not w.statusBar().isVisible()
     assert page.lbl_welcome_heading.text() == "What are we teaching today?"
-    assert len(page.suggestion_buttons) == 5
+    assert len(page.suggestion_buttons) == 4
 
     # Dismissing the one-time privacy banner persists in settings.
     assert not page.privacy_banner.isHidden()
@@ -80,9 +80,9 @@ def test_ai_studio_sidebar_ask_build_bridge_and_consent_gate(ai_win, monkeypatch
     page.prompt_edit.setPlainText("Explain eigenvalues and complexity curves")
     page.send_message()
     deadline = time.monotonic() + 10.0
-    while not any(m.role == "assistant" for m in page._current_chat().messages) and time.monotonic() < deadline:
+    while not any(m.role == "tools" for m in page._current_chat().messages) and time.monotonic() < deadline:
         QTest.qWait(50)
-    assert any(m.role == "assistant" for m in page._current_chat().messages)
+    assert any(m.role == "tools" for m in page._current_chat().messages)
 
     # New chat returns to empty state + composer returns to centered hero; Build docks composer at bottom
     page.new_chat()
@@ -91,26 +91,29 @@ def test_ai_studio_sidebar_ask_build_bridge_and_consent_gate(ai_win, monkeypatch
     page.prompt_edit.setPlainText("Binary search lecture")
     page.send_message()
     deadline = time.monotonic() + 15.0
-    while not any(m.role == "artifact" for m in page._current_chat().messages) and time.monotonic() < deadline:
+    while page._worker_thread is not None and time.monotonic() < deadline:
         QTest.qWait(50)
     QTest.qWait(50)
-    msgs = page._current_chat().messages
-    assert any(m.role == "step" for m in msgs)
-    assert any(m.role == "artifact" for m in msgs)
+    assert [m.role for m in page._current_chat().messages] == ["user", "progress"]
+    assert page.build_progress_card.lbl_title.text().startswith("Made ")
     assert page._composer_in_hero is False and page.bottom_composer_dock.isVisible()
     # Artifact preview opens when toggled
     page.set_preview_open(True)
     assert page.preview_pane.isVisible() and "Slides:" in page.preview_text.toPlainText()
 
-    # Bridge card can be inserted
-    page._insert_bridge_card()
-    assert any(m.role == "bridge" for m in page._current_chat().messages)
+    # The steps for a web AI account sit under the words
+    page.new_chat()
+    page.set_mode("bridge")
+    assert page.bridge_card.isVisible()
+    page.set_mode("build")
 
     # External provider requires explicit ConsentToken QMessageBox confirmation
-    consent_prompts = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda self: (consent_prompts.append(self.windowTitle()), QMessageBox.StandardButton.No)[1])
+    from ui.ai_studio_parts import SendCheck
+
+    asked = []
+    monkeypatch.setattr(SendCheck, "exec", lambda self: (asked.append(self.windowTitle()), QDialog.DialogCode.Rejected)[1])
     page.chk_external.setChecked(True)
     page.cmb_provider.setCurrentIndex(page.cmb_provider.findData("gemini"))
     page.prompt_edit.setPlainText("Should ask consent before sending")
     page.send_message()
-    assert consent_prompts == ["Confirm External AI Transmission"]
+    assert asked == ["Send this to Gemini?"] and page._worker_thread is None

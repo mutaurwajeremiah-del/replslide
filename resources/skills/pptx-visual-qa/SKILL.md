@@ -41,8 +41,8 @@ each rebuild. Shorten text or split the slide rather than shrinking fonts.
 
 ## Brief for the AI
 
-Keep every slide short enough to fit: titles under 70 characters, at most 6 bullets of at most
-12 words each, code snippets at most 12 lines. The app renders and inspects every slide and
+Keep every slide short enough to fit: titles under 70 characters, at most 6 short bullets (about
+40 words in all), code snippets at most 12 lines. The app renders and inspects every slide and
 rejects overflowing or empty slides.
 
 ## References

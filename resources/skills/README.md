@@ -2,7 +2,7 @@
 
 A skill is one folder that teaches AI Studio part of the job: designing slides, planning a lesson, writing a quiz, checking a deck. Each skill has two halves:
 
-- **Instructions** (`SKILL.md`). Its "Brief for the AI" section is added to the provider's system prompt whenever the skill is active, so the teacher sees it in the consent box before anything is sent.
+- **Instructions** (`SKILL.md`). Its "Brief for the AI" section goes with the request whenever the skill is active: when a lesson is built, when you ask for a change to it (by key, on this computer, or copied into a chatbot), and to your own assistant over MCP. Before anything is sent you can read it under "Show Details" in the consent box.
 - **Checks** (`validators` in `manifest.json`). Python checks in `application/ai_studio/skill_validators.py` that look at what came out. Their findings appear in AI Studio's Validate tab, labelled with the skill's name.
 
 Some skills also write files. For example, Lesson Planner writes `notes/lesson_plan.md` and Assessment Designer writes a quiz with a separate answer key.
@@ -37,6 +37,10 @@ Some skills also write files. For example, Lesson Planner writes `notes/lesson_p
 | pptx-visual-qa | validation | any deck | every title and bullet reached the PPTX; no empty slides; slides rendered through PowerPoint and inspected for blank, clipped, sparse or crowded slides |
 
 ## Your own skills
+
+Your own skills, and built-in ones you have edited, are sent last and marked as yours, so they win when they disagree with a built-in rule. A model running on this computer is given a shorter set: all of yours, then the built-in rules that shape a lesson most.
+
+A change uses the skills the lesson was built with, plus any your words call for ("add two sources" brings in the research skill). A skill you switch off stops being sent straight away.
 
 Skill Studio (Tools → Skill Studio…, or the Skills… button in AI Studio) lists every skill. From there you can:
 

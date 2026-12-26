@@ -166,7 +166,7 @@ def test_hpb002_read_only_project_file_opens_read_only_with_a_reason(teacher_win
         assert projects.read_only is True
         assert "project.pw.json" in (projects.view_state().read_only_reason or "")
         assert w.pages.currentIndex() == 1
-        assert not any("Cannot Open Project" in s for s in w._seen), w._seen
+        assert not any("can't be opened" in s for s in w._seen), w._seen
     finally:
         os.chmod(manifest, stat.S_IWRITE | stat.S_IREAD)
 
@@ -205,7 +205,7 @@ def test_hp016_find_dialog_says_when_results_are_cut_off(app, tmp_path) -> None:
     dlg = FindInProjectDialog(lambda q, cs, ww: search_project(root, q, max_hits=10))
     dlg.query_edit.setText("needle")
     dlg.run_search()
-    assert dlg.table.rowCount() == 10
+    assert dlg.hit_count() == 10
     assert "first 10 matches; there are more" in dlg.lbl_summary.text()
 
     dlg2 = FindInProjectDialog(lambda q, cs, ww: search_project(root, q, max_files=20))
@@ -216,7 +216,7 @@ def test_hp016_find_dialog_says_when_results_are_cut_off(app, tmp_path) -> None:
     dlg3 = FindInProjectDialog(lambda q, cs, ww: search_project(root, q))
     dlg3.query_edit.setText("late")
     dlg3.run_search()
-    assert dlg3.lbl_summary.text() == "1 match(es) found."
+    assert dlg3.lbl_summary.text() == "1 match in 1 file"
     for d in (dlg, dlg2, dlg3):
         d.close()
 

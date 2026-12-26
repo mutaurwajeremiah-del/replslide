@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
@@ -76,7 +75,7 @@ def test_u2_u3_u4_command_row_alignment_clearance_and_placement(teacher_win) -> 
     ]
     assert all(c is not None and c.isVisible() for c in controls)
     heights = {c.height() for c in controls}
-    assert max(heights) - min(heights) <= 1, heights
+    assert heights <= {30, 32, 36}, heights  # v2.9.1 drawing: tabs 30, round buttons 32, Search, Run and Present 36
     centers = [c.geometry().center().y() for c in controls]
     assert max(centers) - min(centers) <= 1, centers
 
@@ -93,8 +92,8 @@ def test_u2_u3_u4_command_row_alignment_clearance_and_placement(teacher_win) -> 
         assert b_rect.bottom() < lab_rect.top()
         assert b_rect.bottom() < stage_rect.top()
 
-    # U4: project name in LAB header, Search centred between tabs and Present, Present not clipped
-    assert w.workbench.lbl_project.isVisible() and w.workbench.lbl_project.text()
+    # U4: the lesson's name is in the title bar (v2.9.1), Search sits between the tabs and Present
+    assert w.controller.projects.view_state().name in w.windowTitle()
     assert row.lbl_project.isHidden()
     last_tab_right = max(b.geometry().right() for b in row.tab_buttons.values())
     assert row.btn_command_palette.geometry().left() > last_tab_right
@@ -203,17 +202,11 @@ def test_u10_presenting_status_bar_repolishes_children_and_meets_contrast(teache
     w.btn_present.click()
     _pump(20)
     sb = w.statusBar()
-    assert sb.property("presenting") == "true"
-
-    colors = w.theme_manager.colors()
-    want_fg = QColor(colors["on-accent"])
-    accent_bg = colors["accent"]
-    assert contrast_ratio(colors["on-accent"], accent_bg) >= 4.5
-
-    lbl_fg = w.lbl_save_pill.palette().color(w.lbl_save_pill.foregroundRole())
-    btn_fg = w.btn_problems.palette().color(w.btn_problems.foregroundRole())
-    assert lbl_fg.name().lower() == want_fg.name().lower()
-    assert btn_fg.name().lower() == want_fg.name().lower()
+    # v2.9.1: the bar stays grey while presenting (one accent on screen), and its words stay readable.
+    behind = w.theme_manager.colors()["chrome-bg"]
+    for wdg in (w.lbl_save_pill, w.btn_problems):
+        assert contrast_ratio(wdg.palette().color(wdg.foregroundRole()).name(), behind) >= 4.5, wdg.text()
+    assert sb.isVisible()
 
     w.controller.presentation.end_show()
     _pump(10)
@@ -237,7 +230,7 @@ def test_problems_tab_and_status_bar_counts_agree(teacher_win) -> None:
     w._on_problems_state(st)
     _pump()
     assert w.bottom_panel.tab_strip.tabText(2) == "Problems  1"
-    assert w.btn_problems.text() == "1 reference difference"  # v2.x C1: says which kind; same count as the tab
+    assert w.btn_problems.text() == "1 difference"  # v2.x C1: says which kind; same count as the tab
 
     w.btn_problems.click()
     _pump()
@@ -324,12 +317,8 @@ def test_f7_settings_dialog_fits_1366x768_at_150_percent(tmp_path: Path, app, mo
     try:
         assert dlg.height() <= 512
         assert dlg.width() <= 911
-        box = dlg.findChild(QDialogButtonBox)
-        assert box is not None
-        close_btn = box.button(QDialogButtonBox.StandardButton.Close)
-        assert close_btn is not None
-        bottom_in_dlg = close_btn.mapTo(dlg, close_btn.rect().bottomLeft()).y()
-        assert bottom_in_dlg <= dlg.height()
+        for part in (dlg.btn_close, dlg.cat_list, dlg.pages):
+            assert part.isVisible() and dlg.rect().contains(part.geometry().translated(part.parentWidget().mapTo(dlg, QPoint())))
     finally:
         dlg.close()
 

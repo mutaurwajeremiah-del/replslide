@@ -7,26 +7,15 @@ from typing import Callable, Optional
 
 from PySide6.QtCore import QPoint, QRect, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (
-    QDialog,
-    QDialogButtonBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QPushButton,
-    QRadioButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from domain.formula_image import FormulaImage
 from domain.math_ink import latex_problems
 from ui import chrome
-
-_BAND_CHIP = {"high": "chipSuccess", "medium": "chipWarning", "low": "chipError"}
+from ui.dialogs.help_dialogs import field
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.formula_parts import MatchList, place_pills, say_how_sure
+from ui.widgets.info_line import InfoLine
 
 
 def to_formula_image(img: QImage) -> FormulaImage:
@@ -48,7 +37,7 @@ class CropView(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
-        self.setMinimumSize(480, 240)
+        self.setMinimumSize(320, 140)
         self.setCursor(Qt.CursorShape.CrossCursor)
         self.setAccessibleName("Picture. Drag a box around the formula.")
         self.image = QImage()
@@ -117,101 +106,155 @@ class CropView(QWidget):
         p.end()
 
 
-class FormulaImportDialog(QDialog):
+class FormulaImportDialog(DialogShell):
     def __init__(self, service, parent: Optional[QWidget] = None, *,
                  sources: Optional[dict] = None, open_equation_editor: Optional[Callable[[str], None]] = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Formula from Image")
-        self.resize(760, 640)
+        super().__init__("Formula from a picture", parent=parent)
+        self.resize(560, 438)
         self._service = service
         self._open_editor = open_equation_editor
-        sources = sources or {}
-        lay = QVBoxLayout(self)
+        self.recognition = None
+        self._available, message = service.status()
+        self.banner = InfoLine("", "", "alert-triangle", self)
+        self.lbl_status = self.banner.label
+        self.banner.hide()
+        self.body.addWidget(self.banner)
+        if not self._available:
+            self._say("Reading formulas from pictures isn't installed yet. You can still type the formula below.", "warning")
+            self.banner.setToolTip(message)
 
-        available, message = service.status()
-        self.banner = QFrame(self)
-        self.banner.setObjectName("bannerInfo" if available else "bannerWarning")
-        bl = QHBoxLayout(self.banner)
-        self.lbl_status = QLabel(message, self.banner)
-        self.lbl_status.setWordWrap(True)
-        bl.addWidget(self.lbl_status, 1)
-        self.btn_editor = QPushButton("Open Equation Editor", self.banner)
+        card = QFrame(self)
+        card.setObjectName("cardSurface")
+        cl = QVBoxLayout(card)
+        cl.setContentsMargins(12, 12, 12, 12)
+        cl.setSpacing(8)
+        self.empty = QWidget(card)
+        el = QVBoxLayout(self.empty)
+        el.setContentsMargins(0, 0, 0, 0)
+        el.setSpacing(6)
+        el.addStretch(1)
+        tile = QToolButton(self.empty)
+        tile.setObjectName("stateTile")
+        tile.setProperty("tone", "quiet")
+        tile.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        tile.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        chrome.bind_icon(tile, "image", role="muted", size=18)
+        el.addWidget(tile, 0, Qt.AlignmentFlag.AlignHCenter)
+        for words, name in (("No picture yet", "rowTitle"), ("Open a picture or paste a screenshot", "softText")):
+            lbl = QLabel(words, self.empty)
+            lbl.setObjectName(name)
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            el.addWidget(lbl)
+        el.addStretch(1)
+        cl.addWidget(self.empty)
+        self.crop = CropView(card)
+        self.crop.setToolTip("Drag a box around the formula")
+        self.crop.selection_changed.connect(self._preview)
+        self.crop.hide()
+        cl.addWidget(self.crop, 1)
+        self.lbl_clean = QLabel(card)
+        self.lbl_clean.setMinimumHeight(48)
+        self.lbl_clean.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_clean.setWordWrap(True)
+        self.lbl_clean.setAccessibleName("What will be read")
+        self.lbl_clean.setToolTip("What will be read")
+        self.lbl_clean.hide()
+        cl.addWidget(self.lbl_clean)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        row.addStretch(1)
+        self.source_buttons = {}
+        others = QMenu(self)
+        for key, (label, fn) in (sources or {}).items():
+            get = lambda _c=False, f=fn: self._load(f())  # noqa: E731
+            if key in ("file", "paste"):
+                b = QPushButton(label, card)
+                b.setObjectName("" if key == "file" else "ghostButton")
+                b.setAutoDefault(False)
+                b.clicked.connect(get)
+                row.addWidget(b)
+            else:
+                b = others.addAction(label, get)
+            self.source_buttons[key] = b
+        self.btn_others = chrome.tool_button(card, icon="more", tip="Other pictures")
+        self.btn_others.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.btn_others.setMenu(others)
+        self.btn_others.setVisible(bool(others.actions()))
+        row.addWidget(self.btn_others)
+        self.btn_recognise = QPushButton("Read the formula", card)
+        self.btn_recognise.setAutoDefault(False)
+        self.btn_recognise.setEnabled(False)
+        self.btn_recognise.setVisible(self._available)
+        self.btn_recognise.clicked.connect(self.recognise)
+        row.addWidget(self.btn_recognise)
+        row.addStretch(1)
+        cl.addLayout(row)
+        self.body.addWidget(card, 1)
+
+        self.matches = QWidget(self)
+        ml = QVBoxLayout(self.matches)
+        ml.setContentsMargins(0, 0, 0, 0)
+        self.candidates = MatchList(self.matches)
+        self.candidates.currentItemChanged.connect(self._pick)
+        ml.addLayout(field("Best matches", self.candidates, self.matches))
+        self.matches.hide()
+        self.body.addWidget(self.matches)
+        self.edit = QLineEdit(self)
+        self.edit.setPlaceholderText("Type or paste LaTeX")
+        self.edit.textChanged.connect(self._validate)
+        latex = QWidget(self)
+        lr = QHBoxLayout(latex)
+        lr.setContentsMargins(0, 0, 0, 0)
+        lr.setSpacing(8)
+        lr.addWidget(self.edit, 1)
+        self.chip_conf = QLabel("", latex)
+        self.chip_conf.setVisible(False)
+        lr.addWidget(self.chip_conf)
+        self.body.addLayout(field("LaTeX", latex, self))
+        self.lbl_problems = InfoLine("", "warning", parent=self)
+        self.lbl_problems.hide()
+        self.body.addWidget(self.lbl_problems)
+        self.place = QWidget(self)
+        pl = QHBoxLayout(self.place)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(8)
+        self.rad_inline, self.rad_display = place_pills(self.place, pl)
+        self.place.hide()  # once there is something to place
+        self.body.addWidget(self.place)
+
+        self.btn_editor = self.add_button("Use the Equation editor", "ghostButton")
         self.btn_editor.setVisible(open_equation_editor is not None)
         self.btn_editor.clicked.connect(self._fallback)
-        bl.addWidget(self.btn_editor)
-        lay.addWidget(self.banner)
-
-        src_row = QHBoxLayout()
-        self.source_buttons = {}
-        for key, (label, fn) in sources.items():
-            b = QPushButton(label, self)
-            b.clicked.connect(lambda _c=False, f=fn: self._load(f()))
-            self.source_buttons[key] = b
-            src_row.addWidget(b)
-        src_row.addStretch(1)
-        lay.addLayout(src_row)
-
-        self.crop = CropView(self)
-        self.crop.selection_changed.connect(self._preview)
-        lay.addWidget(self.crop, 1)
-        prev_row = QHBoxLayout()
-        self.lbl_clean = QLabel(self)
-        self.lbl_clean.setMinimumHeight(48)
-        self.lbl_clean.setAccessibleName("Cleaned formula sent to the recogniser")
-        prev_row.addWidget(QLabel("Cleaned:", self))
-        prev_row.addWidget(self.lbl_clean, 1)
-        self.btn_recognise = QPushButton("Recognise", self)
-        self.btn_recognise.setObjectName("primaryButton")
-        self.btn_recognise.setEnabled(False)
-        self.btn_recognise.clicked.connect(self.recognise)
-        prev_row.addWidget(self.btn_recognise)
-        lay.addLayout(prev_row)
-
-        self.candidates = QListWidget(self)
-        self.candidates.setMaximumHeight(110)
-        self.candidates.currentItemChanged.connect(self._pick)
-        lay.addWidget(self.candidates)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("LaTeX:", self))
-        self.edit = QLineEdit(self)
-        self.edit.setPlaceholderText("Recognised LaTeX appears here; you can edit it or type it")
-        self.edit.textChanged.connect(self._validate)
-        row.addWidget(self.edit, 1)
-        self.chip_conf = QLabel("", self)
-        self.chip_conf.setVisible(False)
-        row.addWidget(self.chip_conf)
-        lay.addLayout(row)
-        self.lbl_problems = QLabel("", self)
-        self.lbl_problems.setObjectName("captionLabel")
-        lay.addWidget(self.lbl_problems)
-        mode = QHBoxLayout()
-        self.rad_inline = QRadioButton("Inline  $…$", self)
-        self.rad_display = QRadioButton("On its own line  $$…$$", self)
-        self.rad_inline.setChecked(True)
-        mode.addWidget(self.rad_inline)
-        mode.addWidget(self.rad_display)
-        mode.addStretch(1)
-        lay.addLayout(mode)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        self.btn_insert = btns.button(QDialogButtonBox.StandardButton.Ok)
-        self.btn_insert.setText("Insert")
+        self.buttons.addStretch(1)
+        self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
+        self.btn_insert = self.add_button("Insert", "primaryButton")
+        self.btn_insert.clicked.connect(self.accept)
         self.btn_insert.setEnabled(False)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
-        self._available = available
-        self.recognition = None
+
+    def _say(self, text: str, tone: str = "") -> None:
+        self.banner.say(text, tone)
+        self.banner.setVisible(bool(text))
+
+    def _problem(self, text: str) -> None:
+        self.lbl_problems.setText(text)
+        self.lbl_problems.setVisible(bool(text))
 
     # -- loading and preview
     def _load(self, img: Optional[QImage]) -> bool:
         if img is None or img.isNull():
-            self.lbl_problems.setText("No picture there.")
+            self._problem("No picture was found there.")
             return False
         if img.width() * img.height() > 12_000_000:
             img = img.scaled(4000, 3000, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
         # A new picture: candidates from the old one must not be recorded as its provenance.
         self.recognition = None
         self.candidates.clear()
+        self.matches.hide()
+        self._validate(self.edit.text())
+        self.empty.hide()
+        self.crop.show()
+        self.lbl_clean.setVisible(self._available)
+        self.resize(self.width(), max(self.height(), 560))
         self.crop.set_image(img)
         return True
 
@@ -242,44 +285,26 @@ class FormulaImportDialog(QDialog):
         q = self.crop.selected_image()
         res = self._service.recognise(to_formula_image(q)) if not q.isNull() else None
         self.recognition = res
-        self.candidates.clear()
+        self.candidates.show_matches(res.candidates if res is not None else ())
+        self.matches.setVisible(self.candidates.count() > 0)
         if res is None:
             return None
         if res.error:
-            self.lbl_status.setText(res.error)
-            self.banner.setObjectName("bannerWarning")
+            self._say(res.error, "warning")
         else:
-            n = len(res.candidates)
-            self.lbl_status.setText(
-                f"{n} candidate{'s' if n != 1 else ''} found. Pick one, then check it before inserting."
-                if n else "No candidates. Try a tighter selection, or use the Equation Editor."
-            )
-            self.banner.setObjectName("bannerInfo")
-        self.banner.style().unpolish(self.banner)
-        self.banner.style().polish(self.banner)
-        for c in res.candidates:
-            it = QListWidgetItem(f"{c.latex}    ·  {round(c.confidence * 100)}% {c.band}")
-            it.setData(Qt.ItemDataRole.UserRole, c)
-            self.candidates.addItem(it)
-        if res.candidates:
-            self.candidates.setCurrentRow(0)
+            self._say("" if res.candidates else "That couldn't be read. Draw a closer box round the formula, or type it below.")
         return res
 
     def _pick(self, item, _prev=None) -> None:
-        if item is None:
-            self.chip_conf.setVisible(False)
-            return
-        c = item.data(Qt.ItemDataRole.UserRole)
-        self.edit.setText(c.latex)
-        self.chip_conf.setText(f"{round(c.confidence * 100)}% {c.band}")
-        self.chip_conf.setObjectName(_BAND_CHIP[c.band])
-        self.chip_conf.style().unpolish(self.chip_conf)
-        self.chip_conf.style().polish(self.chip_conf)
-        self.chip_conf.setVisible(True)
+        match = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+        if match is not None:
+            self.edit.setText(match.latex)
+        say_how_sure(self.chip_conf, match)
 
     def _validate(self, text: str) -> None:
         problems = latex_problems(text)
-        self.lbl_problems.setText(" ".join(problems))
+        self._problem(" ".join(problems))
+        self.place.setVisible(bool(text.strip()))
         self.btn_insert.setEnabled(bool(text.strip()) and not problems)
 
     def wrapped(self) -> str:

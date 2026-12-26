@@ -4,17 +4,8 @@ from __future__ import annotations
 import logging
 from typing import Callable, Sequence
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QToolButton, QWidget
 
 from application.preflight_service import (
     CheckResult,
@@ -29,7 +20,7 @@ from contracts.view_states import (
     PresentationViewState,
     ProjectViewState,
 )
-from ui.dialogs.preflight_dialog import qt_displays
+from ui.dialogs.preflight_dialog import CheckRow, qt_displays
 from ui.labels.workflow import (
     READY_COMPILER_ROW,
     READY_MANY_UNSAVED_FILES,
@@ -46,12 +37,10 @@ from ui.labels.workflow import (
     READY_PROJECTOR_NOT_FOUND_FORMAT,
     READY_PROJECTOR_NOT_SELECTED_FORMAT,
     READY_PROJECTOR_ROW,
-    READY_ROW_ACCESSIBLE_FORMAT,
-    READY_ROW_CHECK,
-    READY_ROW_FIX,
-    READY_ROW_READY,
+    READY_PRESENT_NOW,
     READY_SLIDES_ROW,
     READY_TO_PRESENT_ACCESSIBLE_NAME,
+    READY_TO_PRESENT_ALL_READY,
     READY_TO_PRESENT_DIALOG_HINT,
     READY_TO_PRESENT_DIALOG_TITLE,
     READY_TO_PRESENT_LABEL,
@@ -61,6 +50,8 @@ from ui.labels.workflow import (
     READY_UNSAVED_FILES_ROW,
     READY_CLOSE,
 )
+from ui.widgets.card_rows import RowCard
+from ui.widgets.dialog_shell import DialogShell
 
 logger = logging.getLogger(__name__)
 
@@ -202,66 +193,45 @@ def checks_for_controller(controller, unsaved_files: int) -> tuple[CheckResult, 
     )
 
 
-class ReadyToPresentDialog(QDialog):
+class ReadyToPresentDialog(DialogShell):
     """Small modeless list of the current presentation checks."""
 
-    def __init__(self, parent: QWidget, results: Sequence[CheckResult]) -> None:
-        super().__init__(parent)
-        self.setWindowTitle(READY_TO_PRESENT_DIALOG_TITLE)
+    present_requested = Signal()
+
+    def __init__(self, parent: QWidget, results: Sequence[CheckResult], *, can_present: bool = True) -> None:
+        pending = any(result.severity is not Severity.GREEN for result in results)
+        super().__init__(READY_TO_PRESENT_DIALOG_TITLE,
+                         READY_TO_PRESENT_DIALOG_HINT if pending else READY_TO_PRESENT_ALL_READY, parent=parent)
         self.setModal(False)
-        self.setMinimumWidth(390)
-        self.rows: dict[str, QFrame] = {}
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(8)
-        hint = QLabel(READY_TO_PRESENT_DIALOG_HINT, self)
-        hint.setObjectName("captionLabel")
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
-
+        self.setMinimumWidth(420)
+        self.resize(420, 300)
+        self.rows: dict[str, CheckRow] = {}
+        card = RowCard(self)
         for result in results:
-            card = QFrame(self)
-            card.setObjectName("cardSurface")
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(10, 8, 10, 8)
-            card_layout.setSpacing(4)
-            heading = QHBoxLayout()
-            title = QLabel(result.title, card)
-            title.setObjectName("fieldLabel")
-            status_text, status_style = _row_status(result.severity)
-            status = QLabel(status_text, card)
-            status.setObjectName(status_style)
-            status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            status.setAccessibleName(
-                READY_ROW_ACCESSIBLE_FORMAT.format(title=result.title, status=status_text)
-            )
-            heading.addWidget(title, 1)
-            heading.addWidget(status)
-            detail = QLabel(result.detail, card)
-            detail.setObjectName("captionLabel")
-            detail.setWordWrap(True)
-            card_layout.addLayout(heading)
-            card_layout.addWidget(detail)
-            layout.addWidget(card)
-            self.rows[result.id] = card
+            self.rows[result.id] = row = CheckRow(result, card)
+            card.add_row(row)
+        self.body.addWidget(card)
+        self.body.addStretch(1)
+        self.buttons.addStretch(1)
+        self.add_button(READY_CLOSE, "ghostButton").clicked.connect(self.close)
+        self.btn_present = self.add_button(READY_PRESENT_NOW, "primaryButton")
+        self.btn_present.setEnabled(can_present)
+        self.btn_present.clicked.connect(self._present)
+        self.fit_height()
 
-        close = QPushButton(READY_CLOSE, self)
-        close.setObjectName("outlineButton")
-        close.clicked.connect(self.close)
-        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.fit_height()  # the lettering is known now
 
-
-def _row_status(severity: Severity) -> tuple[str, str]:
-    if severity is Severity.GREEN:
-        return READY_ROW_READY, "chipSuccess"
-    if severity is Severity.AMBER:
-        return READY_ROW_CHECK, "chipWarning"
-    return READY_ROW_FIX, "chipError"
+    def _present(self) -> None:
+        self.close()
+        self.present_requested.emit()
 
 
 class ReadyToPresentChip(QToolButton):
     """Clickable status button that never changes the Present button's enablement."""
+
+    present_requested = Signal()
 
     def __init__(
         self,
@@ -273,6 +243,7 @@ class ReadyToPresentChip(QToolButton):
         super().__init__(parent)
         if results_provider is None and controller is None:
             raise ValueError("a readiness results provider or controller is required")
+        self.can_present: Callable[[], bool] = lambda: True
         self._unsaved_files = 0
         self._presentation_key: tuple[object, ...] | None = None
         self._results_provider = results_provider or (
@@ -280,8 +251,8 @@ class ReadyToPresentChip(QToolButton):
         )
         self._dialog: ReadyToPresentDialog | None = None
         self.results: tuple[CheckResult, ...] = ()
-        self.setObjectName("outlineButton")
-        self.setFixedHeight(28)
+        self.setObjectName("readyChip")
+        self.setFixedHeight(22)
         self.setMaximumWidth(190)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName(READY_TO_PRESENT_ACCESSIBLE_NAME)
@@ -332,7 +303,8 @@ class ReadyToPresentChip(QToolButton):
         if self._dialog is not None and self._dialog.isVisible():
             self._dialog.close()
             self._dialog.deleteLater()
-        dialog = ReadyToPresentDialog(self.window(), self.results)
+        dialog = ReadyToPresentDialog(self.window(), self.results, can_present=self.can_present())
+        dialog.present_requested.connect(self.present_requested)
         self._dialog = dialog
         dialog.finished.connect(lambda _result: self._clear_dialog(dialog))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)

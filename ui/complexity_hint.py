@@ -10,15 +10,19 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Optional
 
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QStatusBar, QToolButton
 
 from contracts.view_states import EditorViewState
 from domain.complexity_estimate import Estimate, estimate_file
-from ui import chrome
 
 if TYPE_CHECKING:  # pragma: no cover
     from ui.main_window import MainWindow
+
+
+def growth_words(label: str) -> str:
+    """"O(n²)" as a teacher would say it; the letters stay in the tooltip."""
+    inner = label[2:-1]
+    return "Time stays the same" if inner == "1" else f"Time grows as {inner}"
 
 
 class ComplexityHints:
@@ -30,11 +34,6 @@ class ComplexityHints:
         self.button = QToolButton(status_bar)
         self.button.setObjectName("complexityHint")
         self.button.setAccessibleName("Expected complexity of this file")
-        chrome.decorate(self.button, "trending-up", size=14)
-        # decorate() sees no text yet, so it makes the button icon-only and renames it
-        # "iconButton"; the "O(n²) time · O(1) space" text set later was never drawn.
-        self.button.setObjectName("complexityHint")
-        self.button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.button.clicked.connect(lambda: window.execute_command("tools.complexity_studio"))
         self.button.hide()
 
@@ -102,7 +101,7 @@ class ComplexityHints:
         if est.unknown:
             self.button.setText("?" + (" *" if stale else ""))
         else:
-            self.button.setText(f"{est.time.label} · {est.space.label} space" + (" *" if stale else ""))
+            self.button.setText(growth_words(est.time.label) + (" *" if stale else ""))
         why = "\n".join(f"• {r}" for r in est.reasons)
         note = "\n(* from the last save; save to update)" if stale else ""
         self.button.setToolTip(

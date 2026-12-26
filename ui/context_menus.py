@@ -147,7 +147,7 @@ class ContextMenus:
         if bool(w.controller.settings.get("lsp.enabled")):
             self._shared(menu, "edit.lsp_complete")
         menu.addSeparator()
-        self._optional_command(menu, CUE_ADD_HERE, "Add Cue Here")
+        self._optional_command(menu, CUE_ADD_HERE, "Add a cue here")
         self._local(menu, "Save Checkpoint…", w.workbench._prompt_save_checkpoint,
                     enabled=w.controller.projects.root is not None and bool(w.controller.tabs.active)
                     and writable and not bool(getattr(w.controller.projects, "read_only", False)))
@@ -194,7 +194,7 @@ class ContextMenus:
         menu.addSeparator()
         title = self.current_slide_title()
         self._local(menu, "Copy Slide Title", lambda: _copy_text(title), enabled=bool(title))
-        self._optional_command(menu, CUE_ADD_FOR_SLIDE, "Add Cue for This Slide")
+        self._optional_command(menu, CUE_ADD_FOR_SLIDE, "Add a cue for this slide")
         return menu
 
     def current_slide_title(self) -> str:
@@ -243,10 +243,4 @@ class ContextMenus:
         if not isinstance(path, str) or not path:
             return None
         hv.recents_list.setCurrentItem(item)
-        menu = QMenu(hv.recents_list)
-        self._local(menu, "Open", lambda: hv.recent_opened.emit(path))
-        if IS_WINDOWS:
-            self._local(menu, "Reveal in Explorer", lambda: self._reveal(path), enabled=Path(path).exists())
-        menu.addSeparator()
-        self._local(menu, "Remove from Recent", lambda: hv.recent_removed.emit(path))
-        return menu
+        return hv.project_menu(path)

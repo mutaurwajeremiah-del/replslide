@@ -7,23 +7,19 @@ import re
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import QModelIndex, QSize, QSortFilterProxyModel, Qt, QTimer, Signal
+from PySide6.QtCore import QModelIndex, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
     QFileDialog,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMenu,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
-    QSplitter,
-    QStyledItemDelegate,
     QTabBar,
     QTabWidget,
-    QTableView,
     QToolButton,
     QTreeView,
     QVBoxLayout,
@@ -41,17 +37,20 @@ from contracts.view_states import (
     RunViewState,
 )
 from theme.tokens import ThemeTokens
+from ui.widgets.problem_rows import ProblemRows
 from domain.viz import is_viz_line
 from ui import chrome
-from ui.models.benchmark_model import SORT_ROLE, BenchmarkTableModel
+from ui.panes.benchmark_page import BenchmarkPage
 from ui.labels.workflow import (
+    PROBLEM_QUICK_FILTERS,
     PROBLEM_SECTION_COUNT_FORMAT,
+    PROBLEM_SECTION_ERRORS_WARNINGS,
     PROBLEM_SECTION_LABELS,
+    PROBLEM_SECTION_REFERENCE_DIFFERENCES,
     PROBLEM_SECTION_TOGGLE_NAME_FORMAT,
 )
 from ui.models.problems_model import ProblemsFilterProxy, ProblemsSectionModel
 from ui.widgets.viz_view import VisualizerView
-from ui.widgets.benchmark_chart import BenchmarkChart
 from ui.widgets.console_view import ConsoleView
 
 _FILE_LINE_RE = re.compile(r"([A-Za-z0-9_./\\-]+\.(?:c|cpp|cc|cxx|h|hpp|py)):(\d+)")
@@ -85,19 +84,6 @@ def problems_total(state: ProblemsViewState) -> int:
     if state.counts_by_category:
         return sum(state.counts_by_category.values())
     return sum(1 for it in state.items if not it.dismissed and not it.intentional)
-
-
-class WrappedText(QStyledItemDelegate):
-    """Rows of a tree as tall as their text needs when it wraps at the column's width."""
-
-    def sizeHint(self, option, index) -> QSize:  # noqa: N802
-        hint = super().sizeHint(option, index)
-        text = index.data()
-        if not isinstance(text, str) or not text:
-            return hint
-        width = max(60, self.parent().columnWidth(index.column()) - 16)
-        need = option.fontMetrics.boundingRect(0, 0, width, 9999, Qt.TextFlag.TextWordWrap, text)
-        return QSize(hint.width(), max(option.fontMetrics.height() + 8, need.height() + 8))
 
 
 class BottomPanel(QWidget):
@@ -146,7 +132,7 @@ class BottomPanel(QWidget):
         self.header.setObjectName("tabStrip")
         self.header.setFixedHeight(tokens.size("bottom_panel_collapsed"))
         hl = QHBoxLayout(self.header)
-        hl.setContentsMargins(4, 0, 6, 0)
+        hl.setContentsMargins(8, 0, 8, 0)
         hl.setSpacing(6)
 
         self.tab_strip = QTabBar(self.header)
@@ -164,6 +150,7 @@ class BottomPanel(QWidget):
 
         self.lbl_status_chip = chrome.chip(self.header, "Idle", "chip")
         self.lbl_status_chip.setAccessibleName("Run status")
+        self.lbl_status_chip.hide()  # says something only while there is something to say
         hl.addWidget(self.lbl_status_chip)
 
         self.lbl_success_check = SuccessCheckBadge(self.header, size=16)
@@ -197,6 +184,26 @@ class BottomPanel(QWidget):
         self.lbl_problems_badge.hide()  # count is shown on the Problems tab itself
         hl.addStretch(1)
 
+        # All · Errors · Differences: one press each, over the exact choices in the Problems tab.
+        self.filter_buttons: dict[str, QToolButton] = {}
+        self._filter_group = QButtonGroup(self)
+        for key, text in PROBLEM_QUICK_FILTERS.items():
+            b = chrome.tool_button(self.header, text=text, tip=f"Problems: {text}", checkable=True)
+            b.setObjectName("panelTab")
+            b.setAccessibleName(f"Problems: {text}")
+            b.clicked.connect(lambda _c=False, k=key: self._quick_filter(k))
+            b.hide()
+            self._filter_group.addButton(b)
+            self.filter_buttons[key] = b
+            hl.addWidget(b)
+        self.filter_buttons["all"].setChecked(True)
+        self.btn_problem_options = chrome.tool_button(
+            self.header, icon="sliders", tip="More choices for the problems list", checkable=True)
+        self.btn_problem_options.setAccessibleName("More choices for the problems list")
+        self.btn_problem_options.toggled.connect(lambda on: self.problem_chips.setVisible(on))
+        self.btn_problem_options.hide()
+        hl.addWidget(self.btn_problem_options)
+
         self.btn_size_compact = chrome.tool_button(self.header, text="Compact", tip="Compact panel height", checkable=True)
         self.btn_size_expanded = chrome.tool_button(self.header, text="Expanded", tip="Taller panel", checkable=True)
         self.btn_size_max = chrome.tool_button(self.header, text="Max", tip="Panel fills most of the window", checkable=True)
@@ -208,7 +215,8 @@ class BottomPanel(QWidget):
         for key, btn in self._size_buttons.items():
             btn.clicked.connect(lambda _c=False, k=key: self._request_size(k))
         self.btn_size_compact.setChecked(True)
-        hl.addWidget(chrome.segmented(self.header, tuple(self._size_buttons.values())))
+        self.size_switch = chrome.segmented(self.header, tuple(self._size_buttons.values()))
+        hl.addWidget(self.size_switch)
 
         self.btn_toggle = chrome.tool_button(self.header, icon="chevron-down", tip="Hide panel (Ctrl+J)")
         self.btn_toggle.setAccessibleName("Toggle bottom panel (Ctrl+J)")
@@ -259,6 +267,20 @@ class BottomPanel(QWidget):
             self.tab_strip.blockSignals(True)
             self.tab_strip.setCurrentIndex(idx)
             self.tab_strip.blockSignals(False)
+        for b in (*self.filter_buttons.values(), self.btn_problem_options):
+            b.setVisible(idx == 2)
+
+    @staticmethod
+    def sections_for(key: str) -> list[str]:
+        return {
+            "errors": [PROBLEM_SECTION_ERRORS_WARNINGS],
+            "differences": [PROBLEM_SECTION_REFERENCE_DIFFERENCES],
+        }.get(key, list(PROBLEM_SECTION_LABELS))
+
+    def _quick_filter(self, key: str) -> None:
+        wanted = self.sections_for(key)
+        for label, b in self._section_buttons.items():
+            b.setChecked(label in wanted)
 
     def _set_tab_label(self, idx: int, text: str) -> None:
         self.tabs.setTabText(idx, text)
@@ -380,31 +402,29 @@ class BottomPanel(QWidget):
         self.chk_show_dismissed.toggled.connect(lambda on: self.problems_proxy.set_show_dismissed(on))
         fl.addWidget(self.chk_show_dismissed)
         self.problem_chips = fbar
+        fbar.hide()
         pl.addWidget(fbar)
 
         self.problems_model = ProblemsSectionModel(self)
         self.problems_proxy = ProblemsFilterProxy(self)
         self.problems_proxy.setSourceModel(self.problems_model)
 
-        self.problems_tree = QTreeView(page)
+        self.problems_tree = ProblemRows(page)
         self.problems_tree.setModel(self.problems_proxy)
-        chrome.narrow_columns(self.problems_tree)
         self.problems_tree.setAccessibleName("Problems tree")
-        self.problems_tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.problems_tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.problems_tree.header().setStretchLastSection(False)
-        self.problems_tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.problems_tree.setRootIsDecorated(True)
-        self.problems_tree.setUniformRowHeights(False)  # a long message takes more lines
-        self.problems_tree.setWordWrap(True)
-        self.problems_tree.setItemDelegateForColumn(1, WrappedText(self.problems_tree))
-        self.problems_tree.header().sectionResized.connect(
-            lambda i, _old, _new: self.problems_tree.scheduleDelayedItemsLayout() if i == 1 else None)
         self.problems_tree.activated.connect(self._on_problem_activated)
         self.problems_tree.selectionModel().currentChanged.connect(self._on_problem_selected)
         # The details of a message open below the list; the list keeps its heading and one row.
         self.problems_tree.setMinimumHeight(66)
         pl.addWidget(self.problems_tree, 1)
+        self.lbl_no_problems = QLabel("No problems to show.", page)
+        self.lbl_no_problems.setObjectName("mutedLabel")
+        self.lbl_no_problems.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pl.addWidget(self.lbl_no_problems, 1)
+        self.problems_proxy.rowsInserted.connect(self._sync_no_problems)
+        self.problems_proxy.rowsRemoved.connect(self._sync_no_problems)
+        self.problems_proxy.modelReset.connect(self._sync_no_problems)
+        self._sync_no_problems()
 
         # Detail & Action strip
         dbar = QFrame(page)
@@ -439,109 +459,19 @@ class BottomPanel(QWidget):
             lambda i: QTimer.singleShot(0, self, self._show_first_problem) if self.tabs.widget(i) is page else None)
 
     def _build_benchmark_tab(self) -> None:
-        page = QWidget(self)
-        pl = QVBoxLayout(page)
-        pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(0)
-
-        bbar = QFrame(page)
-        bbar.setObjectName("toolbarStrip")
-        bl = QHBoxLayout(bbar)
-        bl.setContentsMargins(8, 3, 8, 3)
-        bl.setSpacing(6)
-
-        self.btn_run_bench = QPushButton("Run Benchmark…", bbar)
-        self.btn_run_bench.setObjectName("primaryButton")
-        self.btn_run_bench.clicked.connect(self.open_benchmark_dialog_requested.emit)
-        bl.addWidget(self.btn_run_bench)
-
-        self.bench_progress = QProgressBar(bbar)
-        self.bench_progress.setRange(0, 100)
-        self.bench_progress.hide()
-        bl.addWidget(self.bench_progress)
-
-        self.btn_cancel_bench = QPushButton("Cancel", bbar)
-        self.btn_cancel_bench.clicked.connect(self.cancel_benchmark_requested.emit)
-        self.btn_cancel_bench.hide()
-        bl.addWidget(self.btn_cancel_bench)
-
-        # Live progress (spec 2.7): file running now, N, run k of m, elapsed and ETA.
-        self.lbl_bench_live = QLabel("", bbar)
-        self.lbl_bench_live.setObjectName("mutedLabel")
-        self.lbl_bench_live.setAccessibleName("Benchmark progress")
-        self.lbl_bench_live.hide()
-        bl.addWidget(self.lbl_bench_live)
-
-        bl.addStretch(1)
-        # Stays available during a run, so the class can watch the chart fill in live.
-        self.btn_bench_projector = QPushButton("Show on Projector", bbar)
-        chrome.decorate(self.btn_bench_projector, "monitor")
-        self.btn_bench_projector.setToolTip("Draw this chart full size on the projector, live")
-        self.btn_bench_projector.clicked.connect(lambda: self.bench_projector_requested.emit(self.bench_chart))
-        bl.addWidget(self.btn_bench_projector)
-        self.btn_export_csv = QPushButton("Export CSV…", bbar)
-        self.btn_export_csv.clicked.connect(self._export_benchmark_csv)
-        bl.addWidget(self.btn_export_csv)
-        pl.addWidget(bbar)
-
-        # Empty state (fewer than two implementations): say why and offer the fix.
-        self.bench_empty = QFrame(page)
-        self.bench_empty.setObjectName("emptyStateCard")
-        el = QVBoxLayout(self.bench_empty)
-        el.setContentsMargins(24, 24, 24, 24)
-        self.lbl_bench_empty = QLabel(
-            "A benchmark compares two or more implementations of the same task. "
-            "This project has fewer than two runnable files in src/.",
-            self.bench_empty,
-        )
-        self.lbl_bench_empty.setWordWrap(True)
-        self.lbl_bench_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        el.addStretch(1)
-        el.addWidget(self.lbl_bench_empty)
-        self.btn_bench_add_impl = QPushButton("Add implementation…", self.bench_empty)
-        self.btn_bench_add_impl.setObjectName("primaryButton")
-        self.btn_bench_add_impl.clicked.connect(self.add_implementation_requested.emit)
-        el.addWidget(self.btn_bench_add_impl, 0, Qt.AlignmentFlag.AlignHCenter)
-        el.addStretch(1)
-        self.bench_empty.hide()
-        pl.addWidget(self.bench_empty, 1)
-
-        # Table above the chart: the full width keeps Peak memory and the legend from clipping.
-        split = QSplitter(Qt.Orientation.Vertical, page)
-        self.bench_split = split
-        self.bench_model = BenchmarkTableModel(self)
-        self.bench_sort = QSortFilterProxyModel(self)
-        self.bench_sort.setSourceModel(self.bench_model)
-        self.bench_sort.setSortRole(SORT_ROLE)
-
-        self.bench_table = QTableView(split)
-        self.bench_table.setModel(self.bench_sort)
-        chrome.narrow_columns(self.bench_table)
-        self.bench_table.setSortingEnabled(True)
-        self.bench_table.setAccessibleName("Benchmark results table")
-        self.bench_table.horizontalHeader().setStretchLastSection(True)
-        self.bench_table.verticalHeader().hide()
-        # Numeric columns size to their content so IQR / Peak memory are not clipped.
-        self.bench_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        split.addWidget(self.bench_table)
-
-        self.bench_chart = BenchmarkChart(split)
-        split.addWidget(self.bench_chart)
-        split.setStretchFactor(0, 2)
-        split.setStretchFactor(1, 3)
-        pl.addWidget(split, 1)
-
-        self.lbl_bench_disclaimer = QLabel(
-            "Empirical wall-clock measurements suggest scaling behaviour; they do not prove asymptotic Big-O complexity.",
-            page,
-        )
-        self.lbl_bench_disclaimer.setContentsMargins(8, 3, 8, 4)
-        self.lbl_bench_disclaimer.setWordWrap(True)
-        pl.addWidget(self.lbl_bench_disclaimer)
-
-        page.setAccessibleName("Benchmark results")
+        page = BenchmarkPage(benchmark_live_text, self)
+        page.btn_run_bench.clicked.connect(self.open_benchmark_dialog_requested.emit)
+        page.btn_cancel_bench.clicked.connect(self.cancel_benchmark_requested.emit)
+        page.btn_bench_projector.clicked.connect(lambda: self.bench_projector_requested.emit(page.chart))
+        page.btn_export_csv.clicked.connect(self._export_benchmark_csv)
+        page.btn_add_version.clicked.connect(self.add_implementation_requested.emit)
         page.hide()
         self.bench_page = page
+        self.bench_model, self.bench_table, self.bench_chart = page.model, page.table, page.chart
+        self.bench_empty, self.bench_split = page.empty, page.results
+        self.btn_run_bench, self.btn_cancel_bench = page.btn_run_bench, page.btn_cancel_bench
+        self.btn_bench_projector, self.btn_bench_add_impl = page.btn_bench_projector, page.btn_add_version
+        self.lbl_bench_live = page.lbl_live
 
     def _build_visualizer_tab(self) -> None:
         self.visualizer = VisualizerView(self)
@@ -621,6 +551,7 @@ class BottomPanel(QWidget):
         if self._run_active:
             return
         self.lbl_status_chip.setText("Idle")
+        self.lbl_status_chip.hide()
         chrome.set_chip_kind(self.lbl_status_chip, "chip")
         self.console.waiting_label.hide()
         self.lbl_cmd_preview.setText(self.READY_TEXT)
@@ -675,6 +606,7 @@ class BottomPanel(QWidget):
             kind = "chipWarning"
             self.console.focus_input()
         chrome.set_chip_kind(self.lbl_status_chip, kind)
+        self.lbl_status_chip.setVisible(self.lbl_status_chip.text() != "Idle")
         from ui import motion
 
         if state.state is RunState.FINISHED and state.summary is not None:
@@ -728,11 +660,6 @@ class BottomPanel(QWidget):
         self.problems_model.update_state(state)
         self.problems_proxy.invalidateFilter()
         self.problems_tree.expandAll()
-        for r in range(self.problems_proxy.rowCount()):  # headings use the whole width
-            section = self.problems_proxy.index(r, 0)
-            self.problems_tree.setFirstColumnSpanned(r, QModelIndex(), True)
-            for f in range(self.problems_proxy.rowCount(section)):
-                self.problems_tree.setFirstColumnSpanned(f, section, True)
         self._on_problem_selected(self.problems_tree.currentIndex(), QModelIndex())  # its message may be gone
         QTimer.singleShot(0, self, self._show_first_problem)
         total = problems_total(state)
@@ -758,29 +685,11 @@ class BottomPanel(QWidget):
                 return
 
     def set_benchmark_implementations(self, count: int) -> None:
-        """Fewer than two: the page explains and offers Add implementation… instead of results."""
-        few = count < 2 and self.bench_model.rowCount() == 0
-        self.bench_empty.setVisible(few)
-        self.bench_split.setVisible(not few)
-        self.btn_run_bench.setEnabled(count >= 2 and not self.btn_cancel_bench.isVisible())
-        self.btn_run_bench.setToolTip("" if count >= 2 else "Add at least two implementations first.")
+        """Fewer than two: the page explains and offers to add a version instead of results."""
+        self.bench_page.set_runnable(count)
 
     def apply_benchmark_state(self, state: BenchmarkViewState) -> None:
-        self.bench_model.update_state(state)
-        self.bench_chart.update_state(state)
-        self.bench_progress.setVisible(state.running)
-        self.btn_cancel_bench.setVisible(state.running)
-        self.btn_run_bench.setEnabled(not state.running)
-        self.lbl_bench_live.setVisible(state.running)
-        if state.running:
-            self.lbl_bench_live.setText(benchmark_live_text(state))
-        if state.rows:
-            self.bench_empty.hide()
-            self.bench_split.show()
-        if state.progress is not None:
-            self.bench_progress.setValue(round(state.progress * 100))
-        if state.caption:
-            self.lbl_bench_disclaimer.setText(state.caption)
+        self.bench_page.apply(state)
 
     # -- Internal Slots ---------------------------------------------------
 
@@ -803,6 +712,11 @@ class BottomPanel(QWidget):
         m = _FILE_LINE_RE.search(line_txt)
         if m:
             self.location_activated.emit(m.group(1), int(m.group(2)))
+
+    def _sync_no_problems(self, *_args) -> None:
+        empty = self.problems_proxy.rowCount() == 0
+        self.lbl_no_problems.setVisible(empty)
+        self.problems_tree.setVisible(not empty)
 
     def _sync_problem_filters(self) -> None:
         selected = {label for label, btn in self._section_buttons.items() if btn.isChecked()}
@@ -882,7 +796,7 @@ class BottomPanel(QWidget):
             return
         dest, _ = QFileDialog.getSaveFileName(
             self,
-            "Export Benchmark Results CSV",
+            "Export benchmark results",
             "benchmark_results.csv",
             "CSV Files (*.csv)",
         )

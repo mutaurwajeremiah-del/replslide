@@ -394,13 +394,17 @@ class AnnotationStore:
 # ---------------------------------------------------------------- Spotlight (Spec v3 C24.5)
 
 
+#: Widest soft edge of the Spotlight; ``spotlight_fade`` keeps it in step with the light's size.
+SPOTLIGHT_FEATHER_PX = 200
+
+
 @dataclass(frozen=True)
 class SpotlightConfig:
     """Configuration values governing Spotlight appearance and behaviour."""
 
     radius_pct: int = 14
-    dim_pct: int = 65
-    feather_px: int = 28
+    dim_pct: int = 75
+    feather_px: int = SPOTLIGHT_FEATHER_PX
     ring: bool = False
     input_mode: SpotlightInputMode = SpotlightInputMode.MOUSE_FOLLOW
     click_mode: SpotlightClickMode = SpotlightClickMode.PASS_THROUGH
@@ -421,8 +425,26 @@ def clamp_spotlight_dim_pct(dim_pct: int) -> int:
 
 
 def clamp_spotlight_feather_px(feather_px: int) -> int:
-    """Clamp Spotlight feather width in pixels into [0, 64]."""
-    return max(0, min(64, int(feather_px)))
+    """Clamp Spotlight feather width in pixels into [0, 240]."""
+    return max(0, min(240, int(feather_px)))
+
+
+def saved_spotlight_feather(value: object) -> int:
+    """The edge to use for a saved setting. Up to 2.9.0 every soft edge was saved as 28."""
+    if value is None or value == "" or int(value) == 28:  # type: ignore[call-overload]
+        return SPOTLIGHT_FEATHER_PX
+    return clamp_spotlight_feather_px(int(value))  # type: ignore[call-overload]
+
+
+def spotlight_fade(radius_px: float, feather_px: float) -> tuple[float, float, list[tuple[float, float]]]:
+    """Where the light starts to fade, where it is gone, and how dark it is in between.
+
+    The darkness is (place, 0 to 1) from the inner to the outer radius. It eases in and out: a
+    straight fade shows a bright line where it starts, which reads as a ring."""
+    r = max(1.0, float(radius_px))
+    half = min(max(0.0, float(feather_px)), 0.75 * r) / 2  # a small light keeps a clear middle
+    stops = [(t, t * t * (3 - 2 * t)) for t in (i / 8 for i in range(9))]
+    return r - half, r + half, stops
 
 
 def spotlight_radius_px(width: float, height: float, radius_pct: int) -> float:
@@ -449,7 +471,7 @@ def spotlight_bounds(
     ring_width_px: float = 0.0,
 ) -> Rect:
     """Return bounding rectangle (x, y, w, h) covering cutout, feather, and halo ring."""
-    extent = max(1.0, float(radius_px)) + max(0.0, float(feather_px)) + max(0.0, float(ring_width_px)) + 4.0
+    extent = spotlight_fade(radius_px, feather_px)[1] + max(0.0, float(ring_width_px)) + 4.0
     return (
         centre[0] - extent,
         centre[1] - extent,

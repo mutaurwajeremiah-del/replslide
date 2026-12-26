@@ -76,7 +76,7 @@ def test_shortcut_import_of_a_non_utf8_file_warns(app, tmp_path: Path, monkeypat
         dlg._on_import_clicked()  # raised UnicodeDecodeError before v2.4.2
     finally:
         dlg.deleteLater()
-    assert warned and warned[-1][0] == "Import Shortcuts"
+    assert warned and warned[-1][0] == "Import shortcuts"
 
 
 def test_shortcut_export_to_a_read_only_file_warns_and_leaves_it(app, tmp_path: Path, monkeypatch) -> None:
@@ -93,7 +93,7 @@ def test_shortcut_export_to_a_read_only_file_warns_and_leaves_it(app, tmp_path: 
     finally:
         os.chmod(ro, stat.S_IWRITE | stat.S_IREAD)
         dlg.deleteLater()
-    assert warned and warned[-1][0] == "Export Shortcuts"
+    assert warned and warned[-1][0] == "Export shortcuts"
     assert ro.read_text(encoding="utf-8") == "{}"
 
 
@@ -107,4 +107,4 @@ def test_opening_a_damaged_sample_project_warns(app) -> None:
 
     win._open_sample_project()  # raised FileCorruptionError before v2.4.2
     _pump()
-    assert warned and warned[-1][0] == "Cannot Open Project"
+    assert warned and warned[-1][0] == "This project can't be opened"

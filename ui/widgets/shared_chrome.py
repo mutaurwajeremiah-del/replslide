@@ -55,7 +55,7 @@ from PySide6.QtWidgets import (
 )
 
 from ui import chrome, motion as _motion
-from ui.studio_art import is_dark_colors, paint_studio_backdrop
+from ui.studio_art import _FALLBACK_RGB, is_dark_colors, paint_studio_backdrop
 
 
 def set_reduced_motion_provider(provider: Callable[[], bool]) -> None:
@@ -83,30 +83,7 @@ def token_qcolor(key: str, colors: Optional[Mapping[str, str]] = None, alpha: in
             if alpha < 255:
                 col.setAlpha(alpha)
             return col
-    fallbacks: dict[str, tuple[int, int, int]] = {
-        "chrome-bg": (8, 10, 14),
-        "bg": (14, 17, 23),
-        "surface": (20, 24, 33),
-        "surface-sunken": (10, 12, 16),
-        "surface-elevated": (27, 32, 44),
-        "surface-hover": (34, 41, 56),
-        "surface-active": (40, 49, 69),
-        "border": (36, 42, 58),
-        "border-strong": (104, 115, 143),
-        "text": (238, 241, 248),
-        "text-muted": (152, 163, 188),
-        "text-disabled": (86, 96, 118),
-        "accent": (91, 140, 255),
-        "accent-hover": (116, 158, 255),
-        "accent-subtle": (24, 37, 68),
-        "on-accent": (255, 255, 255),
-        "attention": (245, 183, 73),
-        "success": (61, 214, 140),
-        "warning": (245, 183, 73),
-        "error": (255, 107, 123),
-        "live": (52, 211, 153),
-    }
-    r, g, b = fallbacks.get(key, (152, 163, 188))
+    r, g, b = _FALLBACK_RGB.get(key, _FALLBACK_RGB["text-muted"])
     return QColor(r, g, b, alpha)
 
 
@@ -1495,6 +1472,8 @@ class AnimatedFold(QFrame):
             _motion.animate_icon_swap(self.header, "chevron-down" if self._open else "chevron-right", role="muted", size=13)
         else:
             chrome.set_icon_name(self.header, "chevron-down" if self._open else "chevron-right", role="muted")
+        self.header.setAccessibleName(f"{self.title}, {'expanded' if self._open else 'collapsed'}")
+        halfway = self._height_anim.state() == QPropertyAnimation.State.Running
         self._height_anim.stop()
         if not animate or _motion.is_reduced_motion() or _motion.is_motion_suppressed():
             self._content.setMinimumHeight(0)
@@ -1513,15 +1492,15 @@ class AnimatedFold(QFrame):
         full_h = max(1, self._content.sizeHint().height())
         if self._open:
             self.body.show()
-            cur_h = self.body.height() if self.body.maximumHeight() < 16777215 else 0
+            cur_h = self.body.maximumHeight() if halfway else 0
             self._content.setMinimumHeight(full_h)
             self._height_anim.setDuration(_motion.duration_for("dur-base"))
             self._height_anim.setStartValue(cur_h)
             self._height_anim.setEndValue(full_h)
         else:
-            cur_h = self.body.height() if self.body.isVisible() else full_h
+            cur_h = self.body.maximumHeight() if halfway else self.body.height() if self.body.isVisible() else full_h
             self._content.setMinimumHeight(full_h)
-            self._height_anim.setDuration(_motion.duration_for("dur-base", is_exit=True))
+            self._height_anim.setDuration(_motion.duration_for("dur-base", exiting=True))
             self._height_anim.setStartValue(max(0, cur_h))
             self._height_anim.setEndValue(0)
         self._height_anim.start()

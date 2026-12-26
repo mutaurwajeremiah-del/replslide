@@ -271,7 +271,22 @@ class CueService:
 
     def apply_pending(self) -> bool:
         offer = self._offer
-        if offer is None or not offer.cues or self._applier is None:
+        if offer is None or not offer.cues or not self._apply(offer.cues):
+            return False
+        self._offer = None
+        self._publish()
+        return bool(self._last_applied)
+
+    def apply_one(self, cue_id: str) -> bool:
+        """Apply one cue the teacher pressed, wherever the show is now."""
+        cue = next((c for c in self._cues if c.id == cue_id), None)
+        if cue is None or self.broken_reason(cue) or not self._apply((cue,)):
+            return False
+        self._publish()
+        return bool(self._last_applied)
+
+    def _apply(self, cues: Sequence[Cue]) -> bool:
+        if self._applier is None:
             return False
         try:
             self._undo = self._applier.snapshot()
@@ -279,16 +294,14 @@ class CueService:
             logger.debug("Cue snapshot failed: %s", exc)
             self._undo = None
         applied = []
-        for cue in offer.cues:
+        for cue in cues:
             try:
                 self._applier.apply_cue(cue)
                 applied.append(cue.describe())
             except Exception as exc:  # one failing cue must not block the rest
                 logger.warning("Cue %s failed: %s", cue.id, exc)
-        self._offer = None
         self._last_applied = ", ".join(applied)
-        self._publish()
-        return bool(applied)
+        return True
 
     def dismiss_pending(self) -> bool:
         if self._offer is None:

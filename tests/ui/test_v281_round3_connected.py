@@ -207,7 +207,7 @@ def shown(monkeypatch):
 
     def fake_exec(self, *_a):
         dialogs.append(self)
-        self.titles = [self.table.item(r, 1).text() for r in range(self.table.rowCount())]
+        self.titles = [row.lbl_title.text() for row in self.list.rows()]
         action = getattr(fake_exec, "action", None)
         if action:
             action(self)

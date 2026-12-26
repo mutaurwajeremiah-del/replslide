@@ -30,20 +30,6 @@ def test_the_first_present_fills_the_projector_with_the_slide(teacher_win) -> No
     sm.hide()
 
 
-def test_scene_buttons_have_different_icons_that_follow_the_theme(teacher_win) -> None:
-    """They were small filled boxes: grey ones at first, and three of the four looked the same."""
-    w = teacher_win
-    buttons = list(w.presenter.view.scene_buttons.values())
-    seen = {}
-    for theme in ("light", "dark"):
-        w.controller.settings.set("appearance.theme", theme)
-        w._apply_all_settings_and_theme()
-        seen[theme] = [b.icon().pixmap(b.iconSize()).toImage() for b in buttons]
-        for i, a in enumerate(seen[theme]):
-            assert all(a != other for other in seen[theme][i + 1:]), theme
-    assert all(a != b for a, b in zip(seen["light"], seen["dark"]))
-
-
 def test_pause_and_predict_shows_its_ampersand(teacher_win) -> None:
     view = teacher_win.presenter.view
     for b in view.activity_buttons.values():
@@ -84,18 +70,15 @@ def test_the_laptop_pane_shows_the_slide_while_powerpoint_is_on_the_projector(te
     assert middle(teacher_win.stage_mode_window.canvas) != "#ff0000"
 
 
-def test_the_welcome_tip_names_something_that_is_on_the_home_screen(app) -> None:
+def test_the_welcome_window_leads_to_a_sample_that_exists(app) -> None:
     """It said to click 'Try Sample Project': that button only exists when there are no projects at all."""
-    from PySide6.QtWidgets import QLabel
-
     from contracts.view_states import EnvironmentViewState
-    from ui.dialogs.system_dialogs import FirstRunNoticeDialog
+    from ui.dialogs import FirstRunNoticeDialog
 
     dlg = FirstRunNoticeDialog(EnvironmentViewState())
-    text = " ".join(lab.text() for lab in dlg.findChildren(QLabel))
+    dlg.btn_sample.click()
+    assert dlg.wants_sample
     dlg.deleteLater()
-    assert "Try Sample Project" not in text
-    assert "Samples" in text, "the Home screen's filter for the ready-made lessons"
 
 
 def test_the_first_run_opens_the_terminal_tall_enough_to_use(teacher_win) -> None:

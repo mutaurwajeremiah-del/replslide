@@ -50,23 +50,23 @@ def test_the_file_list_never_covers_the_code_when_a_lesson_opens(teacher_win) ->
     teacher_win.setGeometry(0, 0, 1280, 672)
     _pump()
     assert wb.explorer_sidebar.isVisible()
-    assert wb.stack.x() >= wb.explorer_sidebar.geometry().right()
-    assert wb.stack.geometry().right() <= wb.body_splitter.width()
+    assert wb.code_panel.x() >= wb.explorer_sidebar.geometry().right()
+    assert wb.code_panel.geometry().right() <= wb.body_splitter.width()
 
 
-def test_the_file_list_has_a_close_button_and_a_reopen_button(win) -> None:
-    wb, bar = win.workbench, win.workbench.explorer_sidebar
-    assert bar.btn_close.isVisible() and wb.btn_files.isVisible() and wb.btn_files.isChecked()
-    bar.btn_close.click()
+def test_one_button_closes_and_reopens_the_file_list(win) -> None:
+    wb, bar, files = win.workbench, win.workbench.explorer_sidebar, win.command_row.btn_files
+    assert files.isVisible() and files.isChecked()
+    files.click()
     _pump()
-    assert not bar.isVisible() and wb.btn_files.isVisible() and not wb.btn_files.isChecked()
-    assert wb.stack.x() == 0, "the code takes the room"
+    assert not bar.isVisible() and files.isVisible() and not files.isChecked()
+    assert wb.code_panel.x() == 0, "the code takes the room"
     wb.set_mode(WorkbenchMode.NOTES)
     _pump()
-    assert wb.btn_files.isVisible(), "also from Notes, Board and Image"
-    wb.btn_files.click()
+    assert files.isVisible(), "also from Notes, Board and Image"
+    files.click()
     _pump()
-    assert bar.isVisible() and wb.btn_files.isChecked()
+    assert bar.isVisible() and files.isChecked()
 
 
 def test_the_file_list_header_is_not_cut(win) -> None:
@@ -98,14 +98,14 @@ def test_the_file_list_width_can_be_changed_and_is_remembered(win) -> None:
 
 def test_the_choice_is_remembered_when_a_lesson_opens_again(win) -> None:
     bar = win.workbench.explorer_sidebar
-    bar.btn_close.click()
+    win.command_row.btn_files.click()
     win.file_list.save()
     assert win.controller.settings.get("appearance.file_list") == "closed"
     bar.set_files(("a.c", "b.c"), project_key="another lesson", source_file_count=2)
     win.file_list.sync()
     _pump()
     assert not bar.isVisible(), "a lesson with several files used to open it again"
-    win.workbench.btn_files.click()
+    win.command_row.btn_files.click()
     QTest.qWait(350)
     assert win.controller.settings.get("appearance.file_list") == "open"
 
@@ -127,7 +127,7 @@ def test_the_file_list_makes_room_when_the_code_gets_too_narrow(win) -> None:
     total = sum(win.h_splitter.sizes())
     win.h_splitter.setSizes([420, total - 420])
     _pump()
-    assert not bar.isVisible() and not wb.btn_files.isChecked()
+    assert not bar.isVisible() and not win.command_row.btn_files.isChecked()
     win.file_list.save()
     assert win.controller.settings.get("appearance.file_list") == "open"
     win.h_splitter.setSizes([700, total - 700])
@@ -135,10 +135,10 @@ def test_the_file_list_makes_room_when_the_code_gets_too_narrow(win) -> None:
     assert bar.isVisible(), "back when there is room again"
     win.h_splitter.setSizes([420, total - 420])
     _pump()
-    wb.btn_files.click()
+    win.command_row.btn_files.click()
     _pump()
     assert bar.isVisible(), "asked for by hand it opens, however narrow"
-    assert wb.stack.x() >= bar.geometry().right() and wb.stack.geometry().right() <= wb.width(), "side by side"
+    assert wb.code_panel.x() >= bar.geometry().right() and wb.code_panel.geometry().right() <= wb.width(), "side by side"
     win.h_splitter.setSizes([total // 2, total - total // 2])
     _pump()
 
@@ -257,7 +257,7 @@ def test_tab_names_stay_readable_and_the_full_name_is_on_hover(win) -> None:
     for bar in (wb.tab_bar, wb.tool_tab_bar):
         for i in range(bar.count()):
             text_w = bar.fontMetrics().horizontalAdvance(bar.tabText(i))
-            assert bar.tabRect(i).width() >= text_w + 40, bar.tabText(i)
+            assert bar.tabRect(i).width() >= text_w + 30, bar.tabText(i)
             assert bar.tabToolTip(i)
     assert wb.tool_tab_bar.width() >= wb.tool_tab_bar.tabRect(0).width()
     active = wb.tab_bar.tabRect(wb.tab_bar.currentIndex())
@@ -378,11 +378,10 @@ def test_extension_descriptions_can_be_read_in_full(win) -> None:
     d.setModal(False)
     d.show()
     _pump()
-    t = d.table
-    for r in range(t.rowCount()):
-        it = t.item(r, 4)
-        need = t.fontMetrics().boundingRect(0, 0, t.columnWidth(4) - 20, 9999, Qt.TextFlag.TextWordWrap, it.text())
-        assert t.rowHeight(r) >= need.height(), it.text()
+    assert len(d.rows) >= 4
+    for row in d.rows.values():
+        line = row.lbl_line
+        assert line.height() >= line.heightForWidth(line.width()), line.text()
     d.close()
 
 

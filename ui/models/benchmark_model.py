@@ -8,6 +8,7 @@ from core.units import format_bytes
 
 
 SORT_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+MORE_COLUMNS = (1, 5, 6, 7, 8, 9)  # shown with "All details"
 
 
 def format_ns(ns: int | None) -> str:
@@ -17,7 +18,7 @@ def format_ns(ns: int | None) -> str:
     if ns < 1_000:
         return f"{ns} ns"
     if ns < 1_000_000:
-        return f"{ns / 1_000:.1f} µs"
+        return f"{ns / 1_000:.1f}".removesuffix(".0") + " µs"
     if ns < 1_000_000_000:
         return f"{ns / 1_000_000:.2f} ms"
     return f"{ns / 1_000_000_000:.3f} s"
@@ -27,15 +28,15 @@ class BenchmarkTableModel(QAbstractTableModel):
     """Read-only ten-column benchmark result table."""
 
     _HEADERS = (
-        "Implementation",
+        "Version",
         "Language",
         "Median",
-        "Min",
-        "Max",
-        "IQR",
+        "Fastest",
+        "Slowest",
+        "Middle half",
         "Peak memory",
         "Runs",
-        "Correct",
+        "Right answer",
         "Notes",
     )
 
@@ -89,9 +90,6 @@ class BenchmarkTableModel(QAbstractTableModel):
             }
             return raw_values.get(index.column())
         if role == Qt.ItemDataRole.TextAlignmentRole:
-            # v2.0 (spec 2.7): numbers right-aligned so digits line up.
-            if index.column() in {2, 3, 4, 5, 6, 7}:
-                return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         if role == Qt.ItemDataRole.ToolTipRole and index.column() == 9 and row.notes:
             return row.notes

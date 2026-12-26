@@ -61,6 +61,29 @@ def query_windows_accessibility() -> tuple[bool, bool]:
     return (high_contrast, reduced_motion)
 
 
+class _SYSTEM_POWER_STATUS(ctypes.Structure):
+    _fields_ = [
+        ("ACLineStatus", ctypes.c_ubyte),
+        ("BatteryFlag", ctypes.c_ubyte),
+        ("BatteryLifePercent", ctypes.c_ubyte),
+        ("SystemStatusFlag", ctypes.c_ubyte),  # 1 while battery saver is on
+        ("BatteryLifeTime", wintypes.DWORD),
+        ("BatteryFullLifeTime", wintypes.DWORD),
+    ]
+
+
+def battery_saver_on() -> bool:
+    """True while Windows' battery saver is on."""
+    if sys.platform != "win32":
+        return False
+    try:
+        status = _SYSTEM_POWER_STATUS()
+        return bool(ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status))) and status.SystemStatusFlag == 1
+    except Exception as exc:
+        logger.debug("Could not read the battery saver state: %s", exc)
+        return False
+
+
 class DisplayManager(QObject):
     """Track connected screens, per-monitor DPI changes, and OS accessibility flags."""
 

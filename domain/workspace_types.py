@@ -14,7 +14,6 @@ class WorkspaceType:
     id: str
     title: str
     subtitle: str
-    badge: str
     uses_code: bool
     uses_deck: bool
     start_mode: str  # Workbench mode on open: "code" | "notes"
@@ -22,9 +21,9 @@ class WorkspaceType:
 
 
 WORKSPACE_TYPES: tuple[WorkspaceType, ...] = (
-    WorkspaceType(CODE_AND_PRESENTATION, "Code + Slides", "Live coding beside a deck", "</>", True, True, "code", "split"),
-    WorkspaceType(NOTES_ONLY, "Notes only", "Lecture notes and whiteboard", "¶", False, False, "notes", "workbench"),
-    WorkspaceType(PRESENTATION_ONLY, "Slides only", "Present a deck with ink", "▶", False, True, "notes", "stage"),
+    WorkspaceType(CODE_AND_PRESENTATION, "Code + slides", "Live coding beside a deck", True, True, "code", "split"),
+    WorkspaceType(NOTES_ONLY, "Notes only", "Notes and whiteboard", False, False, "notes", "workbench"),
+    WorkspaceType(PRESENTATION_ONLY, "Slides only", "A deck you can draw on", False, True, "notes", "stage"),
 )
 TYPES_BY_ID = {t.id: t for t in WORKSPACE_TYPES}
 

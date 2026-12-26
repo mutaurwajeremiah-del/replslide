@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.settings import SettingsStore
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _OPEN_WIDGETS: list[QWidget] = []
@@ -127,21 +126,22 @@ def test_motion_tokens_and_shared_curves() -> None:
     assert not motion.is_motion_suppressed()
 
 
-def test_settings_fold_animation_interruptible_and_shorter_exit(app, tmp_path: Path) -> None:
-    from ui import motion
-    from ui.dialogs.settings_dialog import SettingsDialog
-
-    dlg = SettingsDialog(SettingsStore(tmp_path / "settings.json"))
-    _track(dlg)
-    dlg.show()
-    dlg.resize(760, 560)
-    dlg.show_category("Annotation")
-    tabs = dlg.category_tabs("Annotation")
-    assert tabs is not None
-    tabs.setCurrentIndex(tabs.count() - 1)
+def _fold(kind):
+    """A fold with a few lines in it, on screen."""
+    fold = kind("Section")
+    _track(fold)
+    fold.content_layout.addWidget(QLabel("one\ntwo\nthree\nfour"))
+    fold.resize(400, 200)
+    fold.show()
     QApplication.processEvents()
+    return fold
 
-    fold = dlg.folds("Annotation")[0]
+
+def test_fold_animation_interruptible_and_shorter_exit(app, tmp_path: Path) -> None:
+    from ui import motion
+    from ui.widgets.shared_chrome import AnimatedFold
+
+    fold = _fold(AnimatedFold)
     assert not fold.is_open()
     fold.set_open(True, animate=True)
     assert fold.is_open()
@@ -173,11 +173,7 @@ def test_settings_fold_animation_interruptible_and_shorter_exit(app, tmp_path: P
     QApplication.processEvents()
     assert not fold.is_open()
     assert fold.body.isHidden()
-
-    # Search opens multiple matching folds with no stagger (all open immediately)
-    dlg.search_input.setText("spotlight")
-    QApplication.processEvents()
-    assert all(f.is_open() and not f.body.isHidden() for f in dlg.folds("Annotation"))
+    assert fold.header.accessibleName() == "Section, collapsed"
 
 
 def test_popover_grows_from_trigger_and_exits_faster(app) -> None:
@@ -267,17 +263,13 @@ def test_toast_drawer_slide_shorter_exit_and_undo_hover_pause(app) -> None:
 
 def test_reduced_motion_drops_movement_for_fold_popover_toast_dialog(app, tmp_path: Path) -> None:
     from ui import motion
-    from ui.dialogs.settings_dialog import SettingsDialog
     from ui.dialogs.system_dialogs import ToastBanner
-    from ui.widgets.shared_chrome import PopoverItem, StudioPopover
+    from ui.widgets.shared_chrome import AnimatedFold, PopoverItem, StudioPopover
 
     motion.set_reduced_motion_provider(lambda: True)
 
     # Fold: instant open with no height animation
-    dlg = SettingsDialog(SettingsStore(tmp_path / "settings.json"))
-    _track(dlg)
-    dlg.show()
-    fold = dlg.folds("Annotation")[0]
+    fold = _fold(AnimatedFold)
     fold.set_open(True, animate=True)
     assert fold.is_open()
     assert not fold.body.isHidden()
@@ -370,7 +362,7 @@ def test_must_not_animate_instant_actions(teacher_win) -> None:
 
     # Presenter timer uses tabular numerals / monospace-safe setup and has no animation
     pw = teacher_win.presenter.view
-    assert running_anims(pw.top_bar) == []
+    assert running_anims(pw.show_bar) == []
     assert pw.lbl_elapsed.property("tabularDigits") is True
 
 
@@ -442,7 +434,7 @@ def test_motion_recipes_icon_swap_success_check_shake_skeleton_shimmer_wizard_st
     hv = HomeView(ThemeTokens.load(REPO_ROOT / "design" / "design_tokens.json"), parent=host)
     entries = [
         RecentEntry(path=str(tmp_path / f"p{i}"), name=f"Project {i}", last_opened_utc="2026-12-20T10:00:00Z")
-        for i in range(15)
+        for i in range(16)  # the first one is shown large, above the list
     ]
     hv.set_recents(entries)
     hv.show()
@@ -563,36 +555,8 @@ def test_crossfade_widget_and_workspace_workbench_transitions(teacher_win) -> No
     QApplication.processEvents()
 
 
-def test_presenter_drawer_and_end_bar_animate_smoothly(app) -> None:
-    from ui import motion
-    from ui.presenter_drawer import COLLAPSED_W, EXPANDED_W, SlideDrawer
+def test_presenter_end_question_opens_and_closes(app) -> None:
     from ui.presenter_window import PresenterWindow
-
-    drawer = SlideDrawer()
-    _track(drawer)
-    drawer.resize(COLLAPSED_W, 400)
-    drawer.show()
-    QApplication.processEvents()
-
-    drawer.set_expanded(True)
-    assert drawer.expanded is True
-    anim = drawer._width_anim
-    assert anim.duration() == motion.token_ms("dur-base")
-    assert anim.endValue() == EXPANDED_W
-    anim_id = id(anim)
-
-    # Interrupt mid-flight and collapse shorter
-    anim.setCurrentTime(anim.duration() // 2)
-    drawer.set_expanded(False)
-    assert id(drawer._width_anim) == anim_id
-    assert drawer._width_anim.duration() == motion.exit_ms(motion.token_ms("dur-base"))
-    assert drawer._width_anim.endValue() == COLLAPSED_W
-
-    # Reduced motion is instant
-    motion.set_reduced_motion_provider(lambda: True)
-    drawer.set_expanded(True)
-    assert drawer.width() == EXPANDED_W
-    motion.set_reduced_motion_provider(lambda: False)
 
     # PresenterWindow end bar switches cleanly
     pw = PresenterWindow()
@@ -647,14 +611,10 @@ def test_ai_studio_page_shimmer_and_bottom_panel_toggle_motion(app, tmp_path: Pa
     # AIStudioPage uses ShimmerLabel
     from ui.ai_studio_page import AIStudioPage
 
-    from unittest.mock import MagicMock
+    from application.ai_studio.service import AIStudioService
 
-    svc = MagicMock()
-    svc.state.chats = []
-    svc.state.extra = {}
-    svc.state.built_files = {}
-    svc.state.plan = None
-    svc.state.validation = None
+    svc = AIStudioService()
+    svc.bind_project(tmp_path)
     page = AIStudioPage(svc)
     _track(page)
     assert isinstance(page.lbl_status, motion.ShimmerLabel)

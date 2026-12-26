@@ -270,7 +270,6 @@ def paint_chart_card(
     sunken = token_color(colors, "surface-sunken", surface)
     bg_top = token_color(colors, "chart-bg", surface)
     bg_bot = token_color(colors, "chart-bg-end", sunken)
-    border = token_color(colors, "border", bg_top.darker(120) if bg_top.lightnessF() >= 0.5 else bg_top.lighter(140))
 
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -280,7 +279,7 @@ def paint_chart_card(
     grad = QLinearGradient(card_rect.left(), card_rect.top(), card_rect.left(), card_rect.bottom())
     grad.setColorAt(0.0, bg_top)
     grad.setColorAt(1.0, bg_bot)
-    painter.setPen(QPen(border, 1.0))
+    painter.setPen(Qt.PenStyle.NoPen)
     painter.setBrush(grad)
     painter.drawPath(path)
     painter.restore()

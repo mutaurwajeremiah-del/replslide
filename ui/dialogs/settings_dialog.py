@@ -1,32 +1,26 @@
+"""Settings (v2.9.1): one page for each subject, small headings, plain words, and a reset for one setting or a page."""
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
-    QSizePolicy,
     QMessageBox,
     QPushButton,
     QScrollArea,
     QSpinBox,
-    QSplitter,
     QStackedWidget,
-    QTabWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -37,7 +31,16 @@ from contracts.commands import COMMAND_TABLE
 from contracts.errors import ValidationError
 from contracts.settings_schema import SETTINGS_TABLE, SettingSpec
 from core.settings import SettingsStore
+from domain.ai_studio.models import OWN_WORDS
 from ui import chrome
+from ui.labels import settings as words
+from ui.widgets.card_rows import RowCard
+from ui.widgets.controls import AccentPicker, SearchField, Switch
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.info_line import InfoLine
+from ui.widgets.key_caps import KeyCaps
+from ui.widgets.shortcut_list import ShortcutList
+from ui.widgets.theme_picker import ThemePicker
 
 
 def _format_readonly_setting_value(val: object) -> str:
@@ -64,203 +67,85 @@ _HIDDEN_KEYS = frozenset(
         "view.custom_workspace_profiles",
         "view.active_workspace_profile",
         "keyboard.scopes",
+        *(f"ai_studio.{name}" for name in OWN_WORDS),  # written in AI Studio's own menus
         "presenter.splitter_state",  # v2x-claude: remembered layout, not a preference
     }
 )
 
-# -- v2.4.2 layout (the user's settings clean-up video): grouped sidebar, tabs, folds ---------
-ROLE_CATEGORY = int(Qt.ItemDataRole.UserRole)  # category name; empty on a heading row
-ROLE_ICON = int(Qt.ItemDataRole.UserRole) + 1  # the icon name, so a theme change can repaint it
+ROLE_CATEGORY = int(Qt.ItemDataRole.UserRole)  # the page a row opens; empty on a heading
+ROLE_ICON = int(Qt.ItemDataRole.UserRole) + 1  # the icon's name, so a theme change can repaint it
 
-# Sidebar sections, in order. A category missing here (a new one) goes under the last section.
+# The side list, in order. A page missing here (a new one) goes under the last heading.
 _SIDEBAR_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Workspace", ("General", "Appearance", "Display", "Keyboard")),
     ("Teaching", ("Presentation", "Annotation", "Notes", "Clip Studio")),
     ("Code", ("Editor", "Run & Build")),
-    ("AI & privacy", ("AI Studio", "Advanced & Privacy")),
+    ("AI and privacy", ("AI Studio", "Advanced & Privacy")),
 )
 _CATEGORY_ICONS = {
     "General": "settings", "Appearance": "sun", "Display": "monitor", "Keyboard": "keyboard",
-    "Presentation": "presentation", "Annotation": "pen-tool", "Notes": "sticky-note",
-    "Clip Studio": "play", "Editor": "code", "Run & Build": "hammer", "AI Studio": "sparkles",
+    "Presentation": "presentation", "Annotation": "pen-tool", "Notes": "book-open",
+    "Clip Studio": "film", "Editor": "code", "Run & Build": "hammer", "AI Studio": "sparkles",
     "Advanced & Privacy": "shield-check",
 }
+# Buttons that are no setting: page -> section -> (what is asked for, name, line, the button's word)
+_EXTRA_ROWS = {("AI Studio", "Pictures"): ("ai_studio.picture_keys", "Picture keys", "Kept by Windows on this PC only", "Open")}
 
 
-def _place(tab: str, keys: str, fold: str = "") -> dict[str, tuple[str, str]]:
-    return {k: (tab, fold) for k in keys.split()}
-
-
-# Long categories get tabs across the top; repeated blocks inside a tab fold. A setting of a tabbed
-# category that is not listed here (a new one) goes on that category's last tab, so none is lost.
-_PLACEMENT: dict[str, dict[str, tuple[str, str]]] = {
-    "Appearance": {
-        **_place("Window", "appearance.theme appearance.touch_friendly appearance.ribbon_layout appearance.ribbon_show "
-                           "appearance.file_list appearance.file_list_width appearance.bottom_panel_state view.layout_preset appearance.projector_preset"),
-        **_place("Whiteboard", "whiteboard.board_theme whiteboard.ink_refine whiteboard.ink_refine_size "
-                               "whiteboard.ink_refine_strength"),
-    },
-    "Editor": {
-        **_place("Text", "editor.code_font_family editor.code_font_size editor.console_font_size editor.line_height "
-                         "editor.font_ligatures editor.cursor_style"),
-        **_place("Editing", "editor.tab_width editor.tab_use_spaces editor.auto_close_brackets editor.word_wrap "
-                            "editor.render_whitespace editor.show_line_numbers editor.show_current_line "
-                            "editor.show_indent_guides"),
-        **_place("Saving", "editor.autosave_interval_s editor.recovery_debounce_s editor.max_highlight_file_mb"),
-        **_place("Notes", "notes.follow_slides editor.notes_math_typesetting"),
-    },
-    "Presentation": {
-        **_place("Slides", "presentation.backend_order presentation.link_or_copy presentation.honour_timings "
-                           "presentation.clicker_mode_default presentation.stage_display cues.mode "
-                           "presentation.prevent_sleep"),
-        **_place("Presenter", "presentation.show_presenter_view presenter.notes_font_px presentation.focus_tip_shown "
-                              "notifications.dnd_while_presenting"),
-        **_place("Timer", "presentation.timer_mode presentation.timer_target_min"),
-    },
-    "Annotation": {
-        **_place("Pen", "annotation.duration_s annotation.mark_width_px annotation.palm_rejection"),
-        **_place("Spotlight", "annotation.spotlight_radius_pct annotation.spotlight_dim_pct "
-                              "annotation.spotlight_feather_px annotation.spotlight_ring", "Spotlight look"),
-        **_place("Spotlight", "annotation.spotlight_input_mode annotation.spotlight_click_mode "
-                              "annotation.spotlight_linger_s annotation.spotlight_release_pin_on_slide_change "
-                              "annotation.spotlight_idle_off_s", "Spotlight behaviour"),
-    },
-    "Run & Build": {
-        **_place("Tools", "run.python_interpreter run.c_compiler run.extra_flags run.visualizer run.save_before_run "
-                          "run.output_encoding"),
-        **_place("Limits", "run.timeout_s run.memory_limit_mb run.output_limit_mb run.output_limit_lines", "Run limits"),
-        **_place("Limits", "lens.max_steps lens.max_mb", "Code Lens limits"),
-        **_place("Code help", "lsp.enabled lsp.completions"),
-    },
-    "AI Studio": {
-        **_place("Provider", "ai_studio.provider ai_studio.model ai_studio.endpoint ai_studio.fallback_provider "
-                             "ai_studio.image_provider ai_studio.image_fallback"),
-        **_place("Privacy", "ai_studio.allow_external_transmission ai_studio.allow_external_research "
-                            "ai_studio.privacy_banner_dismissed ai_studio.onboarded"),
-        **_place("Lesson defaults", "ai_studio.audience ai_studio.learner_band ai_studio.technical_depth ai_studio.tone",
-                 "Audience"),
-        **_place("Lesson defaults", "ai_studio.teaching_mode ai_studio.duration_min ai_studio.deck_theme "
-                                    "ai_studio.interactivity_level ai_studio.presentation_style", "Lesson format"),
-        **_place("Math ink", "ai_studio.math_ink_stage5_enabled ai_studio.math_ink_keep_original"),
-    },
-}
-
-
-_ACTION_VERBS = {
-    "appearance.projector_preset": "Apply or revert",
-    "advanced.show_first_run_notices_again": "Show again",
-    "advanced.copy_diagnostic_report": "Copy…",
-    "advanced.reset_all": "Reset all…",
-}
-
-
-class _Fold(QFrame):
-    """A titled block that opens on demand (Space/Enter on its header, or a click)."""
+class _Section(QWidget):
+    """A small heading with its rows on one card."""
 
     def __init__(self, title: str, parent: QWidget) -> None:
         super().__init__(parent)
-        from PySide6.QtCore import QPropertyAnimation
-        from ui import motion
-
-        self.setObjectName("settingsFold")
+        col = QVBoxLayout(self)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(8)
+        self.head = QHBoxLayout()
+        self.head.setContentsMargins(0, 0, 10, 0)
         self.title = title
-        self._open = False
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        self.header = QToolButton(self)
-        self.header.setObjectName("foldHeader")
-        self.header.setText(title)
-        self.header.setCheckable(True)
-        self.header.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.header.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.header.setMinimumHeight(34)
-        chrome.bind_icon(self.header, "chevron-right", role="muted", size=14)
-        lay.addWidget(self.header)
-        self.body = QWidget(self)
-        self.body.setObjectName("foldBody")
-        body_lay = QVBoxLayout(self.body)
-        body_lay.setContentsMargins(0, 0, 0, 0)
-        body_lay.setSpacing(0)
-        self._content = QWidget(self.body)
-        self._content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.form = QFormLayout(self._content)
-        self.form.setContentsMargins(10, 8, 6, 8)
-        self.form.setSpacing(10)
-        body_lay.addWidget(self._content, 0, Qt.AlignmentFlag.AlignTop)
-        lay.addWidget(self.body)
-        self._height_anim = QPropertyAnimation(self.body, b"maximumHeight", self)
-        self._height_anim.setEasingCurve(motion.ease_in_out())
-        self._height_anim.finished.connect(self._on_anim_finished)
-        self.body.setMaximumHeight(0)
-        self.body.hide()
-        self.header.toggled.connect(lambda on: self._show(on, animate=True))
-        self._show(False, animate=False)
+        lbl = QLabel(title, self)
+        lbl.setObjectName("groupHeading")
+        self.head.addWidget(lbl, 1)
+        col.addLayout(self.head)
+        self.card: Optional[RowCard] = None
+        self.rows: list[QWidget] = []
 
-    def is_open(self) -> bool:
-        return self._open
-
-    def set_open(self, on: bool, *, animate: bool = True) -> None:
-        want = bool(on)
-        if self.header.isChecked() != want:
-            self.header.blockSignals(True)
-            self.header.setChecked(want)
-            self.header.blockSignals(False)
-            self._show(want, animate=animate)
-        elif self._open != want:
-            self._show(want, animate=animate)
-
-    def _on_anim_finished(self) -> None:
-        self._content.setMinimumHeight(0)
-        if self._open:
-            self.body.setMaximumHeight(16777215)
+    def add(self, row: QWidget, *, bare: bool = False) -> None:
+        """``bare``: straight on the page, because it brings its own cards."""
+        if bare:
+            self.layout().addWidget(row)
         else:
-            self.body.setMaximumHeight(0)
-            self.body.hide()
-
-    def _show(self, on: bool, *, animate: bool = True) -> None:
-        from ui import motion
-
-        self._open = bool(on)
-        self.header.setAccessibleName(f"{self.title}, {'expanded' if self._open else 'collapsed'}")
-        motion.animate_icon_swap(
-            self.header,
-            "chevron-down" if self._open else "chevron-right",
-            role="muted",
-            size=14,
-            animate=animate,
-        )
-        was_running = self._height_anim.state() == self._height_anim.State.Running
-        cur_h = (
-            int(self.body.maximumHeight())
-            if was_running
-            else (self.body.height() if not self.body.isHidden() else 0)
-        )
-        self._height_anim.stop()
-        dur = motion.duration_for("dur-base", exiting=not self._open) if animate else 0
-        if dur <= 0 or not self.isVisible():
-            self._content.setMinimumHeight(0)
-            self.body.setMaximumHeight(16777215 if self._open else 0)
-            self.body.setVisible(self._open)
-            return
-        full_h = max(0, self._content.sizeHint().height())
-        self._content.setMinimumHeight(full_h)
-        if self._open:
-            self.body.show()
-            target_h = full_h
-            self.body.setMaximumHeight(cur_h)
-        else:
-            target_h = 0
-            self.body.setMaximumHeight(max(0, cur_h))
-        self._height_anim.setDuration(dur)
-        self._height_anim.setEasingCurve(motion.ease_in_out())
-        self._height_anim.setStartValue(cur_h)
-        self._height_anim.setEndValue(target_h)
-        self._height_anim.start()
+            if self.card is None:
+                self.card = RowCard(self)
+                self.layout().addWidget(self.card)
+            self.card.add_row(row)
+        self.rows.append(row)
 
 
-class SettingsDialog(QDialog):
-    """Searchable 9-category Settings dialog with live shortcut auditing (D8.2)."""
+def _setting_row(parent: QWidget, title: QWidget, line: str, arrow: Optional[QToolButton], control: QWidget) -> QWidget:
+    row = QWidget(parent)
+    lay = QHBoxLayout(row)
+    lay.setContentsMargins(10, 8, 10, 8)
+    lay.setSpacing(8)
+    said = QVBoxLayout()
+    said.setSpacing(2)
+    said.addStretch(1)
+    said.addWidget(title)
+    if line:
+        lbl = QLabel(line, row)
+        lbl.setObjectName("rowLine")
+        lbl.setWordWrap(True)
+        said.addWidget(lbl)
+    said.addStretch(1)
+    lay.addLayout(said, 1)
+    if arrow is not None:
+        lay.addWidget(arrow, 0, Qt.AlignmentFlag.AlignVCenter)
+    lay.addWidget(control, 0, Qt.AlignmentFlag.AlignVCenter)
+    return row
+
+
+class SettingsDialog(DialogShell):
+    """The pages on the left, the chosen one on the right. Every change counts at once."""
 
     action_triggered = Signal(str)
 
@@ -271,94 +156,79 @@ class SettingsDialog(QDialog):
         on_changed: Callable[[str], None] = lambda _k: None,
         parent: Optional[QWidget] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Settings")
+        super().__init__("Settings", parent=parent)
         self.setModal(True)
-        self.resize(780, 540)
+        self.resize(860, 640)
         self._store = store
         self._on_changed = on_changed
-        self._row_widgets: list[tuple[str, str, QWidget]] = []
-        # P2-18: per-setting reset buttons and refreshable controls.
         self._controls: dict[str, tuple[SettingSpec, QWidget]] = {}
         self._reset_buttons: dict[str, QToolButton] = {}
         self._category_reset_buttons: dict[str, QPushButton] = {}
+        self._rows: list[tuple[str, str, QWidget, _Section]] = []  # page, what a search looks in, row, its section
+        self._placed_keys: list[str] = []
         self._placed = False
         # Injectable for tests: confirmation and key capture.
         self.confirm: Callable[[str, str], bool] = self._confirm_box
         self.capture_chord: Callable[[str, str], Optional[str]] = self._capture_chord_dialog
         self.ask_replace: Callable[[str, str, str], bool] = self._ask_replace_box
 
-        root = QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 16)
-        root.setSpacing(12)
-
-        # Search Filter
-        search_row = QHBoxLayout()
-        self.search_input = QLineEdit(self)
-        self.search_input.setPlaceholderText("Filter settings by name or key…")
-        self.search_input.setAccessibleName("Filter settings")
-        self.search_input.setMinimumHeight(36)
+        across = QHBoxLayout()
+        across.setSpacing(20)
+        side = QWidget(self)
+        side.setFixedWidth(200)
+        left = QVBoxLayout(side)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(6)
+        self.search_input = SearchField(side)
+        self.search_input.setPlaceholderText("Search settings")
+        self.search_input.setAccessibleName("Search settings")
         self.search_input.textChanged.connect(self._apply_search_filter)
-        search_row.addWidget(self.search_input, 1)
-        root.addLayout(search_row)
-
-        split = QSplitter(Qt.Orientation.Horizontal, self)
-        self.cat_list = QListWidget(split)
+        left.addWidget(self.search_input)
+        self.cat_list = QListWidget(side)
         self.cat_list.setObjectName("settingsNav")
-        self.cat_list.setAccessibleName("Settings categories")
-        self.cat_list.setFixedWidth(206)
+        self.cat_list.setAccessibleName("Pages of settings")
+        self.cat_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        left.addWidget(self.cat_list, 1)
+        across.addWidget(side)
 
-        self.pages = QStackedWidget(split)
-        self._tabs: dict[str, QTabWidget] = {}
-        self._folds: dict[str, list[_Fold]] = {}
-        self._tab_folds: dict[tuple[str, int], list[_Fold]] = {}
-        self._row_place: dict[int, tuple[Optional[int], Optional[_Fold]]] = {}  # id(row) -> (tab, fold)
-        self._placed_keys: list[str] = []
-        self._search_opened: set[int] = set()
+        right = QVBoxLayout()
+        right.setSpacing(0)
+        self.pages = QStackedWidget(self)
+        self.lbl_nothing = QLabel("", self)
+        self.lbl_nothing.setObjectName("softText")
+        self.lbl_nothing.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lbl_nothing.hide()
+        right.addWidget(self.pages, 1)
+        right.addWidget(self.lbl_nothing, 1)
+        across.addLayout(right, 1)
+        self.body.addLayout(across, 1)
+        self.layout().setContentsMargins(24, 18, 24, 6)
+
         self._page_index: dict[str, int] = {}
-        categories = list(dict.fromkeys(spec.category for spec in SETTINGS_TABLE))
-        for cat in categories:
-            self._page_index[cat] = self.pages.count()
-            if cat == "Keyboard":
-                self.pages.addWidget(self._build_keyboard_page())
-            else:
-                self.pages.addWidget(self._build_category_page(cat))
-        self._categories = categories
-        self._fill_sidebar(categories)
-
+        self._categories = list(dict.fromkeys(spec.category for spec in SETTINGS_TABLE))
+        for cat in self._categories:
+            self._page_index[cat] = self.pages.addWidget(self._build_keyboard_page() if cat == "Keyboard" else self._build_category_page(cat))
+        self._fill_sidebar(self._categories)
         self.cat_list.currentRowChanged.connect(self._on_nav_row)
-        first = self._row_of(categories[0]) if categories else -1
+        first = self._row_of(self._categories[0]) if self._categories else -1
         if first >= 0:
             self.cat_list.setCurrentRow(first)  # not show_category: callers spy on that
         self._sync_reset_buttons()
 
-        split.setStretchFactor(0, 0)
-        split.setStretchFactor(1, 1)
-        root.addWidget(split, 1)
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.accept)
-        btns.accepted.connect(self.accept)
-        root.addWidget(btns)
-
     def showEvent(self, event) -> None:  # noqa: N802
         super().showEvent(event)
-        from ui import chrome
-        from ui.studio_art import apply_windows_titlebar_theme, is_dark_colors
+        from ui import motion
         from ui.widgets.shared_chrome import clamp_dialog_to_screen
 
         if not self._placed:
             self._placed = True
             owner = self.parentWidget()
-            clamp_dialog_to_screen(self, owner.window() if owner is not None else None, preferred_height=540)
-        apply_windows_titlebar_theme(self, is_dark_colors(chrome.current_colors()))
+            clamp_dialog_to_screen(self, owner.window() if owner is not None else None, preferred_height=640)
         self._paint_sidebar()  # the theme may have changed since this dialog was cached
-        from ui import motion
-
         motion.animate_dialog_open(self)
 
     def show_category(self, category: str) -> bool:
-        """Open on one category (the ribbon's annotation Settings opens on "Annotation")."""
+        """Open on one page (the ribbon's annotation Settings opens on "Annotation")."""
         row = self._row_of(category)
         if row < 0:
             return False
@@ -368,12 +238,6 @@ class SettingsDialog(QDialog):
     def current_category(self) -> str:
         item = self.cat_list.currentItem()
         return str(item.data(ROLE_CATEGORY) or "") if item is not None else ""
-
-    def category_tabs(self, category: str) -> Optional[QTabWidget]:
-        return self._tabs.get(category)
-
-    def folds(self, category: str) -> list[_Fold]:
-        return list(self._folds.get(category, ()))
 
     def placed_keys(self) -> list[str]:
         return list(self._placed_keys)
@@ -389,17 +253,13 @@ class SettingsDialog(QDialog):
         for title, cats in groups:
             if not cats:
                 continue
-            head = QListWidgetItem(title.upper())
+            head = QListWidgetItem(title)
             head.setFlags(Qt.ItemFlag.NoItemFlags)  # not selectable: arrow keys step over it
             head.setData(ROLE_CATEGORY, "")
-            font = QFont(self.cat_list.font())
-            font.setPointSizeF(max(7.0, font.pointSizeF() * 0.8))
-            font.setBold(True)
-            font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
-            head.setFont(font)
+            head.setSizeHint(QSize(100, 34))
             self.cat_list.addItem(head)
             for cat in cats:
-                item = QListWidgetItem(cat)
+                item = QListWidgetItem(words.PAGE_NAMES.get(cat, cat))
                 item.setData(ROLE_CATEGORY, cat)
                 item.setData(ROLE_ICON, _CATEGORY_ICONS.get(cat, "settings"))
                 self.cat_list.addItem(item)
@@ -438,126 +298,113 @@ class SettingsDialog(QDialog):
 
     # -- pages ------------------------------------------------------------------------------
 
-    def _build_category_page(self, category: str) -> QWidget:
-        specs = [s for s in SETTINGS_TABLE if s.category == category and s.key not in _HIDDEN_KEYS]
-        placement = _PLACEMENT.get(category)
+    def _page(self, category: str) -> tuple[QWidget, QVBoxLayout]:
+        name = words.PAGE_NAMES.get(category, category)
         page = QWidget(self)
-        pl = QVBoxLayout(page)
-        pl.setContentsMargins(0, 0, 0, 0)
-        pl.setSpacing(8)
-        forms: dict[tuple[Optional[int], str], QFormLayout] = {}
-        folds_here: dict[tuple[int, str], _Fold] = {}
-        if placement:
-            tabs = QTabWidget(page)
-            tabs.setAccessibleName(f"{category} settings sections")
-            tabs.setDocumentMode(True)
-            self._tabs[category] = tabs
-            tab_names = list(dict.fromkeys(t for t, _f in placement.values()))
-            tab_forms: list[QFormLayout] = []
-            tab_boxes: list[QVBoxLayout] = []
-            for name in tab_names:
-                scroll = QScrollArea(tabs)
-                scroll.setWidgetResizable(True)
-                scroll.setFrameShape(QFrame.Shape.NoFrame)
-                scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # rows wrap, never scroll sideways
-                content = QWidget(scroll)
-                box = QVBoxLayout(content)
-                box.setContentsMargins(4, 10, 4, 4)
-                box.setSpacing(8)
-                plain = QFormLayout()
-                plain.setSpacing(10)
-                box.addLayout(plain)
-                scroll.setWidget(content)
-                tabs.addTab(scroll, name)
-                tab_forms.append(plain)
-                tab_boxes.append(box)
-            present = {spec.key for spec in specs}
-            for key, (tab, fold) in placement.items():  # folds in the order the layout lists them
-                if key not in present:
-                    continue
-                ti = tab_names.index(tab)
-                if fold and (ti, fold) not in folds_here:
-                    f = _Fold(fold, tab_boxes[ti].parentWidget())
-                    tab_boxes[ti].addWidget(f)
-                    folds_here[(ti, fold)] = f
-                    self._folds.setdefault(category, []).append(f)
-                    self._tab_folds.setdefault((category, ti), []).append(f)
-                    f.header.clicked.connect(lambda on, c=category, i=ti, me=f: self._accordion(c, i, me, on))
-            for box in tab_boxes:
-                box.addStretch(1)
-            pl.addWidget(tabs, 1)
-        else:
-            scroll = QScrollArea(page)
-            scroll.setWidgetResizable(True)
-            scroll.setFrameShape(QFrame.Shape.NoFrame)
-            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            content = QWidget(scroll)
-            plain = QFormLayout(content)
-            plain.setSpacing(10)
-            scroll.setWidget(content)
-            pl.addWidget(scroll, 1)
+        col = QVBoxLayout(page)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(8)
+        head = QHBoxLayout()
+        lbl = QLabel(name, page)
+        lbl.setObjectName("pageTitle")
+        head.addWidget(lbl, 1)
+        btn = QPushButton("Reset this page", page)
+        btn.setObjectName("ghostButton")
+        btn.setAccessibleName(f"Reset the {name} page")
+        btn.setAutoDefault(False)  # Enter in a setting must never offer to reset the page
+        btn.clicked.connect(lambda _c=False, c=category: self._reset_shortcuts() if c == "Keyboard" else self.reset_category(c))
+        head.addWidget(btn)
+        col.addLayout(head)
+        self._category_reset_buttons[category] = btn
+        return page, col
 
-        for spec in specs:
-            if placement:
-                tab, fold = placement.get(spec.key, (tab_names[-1], ""))
-                ti = tab_names.index(tab)
-                fobj = folds_here.get((ti, fold)) if fold else None
-                form = fobj.form if fobj is not None else tab_forms[ti]
-            else:
-                ti, fobj, form = None, None, plain
-            content = form.parentWidget()
-            ctrl = self._make_control(spec, content)
-            row_wrap = QWidget(content)
-            rl = QHBoxLayout(row_wrap)
-            rl.setContentsMargins(0, 0, 0, 0)
-            scope_badge = "[Project]" if spec.scope.value == "project" else ""
-            lbl = QLabel(f"{spec.label} {scope_badge}".strip(), row_wrap)
-            lbl.setWordWrap(True)  # a long name takes two lines rather than pushing the reset button off
-            lbl.setMinimumWidth(90)
-            rl.addWidget(lbl, 1)
-            rl.addWidget(ctrl)
-            if spec.kind != "action":
-                self._controls[spec.key] = (spec, ctrl)
-                btn = QToolButton(row_wrap)
-                btn.setObjectName("iconButton")
-                btn.setToolTip(f"Reset '{spec.label}' to its default")
-                btn.setAccessibleName(f"Reset {spec.label}")
-                chrome.bind_icon(btn, "undo", role="muted", size=14)
-                btn.clicked.connect(lambda _c=False, k=spec.key: self.reset_setting(k))
-                rl.addWidget(btn)
-                self._reset_buttons[spec.key] = btn
-            form.addRow(row_wrap)
-            self._row_widgets.append((category, f"{spec.label} {spec.key}".lower(), row_wrap))
-            self._row_place[id(row_wrap)] = (ti, fobj)
-            self._placed_keys.append(spec.key)
+    def _build_category_page(self, category: str) -> QWidget:
+        page, col = self._page(category)
+        scroll = QScrollArea(page)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # long lines wrap
+        content = QWidget(scroll)
+        content.setObjectName("plainPage")
+        inner = QVBoxLayout(content)
+        inner.setContentsMargins(0, 0, 0, 16)
+        inner.setSpacing(16)
 
-        foot = QHBoxLayout()
-        cat_btn = QPushButton(f"Reset {category} Settings…", page)
-        cat_btn.setObjectName("ghostButton")
-        cat_btn.setAutoDefault(False)  # Enter in a setting must never offer to reset the page
-        cat_btn.clicked.connect(lambda _c=False, c=category: self.reset_category(c))
-        foot.addWidget(cat_btn)
-        foot.addStretch(1)
-        pl.addLayout(foot)
-        self._category_reset_buttons[category] = cat_btn
+        left = {s.key: s for s in SETTINGS_TABLE if s.category == category and s.key not in _HIDDEN_KEYS}
+        plan = [(title, [left.pop(k) for k in keys if k in left]) for title, keys in words.SECTIONS.get(category, ())]
+        if left:
+            plan.append(("Other", list(left.values())))  # a new setting nobody has placed yet
+        for title, specs in plan:
+            if not specs:
+                continue
+            section = _Section(title, content)
+            for spec in specs:
+                self._add_setting(category, section, spec)
+            extra = _EXTRA_ROWS.get((category, title))
+            if extra is not None:
+                self._add_button_row(category, section, *extra)
+            inner.addWidget(section)
+        inner.addStretch(1)
+        scroll.setWidget(content)
+        content.setAutoFillBackground(False)
+        col.addWidget(scroll, 1)
         return page
 
-    def _accordion(self, category: str, tab: int, opened: _Fold, on: bool) -> None:
-        """Opening one block folds the others in the same tab, so only one is in view."""
-        if on and not self.search_input.text().strip():
-            for f in self._tab_folds.get((category, tab), ()):
-                if f is not opened:
-                    f.set_open(False)
+    def _add_setting(self, category: str, section: _Section, spec: SettingSpec) -> None:
+        name, line = words.WORDS.get(spec.key, (spec.label, ""))
+        control = self._make_control(spec, section, name)
+        arrow = None
+        if spec.kind != "action":
+            self._controls[spec.key] = (spec, control)
+            arrow = QToolButton(section)
+            arrow.setObjectName("iconButton")
+            arrow.setToolTip("Back to how it was at first")
+            arrow.setAccessibleName(f"Reset {name}")
+            keep = arrow.sizePolicy()
+            keep.setRetainSizeWhenHidden(True)  # nothing may move under the mouse
+            arrow.setSizePolicy(keep)
+            chrome.bind_icon(arrow, "undo", role="muted", size=14)
+            arrow.clicked.connect(lambda _c=False, k=spec.key: self.reset_setting(k))
+            self._reset_buttons[spec.key] = arrow
+        if isinstance(control, ThemePicker):
+            section.head.addWidget(arrow)
+            section.add(control, bare=True)
+            row: QWidget = control
+        else:
+            if isinstance(control, AccentPicker):
+                title: QLabel = control.lbl_name  # the row is named after the colour
+            else:
+                title = QLabel(name, section)
+                title.setWordWrap(True)
+            title.setObjectName("rowTitle")
+            row = _setting_row(section, title, line, arrow, control)
+            section.add(row)
+        self._note_row(category, section, row, f"{name} {line} {spec.label} {spec.key}")
+        self._placed_keys.append(spec.key)
+
+    def _add_button_row(self, category: str, section: _Section, asked: str, name: str, line: str, verb: str) -> None:
+        btn = QPushButton(verb, section)
+        btn.setAccessibleName(name)
+        btn.setAutoDefault(False)
+        btn.clicked.connect(lambda: self.action_triggered.emit(asked))
+        title = QLabel(name, section)
+        title.setObjectName("rowTitle")
+        row = _setting_row(section, title, line, None, btn)
+        section.add(row)
+        self._note_row(category, section, row, f"{name} {line}")
+
+    def _note_row(self, category: str, section: _Section, row: QWidget, said: str) -> None:
+        page = words.PAGE_NAMES.get(category, category)
+        self._rows.append((category, f"{said} {section.title} {page}".casefold(), row, section))
 
     def sync_from_store(self) -> None:
-        """Refresh controls and shortcuts table when reusing a cached dialog."""
+        """Show what is saved now, when this window is opened again."""
         if self.search_input.text():
             self.search_input.clear()
         for key, (spec, ctrl) in self._controls.items():
             self._set_control_value(spec, ctrl, self._store.get(key))
         self._sync_reset_buttons()
-        if hasattr(self, "kb_table"):
-            self._refresh_keyboard_table()
+        self._refresh_keyboard()
 
     # -- P2-18: resets ---------------------------------------------------------
 
@@ -567,13 +414,20 @@ class SettingsDialog(QDialog):
     def _sync_reset_buttons(self) -> None:
         for key, btn in self._reset_buttons.items():
             spec, _ctrl = self._controls[key]
-            btn.setEnabled(not self._is_default(spec))
+            changed = not self._is_default(spec)
+            btn.setEnabled(changed)
+            btn.setVisible(changed)
+        for cat, btn in self._category_reset_buttons.items():
+            if cat != "Keyboard":
+                btn.setEnabled(any(not self._is_default(spec) for spec, _c in self._controls.values() if spec.category == cat))
 
     def _set_control_value(self, spec: SettingSpec, ctrl: QWidget, val: object) -> None:
         ctrl.blockSignals(True)
         try:
             if isinstance(ctrl, QCheckBox):
                 ctrl.setChecked(bool(val))
+            elif isinstance(ctrl, (AccentPicker, ThemePicker)):
+                ctrl.set_value(str(val))
             elif isinstance(ctrl, QDoubleSpinBox):
                 ctrl.setValue(0.0 if val is None else float(val))
             elif isinstance(ctrl, QSpinBox):
@@ -609,7 +463,8 @@ class SettingsDialog(QDialog):
         changed = [k for k in keys if not self._is_default(self._controls[k][0])]
         if not changed:
             return False
-        if not self.confirm(f"Reset {category} settings?", f"{len(changed)} {category} setting(s) go back to their defaults."):
+        many = f"{len(changed)} settings go" if len(changed) > 1 else "1 setting goes"
+        if not self.confirm(f"Reset {words.PAGE_NAMES.get(category, category)} settings?", f"{many} back to how they were at first." if len(changed) > 1 else f"{many} back to how it was at first."):
             return False
         for k in changed:
             self.reset_setting(k)
@@ -618,7 +473,7 @@ class SettingsDialog(QDialog):
     def reset_all(self) -> bool:
         if not self.confirm(
             "Reset all settings?",
-            "Every app setting and keyboard shortcut goes back to its default. Project settings are kept. This can't be undone.",
+            "Every setting and shortcut goes back to how it was at first. Settings kept with a project stay. You can't undo this.",
         ):
             return False
         self._store.reset_all()
@@ -626,8 +481,7 @@ class SettingsDialog(QDialog):
             self._set_control_value(spec, ctrl, self._store.get(key))
         self._on_changed("*")
         self._sync_reset_buttons()
-        if hasattr(self, "kb_table"):
-            self._refresh_keyboard_table()
+        self._refresh_keyboard()
         return True
 
     def _confirm_box(self, title: str, text: str) -> bool:
@@ -641,14 +495,16 @@ class SettingsDialog(QDialog):
         box = QMessageBox(self)
         box.setWindowTitle("Shortcut already in use")
         box.setText(f"{chord} is already used by '{other_label}'.")
-        box.setInformativeText(f"Replace it, so {chord} runs '{new_label}' and '{other_label}' has no shortcut?")
+        box.setInformativeText(f"Use it for '{new_label}' instead? '{other_label}' will have no shortcut.")
         replace_btn = box.addButton("Replace", QMessageBox.ButtonRole.AcceptRole)
         box.addButton(QMessageBox.StandardButton.Cancel)
         box.exec()
         return box.clickedButton() is replace_btn
 
     def _capture_chord_dialog(self, label: str, current: str) -> Optional[str]:
-        dlg = KeyCaptureDialog(label, current, self)
+        taken = effective_bindings(dict(self._store.get("keyboard.overrides") or {}))
+        names = {c.id: c.label.rstrip("\u2026") for c in COMMAND_TABLE}
+        dlg = KeyCaptureDialog(label, current, self, used_by=lambda keys: names.get(taken.get(keys, ""), "") if keys != current else "")
         try:
             if dlg.exec() != QDialog.DialogCode.Accepted:
                 return None
@@ -656,12 +512,12 @@ class SettingsDialog(QDialog):
         finally:
             dlg.deleteLater()
 
-    def _make_control(self, spec: SettingSpec, parent: QWidget) -> QWidget:
+    def _make_control(self, spec: SettingSpec, parent: QWidget, name: str) -> QWidget:
         val = self._store.get(spec.key)
         if spec.kind == "bool":
-            chk = QCheckBox(parent)
+            chk = Switch(parent)
             chk.setChecked(bool(val))
-            chk.setAccessibleName(spec.label)
+            chk.setAccessibleName(name)
             chk.toggled.connect(lambda v, k=spec.key: self._apply_val(k, bool(v)))
             return chk
 
@@ -669,7 +525,8 @@ class SettingsDialog(QDialog):
             sp = QSpinBox(parent)
             sp.setRange(int(spec.minimum or 0), int(spec.maximum or 999999))
             sp.setValue(int(val) if isinstance(val, int) else int(spec.default or 0))
-            sp.setAccessibleName(spec.label)
+            sp.setAccessibleName(name)
+            sp.setFixedWidth(104)
             sp.valueChanged.connect(lambda v, k=spec.key: self._apply_val(k, int(v)))
             return sp
 
@@ -682,10 +539,10 @@ class SettingsDialog(QDialog):
                 dsp.setSingleStep(0.05)
             dsp.setRange(float(spec.minimum or 0.0), float(spec.maximum or 9999.0))
             if spec.default is None:
-                # Nullable (default "Disabled"): keep 0 = Disabled reachable even when a
-                # value is set now, so Reset can show "Disabled" instead of the minimum.
+                # Nullable (none at first): keep 0 = Off reachable even when a
+                # value is set now, so Reset can show "Off" instead of the minimum.
                 dsp.setRange(0.0, float(spec.maximum or 9999.0))
-                dsp.setSpecialValueText("Disabled")
+                dsp.setSpecialValueText("Off")
                 dsp.setValue(0.0 if val is None else float(val))
                 dsp.valueChanged.connect(
                     lambda v, k=spec.key: self._apply_val(k, None if v <= 0.0 else float(v))
@@ -693,20 +550,26 @@ class SettingsDialog(QDialog):
             else:
                 dsp.setValue(float(val if val is not None else (spec.default or 0.0)))
                 dsp.valueChanged.connect(lambda v, k=spec.key: self._apply_val(k, float(v)))
-            dsp.setAccessibleName(spec.label)
+            dsp.setAccessibleName(name)
+            dsp.setFixedWidth(104)
             return dsp
+
+        if spec.key in ("appearance.accent", "appearance.theme"):
+            pick = AccentPicker(parent) if spec.key == "appearance.accent" else ThemePicker(parent)
+            pick.set_value(str(val))
+            pick.setAccessibleName(name)
+            pick.chosen.connect(lambda value, k=spec.key: self._apply_val(k, value))
+            return pick
 
         if spec.kind == "enum" and spec.choices:
             cb = QComboBox(parent)
-            cb.setAccessibleName(spec.label)
+            cb.setAccessibleName(name)
             for ch in spec.choices:
-                cb.addItem(str(ch), ch)
+                cb.addItem(words.choice_words(spec.key, ch), ch)
             idx = cb.findData(val)
             if idx >= 0:
                 cb.setCurrentIndex(idx)
-            # Narrow pages: the closed box may shrink; its open list still shows every choice in full.
-            cb.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            cb.setMinimumContentsLength(8)
+            cb.setMaximumWidth(250)
             cb.view().setMinimumWidth(cb.view().sizeHintForColumn(0) + 24)
             cb.currentIndexChanged.connect(
                 lambda _i, combo=cb, k=spec.key: self._apply_val(k, combo.currentData())
@@ -714,15 +577,16 @@ class SettingsDialog(QDialog):
             return cb
 
         if spec.kind == "action":
-            # The row already names the action; the button says what pressing it does.
-            btn = QPushButton(_ACTION_VERBS.get(spec.key, "Run"), parent)
-            btn.setAccessibleName(spec.label)
+            btn = QPushButton(words.ACTION_WORDS.get(spec.key, "Open"), parent)
+            btn.setAutoDefault(False)
+            btn.setAccessibleName(name)
             btn.clicked.connect(lambda _c=False, k=spec.key: self._on_action_clicked(k))
             return btn
 
         if spec.kind == "str":
             le = QLineEdit(str(val or ""), parent)
-            le.setAccessibleName(spec.label)
+            le.setFixedWidth(210)
+            le.setAccessibleName(name)
             le.editingFinished.connect(
                 lambda edit=le, k=spec.key: self._apply_val(k, edit.text().strip())
             )
@@ -730,90 +594,41 @@ class SettingsDialog(QDialog):
 
         formatted = _format_readonly_setting_value(val)
         lbl = QLabel(formatted, parent)
+        lbl.setObjectName("softText")
         lbl.setWordWrap(True)
+        lbl.setMaximumWidth(260)
         if formatted != "None":
             lbl.setToolTip(formatted)
         return lbl
 
     def _build_keyboard_page(self) -> QWidget:
-        page = QWidget(self)
-        pl = QVBoxLayout(page)
-        pl.setSpacing(8)
-
+        page, col = self._page("Keyboard")
+        hint = QLabel("Pick a command, then press the keys you want.", page)
+        hint.setObjectName("softText")
+        col.addWidget(hint)
         self.conflict_banner = QFrame(page)
         self.conflict_banner.setObjectName("bannerWarning")
-        cbl = QVBoxLayout(self.conflict_banner)
-        cbl.setContentsMargins(8, 4, 8, 4)
+        inside = QVBoxLayout(self.conflict_banner)
+        inside.setContentsMargins(12, 8, 12, 8)
         self.lbl_conflicts = QLabel("", self.conflict_banner)
         self.lbl_conflicts.setWordWrap(True)
-        cbl.addWidget(self.lbl_conflicts)
+        inside.addWidget(self.lbl_conflicts)
         self.conflict_banner.hide()
-        pl.addWidget(self.conflict_banner)
-
-        self.kb_table = QTableWidget(len(COMMAND_TABLE), 4, page)
-        self.kb_table.setHorizontalHeaderLabels(["Command", "Scope", "Shortcut", "Default"])
-        self.kb_table.setAccessibleName("Keyboard shortcuts table")
-        self.kb_table.verticalHeader().setVisible(False)
-        chrome.narrow_columns(self.kb_table)
-        from PySide6.QtWidgets import QHeaderView
-
-        hh = self.kb_table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.kb_table.setColumnWidth(1, 110)
-        self.kb_table.setColumnWidth(2, 150)
-        self.kb_table.setColumnWidth(3, 150)
-        self.kb_table.itemDoubleClicked.connect(self._edit_shortcut_item)
-        pl.addWidget(self.kb_table, 1)
-
-        btn_row = QHBoxLayout()
-        btn_edit_sc = QPushButton("Change Selected Shortcut…", page)
-        btn_edit_sc.clicked.connect(self._edit_selected_shortcut)
-        btn_reset_sc = QPushButton("Reset All Shortcuts", page)
-        btn_reset_sc.clicked.connect(self._reset_shortcuts)
-        btn_row.addWidget(btn_edit_sc)
-        btn_row.addWidget(btn_reset_sc)
-        btn_row.addStretch(1)
-        pl.addLayout(btn_row)
-
-        self._refresh_keyboard_table()
+        col.addWidget(self.conflict_banner)
+        self.kb_list = ShortcutList(page)
+        self.kb_list.picked.connect(self._prompt_shortcut)
+        col.addWidget(self.kb_list, 1)
+        col.addSpacing(10)
+        self._refresh_keyboard()
         return page
 
-    def _refresh_keyboard_table(self) -> None:
+    def _refresh_keyboard(self) -> None:
         overrides = dict(self._store.get("keyboard.overrides") or {})
-        self.kb_table.setUpdatesEnabled(False)
-        try:
-            for row, cmd in enumerate(COMMAND_TABLE):
-                eff = overrides.get(cmd.id, cmd.shortcut or "")
-                for col, text in enumerate((cmd.label, cmd.scope, eff or "—", cmd.shortcut or "—")):
-                    it = QTableWidgetItem(text)
-                    it.setData(Qt.ItemDataRole.UserRole, cmd.id)
-                    it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-                    self.kb_table.setItem(row, col, it)
-        finally:
-            self.kb_table.setUpdatesEnabled(True)
-
-        eff_map = effective_bindings(overrides)
-        conflicts = audit_shortcuts(eff_map)
-        if conflicts:
-            self.lbl_conflicts.setText(
-                "\n".join(f"• {c.shortcut}: {c.message}" for c in conflicts[:4])
-            )
-            self.conflict_banner.show()
-        else:
-            self.conflict_banner.hide()
-
-    def _edit_shortcut_item(self, item: QTableWidgetItem) -> None:
-        cmd_id = item.data(Qt.ItemDataRole.UserRole)
-        if isinstance(cmd_id, str):
-            self._prompt_shortcut(cmd_id)
-
-    def _edit_selected_shortcut(self) -> None:
-        row = self.kb_table.currentRow()
-        if 0 <= row < len(COMMAND_TABLE):
-            self._prompt_shortcut(COMMAND_TABLE[row].id)
+        self.kb_list.show_keys({c.id: overrides.get(c.id, c.shortcut or "") for c in COMMAND_TABLE})
+        self._category_reset_buttons["Keyboard"].setEnabled(bool(overrides))
+        conflicts = audit_shortcuts(effective_bindings(overrides))
+        self.lbl_conflicts.setText("\n".join(f"{c.shortcut}: {c.message}" for c in conflicts[:4]))
+        self.conflict_banner.setVisible(bool(conflicts))
 
     def _prompt_shortcut(self, cmd_id: str) -> None:
         """P2-18: press the keys to capture; a clash asks Replace / Cancel."""
@@ -840,14 +655,14 @@ class SettingsDialog(QDialog):
                 overrides[other] = ""  # the other command loses this chord
         overrides[cmd_id] = cleaned
         self._apply_val("keyboard.overrides", overrides)
-        self._refresh_keyboard_table()
+        self._refresh_keyboard()
 
     def _reset_shortcuts(self) -> None:
-        if not self.confirm("Reset all shortcuts?", "Every keyboard shortcut goes back to its default."):
+        if not self.confirm("Reset all shortcuts?", "Every shortcut goes back to how it was at first."):
             return
         self._store.reset("keyboard.overrides")
         self._on_changed("keyboard.overrides")
-        self._refresh_keyboard_table()
+        self._refresh_keyboard()
 
     def _apply_val(self, key: str, val: object) -> None:
         err = self._store.set(key, val)
@@ -864,56 +679,28 @@ class SettingsDialog(QDialog):
         self.action_triggered.emit(key)
 
     def _apply_search_filter(self, query: str) -> None:
-        """Show only matching settings: every tab and fold that holds one, and only the
-        categories that have one. Clearing the search puts everything back as it was."""
-        q = query.strip().lower()
-        hits: dict[str, set[Optional[int]]] = {}
-        counts: dict[str, int] = {}
-        fold_hit: set[int] = set()
-        for cat, searchable, row_widget in self._row_widgets:
-            match = not q or q in searchable
-            row_widget.setVisible(match)
-            if match:
-                tab, fold = self._row_place.get(id(row_widget), (None, None))
-                hits.setdefault(cat, set()).add(tab)
-                counts[cat] = counts.get(cat, 0) + 1
-                if fold is not None:
-                    fold_hit.add(id(fold))
-        if hasattr(self, "kb_table"):
-            for row, cmd in enumerate(COMMAND_TABLE):
-                text = f"{cmd.label} {cmd.id} {cmd.scope} {cmd.shortcut or ''}".lower()
-                hidden = bool(q) and q not in text
-                self.kb_table.setRowHidden(row, hidden)
-                if not hidden:
-                    hits.setdefault("Keyboard", set()).add(None)
-                    counts["Keyboard"] = counts.get("Keyboard", 0) + 1
-        for cat, folds in self._folds.items():
-            for f in folds:
-                if not q:
-                    f.setVisible(True)
-                    if id(f) in self._search_opened:
-                        f.set_open(False, animate=False)
-                elif id(f) in fold_hit:
-                    f.setVisible(True)
-                    if not f.is_open():
-                        self._search_opened.add(id(f))
-                        f.set_open(True, animate=False)
-                else:
-                    f.setVisible(False)
-        if not q:
-            self._search_opened.clear()
-        for cat, tabs in self._tabs.items():
-            cat_tabs = hits.get(cat, set())
-            for i in range(tabs.count()):
-                tabs.setTabVisible(i, not q or i in cat_tabs)
-            if q and tabs.currentIndex() not in cat_tabs:
-                first = next((i for i in range(tabs.count()) if i in cat_tabs), -1)
-                if first >= 0:
-                    tabs.setCurrentIndex(first)
-        self._filter_sidebar(set(hits) if q else None, counts)
+        """Show only what matches, on the pages that have any. An empty search puts everything back."""
+        typed = query.casefold().split()
+        found: dict[str, int] = {}
+        alive: set[int] = set()
+        for cat, said, row, section in self._rows:
+            fits = all(w in said for w in typed)
+            row.setVisible(fits)
+            if fits:
+                found[cat] = found.get(cat, 0) + 1
+                alive.add(id(section))
+        for _cat, _said, _row, section in self._rows:
+            section.setVisible(id(section) in alive)
+        keys = self.kb_list.narrow(query)
+        if keys:
+            found["Keyboard"] = keys if typed else 0
+        self.pages.setVisible(bool(found))
+        self.lbl_nothing.setVisible(not found)
+        self.lbl_nothing.setText("" if found else f"Nothing matches \u201c{query.strip()}\u201d.")
+        self._filter_sidebar(set(found) if typed else None, found)
 
-    def _filter_sidebar(self, keep: Optional[set[str]], counts: Optional[dict[str, int]] = None) -> None:
-        """Hide categories with no match (keep=None shows all), and any heading left empty."""
+    def _filter_sidebar(self, keep: Optional[set[str]], counts: dict[str, int]) -> None:
+        """Hide pages with no match (keep=None shows all), and any heading left empty."""
         head = None
         head_has = False
         for i in range(self.cat_list.count()):
@@ -930,52 +717,84 @@ class SettingsDialog(QDialog):
         if head is not None:
             head.setHidden(not head_has)
         if keep and self.current_category() not in keep:
-            # the category with the most matches (the sidebar order breaks a tie)
-            order = [self.cat_list.item(i).data(ROLE_CATEGORY) for i in range(self.cat_list.count())]
-            best = max((c for c in order if c in keep), key=lambda c: (counts or {}).get(c, 0), default="")
-            if best:
-                self.show_category(best)
+            # the page with the most matches; the commands' own list only when nothing else fits
+            order = [c for c in self._categories if c in keep]
+            best = max(order, key=lambda c: (c != "Keyboard", counts.get(c, 0)))
+            self.show_category(best)
 
 
-class KeyCaptureDialog(QDialog):
-    """P2-18: 'Press the new shortcut' — captures the next key chord (Esc cancels)."""
+class KeyCaptureDialog(DialogShell):
+    """Press the new keys. Esc cancels, Backspace empties the box."""
 
-    def __init__(self, label: str, current: str, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Change Shortcut")
+    def __init__(self, label: str, current: str, parent: Optional[QWidget] = None, *,
+                 used_by: Callable[[str], Sequence[str]] = lambda _keys: ()) -> None:
+        """``used_by``: the names of the other commands that have these keys now."""
+        super().__init__("Change shortcut", label.rstrip("\u2026"), parent=parent)
+        self.resize(400, 328)
         self.chord = current
-        lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(f"Press the new shortcut for '{label}'.", self))
-        self.lbl_chord = QLabel(current or "—", self)
-        self.lbl_chord.setObjectName("sectionTitle")
-        self.lbl_chord.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.lbl_chord)
-        hint = QLabel("Esc cancels. Backspace clears the shortcut.", self)
-        hint.setObjectName("captionLabel")
-        lay.addWidget(hint)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        ok = btns.button(QDialogButtonBox.StandardButton.Ok)
-        ok.setObjectName("primaryButton")
-        ok.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        btns.button(QDialogButtonBox.StandardButton.Cancel).setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        self._used_by = used_by
+        self._before = current
+        box = QFrame(self)
+        box.setObjectName("keyBox")
+        col = QVBoxLayout(box)
+        col.setSpacing(10)
+        col.addStretch(1)
+        hint = QLabel("Press the new keys", box)
+        hint.setObjectName("softText")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        col.addWidget(hint)
+        self.lbl_chord = KeyCaps(box)
+        col.addWidget(self.lbl_chord)
+        col.addStretch(1)
+        box.setMinimumHeight(110)
+        self.body.addWidget(box, 1)
+        self.lbl_state = InfoLine(parent=self)
+        self.body.addWidget(self.lbl_state)
+        self.btn_remove = self.add_button("Remove shortcut", "ghostButton")
+        self.btn_remove.clicked.connect(self._remove)
+        self.buttons.addStretch(1)
+        self.add_button("Cancel", "ghostButton").clicked.connect(self.reject)
+        self.btn_use = self.add_button("Use these keys", "primaryButton")
+        self.btn_use.setToolTip("Enter")
+        self.btn_use.clicked.connect(self.accept)
+        for button in self.findChildren(QPushButton) + [self.btn_close]:
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # every key belongs to the box
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._show_keys(current)
+
+    def _show_keys(self, keys: str) -> None:
+        self.chord = keys
+        self.lbl_chord.setText(keys)
+        others = list(self._used_by(keys)) if keys and keys != self._before else []
+        if keys and keys == self._before:
+            self.lbl_state.say("These are its keys now.")
+        elif len(others) == 1:
+            self.lbl_state.say(f"{others[0]} uses these keys now. It will have none.", "warning")
+        elif others:
+            self.lbl_state.say(f"{', '.join(others[:-1])} and {others[-1]} use these keys now. They will have none.", "warning")
+        elif keys:
+            self.lbl_state.say("Nothing else uses these keys.", "success")
+        else:
+            self.lbl_state.say("This command will have no keys.")
+
+    def _remove(self) -> None:
+        self._show_keys("")
+        self.accept()
 
     def keyPressEvent(self, event) -> None:  # noqa: N802
         if event.key() == Qt.Key.Key_Escape and not event.modifiers():
             self.reject()
             return
         if event.key() == Qt.Key.Key_Backspace and not event.modifiers():
-            self.chord = ""
-            self.lbl_chord.setText("— (no shortcut)")
+            self._show_keys("")
+            return
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier:
+            self.accept()  # the buttons cannot be reached with Tab here
             return
         from ui.main_window import qt_event_to_chord  # lazy: avoids an import cycle
 
         chord = qt_event_to_chord(event)
         if chord is None:
-            return  # a lone modifier: keep waiting
-        self.chord = str(chord)
-        self.lbl_chord.setText(self.chord)
+            return  # only Ctrl, Shift or Alt so far
+        self._show_keys(str(chord))
         event.accept()

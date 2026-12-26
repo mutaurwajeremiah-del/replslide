@@ -4,70 +4,62 @@ from __future__ import annotations
 from typing import Callable, Iterator, Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QDialogButtonBox,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QScrollArea,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QApplication, QFrame, QPushButton, QScrollArea, QWidget
 
-from application.preflight_service import CheckResult, Severity, overall
+from application.preflight_service import CheckResult, Severity
+from ui import chrome
+from ui.widgets.card_rows import CardRow, RowCard
+from ui.widgets.dialog_shell import DialogShell
 
 _CHIP = {Severity.GREEN: ("chipSuccess", "Ready"), Severity.AMBER: ("chipWarning", "Check"), Severity.RED: ("chipError", "Fix")}
-_OVERALL = {
-    Severity.GREEN: "All clear. You're ready to teach.",
-    Severity.AMBER: "Ready, with a few things worth a look.",
-    Severity.RED: "Fix the red items before class.",
+_ICONS = {
+    "powerpoint": "presentation", "deck": "layers", "slides": "layers", "displays": "monitor", "projector": "monitor",
+    "scaling": "maximize", "steps": "skip-forward", "timer": "timer", "escape": "keyboard", "toolchain": "cpu",
+    "compiler": "cpu", "unplug": "external-link", "project_files": "folder-open", "unsaved_files": "save",
+}
+_FIXES = {
+    "file.attach_presentation": "Attach slides", "tools.machine_readiness": "Check this PC",
+    "view.projector_preset": "Larger text", "present.start": "Start show", "file.settings": "Settings",
+    "run.select_toolchain": "Choose compiler",
 }
 
 
-def _chip(parent: QWidget, sev: Severity) -> QLabel:
-    from ui import chrome
+def _summary(results: list[CheckResult]) -> str:
+    ready, check, fix = (sum(r.severity is s for r in results) for s in Severity)
+    if not check and not fix:
+        return "Everything is ready."
+    parts = [f"{ready} thing{' is' if ready == 1 else 's are'} ready."] if ready else []
+    if check:
+        parts.append(f"{check} need{'s' if check == 1 else ''} a look.")
+    if fix:
+        parts.append(f"{fix} must be fixed.")
+    return " ".join(parts)
 
-    kind, text = _CHIP[sev]
-    return chrome.chip(parent, text, kind)
 
+class CheckRow(CardRow):
+    """One check: what was looked at, what was found and what to do about it."""
 
-class _CheckCard(QFrame):
-    """Green / amber / red card with a fix-it line and an optional Fix button."""
-
-    def __init__(self, result: CheckResult, run_command: Optional[Callable[[str], object]], parent: QWidget) -> None:
-        super().__init__(parent)
-        self.setObjectName("cardSurface")
+    def __init__(self, result: CheckResult, parent: QWidget,
+                 run_command: Optional[Callable[[str], object]] = None) -> None:
+        kind, text = _CHIP[result.severity]
+        tone = {"chipSuccess": "success", "chipWarning": "warning", "chipError": "error"}[kind]
+        fine = result.severity is Severity.GREEN
+        line = result.detail if fine or not result.fix else f"{result.detail} {result.fix}"
+        super().__init__(_ICONS.get(result.id, "info"), result.title, line, parent, tone=tone, wrap=True)
         self.result = result
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 8, 12, 8)
-        lay.setSpacing(4)
-        top = QHBoxLayout()
-        self.chip = _chip(self, result.severity)
-        top.addWidget(self.chip)
-        title = QLabel(result.title, self)
-        title.setObjectName("sectionTitle")
-        top.addWidget(title, 1)
         self.btn_fix: Optional[QPushButton] = None
-        if result.fix_command and result.severity is not Severity.GREEN and run_command is not None:
-            self.btn_fix = QPushButton("Fix…", self)
-            self.btn_fix.setObjectName("ghostButton")
+        if result.fix_command and not fine and run_command is not None:
+            self.btn_fix = QPushButton(_FIXES.get(result.fix_command, "Fix"), self)
+            self.btn_fix.setAutoDefault(False)
+            self.btn_fix.setAccessibleName(f"{self.btn_fix.text()}: {result.title}")
             self.btn_fix.clicked.connect(lambda: run_command(result.fix_command))
-            top.addWidget(self.btn_fix)
-        lay.addLayout(top)
-        detail = QLabel(result.detail, self)
-        detail.setWordWrap(True)
-        lay.addWidget(detail)
-        if result.fix and result.severity is not Severity.GREEN:
-            fix = QLabel(result.fix, self)
-            fix.setObjectName("captionLabel")
-            fix.setWordWrap(True)
-            lay.addWidget(fix)
+            self.row.addWidget(self.btn_fix)
+        self.chip = chrome.chip(self, text, kind)
+        self.chip.setAccessibleName(f"{result.title}: {text}")
+        self.row.addWidget(self.chip)
 
 
-class PreflightDialog(QDialog):
+class PreflightDialog(DialogShell):
     def __init__(
         self,
         parent: QWidget,
@@ -75,55 +67,48 @@ class PreflightDialog(QDialog):
         *,
         run_command: Optional[Callable[[str], object]] = None,
     ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Rehearsal and Preflight")
-        self.resize(680, 620)
+        super().__init__("Rehearsal check", "A look at your slides, screens, timer and compiler before class.", parent=parent)
+        self.setMinimumWidth(520)
+        self.resize(600, 444)
         self._run_checks = run_checks
         self._run_command = run_command
         self.results: list[CheckResult] = []
         self._closed = False  # closed while checks were still running
-
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 14, 16, 14)
-        lay.setSpacing(12)
-
-        banner = QFrame(self)
-        banner.setObjectName("bannerInfo")
-        hl = QVBoxLayout(banner)
-        hl.setContentsMargins(12, 8, 12, 8)
-        self.lbl_summary = QLabel("A two-minute check of your deck, displays, timer and toolchain.", banner)
-        self.lbl_summary.setWordWrap(True)
-        hl.addWidget(self.lbl_summary)
-        lay.addWidget(banner)
+        self.lbl_summary = self.lbl_purpose
+        self._cards: list[CheckRow] = []
 
         self.scroll = QScrollArea(self)
+        self.scroll.setObjectName("bareScroll")
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.body = QWidget(self.scroll)
-        self.cards = QVBoxLayout(self.body)
-        self.cards.setContentsMargins(0, 0, 0, 0)
-        self.cards.setSpacing(8)
-        self.cards.addStretch(1)
-        self.scroll.setWidget(self.body)
-        lay.addWidget(self.scroll, 1)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.scroll.setAccessibleName("What was checked")
+        self.card = RowCard(self.scroll)
+        self.scroll.setWidget(self.card)
+        self.card.setAutoFillBackground(False)  # setWidget turns it on, which squares the corners
+        self.card.setVisible(False)
+        self.body.addWidget(self.scroll, 1)
 
-        footer = QHBoxLayout()
-        footer.addStretch(1)
-        self.btn_run = QPushButton("Run Checks", self)
-        self.btn_run.setObjectName("primaryButton")
+        self.buttons.addStretch(1)
+        self.add_button("Close", "ghostButton").clicked.connect(self.reject)
+        self.btn_run = self.add_button("Check", "primaryButton")
         self.btn_run.clicked.connect(self.run)
-        footer.addWidget(self.btn_run)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.reject)
-        footer.addWidget(btns)
-        lay.addLayout(footer)
 
     def _clear(self) -> None:
-        while self.cards.count() > 1:
-            item = self.cards.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        for card in self._cards:
+            card.hide()
+            card.setParent(None)
+            card.deleteLater()
+        self._cards = []
+
+    def _fit(self) -> None:
+        """As tall as the list needs, if the screen has room; the rest scrolls."""
+        self.card.layout().activate()
+        wanted = self.card.layout().totalHeightForWidth(self.scroll.viewport().width())
+        room = self.screen().availableGeometry().height() - 190  # the rest of the window, and some air
+        self.scroll.setMinimumHeight(min(max(200, room), wanted))
+        self.fit_height()
 
     def run(self) -> list[CheckResult]:
         self._clear()
@@ -131,11 +116,15 @@ class PreflightDialog(QDialog):
         self._closed = False
         self.btn_run.setEnabled(False)
         self.lbl_summary.setText("Checking…")
+        self.card.setVisible(True)
         checks = self._run_checks()
         try:
             for result in checks:
                 self.results.append(result)
-                self.cards.insertWidget(self.cards.count() - 1, _CheckCard(result, self._run_command, self.body))
+                row = CheckRow(result, self.card, self._run_command)
+                self._cards.append(row)
+                self.card.add_row(row)
+                self._fit()
                 QApplication.processEvents()
                 if self._closed:
                     break  # the lecturer closed the dialog: stop checking
@@ -144,22 +133,18 @@ class PreflightDialog(QDialog):
             if callable(close):
                 close()  # end a half-run generator now (restores the slide it was stepping)
             self.btn_run.setEnabled(True)
-            self.btn_run.setText("Run Again")
+            self.btn_run.setText("Check again")
         if self._closed:
             return self.results
-        sev = overall(self.results)
-        counts = {s: sum(r.severity is s for r in self.results) for s in Severity}
-        self.lbl_summary.setText(
-            f"{_OVERALL[sev]}  ({counts[Severity.GREEN]} ready · {counts[Severity.AMBER]} to check · {counts[Severity.RED]} to fix)"
-        )
+        self.lbl_summary.setText(_summary(self.results))
         return self.results
 
     def done(self, r: int) -> None:  # noqa: D401 - QDialog API
         self._closed = True
         super().done(r)
 
-    def card_widgets(self) -> list[_CheckCard]:
-        return [self.cards.itemAt(i).widget() for i in range(self.cards.count() - 1)]
+    def card_widgets(self) -> list[CheckRow]:
+        return list(self._cards)
 
 
 def qt_displays():

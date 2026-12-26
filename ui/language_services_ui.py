@@ -10,72 +10,74 @@ from typing import Optional
 
 from PySide6.QtCore import QPoint
 from PySide6.QtGui import QTextCursor
-from PySide6.QtWidgets import (
-    QCheckBox,
-    QDialog,
-    QDialogButtonBox,
-    QLabel,
-    QMenu,
-    QTreeWidget,
-    QTreeWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QLabel, QMenu, QWidget
 
 from ui import chrome
+from ui.widgets.card_rows import CardRow, RowCard
+from ui.widgets.controls import Switch
+from ui.widgets.dialog_shell import DialogShell
+from ui.widgets.scroll_card import ScrollCard
 
 _LANG = {"c": "C", "cpp": "C++", "python": "Python"}
-_STATE = {
-    "not installed": "Not installed (optional)",
-    "off": "Installed, turned off",
-    "idle": "Ready: starts when you edit a file",
-    "starting": "Starting…",
-    "running": "Running",
-    "failed": "Stopped",
+_STATE = {  # what a server is doing: (chip, chip colour, line under its name)
+    "not installed": ("Optional", "chip", "Not found on this PC"),
+    "off": ("Installed", "chipSuccess", ""),
+    "idle": ("Installed", "chipSuccess", "starts when you edit a file"),
+    "starting": ("Starting", "chipAccent", ""),
+    "running": ("Running", "chipSuccess", ""),
+    "failed": ("Stopped", "chipWarning", ""),
 }
 
 
-class LanguageServicesDialog(QDialog):
+class LanguageServicesDialog(DialogShell):
     def __init__(self, controller, parent: Optional[QWidget] = None) -> None:
-        super().__init__(parent)
+        super().__init__("Language services", "Extra checks from tools already on this PC. Nothing is downloaded.", parent=parent)
         self.c = controller
-        self.setWindowTitle("Language Services")
-        self.resize(560, 360)
-        lay = QVBoxLayout(self)
-        intro = QLabel(
-            "Optional extra diagnostics from language servers already installed on this PC "
-            "(clangd for C/C++, pyright or pylsp for Python). Nothing is downloaded or bundled. "
-            "Their findings appear in Problems labelled with the server's name.", self)
-        intro.setWordWrap(True)
-        lay.addWidget(intro)
-        self.chk_enabled = QCheckBox("Use installed language servers", self)
-        self.chk_enabled.setChecked(bool(controller.settings.get("lsp.enabled")))
-        self.chk_enabled.toggled.connect(lambda on: (controller.settings.set("lsp.enabled", bool(on)), self.refresh()))
-        lay.addWidget(self.chk_enabled)
-        self.chk_completions = QCheckBox("Offer their completions in a separate list (Code → Complete)", self)
-        self.chk_completions.setChecked(bool(controller.settings.get("lsp.completions")))
-        self.chk_completions.toggled.connect(lambda on: controller.settings.set("lsp.completions", bool(on)))
-        lay.addWidget(self.chk_completions)
-        self.tree = QTreeWidget(self)
-        self.tree.setHeaderLabels(["Language", "Server", "Status"])
-        self.tree.setRootIsDecorated(False)
-        chrome.narrow_columns(self.tree)
-        lay.addWidget(self.tree, 1)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btn_rescan = btns.addButton("Look Again", QDialogButtonBox.ButtonRole.ActionRole)
-        btn_rescan.setAutoDefault(False)
+        self.resize(540, 450)
+        switches = RowCard(self)
+        self.chk_enabled = self._switch(switches, "Use installed language tools",
+                                        "Their findings appear in Problems", "lsp.enabled")
+        self.chk_enabled.toggled.connect(lambda _on: self.refresh())
+        self.chk_completions = self._switch(switches, "Suggest completions from them",
+                                            "Shown in a separate list", "lsp.completions")
+        self.body.addWidget(switches)
+        head = QLabel("Found on this PC", self)
+        head.setObjectName("groupHeading")
+        self.body.addWidget(head)
+        self.cards = ScrollCard("Language tools on this PC", self)
+        self.body.addWidget(self.cards, 1)
+        btn_rescan = self.add_button("Look again", "ghostButton")
         btn_rescan.clicked.connect(lambda: (controller.language_services.rediscover(), self.refresh()))
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
+        self.buttons.addStretch(1)
+        self.add_button("Close").clicked.connect(self.reject)
         self.refresh()
 
+    def _switch(self, card: RowCard, name: str, line: str, key: str) -> Switch:
+        row = CardRow("", name, line, card)
+        sw = Switch(row)
+        sw.setAccessibleName(name)
+        sw.setChecked(bool(self.c.settings.get(key)))
+        sw.toggled.connect(lambda on: self.c.settings.set(key, bool(on)))
+        row.row.addWidget(sw)
+        card.add_row(row)
+        return sw
+
     def refresh(self) -> None:
-        self.tree.clear()
+        self.cards.clear()
+        found: list = []
         for st in self.c.language_services.status():
-            text = _STATE.get(st.state, st.state) + (f": {st.detail}" if st.detail else "")
-            QTreeWidgetItem(self.tree, [_LANG.get(st.language, st.language), st.server or "—", text])
-        for i in range(3):
-            self.tree.resizeColumnToContents(i)
+            name = _LANG.get(st.language, st.language)
+            if found and (st.server, st.state, st.detail) == (found[-1][1].server, found[-1][1].state, found[-1][1].detail) and st.language == "cpp":
+                found[-1] = (f"{found[-1][0]} and {name}", st)  # one tool looks after both
+            else:
+                found.append((name, st))
+        for name, st in found:
+            word, look, more = _STATE.get(st.state, (st.state, "chip", ""))
+            line = ", ".join(p for p in (st.server, more, st.detail) if p)
+            row = CardRow("file-code", name, line, self.cards.card)
+            row.row.addWidget(chrome.chip(row, word, look))
+            self.cards.add_row(row)
+        self.cards.card.layout().addStretch(1)
 
 
 def word_before_cursor(cursor: QTextCursor) -> str:
@@ -92,7 +94,7 @@ def show_completions(window, *, exec_menu: bool = True) -> Optional[QMenu]:
     key = c.tabs.active
     editor = window.workbench.editor
     if not key or not c.settings.get("lsp.completions"):
-        window.toast.show_toast("Turn on language-server completions in Tools → Language Services… first.")
+        window.toast.show_toast("Switch on \u201cSuggest completions from them\u201d in Tools, Language services first.")
         return None
     if editor.isReadOnly():
         window.toast.show_toast("This file is read-only, so there is nothing to complete.")
