@@ -37,7 +37,7 @@ from application.ai_studio.attachments import FILE_DIALOG_FILTER, read_attachmen
 from application.ai_studio.bridge import CHATBOTS
 from application.ai_studio.builders import build_complexity_study_spec, build_lesson_package_options
 from application.ai_studio.capabilities import capability
-from application.ai_studio.consent import ConsentToken
+from application.ai_studio.consent import ConsentToken, shown_before_sending
 from application.ai_studio.service import API_KEY_NAMES, AIStudioService
 from contracts.errors import AppError
 from domain.ai_studio.models import (
@@ -1367,7 +1367,7 @@ class AIStudioPage(QWidget):
             + f"Categories: {', '.join(manifest.data_categories)}\n"
             f"{about_files}\nUse Show Details to read the exact message.\nProceed?"
         )
-        box.setDetailedText(manifest.preview or "(nothing beyond the categories listed)")
+        box.setDetailedText(shown_before_sending(manifest))
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.setDefaultButton(QMessageBox.StandardButton.No)
         if box.exec() != QMessageBox.StandardButton.Yes:

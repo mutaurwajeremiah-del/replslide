@@ -22,7 +22,13 @@ from application.ai_studio.file_search import passages
 from application.ai_studio.history import History, digest, keep_copy
 from application.ai_studio.outline import OUTLINE_SYSTEM_PROMPT, link_objectives, parse_outline
 from application.ai_studio.reply_repair import read_pasted
-from application.ai_studio.skill_orchestrator import preference_lines
+from application.ai_studio.skill_orchestrator import (
+    CHANGE_PREAMBLE,
+    SkillSelection,
+    extended_selection,
+    preference_lines,
+    selection_for,
+)
 from application.ai_studio.tools import FILE_CHAR_CAP, TOOL_SPECS, LessonWorkspace, describe_changes
 from contracts.errors import AppError, ValidationError
 from core.atomicio import atomic_write_bytes, atomic_write_text
@@ -191,6 +197,15 @@ class FollowUpMixin:
         attached = list(dict.fromkeys([*request.attached_files, *files]))
         return dataclasses.replace(request, settings=settings, attached_files=attached)
 
+    def change_skills(self, instruction: str, request: StudioRequest) -> SkillSelection:
+        """The skills the lesson was built with, plus any this change calls for."""
+        stored = self.state.extra.get("skills")
+        base = selection_for(self.skills, "", (), request.prompt, stored) if stored else self.skill_selection(request)
+        return extended_selection(self.skills, base, instruction)
+
+    def _with_rules(self, system: str, instruction: str, request: StudioRequest) -> str:
+        return system + self.skill_brief(request, self.change_skills(instruction, request), CHANGE_PREAMBLE)
+
     def _change_message(self, instruction: str, request: Optional[StudioRequest] = None) -> str:
         request = request or self._request_for_change()
         s = request.settings
@@ -222,7 +237,7 @@ class FollowUpMixin:
         extra: Dict[str, Any] = {
             "descriptions of ReplSlide's tools": TOOL_SPECS,
             "one plain request instead, if the model cannot use tools": [
-                OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX,
+                self._with_rules(OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX, instruction, request),
                 self._rewrite_message(instruction, request),
             ],
         }
@@ -235,7 +250,8 @@ class FollowUpMixin:
             request,
             provider_id=provider.provider_id,
             destination_host=provider.destination_host,
-            system_prompt=CHANGE_SYSTEM_PROMPT,
+            system_prompt=self._with_rules(CHANGE_SYSTEM_PROMPT, instruction, request),
+            rules=self._with_rules("", instruction, request),
             user_prompt=self._change_message(instruction, request),
             extra_payload=extra,
             file_names=[a.name for a in files],
@@ -284,9 +300,11 @@ class FollowUpMixin:
         files = passages(self.attachments(request))
         workspace = LessonWorkspace(before, files, sent_passages(self.attachments(request), request.prompt), self.deck_order())
 
+        system = self._with_rules(CHANGE_SYSTEM_PROMPT, instruction, request)
+
         def ask(turns):
             return provider.chat(
-                system=CHANGE_SYSTEM_PROMPT, messages=turns, tools=TOOL_SPECS,
+                system=system, messages=turns, tools=TOOL_SPECS,
                 consent_token=consent_token, timeout_s=timeout_s, cancelled=cancelled,
             )
 
@@ -303,7 +321,7 @@ class FollowUpMixin:
             reply = self.logged_call(
                 "change", provider, request.settings.model_id,
                 lambda: provider.generate_structured(
-                    system_prompt=OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX,
+                    system_prompt=self._with_rules(OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX, instruction, request),
                     user_prompt=self._rewrite_message(instruction, request),
                     consent_token=consent_token, timeout_s=timeout_s, cancelled=cancelled,
                 ),
@@ -327,7 +345,9 @@ class FollowUpMixin:
 
     def change_prompt(self, instruction: str, request: Optional[StudioRequest] = None) -> str:
         """The message to copy into a chatbot for a change."""
-        return bridge_prompt(OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX, self._rewrite_message(instruction, request))
+        request = request or self._request_for_change()
+        system = self._with_rules(OUTLINE_SYSTEM_PROMPT + REWRITE_SUFFIX, instruction, request)
+        return bridge_prompt(system, self._rewrite_message(instruction, request))
 
     def apply_pasted_change(self, reply: str, instruction: str) -> ChangeResult:
         payload, problem = read_pasted(reply)
@@ -380,6 +400,8 @@ class FollowUpMixin:
             return []
         lesson = self.state.lesson_plan
         self.snapshot(label.strip()[:120] or "change")
+        if self.state.request is not None:
+            self.state.extra["skills"] = self.change_skills(label, self.state.request).to_dict()
         if before["objectives"] != after["objectives"]:
             lesson.objectives = [
                 LearningObjective(id=f"obj_{i}", statement=t, evidence_tier="provider_draft")

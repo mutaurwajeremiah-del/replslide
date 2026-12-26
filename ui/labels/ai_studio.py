@@ -95,8 +95,8 @@ ASSISTANT_INTRO: str = (
     "ReplSlide's tools. Add one of these to it."
 )
 ASSISTANT_PRIVACY: str = (
-    "It sees this lesson and its attached files, so they go wherever your assistant sends them. "
-    "It cannot run, present or share anything."
+    "It sees this lesson, its attached files and your skill rules, so they go wherever your assistant "
+    "sends them. It cannot run, present or share anything."
 )
 ASSISTANT_SETTINGS: str = "Assistant settings"
 ASSISTANT_COMMAND: str = "Assistant command"

@@ -42,7 +42,14 @@ from application.ai_studio.provider_status import ProviderStatusSummary, describ
 from application.ai_studio.research_library import library_sources, videos_from_prompt
 from application.ai_studio.router import _infer_topic_title, _modules_for_intent, classify_intent, plan_from_request
 from application.ai_studio import skill_builders as sb
-from application.ai_studio.skill_orchestrator import SkillSelection, provider_brief, select_skills, selection_for
+from application.ai_studio.skill_orchestrator import (
+    BUILD_PREAMBLE,
+    LOCAL_BRIEF_CHARS,
+    SkillSelection,
+    provider_brief,
+    select_skills,
+    selection_for,
+)
 from application.ai_studio.skill_validators import SkillCheckContext, run_validators
 from application.ai_studio.skills import SkillLibrary
 from contracts.errors import AppError, ValidationError
@@ -281,8 +288,13 @@ class AIStudioService(FollowUpMixin):
         topic = _infer_topic_title(request.prompt)
         intent = classify_intent(request.prompt).value
         excerpt = prompt_excerpt(self.attachments(request), query=request.prompt)
-        system = OUTLINE_SYSTEM_PROMPT + provider_brief(self.skills, self.skill_selection(request))
+        system = OUTLINE_SYSTEM_PROMPT + self.skill_brief(request, self.skill_selection(request))
         return system, build_outline_user_prompt(request, topic, intent, excerpt)
+
+    def skill_brief(self, request: StudioRequest, selection: SkillSelection, preamble: str = BUILD_PREAMBLE) -> str:
+        """The skill rules one request carries: fewer of them for a model on this computer."""
+        budget = LOCAL_BRIEF_CHARS if request.settings.provider_id == "ollama_local" else None
+        return provider_brief(self.skills, selection, preamble=preamble, budget=budget)
 
     def prepare_transmission_manifest(self, request: StudioRequest) -> TransmissionManifest:
         provider = self.get_provider(request)
@@ -294,6 +306,7 @@ class AIStudioService(FollowUpMixin):
             system_prompt=system,
             user_prompt=user,
             file_names=[a.name for a in self.attachments(request) if a.ok],
+            rules=system[len(OUTLINE_SYSTEM_PROMPT):],
         )
         return self.say_if_cloud(manifest, request)
 

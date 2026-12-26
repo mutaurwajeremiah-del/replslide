@@ -393,3 +393,11 @@ def test_a_failed_build_offers_the_other_service_and_uses_it_on_yes(made, tmp_pa
     _send(page, "A 20 minute lecture on stacks with slides")
     _until(lambda: page._worker_thread is None and bool(svc.state.built_files), 40)
     assert len(asked) == 1 and "Try" in asked[0]
+
+
+def test_the_details_of_the_check_show_the_teaching_rules_too(made, monkeypatch):
+    page, _svc = made()
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.detailedText()) or QMessageBox.StandardButton.No)
+    _send(page, "Make slide 3 a guessing game")
+    assert shown and "Teaching rules:" in shown[0] and "Make slide 3 a guessing game" in shown[0]

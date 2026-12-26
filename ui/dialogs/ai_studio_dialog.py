@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from application.ai_studio.builders import build_complexity_study_spec, build_lesson_package_options
-from application.ai_studio.consent import ConsentToken
+from application.ai_studio.consent import ConsentToken, shown_before_sending
 from application.ai_studio.provider_status import PROVIDER_DISPLAY_NAMES, ProviderStatusSummary
 from application.ai_studio.service import API_KEY_NAMES, AIStudioService
 from domain.ai_studio.models import (
@@ -775,12 +775,17 @@ class AIStudioDialog(AIStudioExtrasMixin, QDialog):
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle("Confirm External AI Transmission")
+        files = ", ".join(manifest.file_names)
+        about_files = (
+            f"Text from these attached files can be sent: {files}. The files themselves are not."
+            if files else "No files are sent."
+        )
         box.setText(
             f"{manifest.summary}\n\nDestination: {manifest.destination_host}\n"
             f"Categories: {', '.join(manifest.data_categories)}\n"
-            "No files are sent. Use Show Details to read the exact message.\nProceed?"
+            f"{about_files}\nUse Show Details to read the exact message.\nProceed?"
         )
-        box.setDetailedText(manifest.preview or "(nothing beyond the categories listed)")
+        box.setDetailedText(shown_before_sending(manifest))
         box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         box.setDefaultButton(QMessageBox.StandardButton.No)
         return box

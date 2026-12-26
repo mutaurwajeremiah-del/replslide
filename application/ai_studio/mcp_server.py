@@ -18,6 +18,12 @@ from application.ai_studio.attachments import sent_passages
 from application.ai_studio.file_search import passages
 from application.ai_studio.outline import parse_outline
 from application.ai_studio.service import AIStudioService
+from application.ai_studio.skill_orchestrator import (
+    ASSISTANT_PREAMBLE,
+    extended_selection,
+    provider_brief,
+    selection_for,
+)
 from application.ai_studio.tools import TOOL_SPECS, LessonWorkspace
 from contracts.errors import AppError
 from domain.ai_studio.models import StudioRequest, StudioSettings
@@ -131,7 +137,7 @@ class McpServer:
                 "resultType": "complete",
                 "supportedVersions": list(MODERN_VERSIONS),
                 "capabilities": {"tools": {}},
-                "instructions": INSTRUCTIONS,
+                "instructions": self.instructions(),
                 "ttlMs": _CACHE_MS,
                 "cacheScope": "private",
                 "_meta": {"io.modelcontextprotocol/serverInfo": SERVER_INFO},
@@ -143,7 +149,7 @@ class McpServer:
                 "protocolVersion": asked if asked in LEGACY_VERSIONS else LEGACY_VERSIONS[0],
                 "capabilities": {"tools": {}},
                 "serverInfo": SERVER_INFO,
-                "instructions": INSTRUCTIONS,
+                "instructions": self.instructions(),
             }
         if method == "ping":
             return {}
@@ -152,6 +158,17 @@ class McpServer:
         if method == "tools/call":
             return self._call(params.get("name"), params.get("arguments", {}))
         raise _Refused(-32601, f"Method not found: {method}")
+
+    def instructions(self) -> str:
+        """How to use the tools, and the teaching rules this lesson (or a new one) follows."""
+        request = self.service.state.request
+        stored = self.service.state.extra.get("skills")
+        if request is not None and stored:
+            selection = selection_for(self.service.skills, "", (), request.prompt, stored)
+        else:
+            selection = self.service.skill_selection(StudioRequest("A lecture with slides, a poll and code"))
+        selection = extended_selection(self.service.skills, selection, "")
+        return INSTRUCTIONS + provider_brief(self.service.skills, selection, preamble=ASSISTANT_PREAMBLE)
 
     def _note_client(self, info: Any) -> None:
         if isinstance(info, dict) and info.get("name"):
