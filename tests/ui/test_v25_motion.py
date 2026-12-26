@@ -370,7 +370,7 @@ def test_must_not_animate_instant_actions(teacher_win) -> None:
 
     # Presenter timer uses tabular numerals / monospace-safe setup and has no animation
     pw = teacher_win.presenter.view
-    assert running_anims(pw.top_bar) == []
+    assert running_anims(pw.show_bar) == []
     assert pw.lbl_elapsed.property("tabularDigits") is True
 
 
@@ -563,36 +563,8 @@ def test_crossfade_widget_and_workspace_workbench_transitions(teacher_win) -> No
     QApplication.processEvents()
 
 
-def test_presenter_drawer_and_end_bar_animate_smoothly(app) -> None:
-    from ui import motion
-    from ui.presenter_drawer import COLLAPSED_W, EXPANDED_W, SlideDrawer
+def test_presenter_end_question_opens_and_closes(app) -> None:
     from ui.presenter_window import PresenterWindow
-
-    drawer = SlideDrawer()
-    _track(drawer)
-    drawer.resize(COLLAPSED_W, 400)
-    drawer.show()
-    QApplication.processEvents()
-
-    drawer.set_expanded(True)
-    assert drawer.expanded is True
-    anim = drawer._width_anim
-    assert anim.duration() == motion.token_ms("dur-base")
-    assert anim.endValue() == EXPANDED_W
-    anim_id = id(anim)
-
-    # Interrupt mid-flight and collapse shorter
-    anim.setCurrentTime(anim.duration() // 2)
-    drawer.set_expanded(False)
-    assert id(drawer._width_anim) == anim_id
-    assert drawer._width_anim.duration() == motion.exit_ms(motion.token_ms("dur-base"))
-    assert drawer._width_anim.endValue() == COLLAPSED_W
-
-    # Reduced motion is instant
-    motion.set_reduced_motion_provider(lambda: True)
-    drawer.set_expanded(True)
-    assert drawer.width() == EXPANDED_W
-    motion.set_reduced_motion_provider(lambda: False)
 
     # PresenterWindow end bar switches cleanly
     pw = PresenterWindow()
@@ -647,14 +619,10 @@ def test_ai_studio_page_shimmer_and_bottom_panel_toggle_motion(app, tmp_path: Pa
     # AIStudioPage uses ShimmerLabel
     from ui.ai_studio_page import AIStudioPage
 
-    from unittest.mock import MagicMock
+    from application.ai_studio.service import AIStudioService
 
-    svc = MagicMock()
-    svc.state.chats = []
-    svc.state.extra = {}
-    svc.state.built_files = {}
-    svc.state.plan = None
-    svc.state.validation = None
+    svc = AIStudioService()
+    svc.bind_project(tmp_path)
     page = AIStudioPage(svc)
     _track(page)
     assert isinstance(page.lbl_status, motion.ShimmerLabel)

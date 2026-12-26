@@ -86,10 +86,10 @@ def test_activities_row_starts_a_round_beside_the_notes_with_the_projector_fixed
     assert ui.active
     # Fixed: the projector no longer follows the lecturer while students think
     assert normalize_source(boot.controller.settings.get("display.projector_source")) != FOLLOW
-    assert view.preview.badge.text() == L.FIXED
+    assert view.show_bar.btn_more.text() != "Follow me"
     # the card covers the projector; the panel replaces Next up; the notes stay
     assert ui.card.isVisible() and ui.card.geometry() == win.stage_mode_window.geometry()
-    assert view.predict_host.isVisible() and not view.next.isVisible() and view.side_tabs.isVisible()
+    assert view.predict_host.isVisible() and not view.next.isVisible() and view.notes.isVisible()
     assert ui.panel.isVisibleTo(view)
     assert view.btn_predict.isChecked() and not view.btn_poll.isChecked()
     # Students see now shows the card, not what is under it
@@ -99,7 +99,7 @@ def test_activities_row_starts_a_round_beside_the_notes_with_the_projector_fixed
     # private: no share, so the panel says hands; no counts on the card before Reveal
     assert ui.panel.lbl_students.text() == L.PREDICT_PHONES_OFF
     assert ui.panel.lbl_private.isVisible() and not ui.card.bars.isVisible()
-    assert "<b>A</b>" in ui.card.lbl_options.text() and "[12, 8, 42]" in ui.card.lbl_options.text()
+    assert "A: [12, 8, 42]" in ui.card.options.accessibleDescription()
 
 
 def test_hands_reveal_vote_again_and_output_match(show) -> None:

@@ -273,3 +273,17 @@ def test_recover_restore_all_does_not_overwrite_newer_disk_file(tmp_path: Path) 
     assert restored == []
     assert main_py.read_text(encoding="utf-8") == "# newer autosaved text\n"
     svc.close()
+
+
+def test_restoring_only_some_files_keeps_the_others_for_later(tmp_path: Path) -> None:
+    svc, _, _, clk = _make_service(tmp_path)
+    svc.create(ProjectSpec(name="Some", location=str(tmp_path / "p"), language="c"))
+    before = (svc.root / "src" / "main.c").read_text(encoding="utf-8")
+    clk.advance(10.0)
+    svc.journal.snapshot("src/main.c", "// draft\n")
+    svc.journal.snapshot("src/other.c", "// other\n")
+    assert svc.recover("restore_all", only=["src/other.c"]) == ["src/other.c"]
+    assert (svc.root / "src" / "main.c").read_text(encoding="utf-8") == before
+    assert [c.rel_path for c in svc.pending_recovery_candidates()] == ["src/main.c"]
+    assert svc.view_state().recovery_available, "the offer stays until it is restored or discarded"
+    svc.close()

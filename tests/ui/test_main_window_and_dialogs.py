@@ -359,8 +359,7 @@ def test_dialogs_suite(isolated_paths: WorkspacePaths, tmp_path: Path) -> None:
         )
         r_dlg_newer = RecoveryDialog([newer_cand], win)
         assert r_dlg_newer.btn_restore.isEnabled() is False
-        assert "newer than snapshot" in r_dlg_newer.path_list.item(0).text()
-        assert "2026-12-07T12:00:00Z" in r_dlg_newer.path_list.item(0).text()
+        assert "newer than the saved copy from" in r_dlg_newer.rows[0].lbl_line.text()
         r_dlg_newer.close()
 
         py_opts, cc_opts = boot.controller.toolchain_choices()

@@ -86,7 +86,7 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("whiteboard.ink_refine_size", "Appearance", "Whiteboard: tidied writing size (px)", 24, APP, "enum", choices=(16, 20, 24, 32, 40)),
     SettingSpec("whiteboard.ink_refine_strength", "Appearance", "Whiteboard: tidy strength", "balanced", APP, "enum", choices=("conservative", "balanced", "enhanced")),
     SettingSpec("presentation.stage_display", "Presentation", "Stage display preference", "primary", APP, "str"),
-    SettingSpec("presenter.notes_font_px", "Presentation", "Presenter View notes text size (px)", 15, APP, "int", minimum=11, maximum=28),  # v2.1 A7
+    SettingSpec("presenter.notes_font_px", "Presentation", "Presenter View notes text size (px)", 16, APP, "int", minimum=11, maximum=28),  # v2.1 A7
     SettingSpec("presenter.splitter_state", "Presentation", "Presenter View preview / notes split", "", APP, "str"),  # v2.1 A7
     SettingSpec("cues.mode", "Presentation", "Lecture cues (Prompt / Auto-Sync / Off)", "prompt", APP, "enum", choices=("prompt", "auto", "off")),
     # Annotation
@@ -96,8 +96,8 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("annotation.palm_rejection", "Annotation", "Palm rejection", True, APP, "bool"),
     SettingSpec("annotation.pen_pressure", "Annotation", "Pen pressure changes width", False, APP, "bool"),
     SettingSpec("annotation.spotlight_radius_pct", "Annotation", "Spotlight radius (% of shorter side)", 14, APP, "int", minimum=5, maximum=35),
-    SettingSpec("annotation.spotlight_dim_pct", "Annotation", "Spotlight dim level (%)", 65, APP, "int", minimum=30, maximum=90),
-    SettingSpec("annotation.spotlight_feather_px", "Annotation", "Spotlight edge feather (px, 0 = hard)", 28, APP, "int", minimum=0, maximum=64),
+    SettingSpec("annotation.spotlight_dim_pct", "Annotation", "Spotlight dim level (%)", 75, APP, "int", minimum=30, maximum=90),
+    SettingSpec("annotation.spotlight_feather_px", "Annotation", "Spotlight edge feather (px, 0 = hard)", 200, APP, "int", minimum=0, maximum=240),
     SettingSpec("annotation.spotlight_input_mode", "Annotation", "Spotlight input mode", "mouse_follow", APP, "enum", choices=("mouse_follow", "touch_pen")),
     SettingSpec("annotation.spotlight_click_mode", "Annotation", "Spotlight click behaviour", "pass_through", APP, "enum", choices=("pass_through", "capture_spotlight")),
     SettingSpec("annotation.spotlight_linger_s", "Annotation", "Spotlight linger after touch/pen lift (s)", 1.5, APP, "float", minimum=0.0, maximum=10.0),
@@ -158,6 +158,13 @@ SETTINGS_TABLE: Tuple[SettingSpec, ...] = (
     SettingSpec("ai_studio.tone", "AI Studio", "Tone", "clear_academic", APP, "enum", choices=("clear_academic", "conversational", "formal", "energetic")),
     SettingSpec("ai_studio.interactivity_level", "AI Studio", "Interactivity", "high", APP, "enum", choices=("low", "medium", "high")),
     SettingSpec("ai_studio.presentation_style", "AI Studio", "Presentation style", "auto", APP, "enum", choices=("auto", "academic_lecture", "technical", "product", "research", "tutorial", "workshop", "demonstration", "concise_reference")),
+    # What the teacher wrote under "Custom" in AI Studio's menus; edited there, not in Settings.
+    SettingSpec("ai_studio.level_note", "AI Studio", "Own words for the level", "", APP, "str"),
+    SettingSpec("ai_studio.approach_note", "AI Studio", "Own words for the teaching approach", "", APP, "str"),
+    SettingSpec("ai_studio.style_note", "AI Studio", "Own words for the lesson style", "", APP, "str"),
+    SettingSpec("ai_studio.depth_note", "AI Studio", "Own words for the technical depth", "", APP, "str"),
+    SettingSpec("ai_studio.tone_note", "AI Studio", "Own words for the tone", "", APP, "str"),
+    SettingSpec("ai_studio.activity_note", "AI Studio", "Own words for the activity in class", "", APP, "str"),
     SettingSpec("ai_studio.math_ink_stage5_enabled", "AI Studio", "Enable Math Ink Stage 5 offline recogniser & geometry cleanup", True, APP, "bool"),
     SettingSpec("ai_studio.privacy_banner_dismissed", "AI Studio", "Dismissed AI Studio privacy banner", False, APP, "bool"),
     SettingSpec("ai_studio.onboarded", "AI Studio", "AI Studio setup guide already shown", False, APP, "bool"),

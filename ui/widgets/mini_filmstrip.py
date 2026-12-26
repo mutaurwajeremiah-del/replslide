@@ -13,7 +13,7 @@ from contracts.view_states import SlideSummary
 from domain.cues import CueKind
 from ui import chrome
 
-_CUE_ICONS = {
+CUE_ICONS = {
     CueKind.RUN_FILE: "play",
     CueKind.OPEN_FILE: "file-code",
     CueKind.RESTORE_CHECKPOINT: "flag",
@@ -39,8 +39,10 @@ class _FilmstripCanvas(QWidget):
     PAD_Y = 2
     RADIUS = 8.0
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent: Optional[QWidget] = None, *, large: bool = False) -> None:
         super().__init__(parent)
+        self._cue_min = 0
+        self.set_large(large)
         self._slides: tuple[SlideSummary, ...] = ()
         self._cues: tuple[CueRow, ...] = ()
         self._items: list[tuple[str, object, QRect]] = []  # ("slide", SlideSummary) | ("cue", CueRow)
@@ -49,6 +51,13 @@ class _FilmstripCanvas(QWidget):
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName("Slide mini filmstrip")
+
+    def set_large(self, on: bool) -> None:
+        """The larger cards of Presenter View, where a cue is as easy to hit as a slide."""
+        self.THUMB_W, self.THUMB_H, self._cue_min = (150, 84, 213) if on else (84, 47, 0)
+        if hasattr(self, "_items"):
+            self._thumb_cache.clear()
+            self._lay_out()
 
     def _cue_font(self) -> QFont:
         f = QFont(self.font())
@@ -66,7 +75,7 @@ class _FilmstripCanvas(QWidget):
             self._items.append(("slide", s, QRect(x, self.PAD_Y, self.THUMB_W, self.THUMB_H)))
             x += self.THUMB_W + self.GAP
             for row in sorted(after.get(s.index, ()), key=lambda r: r.cue.build_step or 0):
-                w = 16 + 15 + 8 + metrics.horizontalAdvance(cue_label(row)) + 18
+                w = max(self._cue_min, 16 + 15 + 8 + metrics.horizontalAdvance(cue_label(row)) + 18)
                 self._items.append(("cue", row, QRect(x, self.PAD_Y, w, self.THUMB_H)))
                 x += w + self.GAP
         self.setFixedSize(max(1, x - self.GAP + self.PAD_X), self.THUMB_H + 2 * self.PAD_Y)
@@ -200,11 +209,13 @@ class _FilmstripCanvas(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(fill)
         p.drawRoundedRect(QRectF(rect), rect.height() / 2, rect.height() / 2)
-        icon = chrome.icon(_CUE_ICONS.get(row.cue.kind, "columns"), role=role, size=15)
-        icon.paint(p, QRect(rect.x() + 16, rect.y() + (rect.height() - 15) // 2, 15, 15))
+        icon = chrome.icon(CUE_ICONS.get(row.cue.kind, "columns"), role=role, size=15)
+        words = 15 + 8 + QFontMetrics(self._cue_font()).horizontalAdvance(cue_label(row))
+        left = max(16, (rect.width() - words) // 2) if self._cue_min else 16
+        icon.paint(p, QRect(rect.x() + left, rect.y() + (rect.height() - 15) // 2, 15, 15))
         p.setFont(self._cue_font())
         p.setPen(QColor(colors.get("text", "white")) if role == "muted" else tone)
-        p.drawText(rect.adjusted(16 + 15 + 8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+        p.drawText(rect.adjusted(left + 15 + 8, 0, -8, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                    cue_label(row))
 
 
@@ -214,7 +225,7 @@ class MiniFilmstrip(QScrollArea):
     slide_clicked = Signal(int)
     cue_clicked = Signal(str)
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(self, parent: Optional[QWidget] = None, *, large: bool = False) -> None:
         super().__init__(parent)
         self.setObjectName("stageFilmstrip")
         self.setWidgetResizable(False)
@@ -222,12 +233,20 @@ class MiniFilmstrip(QScrollArea):
         # The wheel and the current slide move it; a bar would cover the cards.
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.setFixedHeight(_FilmstripCanvas.THUMB_H + 2 * _FilmstripCanvas.PAD_Y + 4)
-        self._canvas = _FilmstripCanvas(self)
+        self._canvas = _FilmstripCanvas(self, large=large)
+        self._fit_height()
         self._canvas.slide_clicked.connect(self.slide_clicked.emit)
         self._canvas.cue_clicked.connect(self.cue_clicked.emit)
         self.setWidget(self._canvas)
         self.setAccessibleName("Slide preview filmstrip")
+
+    def _fit_height(self) -> None:
+        self.setFixedHeight(self._canvas.THUMB_H + 2 * self._canvas.PAD_Y + 4)
+
+    def set_large(self, on: bool) -> None:
+        self._canvas.set_large(on)
+        self._fit_height()
+        self.ensure_current_visible()
 
     def count(self) -> int:
         return len(self._canvas._slides)

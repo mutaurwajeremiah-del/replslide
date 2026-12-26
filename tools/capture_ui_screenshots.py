@@ -15,7 +15,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from PySide6.QtCore import QEvent, QEventLoop, QObject, QPointF, Qt, QTimer
+from PySide6.QtCore import QEvent, QEventLoop, QObject, QPointF, QRect, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 
 from application.workspace_controller import WorkspacePaths
@@ -265,7 +265,86 @@ def show_slide_pictures(win, folder: Path, current: int = 2) -> None:
     )
     win.controller.cues.add(Cue(id="run", slide=current, kind=CueKind.RUN_FILE, file="src/main.c"))
     win._on_presentation_state(state)
-    win.slide_light.finish()
+    win._last_presentation_state = state
+    getattr(win, "slide_light", None) and win.slide_light.finish()
+
+
+PRESENTING = ("presenter_view", "presenting_whole_app", "presenting_code_only", "projector")
+
+
+def capture_presenting(win, wanted, save, wait, size: tuple[int, int]) -> None:
+    """The lecturer's three screens during a show, with a made-up projector beside the laptop."""
+    from application.presenter_view import ScreenInfo
+    from contracts.enums import SessionState
+    from contracts.view_states import TimerState
+    from ui import presenter_window as pw
+
+    pres = win.controller.presentation
+    state = replace_state(win, session_state=SessionState.RUNNING, timer=TimerState(running=True, elapsed_s=760, target_s=3000))
+    pres.view_state = lambda: state
+    laptop = ScreenInfo("laptop", True, (0, 0, *size))
+    projector = ScreenInfo("proj", False, (size[0], 0, 1920, 1080))
+    win.workbench.notes_view.set_text("## Slide 2\nAsk: \u201cHow many passes until this list is sorted?\u201d\n\n"
+                                      "Give them 30 seconds, then run main.c and point at the swap counter. Most will guess n.\n")
+    coord = pw.PresenterCoordinator(win, screens=lambda: [laptop, projector], stage_screen=lambda: "proj",
+                                    output_names=lambda: {"proj": "HDMI-1"})
+    win.presenter = coord
+    win.cue_ui._host = lambda: win.stage  # the made-up projector is really this same screen
+    win.stage_mode_window.enter_on_geometry(QRect(size[0], 0, 1920, 1080))
+    win._on_presentation_state(state)
+    win.controller.cues.observe(2, 0, running=True)
+    coord._on_state(state)
+    wait(700)
+    if wanted("presenter_view"):
+        save(coord.view, "presenter_view")
+    if wanted("projector"):
+        save(win.stage_mode_window, "projector")
+    for name, mode in (("presenting_whole_app", pw.APP), ("presenting_code_only", pw.CODE)):
+        if wanted(name):
+            coord.set_mode(mode)
+            wait(500)
+            win.toast.hide()
+            save(win, name)
+            if hasattr(coord, "control_bar"):  # 2.9.0: a small window of its own
+                save(coord.control_bar, name + "_bar")
+    coord.set_mode(pw.SLIDES)
+    win.stage_mode_window.close()
+
+
+def capture_show_windows(win, wanted, save, wait, open_and_save, size: tuple[int, int]) -> None:
+    """The small windows around a show, and the controls over a projector on this same screen."""
+    from contracts.enums import SessionState
+    from domain.cues import Cue, CueKind
+
+    cues = win.controller.cues
+    if not cues.cues:
+        cues.add(Cue(id="run", slide=2, kind=CueKind.RUN_FILE, file="src/main.c"))
+    cues.update(Cue(id="run", slide=2, build_step=2, kind=CueKind.RUN_FILE, file="src/main.c", label="Run it"))
+    cues.add(Cue(id="open", slide=3, kind=CueKind.OPEN_FILE, file="src/main.c", line_start=12))
+    cues.add(Cue(id="gone", slide=3, kind=CueKind.OPEN_FILE, file="src/old.c"))
+    cues.add(Cue(id="board", slide=4, kind=CueKind.WORKBENCH_MODE, mode="board"))
+    if wanted("lecture_cues"):
+        open_and_save("lecture_cues", lambda: win.execute_command("cue.list"))
+    if wanted("edit_cue"):
+        open_and_save("edit_cue", lambda: win.cue_ui.edit_cue_dialog("run"))
+    if wanted("ready_to_present"):
+        open_and_save("ready_to_present", win.ready_to_present_chip.click)
+    if wanted("stage_mode"):
+        smw = win.stage_mode_window
+        smw.enter_on_geometry(QRect(0, 0, *size))
+        smw.apply_state(replace_state(win, session_state=SessionState.RUNNING))
+        smw.lbl_timer.setText("12:40")
+        smw.pill.show()
+        smw._reposition_pill()
+        wait(400)
+        save(smw, "stage_mode")
+        smw.close()
+
+
+def replace_state(win, **changes):
+    from dataclasses import replace
+
+    return replace(win._last_presentation_state, **changes)
 
 
 def show_lessons_on_home(win, slides: Path | None) -> None:
@@ -330,9 +409,16 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
             before = {id(w) for w in QApplication.topLevelWidgets() if w.isVisible()}
 
             def grab() -> None:
+                checking = [w for w in QApplication.topLevelWidgets() if w.isVisible() and hasattr(w, "card_widgets")]
+                if checking and not checking[0].btn_run.isEnabled():
+                    QTimer.singleShot(200, grab)
+                    return
                 if name == "find_in_project":
                     win._find_in_project_dlg.query_edit.setText("sort_array")
                     win._find_in_project_dlg.run_search()
+                elif name == "new_project":
+                    dlg = next(w for w in QApplication.topLevelWidgets() if isinstance(w, NewProjectDialog) and w.isVisible())
+                    dlg.name_edit.setText("Sorting_Algorithms_Week03")
                 elif name == "search_everything":
                     win.command_palette.ed_query.setText("sort")
                 QApplication.processEvents()
@@ -405,15 +491,25 @@ def capture_windows(out_dir: Path, *, theme: str = "dark", only: tuple[str, ...]
                     save(win, f"main_{name}")
             for name, cid in COMMAND_WINDOWS:
                 if wanted(name):
+                    pres = win.controller.presentation
+                    if name == "go_to_slide" and slides is not None:
+                        pres.view_state = lambda: win._last_presentation_state  # the made-up slides
                     open_and_save(name, lambda c=cid: win.execute_command(c))
+                    pres.__dict__.pop("view_state", None)
+            if any(wanted(n) for n in ("lecture_cues", "edit_cue", "ready_to_present", "stage_mode")):
+                capture_show_windows(win, wanted, save, wait, open_and_save, size)
             if wanted("compare"):
                 open_and_save("compare", win._open_compare_dialog)
             if wanted("recover"):
+                for rel in ("src/main.c", "notes/notes.md"):
+                    win.controller.projects.journal.snapshot(rel, "Work that was not saved\n")
                 open_and_save("recover", win._prompt_recovery_dialog)
             if wanted("complexity"):
                 win.execute_command("tools.complexity_studio")
                 wait(500)
                 save(win, "complexity")
+            if only and any(wanted(n) for n in PRESENTING) and slides is not None:
+                capture_presenting(win, wanted, save, wait, size)
             if wanted("ai_studio"):
                 win.execute_command("tools.ai_studio")
                 wait(500)

@@ -77,6 +77,10 @@ CODE_LARGER = "Larger code on the projector (Ctrl+Alt+=)"
 CODE_SMALLER = "Smaller code on the projector (Ctrl+Alt+-)"
 
 
+LIVE = "Live"
+MORE_VIEWS = "More"
+
+
 def projector_chip(output: str) -> str:
     return f"Projector: {output}, connected"
 
@@ -89,11 +93,11 @@ NO_CUE = "No cue on this slide"
 END_SHOW = "End show"
 KEEP_PRESENTING = "Keep presenting"
 END_SHOW_QUESTION = "End the show? The projector closes and the slides stop."
-PREV = "Previous"
+PREV = "Back"
 NEXT = "Next"
 BLANK = "Blank"
 SPOTLIGHT = "Spotlight"
-ANNOTATE = "Annotate"
+ANNOTATE = "Draw"
 UNDO_INK = "Undo ink"
 CLEAR_INK = "Clear ink"
 SHOW_JOIN_SLIDE = "Join slide"
@@ -114,12 +118,15 @@ ELAPSED = "Elapsed"
 REMAINING = "Remaining"
 OVER_BY = "Over by"
 TARGET = "Target"
-SET_TARGET = "Set target"
+SET_TARGET = "Set length"
 PAUSE = "Pause"
 RESUME = "Resume"
 RESET = "Reset"
 NOTES = "Notes"
 NEXT_UP = "Next"
+CUE_LINE = "The cue on this slide"
+END_OF_SHOW = "End of the slides"
+NO_SLIDE = "No slide"
 
 # -- Teaching Scenes: one click sets both screens. Keys match resources/presenter/scenes.json.
 SCENES_CAPTION = "Scenes"
@@ -138,6 +145,8 @@ ACTIVITIES = {
 }
 
 START_SHARING = "Start sharing"
+PHONE_REMOTE = "Phone remote"
+NOW = "Now"
 QUIZ = "Quiz"
 STUDENT_CODE = "Student code"
 RUN = "Run"
@@ -145,7 +154,7 @@ STOP = "Stop"
 
 
 def sharing(phones: int) -> str:
-    return f"Sharing: {phones} phone{'s' if phones != 1 else ''}"
+    return f"{phones} phone{'s' if phones != 1 else ''} joined"
 
 
 def answers(n: int, open_: bool) -> str:
@@ -192,7 +201,7 @@ def slide_position(index: int, count: int) -> str:
 
 
 def slide_position_short(index: int, count: int) -> str:
-    return f"{index} / {count}"
+    return f"{index} of {count}"
 
 
 def output_matches(letter: str) -> str:

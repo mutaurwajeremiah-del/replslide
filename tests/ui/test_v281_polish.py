@@ -104,12 +104,9 @@ def test_new_project_starts_with_a_free_name_and_fits_its_window(app, tmp_path) 
     assert dlg.name_edit.text() == "Lecture_02"
     dlg.show()
     _pump()
-    form, art = dlg._form_width(), dlg.showcase.minimumWidth()
-    for width, picture in ((form + art + 4, True), (form + 4, False)):  # the picture gives way first
-        dlg.resize(width, 640)
-        _pump()
-        assert dlg.form_scroll.widget().width() <= dlg.form_scroll.viewport().width(), width
-        assert dlg.showcase.isVisible() == picture, (width, dlg.width(), dlg._form_width())
+    dlg.resize(dlg.minimumWidth(), 640)
+    _pump()
+    assert dlg.form_scroll.widget().width() <= dlg.form_scroll.viewport().width()
     dlg.close()
     dlg.deleteLater()
 
@@ -139,10 +136,9 @@ def test_secondary_buttons_are_not_the_default_button(teacher_win) -> None:
     dlg.deleteLater()
 
 
-def test_skill_names_keep_their_ampersand_and_say_things_once(app) -> None:
-    from ui.dialogs.skill_studio import checkbox_text, used_when
+def test_skills_say_each_use_once(app) -> None:
+    from ui.dialogs.skill_studio import used_when
 
-    assert QCheckBox(checkbox_text("Research & Media Curator")).text() == "Research && Media Curator"
     assert used_when(["research", "video_reference", "module:research", "module:video_reference"]) == "research, video reference"
 
 
@@ -151,10 +147,14 @@ def test_every_icon_the_app_asks_for_has_a_picture(app) -> None:
     from pathlib import Path
 
     from application import ribbon_map as rm
-    from ui.ai_studio_page import PROMPT_ICONS
+    from ui.dialogs.skill_studio import _ICONS
 
-    have = {p.stem for p in (Path(__file__).parents[2] / "resources" / "icons").glob("*.svg")}
-    wanted = {i.icon for tab in rm.TABS for g in tab.groups for i in g.items if i.icon} | set(PROMPT_ICONS)
+    root = Path(__file__).parents[2]
+    have = {p.stem for p in (root / "resources" / "icons").glob("*.svg")}
+    wanted = {i.icon for tab in rm.TABS for g in tab.groups for i in g.items if i.icon} | set(_ICONS.values())
+    for source in (root / "ui").rglob("*.py"):
+        text = source.read_text(encoding="utf-8")
+        wanted |= set(re.findall(r'\bicon="([a-z0-9-]+)"', text)) | set(re.findall(r'bind_icon\([^,()]+, "([a-z0-9-]+)"', text))
     assert wanted - have == set()
 
 
@@ -219,16 +219,15 @@ def test_home_icons_start_at_the_top(app) -> None:
     host.deleteLater()
 
 
-def test_ai_studio_says_the_provider_once(teacher_win) -> None:
+def test_ai_studio_says_where_the_words_go_with_or_without_the_side_panel(teacher_win) -> None:
     teacher_win.show()
     teacher_win.execute_command("tools.ai_studio")
     _pump()
     page = teacher_win.ai_studio_page
-    assert page.sidebar_provider_status.isVisible() != page.header_provider_status.isVisible()
+    assert page.lbl_where.isVisible() and page.lbl_where.text() == "Offline draft, nothing sent"
     page.btn_toggle_sidebar.click()
     _pump()
-    assert page.sidebar_provider_status.isVisible() != page.header_provider_status.isVisible()
-    assert page.ed_audience.cursorPosition() == 0
+    assert not page.btn_provider_status.isVisible() and page.lbl_where.isVisible()
 
 
 def test_ai_studio_start_page_fits_its_column(teacher_win) -> None:

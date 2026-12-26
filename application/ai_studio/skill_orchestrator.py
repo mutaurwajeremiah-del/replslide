@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from domain.ai_studio.models import StudioSettings
+from domain.ai_studio.models import StudioSettings, tidy_words
 from domain.ai_studio.skill_manifest import SKILL_STAGES
 
 PIPELINE_STEPS: Tuple[Tuple[str, str], ...] = (
@@ -197,14 +197,21 @@ _STYLE_LABELS = {
 }
 
 
+def who_lines(settings: StudioSettings) -> Tuple[str, str]:
+    """What the class knows and how to teach them, with the teacher's own words where they wrote any."""
+    known = tidy_words(settings.level_note)
+    level = f"level: {settings.learner_band.value}" + (f"; in the teacher's words: {known}" if known else "")
+    return level, f"Teaching approach: {tidy_words(settings.approach_note) or settings.teaching_mode.value}"
+
+
 def preference_lines(settings: StudioSettings) -> List[str]:
     """The teacher's style choices, in words (sent with the request; also shown in the plan)."""
     notes = " ".join(settings.class_notes.split())[:600]
     return ([f"About this class, in the teacher's words: {notes}"] if notes else []) + [
-        f"Technical depth: {settings.technical_depth}",
-        f"Tone: {settings.tone.replace('_', ' ')}",
-        f"Interactivity: {settings.interactivity_level}",
-        f"Presentation style: {_STYLE_LABELS.get(settings.presentation_style, settings.presentation_style)}",
+        f"Technical depth: {tidy_words(settings.depth_note) or settings.technical_depth}",
+        f"Tone: {tidy_words(settings.tone_note) or settings.tone.replace('_', ' ')}",
+        f"Interactivity: {tidy_words(settings.activity_note) or settings.interactivity_level}",
+        f"Presentation style: {tidy_words(settings.style_note) or _STYLE_LABELS.get(settings.presentation_style, settings.presentation_style)}",
         f"Slide design theme: {settings.design_theme}",
     ]
 

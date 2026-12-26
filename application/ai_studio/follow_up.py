@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from application.ai_studio.agent import AgentResult, run_agent
+from application.ai_studio.agent import run_agent
 from application.ai_studio.attachments import prompt_excerpt, sent_passages, wrap_untrusted_data
 from application.ai_studio.bridge import BRIDGE_MODEL_ID, BRIDGE_PROVIDER_ID, bridge_prompt
 from application.ai_studio.builders import build_deck_spec, build_diagram_spec, code_slide, poll_slide, render_lesson_markdown, write_code_artifacts
@@ -27,6 +27,7 @@ from application.ai_studio.skill_orchestrator import (
     SkillSelection,
     extended_selection,
     preference_lines,
+    who_lines,
     selection_for,
 )
 from application.ai_studio.tools import FILE_CHAR_CAP, TOOL_SPECS, LessonWorkspace, describe_changes
@@ -261,12 +262,14 @@ class FollowUpMixin:
     def _change_message(self, instruction: str, request: Optional[StudioRequest] = None) -> str:
         request = request or self._request_for_change()
         s = request.settings
+        level, approach = who_lines(s)
         names = ", ".join(a.name for a in self.attachments(request) if a.ok) or "none"
         return "\n".join(
             [
                 f"Teacher's change request: {instruction.strip()}",
                 f"The lesson was first asked for as: {one_line(request.prompt, 600)}",
-                f"Audience: {s.audience} (level: {s.learner_band.value}); language: {s.language}",
+                f"Audience: {s.audience} ({level}); language: {s.language}",
+                approach,
                 *preference_lines(s),
                 f"Attached files: {names}",
                 "The lesson now:",

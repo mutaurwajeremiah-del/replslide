@@ -1,6 +1,7 @@
 """v2.9.2: change a built lesson by asking, undo it, and never lose the teacher's own edits."""
 from __future__ import annotations
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -304,3 +305,16 @@ def test_undoing_a_rebuild_brings_back_the_request_it_was_built_from(tmp_path):
     svc.build_artifacts(tmp_path, bridge_reply=json.dumps(DRAFT))
     svc.undo_change()
     assert (svc.state.request.prompt, svc.state.plan.title, len(svc.state.sources)) == (asked, planned, sources)
+
+
+# -- the teacher's own words (v2.9.1's "Custom" choices) --------------------------
+
+
+def test_a_change_request_carries_the_teachers_own_words(tmp_path):
+    svc = _lesson(tmp_path)
+    settings = dataclasses.replace(
+        svc.state.request.settings, level_note="Knows loops, new to arrays", approach_note="Start from a card trick"
+    )
+    sent = svc.change_manifest("Make it shorter", svc.change_request(settings, [])).preview
+    assert "Knows loops, new to arrays" in sent
+    assert "Teaching approach: Start from a card trick" in sent

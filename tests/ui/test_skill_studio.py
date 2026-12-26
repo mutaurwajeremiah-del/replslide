@@ -30,7 +30,7 @@ def test_skill_studio_lists_toggles_and_edits_settings(tmp_path: Path) -> None:
         dlg.show()
         assert dlg.list_skills.count() == 12
         dlg.select_skill("replslide.presentation-design")
-        assert "Presentation Design" in dlg.lbl_title.text()
+        assert "Presentation Design" in dlg.lbl_skill.text()
         html = dlg.txt_overview.toHtml()
         assert "hunkim/slide-skill" in html and "MIT" in html
         # switch off from the list

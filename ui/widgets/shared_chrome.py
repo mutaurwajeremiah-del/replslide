@@ -1498,7 +1498,7 @@ class AnimatedFold(QFrame):
         else:
             cur_h = self.body.height() if self.body.isVisible() else full_h
             self._content.setMinimumHeight(full_h)
-            self._height_anim.setDuration(_motion.duration_for("dur-base", is_exit=True))
+            self._height_anim.setDuration(_motion.duration_for("dur-base", exiting=True))
             self._height_anim.setStartValue(max(0, cur_h))
             self._height_anim.setEndValue(0)
         self._height_anim.start()

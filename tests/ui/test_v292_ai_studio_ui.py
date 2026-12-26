@@ -12,10 +12,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "unit"))
 
 import pytest
-from PySide6.QtCore import QThread
+from PySide6.QtCore import Qt, QThread
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox, QWidget
 
 from application.ai_studio.consent import ConsentToken
 from application.ai_studio.local_models import LocalModel
@@ -26,7 +26,8 @@ from infrastructure.ai_studio.secrets_store import MemorySecretStore
 from test_v292_ai_slides import DRAFT
 from test_v292_follow_up import _calls, _lesson, _says, _wire_up
 from ui.ai_studio_changes import AssistantDialog, ChangeCard
-from ui.ai_studio_page import AIStudioPage, _BridgeCard
+from ui.ai_studio_page import AIStudioPage, _ChatMessage
+from ui.ai_studio_parts import LINE_ROLE, SendCheck
 
 RETITLE = ("update_slide", {"number": 3, "title": "A guessing game"})
 
@@ -43,6 +44,14 @@ def _page(tmp_path: Path, svc: AIStudioService, **kw) -> AIStudioPage:
 @pytest.fixture(autouse=True)
 def _no_box_waits_for_a_click(monkeypatch):
     monkeypatch.setattr(QMessageBox, "exec", lambda _box: QMessageBox.StandardButton.No)
+    monkeypatch.setattr(SendCheck, "exec", lambda _window: QDialog.DialogCode.Rejected)
+
+
+def _checks(monkeypatch) -> list:
+    """The windows that asked before sending; each is answered "Don't send"."""
+    seen: list = []
+    monkeypatch.setattr(SendCheck, "exec", lambda window: seen.append(window) or QDialog.DialogCode.Rejected)
+    return seen
 
 
 @pytest.fixture()
@@ -125,6 +134,7 @@ def test_a_message_changes_the_lesson_and_can_be_undone(made):
     said = card.text()
     assert "I made slide 3 a guessing game." in said and "Changed slide “Guess my number”, now “A guessing game”" in said
     assert card.btn_undo.isVisibleTo(card) and not card.btn_stop.isVisibleTo(card)
+    assert page.list_chats.item(0).data(LINE_ROLE) != "Not built yet"  # the list knows the lesson was changed
     card.btn_undo.click()
     assert _titles(svc) == before
     assert "Undone" in _shown(page, ChangeCard)[-1].text()
@@ -169,6 +179,7 @@ def test_stop_cancels_the_change(made):
 
     svc.get_provider(svc.state.request)._opener = slow
     _send(page, "Make slide 3 a guessing game")
+    assert page.btn_stop.isVisibleTo(page)  # the one in the box stops a change too
     _shown(page, ChangeCard)[-1].btn_stop.click()
     _until(lambda: _finished(page))
     assert _titles(svc) == before and "Stopped" in _shown(page, ChangeCard)[-1].text()
@@ -218,30 +229,35 @@ def test_the_check_names_the_files_it_will_send(made, tmp_path, monkeypatch):
     note.write_text("# Binary search\n- halve the window\n", encoding="utf-8")
     svc = _lesson(tmp_path / "p", files=[str(note)])
     page, _ = made(svc)
-    seen: list[str] = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: seen.append(box.text()) or QMessageBox.StandardButton.No)
+    seen = _checks(monkeypatch)
     assert page._confirm_external(svc.change_manifest("Make it shorter"), "openai_compatible") is None
-    assert "week3.md" in seen[0] and "No files are sent" not in seen[0]
+    assert "week3.md" in "\n".join(seen[0].lines)
 
 
-def test_the_check_for_a_model_on_this_computer_says_nothing_leaves_it(made, monkeypatch):
+@pytest.mark.parametrize("host, extra, here", [
+    ("127.0.0.1:11434", (), True),
+    ("[::1]:11434", (), True),
+    ("127.0.0.1:11434", ("this is an Ollama cloud model: the text leaves this computer",), False),
+    ("api.example.com", (), False),
+])
+def test_the_check_says_when_the_text_stays_on_this_computer(made, monkeypatch, host, extra, here):
     page, svc = made()
-    seen: list[str] = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: seen.append(box.text()) or QMessageBox.StandardButton.No)
-    local = dataclasses.replace(
-        svc.change_manifest("Make it shorter"), provider_id="ollama_local", destination_host="127.0.0.1:11434"
-    )
+    seen = _checks(monkeypatch)
+    manifest = svc.change_manifest("Make it shorter")
+    local = dataclasses.replace(manifest, provider_id="ollama_local", destination_host=host,
+                                data_categories=tuple(manifest.data_categories) + extra)
     page._confirm_external(local, "ollama_local")
-    assert "nothing leaves it" in seen[0] and "external" not in seen[0].lower()
+    assert ("on this computer" in seen[0].lbl_purpose.text()) is here
 
 
 # -- answers pasted from a chatbot ---------------------------------------------------
 
 
-def _bridge_card(page: AIStudioPage, text: str) -> _BridgeCard:
+def _bridge_card(page: AIStudioPage, text: str):
+    """The one card of web steps, with the request typed as its first step."""
     page.set_mode("bridge")
-    _send(page, text)
-    return _shown(page, _BridgeCard)[-1]
+    page.prompt_edit.setPlainText(text)
+    return page.bridge_card
 
 
 def test_a_pasted_reply_is_shown_from_the_screen_thread(made, tmp_path, monkeypatch):
@@ -260,7 +276,7 @@ def test_web_mode_never_asks_to_send_anything(made):
     page, _svc = made()  # the chosen service is an online one
     asked: list = []
     _agree(page, asked)
-    _bridge_card(page, "Make slide 3 a guessing game")
+    _bridge_card(page, "Make slide 3 a guessing game").btn_copy.click()
     assert asked == []
 
 
@@ -271,13 +287,14 @@ def test_an_answer_that_cannot_be_read_stays_in_the_box_with_a_fix_to_copy(made,
     card = _bridge_card(page, "A lecture on binary search")
     card.ed_reply.setPlainText('{"name": "x", "age": 3}')
     card.btn_build.click()
-    card = _shown(page, _BridgeCard)[-1]
     assert card.ed_reply.toPlainText() == '{"name": "x", "age": 3}'
     assert card.lbl_found.isVisibleTo(card) and "nothing was built" in card.lbl_found.text().lower()
     QGuiApplication.clipboard().clear()
     card.btn_fix.click()
     assert "send the same answer again" in QGuiApplication.clipboard().text().lower()
     assert svc.state.lesson_plan is None
+    card.ed_reply.setPlainText("the next answer")
+    assert not card.lbl_found.isVisibleTo(card)  # the complaint was about the answer before
 
 
 def test_a_good_answer_says_what_was_found(made, tmp_path):
@@ -288,8 +305,8 @@ def test_a_good_answer_says_what_was_found(made, tmp_path):
     card.ed_reply.setPlainText(json.dumps(DRAFT))
     card.btn_build.click()
     assert "3 slides" in page.lbl_status.text()
-    _until(lambda: page.lbl_status.text() == "AI Studio artifacts built.")
-    assert svc.state.lesson_plan is not None
+    _until(lambda: page.lbl_status.text() == "Lesson made.", 40)
+    assert svc.state.lesson_plan is not None and card.ed_reply.toPlainText() == ""
 
 
 def test_a_chatbot_can_change_the_lesson_that_is_there(made):
@@ -299,6 +316,7 @@ def test_a_chatbot_can_change_the_lesson_that_is_there(made):
     card.btn_copy.click()
     copied = QGuiApplication.clipboard().text()
     assert "Make slide 3 a guessing game" in copied and "The lesson now:" in copied
+    assert card.step_describe.lbl.text() == "Change described" and card.btn_build.text() == "Change the lesson"
     reply = svc.lesson_document()
     reply["slides"][0]["title"] = "A guessing game"
     card.ed_reply.setPlainText(json.dumps(reply))
@@ -306,6 +324,30 @@ def test_a_chatbot_can_change_the_lesson_that_is_there(made):
     _until(lambda: _finished(page))
     assert _titles(svc)[0] == "A guessing game"
     assert _shown(page, ChangeCard)[-1].btn_undo.isVisibleTo(_shown(page, ChangeCard)[-1])
+    assert card.ed_reply.toPlainText() == "" and page.prompt_edit.toPlainText() == ""
+
+
+def test_a_ready_idea_makes_a_new_lesson_rather_than_changing_this_one(made):
+    page, _svc = made()  # a lesson is there and the service is an online one
+    asked: list = []
+    _agree(page, asked)
+    started: list = []
+    page._start_build_worker = lambda req, token, **_k: started.append(req)
+    page.suggestion_buttons[0].click()
+    assert started and "The lesson now:" not in asked[0].preview
+    assert not page.change_bar.isVisibleTo(page) or started  # it is building, not changing
+
+
+def test_what_a_model_says_is_never_read_as_markup(made, tmp_path):
+    svc = AIStudioService(secrets=MemorySecretStore({}))
+    svc.bind_project(tmp_path / "empty")
+    page, _ = made(svc)
+    page._current_chat().messages.append(_ChatMessage("assistant", "<b>loud</b>"))
+    page._current_chat().messages.append(_ChatMessage("tools", "Claude", tools=[("poll", "Poll", "<b>why</b>", "")]))
+    page._render_thread()
+    marked = [w for w in page.thread_items_container.findChildren(QLabel) if "<b>" in w.text()]
+    assert marked and all(w.textFormat() == Qt.TextFormat.PlainText for w in marked)
+    assert not [w for w in page.thread_items_container.findChildren(QWidget) if "<b>" in w.toolTip()]
 
 
 # -- a model on this computer, and the teacher's own assistant ------------------------
@@ -397,10 +439,10 @@ def test_a_failed_build_offers_the_other_service_and_uses_it_on_yes(made, tmp_pa
 
 def test_the_details_of_the_check_show_the_teaching_rules_too(made, monkeypatch):
     page, _svc = made()
-    shown: list[str] = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.detailedText()) or QMessageBox.StandardButton.No)
+    seen = _checks(monkeypatch)
     _send(page, "Make slide 3 a guessing game")
-    assert shown and "Teaching rules:" in shown[0] and "Make slide 3 a guessing game" in shown[0]
+    shown = seen[0].ed_message.toPlainText()
+    assert "Teaching rules:" in shown and "Make slide 3 a guessing game" in shown
 
 
 def test_a_file_the_teacher_removes_is_not_offered_again(made, tmp_path):

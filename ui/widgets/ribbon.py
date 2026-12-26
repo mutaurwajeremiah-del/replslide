@@ -1097,11 +1097,6 @@ class WorkspaceChrome(QWidget):
         self.command_row = CommandRow(invoke, self, height=int(sizes.get("command_row", 50)))
         lay.addWidget(self.command_row)
 
-        self.utility_row = QFrame(self)
-        self.utility_row.setObjectName("utilityRow")
-        self.utility_row.setFixedHeight(30)
-        self.utility_row.hide()
-        lay.addWidget(self.utility_row)
 
         self.card_holder = QWidget(self)
         self.card_holder.setObjectName("ribbonCardHolder")
@@ -1233,13 +1228,6 @@ class WorkspaceChrome(QWidget):
         for tid, b in self.command_row.tab_buttons.items():
             label = rm.tab_by_id(tid).label.replace("&", "&&")
             b.setText(f"[{tab_hints.get(tid, '')}] {label}" if on else label)
-
-    def lend_utility_row(self, height: int) -> QWidget:
-        """Open an empty row under the tabs, ``height`` tall, for the show's small bar to sit on
-        without covering a button; 0 closes it."""
-        self.utility_row.setFixedHeight(height or 30)
-        self.utility_row.setVisible(bool(height))
-        return self.utility_row
 
     def host_in_group(self, tab_id: str, group_id: str, widget: QWidget, *, replace_buttons: bool = False) -> None:
         self.pages[tab_id].groups[group_id].host(widget, replace_buttons=replace_buttons)

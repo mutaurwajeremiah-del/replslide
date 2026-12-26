@@ -105,7 +105,7 @@ def test_presenter_view_returns_from_whole_app_inside_the_laptop_screen(tmp_path
         smw.enter_on_geometry(QRect(1366, 0, 1280, 720))
         QApplication.processEvents()
         first = coord.view.frameGeometry()
-        coord.view.control_actions["app"].trigger()
+        coord.view.show_bar.my_screen["app"].click()
         QApplication.processEvents()
         assert not coord.view.isVisible()
         win.execute_command("view.presenter_view")  # Ctrl+Alt+V

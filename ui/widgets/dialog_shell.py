@@ -86,12 +86,12 @@ class DialogShell(RoundWindow):
         self.setWindowTitle(title)
         root = QVBoxLayout(self)
         root.setContentsMargins(MARGIN, 18, MARGIN, 14)
-        root.setSpacing(14)
+        root.setSpacing(16)
 
         head = QHBoxLayout()
         head.setSpacing(12)
         words = QVBoxLayout()
-        words.setSpacing(2)
+        words.setSpacing(4)
         self.lbl_title = QLabel(title, self)
         self.lbl_title.setObjectName("shellTitle")
         self.lbl_purpose = QLabel(purpose, self)
@@ -115,12 +115,21 @@ class DialogShell(RoundWindow):
         root.addLayout(self.body, 1)
         self.buttons = QHBoxLayout()
         self.buttons.setSpacing(8)
+        root.addSpacing(4)
         root.addLayout(self.buttons)
         self.set_purpose(purpose)
 
     def set_purpose(self, text: str) -> None:
         self.lbl_purpose.setText(text)
         self.lbl_purpose.setVisible(bool(text))
+
+    def fit_height(self) -> None:
+        """Exactly as tall as what is in it, at this width."""
+        lay = self.layout()
+        lay.activate()
+        tall = lay.minimumHeightForWidth(self.width()) if lay.hasHeightForWidth() else lay.minimumSize().height()
+        self.setMinimumHeight(0)
+        self.resize(self.width(), tall)
 
     def add_button(self, text: str, kind: str = "", *, name: str = "") -> QPushButton:
         """``kind``: "primaryButton", "ghostButton", "dangerButton" or "" for a plain one."""

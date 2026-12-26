@@ -1,4 +1,4 @@
-"""Lecture Cue Engine UI (P1-1): cue pill, applier, Add-Cue dialog and Cue List dialog.
+"""Lecture Cue Engine UI (P1-1): cue pill and applier. Its windows are in ``ui/dialogs/cue_dialogs.py``.
 
 Logic lives in ``application/cue_service.py``; this module only turns cues into widget
 actions and back. Nothing here ever calls ``activateWindow`` or takes keyboard focus,
@@ -6,43 +6,28 @@ so a Prompt-mode pill never steals focus from the presentation.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
-from pathlib import Path
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Optional
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
-    QComboBox,
     QDialog,
-    QDialogButtonBox,
-    QDoubleSpinBox,
-    QFormLayout,
     QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
-    QLineEdit,
     QPushButton,
-    QSpinBox,
-    QTableWidget,
-    QTableWidgetItem,
-    QVBoxLayout,
     QWidget,
 )
 
 from application.cue_service import CueMode, CueViewState
 from contracts.enums import WorkbenchMode
 from domain.cues import (
-    BOTTOM_TABS,
     SPOTLIGHT_PANES,
-    WORKBENCH_MODES,
     Cue,
     CueKind,
-    new_cue_id,
 )
-from ui import chrome
+from ui.dialogs.cue_dialogs import CueEditDialog, CueListDialog, action_text
 
 if TYPE_CHECKING:  # pragma: no cover
     from ui.main_window import MainWindow
@@ -55,15 +40,6 @@ _MODE_TO_ENUM = {
 }
 _ENUM_TO_MODE = {v: k for k, v in _MODE_TO_ENUM.items()}
 _TAB_NAMES = {0: "terminal", 1: "output", 2: "problems", 3: "benchmark"}
-_KIND_LABELS = {
-    CueKind.OPEN_FILE: "Open file at lines",
-    CueKind.RESTORE_CHECKPOINT: "Restore checkpoint",
-    CueKind.WORKBENCH_MODE: "Switch Lab mode",
-    CueKind.BOTTOM_TAB: "Show Bottom Panel tab",
-    CueKind.SPOTLIGHT: "Place Spotlight",
-    CueKind.RUN_FILE: "Run file",
-}
-_MODE_LABELS = {"prompt": "Prompt (offer a pill)", "auto": "Auto-Sync (apply, with Undo)", "off": "Off"}
 
 
 # =========================================================================== applier
@@ -248,279 +224,12 @@ class CuePill(QFrame):
         self.adjustSize()
         w = min(self.width(), max(160, host.width() - 24))
         self.resize(w, self.height())
-        self.move(max(12, (host.width() - w) // 2), max(12, host.height() - self.height() - 64))
+        strip = getattr(host, "filmstrip", None)
+        floor = strip.mapTo(host, QPoint(0, 0)).y() - 8 if strip is not None and strip.isVisible() else host.height() - 64
+        self.move(max(12, (host.width() - w) // 2), max(12, floor - self.height()))
 
 
 # =========================================================================== dialogs
-
-class CueEditDialog(QDialog):
-    """Add / edit one cue. Prefilled from the current workspace state."""
-
-    def __init__(
-        self,
-        parent: QWidget,
-        cue: Cue,
-        *,
-        slide_count: int,
-        files: list[str],
-        checkpoints: list[tuple[str, str]],
-    ) -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Add Cue" if not cue.id else "Edit Cue")
-        self._cue = cue
-        lay = QVBoxLayout(self)
-        form = QFormLayout()
-        lay.addLayout(form)
-
-        self.spin_slide = QSpinBox(self)
-        self.spin_slide.setRange(1, max(1, slide_count, cue.slide))
-        self.spin_slide.setValue(max(1, cue.slide))
-        form.addRow("Slide", self.spin_slide)
-        self.spin_step = QSpinBox(self)
-        self.spin_step.setRange(0, 99)
-        self.spin_step.setSpecialValueText("On arrival")
-        self.spin_step.setValue(cue.build_step or 0)
-        form.addRow("Build step", self.spin_step)
-
-        self.combo_kind = QComboBox(self)
-        for kind, label in _KIND_LABELS.items():
-            self.combo_kind.addItem(label, kind)
-        self.combo_kind.setCurrentIndex(list(_KIND_LABELS).index(cue.kind))
-        form.addRow("Action", self.combo_kind)
-
-        self.combo_file = QComboBox(self)
-        self.combo_file.setEditable(True)
-        self.combo_file.addItems(files)
-        self.combo_file.setCurrentText(cue.file)
-        form.addRow("File", self.combo_file)
-        lines = QWidget(self)
-        ll = QHBoxLayout(lines)
-        ll.setContentsMargins(0, 0, 0, 0)
-        self.spin_line_from = QSpinBox(lines)
-        self.spin_line_from.setRange(0, 1_000_000)
-        self.spin_line_from.setSpecialValueText("—")
-        self.spin_line_from.setValue(cue.line_start)
-        self.spin_line_to = QSpinBox(lines)
-        self.spin_line_to.setRange(0, 1_000_000)
-        self.spin_line_to.setSpecialValueText("—")
-        self.spin_line_to.setValue(cue.line_end)
-        ll.addWidget(self.spin_line_from)
-        ll.addWidget(QLabel("to", lines))
-        ll.addWidget(self.spin_line_to)
-        form.addRow("Lines", lines)
-        self._row_lines = lines
-
-        self.combo_checkpoint = QComboBox(self)
-        for cid, label in checkpoints:
-            self.combo_checkpoint.addItem(label, cid)
-        if cue.checkpoint_id:
-            idx = self.combo_checkpoint.findData(cue.checkpoint_id)
-            if idx < 0:
-                self.combo_checkpoint.addItem(f"{cue.checkpoint_label or cue.checkpoint_id} (missing)", cue.checkpoint_id)
-                idx = self.combo_checkpoint.count() - 1
-            self.combo_checkpoint.setCurrentIndex(idx)
-        form.addRow("Checkpoint", self.combo_checkpoint)
-
-        self.combo_mode = QComboBox(self)
-        for m in WORKBENCH_MODES:
-            self.combo_mode.addItem({"board": "Whiteboard"}.get(m, m.title()), m)
-        self.combo_mode.setCurrentIndex(max(0, self.combo_mode.findData(cue.mode or "code")))
-        form.addRow("Mode", self.combo_mode)
-
-        self.combo_tab = QComboBox(self)
-        for t in BOTTOM_TABS:
-            self.combo_tab.addItem(t.title(), t)
-        self.combo_tab.setCurrentIndex(max(0, self.combo_tab.findData(cue.tab or "terminal")))
-        form.addRow("Tab", self.combo_tab)
-
-        spot = QWidget(self)
-        sl = QHBoxLayout(spot)
-        sl.setContentsMargins(0, 0, 0, 0)
-        self.combo_pane = QComboBox(spot)
-        self.combo_pane.addItem("Stage", "stage")
-        self.combo_pane.addItem("Lab", "workbench")
-        self.combo_pane.setCurrentIndex(max(0, self.combo_pane.findData(cue.pane or "stage")))
-        self.spin_x = QDoubleSpinBox(spot)
-        self.spin_y = QDoubleSpinBox(spot)
-        for sp, v in ((self.spin_x, cue.x), (self.spin_y, cue.y)):
-            sp.setRange(0.0, 1.0)
-            sp.setSingleStep(0.05)
-            sp.setDecimals(2)
-            sp.setValue(v)
-        sl.addWidget(self.combo_pane)
-        sl.addWidget(QLabel("x", spot))
-        sl.addWidget(self.spin_x)
-        sl.addWidget(QLabel("y", spot))
-        sl.addWidget(self.spin_y)
-        form.addRow("Spotlight", spot)
-        self._row_spot = spot
-
-        self.edit_label = QLineEdit(cue.label, self)
-        self.edit_label.setPlaceholderText("Optional text for the pill")
-        form.addRow("Label", self.edit_label)
-
-        self._rows = {
-            CueKind.OPEN_FILE: (self.combo_file, self._row_lines),
-            CueKind.RUN_FILE: (self.combo_file,),
-            CueKind.RESTORE_CHECKPOINT: (self.combo_checkpoint,),
-            CueKind.WORKBENCH_MODE: (self.combo_mode,),
-            CueKind.BOTTOM_TAB: (self.combo_tab,),
-            CueKind.SPOTLIGHT: (self._row_spot,),
-        }
-        self._form = form
-        self.combo_kind.currentIndexChanged.connect(self._sync_rows)
-        self._sync_rows()
-
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
-        ok = btns.button(QDialogButtonBox.StandardButton.Ok)
-        ok.setText("Save Cue")
-        ok.setObjectName("primaryButton")
-        btns.accepted.connect(self.accept)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
-
-    def _sync_rows(self) -> None:
-        kind = self.combo_kind.currentData()
-        shown = set(id(w) for w in self._rows.get(kind, ()))
-        for widgets in self._rows.values():
-            for wdg in widgets:
-                self._form.setRowVisible(wdg, id(wdg) in shown)
-
-    def result_cue(self) -> Cue:
-        kind = self.combo_kind.currentData()
-        line_from = self.spin_line_from.value()
-        line_to = max(line_from, self.spin_line_to.value())
-        cid = self.combo_checkpoint.currentData() or ""
-        return replace(
-            self._cue,
-            id=self._cue.id or new_cue_id(),
-            slide=self.spin_slide.value(),
-            build_step=self.spin_step.value() or None,
-            kind=kind,
-            label=self.edit_label.text().strip(),
-            file=self.combo_file.currentText().strip().replace("\\", "/"),
-            line_start=line_from,
-            line_end=line_to if line_from else 0,
-            checkpoint_id=str(cid),
-            checkpoint_label=self.combo_checkpoint.currentText().replace(" (missing)", ""),
-            mode=str(self.combo_mode.currentData()),
-            tab=str(self.combo_tab.currentData()),
-            pane=str(self.combo_pane.currentData()),
-            x=self.spin_x.value(),
-            y=self.spin_y.value(),
-        )
-
-
-class CueListDialog(QDialog):
-    """Edit, reorder and delete cues; choose Prompt / Auto-Sync / Off."""
-
-    def __init__(self, parent: QWidget, cue_ui: "CueUi") -> None:
-        super().__init__(parent)
-        self.setWindowTitle("Lecture Cues")
-        self.resize(640, 380)
-        self._ui = cue_ui
-        lay = QVBoxLayout(self)
-        about = QLabel("A cue is a reminder tied to a slide: it opens the file, line or view you planned for it.", self)
-        about.setObjectName("captionLabel")
-        about.setWordWrap(True)
-        lay.addWidget(about)
-        top = QHBoxLayout()
-        top.addWidget(QLabel("When a cue's slide comes up:", self))
-        self.combo_mode = QComboBox(self)
-        for key, label in _MODE_LABELS.items():
-            self.combo_mode.addItem(label, key)
-        top.addWidget(self.combo_mode)
-        top.addStretch(1)
-        lay.addLayout(top)
-
-        self.table = QTableWidget(0, 3, self)
-        self.table.setHorizontalHeaderLabels(["Position", "Action", "Status"])
-        chrome.narrow_columns(self.table)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.doubleClicked.connect(lambda _i: self._edit())
-        lay.addWidget(self.table, 1)
-
-        row = QHBoxLayout()
-        self.btn_add = QPushButton("Add…", self)
-        self.btn_add.setObjectName("primaryButton")
-        self.btn_edit = QPushButton("Edit…", self)
-        self.btn_up = QPushButton("Move Up", self)
-        self.btn_down = QPushButton("Move Down", self)
-        self.btn_delete = QPushButton("Delete", self)
-        for b in (self.btn_add, self.btn_edit, self.btn_up, self.btn_down, self.btn_delete):
-            row.addWidget(b)
-        row.addStretch(1)
-        lay.addLayout(row)
-        btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, self)
-        btns.rejected.connect(self.reject)
-        lay.addWidget(btns)
-
-        self.btn_add.clicked.connect(lambda: (self._ui.add_cue_dialog(), self.refresh()))
-        self.btn_edit.clicked.connect(self._edit)
-        self.btn_up.clicked.connect(lambda: self._move(-1))
-        self.btn_down.clicked.connect(lambda: self._move(1))
-        self.btn_delete.clicked.connect(self._delete)
-        self.combo_mode.currentIndexChanged.connect(self._mode_changed)
-        self.refresh()
-
-    def _service(self):
-        return self._ui.service
-
-    def refresh(self) -> None:
-        svc = self._service()
-        mode = svc.mode.value
-        self.combo_mode.blockSignals(True)
-        self.combo_mode.setCurrentIndex(max(0, self.combo_mode.findData(mode)))
-        self.combo_mode.blockSignals(False)
-        rows = svc.rows()
-        self.table.setRowCount(len(rows))
-        for r, row in enumerate(rows):
-            pos = QTableWidgetItem(row.cue.position_text())
-            pos.setData(Qt.ItemDataRole.UserRole, row.cue.id)
-            self.table.setItem(r, 0, pos)
-            self.table.setItem(r, 1, QTableWidgetItem(row.cue.describe()))
-            self.table.setItem(r, 2, QTableWidgetItem(f"Broken: {row.broken}" if row.broken else "OK"))
-        has = bool(rows)
-        for b in (self.btn_edit, self.btn_up, self.btn_down, self.btn_delete):
-            b.setEnabled(has)
-
-    def selected_id(self) -> Optional[str]:
-        row = self.table.currentRow()
-        item = self.table.item(row, 0) if row >= 0 else None
-        val = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
-        return str(val) if val else None
-
-    def _select(self, cue_id: str) -> None:
-        for r in range(self.table.rowCount()):
-            if self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) == cue_id:
-                self.table.selectRow(r)
-                return
-
-    def _edit(self) -> None:
-        cid = self.selected_id()
-        if cid:
-            self._ui.edit_cue_dialog(cid)
-            self.refresh()
-            self._select(cid)
-
-    def _move(self, delta: int) -> None:
-        cid = self.selected_id()
-        if cid and self._service().move(cid, delta):
-            self.refresh()
-            self._select(cid)
-
-    def _delete(self) -> None:
-        cid = self.selected_id()
-        if cid and self._service().remove(cid):
-            self.refresh()
-
-    def _mode_changed(self) -> None:
-        self._ui.set_mode(str(self.combo_mode.currentData()))
-
 
 # =========================================================================== controller
 
@@ -538,7 +247,7 @@ class CueUi:
         self.pill.btn_apply.clicked.connect(lambda: self.execute("cue.apply"))
         self.pill.btn_dismiss.clicked.connect(lambda: self.execute("cue.dismiss"))
         window.controller.bus.subscribe(CueViewState, self._on_state)
-        window.stage.filmstrip.cue_clicked.connect(self._apply_from_strip)
+        window.stage.filmstrip.cue_clicked.connect(self.apply_from_strip)
         window.stage.filmstrip.set_cues(self.service.rows())
         self._dialog_factory = CueEditDialog  # swapped in tests
         for host in (window.stage, window.stage_mode_window):
@@ -621,7 +330,7 @@ class CueUi:
             return False
         return True
 
-    def _apply_from_strip(self, cue_id: str) -> None:
+    def apply_from_strip(self, cue_id: str) -> None:
         row = next((r for r in self.service.rows() if r.cue.id == cue_id), None)
         if row is not None and row.broken:
             self._w.toast.show_toast(f"This cue does not work: {row.broken}")
@@ -702,7 +411,7 @@ class CueUi:
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return None
         cue = self.service.add(dlg.result_cue())
-        self._w.toast.show_toast(f"Cue added for {cue.position_text()}: {cue.describe()}")
+        self._w.toast.show_toast(f"Cue added. {cue.position_text()}: {action_text(cue)}.")
         return cue
 
     def edit_cue_dialog(self, cue_id: str) -> Optional[Cue]:
@@ -710,7 +419,10 @@ class CueUi:
         if cue is None:
             return None
         dlg = self._dialog(cue)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
+        answer = dlg.exec()
+        if answer == CueEditDialog.DELETED:
+            self.service.remove(cue_id)
+        if answer != QDialog.DialogCode.Accepted:
             return None
         updated = dlg.result_cue()
         self.service.update(updated)

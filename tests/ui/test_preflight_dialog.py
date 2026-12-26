@@ -41,7 +41,7 @@ def test_preflight_from_home_with_fake_single_display(tmp_path: Path) -> None:
         assert timer.result.severity is Severity.AMBER and timer.btn_fix is not None
         timer.btn_fix.click()
         assert ran == ["file.settings"]
-        assert "to check" in dlg.lbl_summary.text()
+        assert "need a look" in dlg.lbl_summary.text()
         assert boot.controller.presentation.view_state().slide_index == 1  # stepping came back
         dlg.close()
     finally:

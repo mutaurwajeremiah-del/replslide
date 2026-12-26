@@ -32,23 +32,16 @@ def page(tmp_path: Path):
     QApplication.processEvents()
 
 
-def _cards(page: AIStudioPage) -> list[_BridgeCard]:
-    items = (page.thread_items_layout.itemAt(i).widget() for i in range(page.thread_items_layout.count()))
-    return [w for w in items if isinstance(w, _BridgeCard)]
-
-
 def _copied(card: _BridgeCard) -> str:
     QGuiApplication.clipboard().clear()
     card.btn_copy.click()
     return QGuiApplication.clipboard().text()
 
 
-def test_sending_in_web_mode_copies_the_lesson_the_teacher_typed(page) -> None:
+def test_web_mode_copies_the_lesson_the_teacher_typed(page) -> None:
     page.set_mode("bridge")
     page.prompt_edit.setPlainText(LESSON)
-    page.send_message()
-    (card,) = _cards(page)
-    text = _copied(card)
+    text = _copied(page.bridge_card)
     assert LESSON in text
     assert "eigenvalue" not in text.lower()
 
@@ -56,23 +49,20 @@ def test_sending_in_web_mode_copies_the_lesson_the_teacher_typed(page) -> None:
 def test_choosing_web_mode_with_an_empty_box_makes_no_request(page) -> None:
     page.btn_bridge.click()
     assert page._mode == "bridge"
-    assert _cards(page) == []
-    assert not any(m.role == "bridge" for m in page._current_chat().messages)
+    assert not page.bridge_card.btn_copy.isEnabled() and _copied(page.bridge_card) == ""
 
 
 def test_choosing_web_mode_after_typing_uses_what_was_typed(page) -> None:
     page.prompt_edit.setPlainText(LESSON)
     page.btn_bridge.click()
-    (card,) = _cards(page)
-    assert LESSON in _copied(card)
+    assert LESSON in _copied(page.bridge_card)
 
 
 def test_the_pasted_reply_is_built_as_the_lesson_that_was_typed(page, monkeypatch) -> None:
-    page.set_mode("bridge")
-    page.prompt_edit.setPlainText(LESSON)
-    page.send_message()
     seen: list[str] = []
     monkeypatch.setattr(page, "_build_from_bridge", lambda _reply, prompt: seen.append(prompt))
-    (card,) = _cards(page)
-    card.build_requested.emit("{}")
+    page.set_mode("bridge")
+    page.prompt_edit.setPlainText(LESSON)
+    page.bridge_card.ed_reply.setPlainText("{}")
+    page.bridge_card.btn_build.click()
     assert seen == [LESSON]

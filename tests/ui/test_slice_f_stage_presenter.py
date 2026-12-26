@@ -80,25 +80,23 @@ def test_stage_has_mini_filmstrip_without_spin_goto_and_renders_preshow_label(st
 
 def test_presenter_view_conditional_pacing_notes_zoom_and_two_click_end(stage_win) -> None:
     view = stage_win.presenter.view
-    # Unset target hides pacing bar and shows Set target link; Shows button has normal weight font.
+    # No length set: no time left, and a button that sets one.
     st_no_target = PresentationViewState(
         deck_name="d.pptx", slide_index=1, slide_count=3,
         timer=TimerState(elapsed_s=75.0, running=True, target_s=None),
     )
     view.apply_state(st_no_target, "# Heading\nNote body")
-    assert view.pacing_bar.isHidden() and view.lbl_remaining.isHidden()
-    assert not view.btn_set_target.isHidden()
-    assert not view.btn_source.font().bold()
-    assert view.btn_timer_pause.text() == "Pause"
+    assert view.lbl_remaining.isHidden() and view.btn_set_target.text() == "Set length"
+    assert "Pause" in view.btn_timer_pause.toolTip()
 
-    # Paused timer flips Pause -> Resume; Set target reveals pacing bar.
+    # A paused timer offers to start again; a length shows the time that is left.
     st_target = PresentationViewState(
         deck_name="d.pptx", slide_index=1, slide_count=3,
         timer=TimerState(elapsed_s=120.0, running=False, target_s=600.0),
     )
     view.apply_state(st_target, "# Heading\nNote body")
-    assert view.btn_timer_pause.text() == "Resume"
-    assert not view.pacing_bar.isHidden() and view.btn_set_target.isHidden()
+    assert "Start" in view.btn_timer_pause.toolTip()
+    assert not view.lbl_remaining.isHidden() and view.btn_set_target.text() == "of 10:00"
 
     # Notes A+ / A- zoom
     before_px = view.notes.font().pixelSize()
@@ -110,10 +108,10 @@ def test_presenter_view_conditional_pacing_notes_zoom_and_two_click_end(stage_wi
     # v2.1: End show asks in a bar (Keep presenting / End show) that never expires
     ended: list[str] = []
     view.end_show_requested.connect(lambda: ended.append("ended"))
-    view.btn_end.click()
+    view.show_bar.btn_end.click()
     assert ended == [] and view.asking_end
-    view.btn_keep.click()
+    view.show_bar.btn_keep.click()
     assert ended == [] and not view.asking_end
-    view.btn_end.click()
-    view.btn_end_confirm.click()
+    view.show_bar.btn_end.click()
+    view.show_bar.btn_end_confirm.click()
     assert ended == ["ended"] and not view.asking_end

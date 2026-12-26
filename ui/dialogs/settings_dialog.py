@@ -37,6 +37,7 @@ from contracts.commands import COMMAND_TABLE
 from contracts.errors import ValidationError
 from contracts.settings_schema import SETTINGS_TABLE, SettingSpec
 from core.settings import SettingsStore
+from domain.ai_studio.models import OWN_WORDS
 from ui import chrome
 from ui.widgets.controls import AccentPicker, SearchField, Switch
 
@@ -65,6 +66,7 @@ _HIDDEN_KEYS = frozenset(
         "view.custom_workspace_profiles",
         "view.active_workspace_profile",
         "keyboard.scopes",
+        *(f"ai_studio.{name}" for name in OWN_WORDS),  # written in AI Studio's own menus
         "presenter.splitter_state",  # v2x-claude: remembered layout, not a preference
     }
 )

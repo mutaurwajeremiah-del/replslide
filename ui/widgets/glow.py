@@ -35,6 +35,7 @@ PANELS: tuple[Light, ...] = (
     (1243, 688, 1040, 480, 0.13, _WIDE),
     (90, 528, 840, 720, 0.12, _WIDE),
 )
+PRESENTER: tuple[Light, ...] = ((420, 288, 1000, 640, 0.35, _NEAR_SLIDE),)  # behind the slide (Figma 4:564)
 ONE_CORNER: tuple[Light, ...] = ((1040, 218, 960, 620, 0.50, _NEAR_SLIDE),)  # Home (Figma 4:376)
 
 _NEUTRAL_STRENGTH = 0.4  # a white, grey or missing slide

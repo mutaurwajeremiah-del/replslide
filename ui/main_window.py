@@ -50,6 +50,7 @@ from application.projector_layout import (
     normalize_source,
     resolve_layout,
 )
+from application.teaching_scenes import load_scenes
 from application.workspace_controller import APP_VERSION, WorkspaceController
 from contracts.commands import COMMAND_BY_ID, COMMAND_TABLE
 from contracts.enums import (
@@ -84,7 +85,7 @@ from contracts.view_states import (
     ProjectViewState,
     RunViewState,
 )
-from domain.annotations import SpotlightConfig
+from domain.annotations import SpotlightConfig, saved_spotlight_feather
 from domain.presentation_state import NavSnapshot, status_bar_text
 from theme.icons import IconProvider
 from theme.palette import ThemeManager, pick_font
@@ -136,6 +137,7 @@ from ui.overlays.stage_overlay_window import StageOverlayWindow, set_window_topm
 from ui.live_show_host import EmbedTarget
 from ui.studio_art import apply_windows_titlebar_theme
 from ui.panes.bottom_panel import BottomPanel
+from ui.widgets.show_bar import ShowBar
 from ui.widgets.glow import BACKDROP, ONE_CORNER, SlideLight, glow_allowed, install_backdrop, install_panel
 from ui.widgets.panel_splitter import GAP, PanelSplitter
 from ui.widgets.viz_view import VisualizerView
@@ -291,6 +293,7 @@ class MainWindow(QMainWindow):
         self._projector_active = False
         self._projector_theme = "light"
         self._saved_h_sizes: Optional[list[int]] = None
+        self._held_view: Optional[tuple[FocusZone, WorkbenchMode]] = None  # what Follow me keeps showing
         self._focus_zone = FocusZone.WORKBENCH
         self._actions: dict[str, QAction] = {}
         self._find_in_project_dlg: Optional[FindInProjectDialog] = None
@@ -322,6 +325,8 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.set_key_router(self._handle_routed_keypress)
         self.stage_mode_window.next_requested.connect(lambda: self.execute_command("present.next"))
         self.stage_mode_window.prev_requested.connect(lambda: self.execute_command("present.prev"))
+        self.stage_mode_window.goto_requested.connect(lambda: self.execute_command("present.goto"))
+        self.stage_mode_window.timer_requested.connect(lambda: self.execute_command("present.timer_toggle"))
         self.stage_mode_window.spotlight_toggled.connect(
             lambda: self.execute_command("annot.spotlight_toggle")
         )
@@ -523,6 +528,21 @@ class MainWindow(QMainWindow):
             )
             self.top_mode_banner.show()
 
+        # The bar of a running show, over every page while the laptop shows the app or the code.
+        self.show_bar_row = QWidget(container)
+        sbl = QVBoxLayout(self.show_bar_row)
+        sbl.setContentsMargins(16, 4, 16, 4)
+        self.show_bar = ShowBar(self.show_bar_row, scenes=load_scenes())
+        install_panel(self.show_bar, self.slide_light, radius=24)
+        sbl.addWidget(self.show_bar)
+        self.show_bar_row.hide()
+        cl.addWidget(self.show_bar_row)
+        self.show_bar.my_screen_chosen.connect(lambda mode: self.presenter.set_mode(mode))
+        self.show_bar.view_chosen.connect(lambda key: self.presenter.choose_view(key))
+        self.show_bar.scene_requested.connect(lambda sid: self.presenter.apply_scene(sid))
+        self.show_bar.command_requested.connect(self.execute_command)
+        self.show_bar.end_show_requested.connect(lambda: self._end_show_from_presenter())
+
         self.pages = QStackedWidget(container)
         self.home_view = HomeView(self.tokens, self.icons, self.pages)
         self.pages.addWidget(self.home_view)
@@ -624,6 +644,7 @@ class MainWindow(QMainWindow):
             privacy_banner_dismissed=bool(self.controller.settings.get("ai_studio.privacy_banner_dismissed")),
             on_dismiss_privacy_banner=lambda: self.controller.settings.set("ai_studio.privacy_banner_dismissed", True),
             on_open_skills=lambda: self._open_skill_studio(),
+            light=self.slide_light,
             parent=self.pages,
         )
         self.ai_studio_page.back_requested.connect(self._leave_ai_studio_page)
@@ -718,8 +739,11 @@ class MainWindow(QMainWindow):
             self._set_status_warning(self.btn_toolchain, not tc_ok)
         if hasattr(self, "display_manager"):  # v2x-neon:
             proj_text, proj_conn = format_projector_chip(self.display_manager.descriptors())  # v2x-neon:
-            self.lbl_projector_status.setText(proj_text)
+            self.lbl_projector_status.setText(shell_labels.PROJECTOR_LABEL if proj_conn else proj_text)
+            self.lbl_projector_status.setToolTip(proj_text)
             self._set_status_warning(self.lbl_projector_status, not proj_conn)
+            self.lbl_projector_status.setProperty("good", proj_conn)
+            chrome.repolish((self.lbl_projector_status,))
 
     @staticmethod
     def _set_status_warning(w: QWidget, on: bool) -> None:
@@ -1102,23 +1126,14 @@ class MainWindow(QMainWindow):
         from ui.widgets.ready_to_present import ReadyToPresentChip
 
         self.ready_to_present_chip = ReadyToPresentChip(sb, controller=self.controller)
+        self.ready_to_present_chip.can_present = lambda: self.btn_present.isEnabled()
+        self.ready_to_present_chip.present_requested.connect(lambda: self.btn_present.click())
         sb.addPermanentWidget(self.ready_to_present_chip)
 
         self.lbl_projector_status = QLabel(shell_labels.NO_PROJECTOR_LABEL, sb)
         self.lbl_projector_status.setAccessibleName("Projector connection status")
         self.lbl_projector_status.setToolTip("External display / projector status")
         sb.addPermanentWidget(self.lbl_projector_status)
-
-        # While presenting on a second screen from the whole app or Code Focus: one click
-        # back to the Presenter View (Ctrl+Alt+V).
-        self.btn_presenter_back = QToolButton(sb)
-        self.btn_presenter_back.setText("Presenter View")
-        chrome.decorate(self.btn_presenter_back, "presentation", size=14)
-        self.btn_presenter_back.setAccessibleName("Back to the Presenter View")
-        self.btn_presenter_back.setToolTip("Back to the Presenter View (Ctrl+Alt+V)")
-        self.btn_presenter_back.clicked.connect(lambda: self.execute_command("view.presenter_view"))
-        self.btn_presenter_back.hide()
-        sb.addPermanentWidget(self.btn_presenter_back)
 
         self.lbl_slide_status = QLabel("No presentation", sb)
         self.lbl_slide_status.setAccessibleName("Slide status")
@@ -1190,7 +1205,7 @@ class MainWindow(QMainWindow):
         self.home_view.new_course_requested.connect(lambda: self.execute_command("file.new_course"))
         self.home_view.open_course_requested.connect(lambda: self.execute_command("file.open_course"))
         self.home_view.shortcuts_requested.connect(lambda: self.execute_command("view.keyboard_shortcuts"))
-        self.home_view.cover_changed.connect(self._refresh_light)
+        self.home_view.cover_changed.connect(lambda: self._refresh_light())
         self.home_view.copy_report_requested.connect(lambda: self.execute_command("tools.diagnostic_report"))
 
         # Workbench signals
@@ -1836,7 +1851,7 @@ class MainWindow(QMainWindow):
 
     def _on_presentation_state(self, state: PresentationViewState) -> None:
         self.stage.apply_state(state)
-        self._refresh_light()
+        self._refresh_light(state)
         if self._present_when_ready is not None:
             self._present_if_ready()
         running = state.session_state is SessionState.RUNNING
@@ -1871,22 +1886,6 @@ class MainWindow(QMainWindow):
         self.btn_present.setToolTip(
             "End the slide show (Esc)" if running else "Start slide show from the current slide (F5)"
         )
-        sb = self.statusBar()
-        pres_prop = "true" if running else "false"
-        if sb.property("presenting") != pres_prop:
-            sb.setProperty("presenting", pres_prop)
-            for w in (sb, *sb.findChildren(QLabel), *sb.findChildren(QToolButton)):
-                w.style().unpolish(w)
-                w.style().polish(w)
-                w.update()
-            icon_role = "on-accent" if running else "muted"
-            for btn in (
-                self.btn_home_nav,
-                self.complexity_hints.button,
-                self.btn_presenter_back,
-                self.btn_notifications,
-            ):
-                chrome.set_icon_role(btn, icon_role)
         if self.stage_mode_window.isVisible():
             self.stage_mode_window.apply_state(state)
 
@@ -1939,6 +1938,8 @@ class MainWindow(QMainWindow):
         self._refresh_enablement()
 
     def _on_run_state(self, state: RunViewState) -> None:
+        if state.state is not RunState.IDLE:
+            self.bottom_panel.show()  # "Code only" hides it until a program has something to say
         running = state.state in (RunState.COMPILING, RunState.RUNNING, RunState.STOPPING)
         self.workbench.set_run_active(running)
         if hasattr(self, "ribbon_chrome"):
@@ -2099,6 +2100,9 @@ class MainWindow(QMainWindow):
         etype = event.type()
         if etype != QEvent.Type.KeyPress and etype != QEvent.Type.MouseButtonPress:
             return False
+        if self._held_view is not None and isinstance(watched, QWidget):
+            if etype == QEvent.Type.MouseButtonPress or event.text().strip():
+                self._follow_again(watched)
         if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_routed_keypress(event):
                 return True
@@ -2361,8 +2365,8 @@ class MainWindow(QMainWindow):
             # Apply Spotlight settings across all overlays
             spot_cfg = SpotlightConfig(
                 radius_pct=int(_num("annotation.spotlight_radius_pct", 14)),
-                dim_pct=int(_num("annotation.spotlight_dim_pct", 65)),
-                feather_px=int(_num("annotation.spotlight_feather_px", 28)),
+                dim_pct=int(_num("annotation.spotlight_dim_pct", 75)),
+                feather_px=saved_spotlight_feather(s.get("annotation.spotlight_feather_px")),
                 ring=bool(s.get("annotation.spotlight_ring")),
                 input_mode=SpotlightInputMode(
                     str(s.get("annotation.spotlight_input_mode") or "mouse_follow")
@@ -2680,7 +2684,20 @@ class MainWindow(QMainWindow):
         self.stage_mode_window.mirror.code.set_size_pct(pct)
         self.toast.show_toast(f"Code on the projector: {pct}%")
 
+    def hold_projector_view(self) -> None:
+        """Changing My screen moves the focus and the Lab, but must not change what students see.
+        Follow me goes on from the lecturer's next click or typing."""
+        if self.stage_mode_window.isVisible() and self._held_view is None:
+            self._held_view = (self._focus_zone, self.workbench.mode)
+
+    def _follow_again(self, widget: QWidget) -> None:
+        if self.isAncestorOf(widget) and not self.show_bar_row.isAncestorOf(widget):
+            self._held_view = None
+            self._detect_focus_zone(widget)
+            self._refresh_projector_layout_if_open()
+
     def _set_projector_source(self, key: str) -> None:
+        self._held_view = None
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
         # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
@@ -2708,10 +2725,11 @@ class MainWindow(QMainWindow):
 
     def _refresh_projector_layout(self, *_args) -> None:
         chosen = normalize_source(self.controller.settings.get("display.projector_source"))
+        zone, mode = self._held_view or (self._focus_zone, self.workbench.mode)
         layout = resolve_layout(
             chosen,
-            zone=self._focus_zone,
-            workbench_mode=self.workbench.mode,
+            zone=zone,
+            workbench_mode=mode,
             has_slides=bool(self.controller.presentation.view_state().deck_name),
         )
         self.stage_mode_window.set_projector_layout(layout, chosen)
@@ -2754,10 +2772,6 @@ class MainWindow(QMainWindow):
     def _refresh_projector_caption(self) -> None:
         if hasattr(self, "complexity_hints"):
             self.stage_mode_window.set_caption(self._projector_caption_html())
-
-    def _on_presenter_control_changed(self, dual: bool, mode: str) -> None:
-        """The Presenter View's Control menu: show the way back while it is out of sight."""
-        self.btn_presenter_back.setVisible(dual and mode != "slides")
 
     def _show_chart_on_projector(self, chart) -> None:
         """Complexity Studio: draw its graph full size on the projector (Output view)."""
@@ -3236,12 +3250,12 @@ class MainWindow(QMainWindow):
             # After this event, so the lesson has gone back to its last slide first.
             QTimer.singleShot(0, lambda: self.execute_command("present.start_current"))
 
-    def _refresh_light(self) -> None:
+    def _refresh_light(self, state: Optional[PresentationViewState] = None) -> None:
         """The soft light follows the slide on screen, or on Home the lesson shown large."""
         if self.pages.currentIndex() == 0:
             self.slide_light.set_slide(*self.home_view.cover_light())
             return
-        state = self.controller.presentation.view_state()
+        state = state or self.controller.presentation.view_state()
         shown = next((sl for sl in state.slides if sl.index == state.slide_index), None)
         self.slide_light.set_slide((shown.thumbnail_path if shown else "") or "")
 
@@ -3712,7 +3726,7 @@ class MainWindow(QMainWindow):
         dlg = RecoveryDialog(candidates, self, diff_for=self.controller.recovery_diff_for)  # v2x-claude A14
         try:
             if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.choice in ("restore_all", "discard"):
-                restored = self.controller.recover_project(dlg.choice)
+                restored = self.controller.recover_project(dlg.choice, dlg.picked if candidates else None)
                 if dlg.choice == "restore_all":
                     # Reload active editor view if restored
                     self.workbench.apply_editor_state(
@@ -3720,11 +3734,9 @@ class MainWindow(QMainWindow):
                         self.controller.buffer_text,
                     )
                     if restored:
-                        self.toast.show_toast(f"Restored {len(restored)} file(s) from recovery journal.")
-                    else:
-                        self.toast.show_toast("Kept newer disk files untouched.")
+                        self.toast.show_toast(f"Restored {len(restored)} file{'' if len(restored) == 1 else 's'}.")
                 else:
-                    self.toast.show_toast("Discarded recovery snapshots.")
+                    self.toast.show_toast("Discarded the saved copies.")
         finally:
             dlg.deleteLater()
 
@@ -3962,11 +3974,19 @@ class MainWindow(QMainWindow):
             marker.write_text("1", encoding="utf-8")
         except OSError:
             pass
+        self._show_welcome()
+
+    def _show_welcome(self) -> None:
+        from application.samples_and_templates import SAMPLE_PROJECTS
+
         dlg = FirstRunNoticeDialog(self.controller.environment_view(), self)
         try:
             dlg.exec()
+            sample = dlg.wants_sample
         finally:
             dlg.deleteLater()
+        if sample:
+            self._open_recent_path(str(self._samples_dir() / SAMPLE_PROJECTS[0].folder_name))
 
     # -- Tab, Checkpoint, Problem, & Stage Callbacks ----------------------
 
@@ -4074,7 +4094,10 @@ class MainWindow(QMainWindow):
         if st.slides:  # P3-30: list with titles and hidden-slide badges
             from ui.slide_badges import GoToSlideDialog
 
-            dlg = GoToSlideDialog(st.slides, st.slide_index, self)
+            smw = self.stage_mode_window
+            over = smw.isVisible() and smw.screen() is self.screen()  # one screen: the slide covers this window
+            dlg = GoToSlideDialog(st.slides, st.slide_index, smw if over else self)
+            dlg.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, over)
             try:
                 if dlg.exec() == int(QDialog.DialogCode.Accepted) and dlg.selected_slide():
                     self.controller.presentation.goto_slide(dlg.selected_slide())

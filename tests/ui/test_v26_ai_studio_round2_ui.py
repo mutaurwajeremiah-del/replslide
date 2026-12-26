@@ -33,7 +33,7 @@ def _flush() -> None:
 
 
 def test_provider_status_agrees_across_page_and_dialog(tmp_path: Path) -> None:
-    """R2-1: header, sidebar, popover, and AIStudioDialog all display the exact same 3-line status."""
+    """R2-1: the header, the side panel and AIStudioDialog all give the exact same status."""
     _app()
     svc = AIStudioService(secrets=MemorySecretStore())
     svc.bind_project(tmp_path)
@@ -46,9 +46,8 @@ def test_provider_status_agrees_across_page_and_dialog(tmp_path: Path) -> None:
 
         def assert_all_agree() -> None:
             expected = svc.provider_status(page._collect_request("")).text
-            assert page.header_provider_status.text() == expected
-            assert page.sidebar_provider_status.text() == expected
-            assert page.popover_provider_status.text() == expected
+            assert page.lbl_where.toolTip() == expected
+            assert page.btn_provider_status.toolTip() == expected
             assert dlg.provider_status_block.text() == expected
             assert "Selected provider:" in expected
             assert "Will run on:" in expected
@@ -122,40 +121,28 @@ def test_mode_names_lessons_terminology_and_no_old_labels(tmp_path: Path) -> Non
         _flush()
 
 
-def test_bridge_card_steps_privacy_hidden_json_and_single_active_card(tmp_path: Path) -> None:
-    """R2-3: 3-step card, honest privacy text, JSON hidden behind toggle, one active card."""
+def test_web_steps_say_what_leaves_and_keep_the_long_request_hidden(tmp_path: Path) -> None:
+    """R2-3: numbered steps, honest privacy text, the request hidden behind "Show it", one set of steps."""
     _app()
     svc = AIStudioService(secrets=MemorySecretStore())
     svc.bind_project(tmp_path)
     page = AIStudioPage(svc, output_dir=tmp_path)
     try:
         page.show()
-        page._insert_bridge_card("Eigenvalues lecture")
+        page.set_mode("bridge")
+        page.prompt_edit.setPlainText("Eigenvalues lecture")
         _flush()
-
-        from ui.ai_studio_page import _BridgeCard
-
-        cards = page.findChildren(_BridgeCard)
-        assert len(cards) == 1
-        card = cards[0]
-        assert not card.collapsed
-        assert ai_labels.BRIDGE_PRIVACY_TEXT in card.lbl_privacy.text()
-        assert card.btn_copy.text() == ai_labels.BRIDGE_STEP_1
+        card = page.bridge_card
+        assert card.isVisible() and card.lbl_privacy.text() == ai_labels.WEB_REQUEST_HOLDS
+        assert "sends nothing" in page.lbl_mode_description.text()
+        assert card.btn_copy.text() == "Copy request"
         assert card.ed_prompt.isHidden()
-        assert card.btn_tech_details.text() == ai_labels.BRIDGE_SHOW_TECH
-        card.btn_tech_details.click()
+        card.btn_show.click()
         _flush()
-        assert not card.ed_prompt.isHidden()
-        assert card.btn_tech_details.text() == ai_labels.BRIDGE_HIDE_TECH
-
-        # Insert a second Bridge card -> first collapses, only second is active
-        page._insert_bridge_card("Eigenvalues lecture")
-        _flush()
-        cards = [page.thread_items_layout.itemAt(i).widget() for i in range(page.thread_items_layout.count())]
-        bcards = [w for w in cards if isinstance(w, _BridgeCard)]
-        assert len(bcards) == 2
-        assert bcards[0].collapsed is True
-        assert bcards[1].collapsed is False
+        assert not card.ed_prompt.isHidden() and "Eigenvalues lecture" in card.ed_prompt.toPlainText()
+        page.set_mode("build")
+        page.set_mode("bridge")
+        assert page.bridge_card is card
     finally:
         page.wait_for_workers()
         page.close()
@@ -201,9 +188,9 @@ def test_why_these_skills_and_skill_studio_simple_vs_advanced(tmp_path: Path) ->
         page.prompt_edit.setPlainText("Prepare a 50-minute lecture on binary search with an editable PPTX and poll")
         page.refresh_why_skills()
         _flush()
-        why_text = page.lbl_why_skills.text()
-        assert "Presentation Design" in why_text
-        assert "—" in why_text or ":" in why_text
+        why = {name: chip.toolTip() for chip in page.skill_chips for name in (chip.text(),)}
+        assert len(why) == 4 and all(why.values())  # three names and "+7", each with its reasons
+        assert "Presentation Design" in " ".join((*why, *why.values()))
 
         dlg.show()
         _flush()
@@ -298,7 +285,8 @@ def test_two_validation_badges_and_accurate_skill_count(tmp_path: Path) -> None:
         page.set_preview_open(True)
         _flush()
 
-        s_text = page.lbl_badge_structure.text()
+        s_text = page.lbl_badge_structure.toolTip()
+        assert s_text.startswith(page.lbl_badge_structure.text())
         c_text = page.lbl_badge_content.text()
         assert s_text != "Validated"
         assert ai_labels.BADGE_STRUCTURE_CHECKED in s_text or ai_labels.BADGE_STRUCTURE_ISSUES in s_text
@@ -333,9 +321,9 @@ def test_ui_ai_output_never_auto_runs_commands(tmp_path: Path) -> None:
         page.prompt_edit.setPlainText("Which ReplSlide tools help teach sorting with Python?")
         page.send_message()
         deadline = time.monotonic() + 10.0
-        while not any(m.role == "assistant" for m in page._current_chat().messages) and time.monotonic() < deadline:
+        while not any(m.role == "tools" for m in page._current_chat().messages) and time.monotonic() < deadline:
             QTest.qWait(30)
-        assert any(m.role == "assistant" for m in page._current_chat().messages)
+        assert any(m.role == "tools" for m in page._current_chat().messages)
         assert ran == []
     finally:
         page.wait_for_workers()

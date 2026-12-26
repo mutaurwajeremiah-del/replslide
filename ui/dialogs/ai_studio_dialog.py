@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -188,23 +188,6 @@ class _CallWorker(QObject):
             self.finished.emit(self._fn(), "")
         except Exception as exc:
             self.finished.emit(None, str(exc))
-
-
-class _Relay(QObject):
-    """Hands a worker's result to ``done`` on the screen's thread.
-
-    Qt runs a callback on the thread of the object it belongs to. A nested function or lambda
-    belongs to none, so it would run on the worker's thread and touch widgets from there.
-    """
-
-    def __init__(self, done: Callable[[Any, str], None], parent: QObject) -> None:
-        super().__init__(parent)
-        self._done = done
-
-    @Slot(object, str)
-    def deliver(self, result: object, err: str) -> None:
-        self._done(result, err)
-        self.deleteLater()
 
 
 #: (value, label) choices for the teacher's style preferences

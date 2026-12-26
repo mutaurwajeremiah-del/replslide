@@ -75,29 +75,29 @@ class ChangeCard(QFrame):
         self, view: ChangeView, *, can_undo: bool, can_open: bool, parent: Optional[QWidget] = None
     ) -> None:
         super().__init__(parent)
-        self.setObjectName("ribbonCard")
+        self.setObjectName("studioCard")
         self.view = view
         self.finished = view.finished
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setContentsMargins(18, 14, 18, 12)
         lay.setSpacing(6)
         title = view.title if view.finished else ai_labels.CHANGE_RUNNING
         self.setAccessibleName(title or ai_labels.CHANGE_DONE)
-        lay.addWidget(_words(title or ai_labels.CHANGE_DONE, self, "crumbSection"))
+        lay.addWidget(_words(title or ai_labels.CHANGE_DONE, self, "cardTitle"))
         for line in (view.changes if view.finished else view.steps):
             lay.addWidget(_words(f"• {line}", self))
         if view.answer:
             lay.addWidget(_words(view.answer, self))
         self.feature_buttons: List[QPushButton] = []
         for name, why, command in view.suggestions:
-            lay.addWidget(_words(f"{name}: {why}", self, "captionLabel"))
+            lay.addWidget(_words(f"{name}: {why}", self, "softText"))
             if can_open and command:
                 open_it = _button(f"Open {name}", self, "ghostButton")
                 open_it.clicked.connect(lambda _c=False, cid=command: self.open_requested.emit(cid))
                 lay.addWidget(open_it, 0, Qt.AlignmentFlag.AlignLeft)
                 self.feature_buttons.append(open_it)
         if view.note:
-            lay.addWidget(_words(view.note, self, "captionLabel"))
+            lay.addWidget(_words(view.note, self, "softText"))
 
         row = QHBoxLayout()
         self.btn_stop = _button(ai_labels.CHANGE_STOPPING if view.stopping else ai_labels.CHANGE_STOP, self)
@@ -145,33 +145,39 @@ class LocalModelPicker(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
-        lay.addWidget(_words(ai_labels.LOCAL_MODEL_LABEL, self, "captionLabel"))
+        lay.addWidget(_words(ai_labels.LOCAL_MODEL_LABEL, self, "softText"))
         self.combo = QComboBox(self)
         self.combo.setAccessibleName(ai_labels.LOCAL_MODEL_LABEL)
         lay.addWidget(self.combo)
-        self.note = _words("", self, "captionLabel")
+        self.note = _words("", self, "softText")
         lay.addWidget(self.note)
 
 
 class PasteProblem(QWidget):
     """Why a pasted answer could not be used, with a short message to send back to the chatbot."""
 
-    def __init__(
-        self, why: str, fix: str, on_status: Callable[[str], None], parent: Optional[QWidget] = None
-    ) -> None:
+    def __init__(self, on_status: Callable[[str], None], parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self._fix = ""
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
-        self.label = _words(why, self)
+        self.label = _words("", self, "attentionLine")
         lay.addWidget(self.label)
         self.button = _button(ai_labels.PASTE_FIX, self)
         self.button.clicked.connect(
-            lambda: (QGuiApplication.clipboard().setText(fix), on_status(ai_labels.PASTE_FIX_COPIED))
+            lambda: (QGuiApplication.clipboard().setText(self._fix), on_status(ai_labels.PASTE_FIX_COPIED))
         )
         lay.addWidget(self.button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.say("", "")
+
+    def say(self, why: str, fix: str) -> None:
+        """Show what is wrong with the answer; nothing when ``why`` is empty."""
+        self._fix = fix
+        self.label.setText(why)
         self.label.setVisible(bool(why))
         self.button.setVisible(bool(why))
+        self.setVisible(bool(why))
 
 
 class AssistantDialog(QDialog):
@@ -197,9 +203,9 @@ class AssistantDialog(QDialog):
         self.ed_command.setCursorPosition(0)
         self.ed_command.setAccessibleName(ai_labels.ASSISTANT_COMMAND)
         lay.addWidget(self.ed_command)
-        self.lbl_privacy = _words(ai_labels.ASSISTANT_PRIVACY, self, "captionLabel")
+        self.lbl_privacy = _words(ai_labels.ASSISTANT_PRIVACY, self, "softText")
         lay.addWidget(self.lbl_privacy)
-        self.lbl_done = _words("", self, "captionLabel")
+        self.lbl_done = _words("", self, "softText")
         lay.addWidget(self.lbl_done)
 
         row = QHBoxLayout()

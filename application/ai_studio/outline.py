@@ -28,7 +28,7 @@ from domain.ai_studio.models import (
 from application.ai_studio.drafted import MAX_CODE, MAX_SLIDES, DraftCode, DraftSlide, paragraphs, read_code, read_slide
 from application.ai_studio.reply_repair import read_pasted, repair_copied_json  # noqa: F401  (re-exported)
 from application.ai_studio.router import asked_minutes
-from application.ai_studio.skill_orchestrator import preference_lines
+from application.ai_studio.skill_orchestrator import preference_lines, who_lines
 
 OUTLINE_SCHEMA_VERSION = 1
 
@@ -63,14 +63,15 @@ OUTLINE_SYSTEM_PROMPT = (
 def build_outline_user_prompt(request: StudioRequest, topic: str, intent: str, attachments: str = "") -> str:
     """The exact user message sent to a provider (shown verbatim in the consent dialog)."""
     s = request.settings
+    level, approach = who_lines(s)
     lines = (
         [
             f"Teacher request: {request.prompt.strip()}",
             f"Topic: {topic}",
             f"Wanted: {intent.replace('_', ' ')}",
-            f"Audience: {s.audience} (level: {s.learner_band.value})",
+            f"Audience: {s.audience} ({level})",
             f"Duration: {asked_minutes(request)} minutes",
-            f"Teaching approach: {s.teaching_mode.value}",
+            approach,
             f"Language: {s.language}",
             *preference_lines(s),
         ]

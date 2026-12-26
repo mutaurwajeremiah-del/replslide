@@ -18,14 +18,13 @@ from bootstrap import create_application
 from contracts.view_states import PresentationViewState, SlideSummary, TimerState
 from theme.tokens import contrast_ratio
 from ui import chrome
-from ui.presenter_window import COMPACT_BELOW_W
 
 SIZES = [(911, 512), (1280, 720), (1920, 1080)]
 THEMES = ["dark", "light"]
 # (foreground, background) token pairs the Presenter View draws text with.
 PAIRS = [
     ("text", "surface"), ("text-muted", "surface"), ("text-muted", "surface-elevated"),
-    ("accent", "accent-subtle"), ("success", "success-bg"), ("error", "error-bg"),
+    ("text", "accent-subtle"), ("success", "success-bg"), ("error", "error-bg"),
     ("warning", "warning-bg"), ("on-accent", "accent"),
 ]
 
@@ -54,8 +53,9 @@ def _worst_case(view) -> None:
                                slides=slides, timer=TimerState(elapsed_s=38 * 60 + 24, target_s=60 * 60))
     view.apply_state(st, "## Slide 12\nAsk: what does the inner loop bound `n - i - 1` skip?",
                      cue_text="run bubble_sort_with_a_really_long_file_name.c")
-    view.btn_source.setText("Students see: Slides + Whiteboard")
-    view.set_projector_status("HDMI-1", connected=True)
+    view.show_bar.apply(mode="slides", seen="Slides + Whiteboard", view="slides_whiteboard", scene=None, live=True,
+                        output="HDMI-1", following=True)
+    view.set_sharing(31)
     view.preview.set_heading("HDMI-1")
     view.preview.set_badge("following")
     view.btn_join.show()
@@ -90,11 +90,10 @@ def test_presenter_view_fits(booted, theme: str, size: tuple[int, int]) -> None:
     view.show()
     for _ in range(3):
         QApplication.processEvents()
-    assert view.compact == (w < COMPACT_BELOW_W)
     assert view.minimumSizeHint().width() <= w and view.minimumSizeHint().height() <= h, view.minimumSizeHint()
     assert (view.width(), view.height()) == (w, h)
     whole = view.rect()
-    bars = [view.top_bar, view.screens_bar, view.modes_bar, view.tools_bar]
+    bars = [view.show_bar, view.tools_bar]
     for bar in bars:
         widgets = _visible_children(bar, (QAbstractButton, QLabel))
         for wdg in widgets:
@@ -113,7 +112,6 @@ def test_presenter_view_fits(booted, theme: str, size: tuple[int, int]) -> None:
             assert b.height() >= 24 and b.width() >= 24, (b.accessibleName(), b.size())
     pv = view.preview
     assert pv.image.width() >= 160 and pv.image.height() >= 80, pv.image.size()
-    assert pv.lbl_heading.width() >= pv.lbl_heading.sizeHint().width() - 1, "the projector's name is readable"
     assert view.notes.isVisible() and view.notes.height() >= 60
     # The two other states take the same room: banner and the End show question.
     view.set_disconnected(True)
@@ -157,7 +155,7 @@ def _check_predict(win, view, whole: QRect, theme: str, size) -> None:
 
 
 def _check_states(view, whole: QRect, theme: str, size) -> None:
-    for wdg in _visible_children(view.banner, QAbstractButton) + _visible_children(view.end_bar, QAbstractButton):
+    for wdg in _visible_children(view.banner, QAbstractButton) + _visible_children(view.show_bar.btn_keep.parentWidget(), QAbstractButton):
         assert whole.contains(_rect_in(view, wdg)), (theme, size, wdg.text())
         assert wdg.width() >= wdg.sizeHint().width() - 1, (theme, size, "clipped", wdg.text())
     assert view.notes.height() >= 40

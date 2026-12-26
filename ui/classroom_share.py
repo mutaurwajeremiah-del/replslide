@@ -48,8 +48,11 @@ class QrWidget(QWidget):
         side = min(self.width(), self.height())
         k = side / n
         ox, oy = (self.width() - side) / 2, (self.height() - side) / 2
-        p.fillRect(QRectF(ox, oy, side, side), QColor(255, 255, 255))  # QR needs light-on-dark contrast
         p.setPen(Qt.PenStyle.NoPen)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setBrush(QColor(255, 255, 255))  # QR needs light-on-dark contrast
+        p.drawRoundedRect(QRectF(ox, oy, side, side), side * 0.045, side * 0.045)  # inside the quiet zone
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         p.setBrush(QColor(0, 0, 0))
         for y, row in enumerate(self.matrix):
             for x, dark in enumerate(row):
@@ -273,8 +276,9 @@ class MainWindowShare:
         self.indicator.btn_join.setText(text)
         view = getattr(getattr(self.w, "presenter", None), "view", None)
         if view is not None and hasattr(view, "btn_join"):
-            view.btn_join.setText(text)
+            view.btn_join.setChecked(self.join.isVisible())
             view.btn_join.setVisible(active)
+            view.tools_bar.refit()
 
     def show_info(self) -> Optional[ShareInfoDialog]:
         st = self.c.share.view_state()
