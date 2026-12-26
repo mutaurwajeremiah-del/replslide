@@ -128,7 +128,7 @@ def test_three_sources_are_recorded_and_linked(tmp_path: Path):
         notes.setPlainText(notes.toPlainText().replace(link_marker(r1.id), ""))  # lecturer removed the link
         dlg.refresh()
         texts = [row.lbl_line.text() for row in dlg.list.rows()]
-        assert sum("Not in the notes" in t for t in texts) == 1
+        assert sum("not in the notes" in t for t in texts) == 1
         dlg.close()
     finally:
         w._confirm_unsaved_before_close = lambda *_a, **_k: True

@@ -152,6 +152,8 @@ def test_selected_rows_tabs_and_menu_items_carry_no_accent(tokens) -> None:
     c = tokens.colors("dark")
     for sel, decl in _rules(build_stylesheet(tokens, "dark")):
         if re.search(r"::(item|tab):selected|#ribbonTab:checked|#modeTabButton:checked|#segmented QToolButton:checked", sel) and "focus" not in sel:
+            if "#matchList" in sel:
+                continue  # the chosen match of a formula is a chosen card, drawn in the accent (Math Ink)
             assert not any(c["accent"] in value for value in decl.values()), sel
 
 
