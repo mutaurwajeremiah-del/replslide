@@ -193,7 +193,7 @@ class EquationHistoryDialog(DialogShell):
         self.list.clear()
         notes = self._notes_text()
         for r in self.svc.find(self.search.text()):
-            gone = "" if marker_position(notes, r.id) >= 0 else ". Not in the notes now"
+            gone = "" if marker_position(notes, r.id) >= 0 else ", not in the notes"
             row = CardRow("sigma", readable(r.final_latex), when_words(r.created) + gone, self.list)
             self.list.add(r.id, row, _FROM[r.source])
         self.list.hug()

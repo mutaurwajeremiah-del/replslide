@@ -228,3 +228,23 @@ def test_the_strip_stays_where_the_teacher_scrolled_it(app) -> None:
     strip.set_slides(slides, 2)
     assert bar.value() < bar.maximum()
     strip.deleteLater()
+
+
+# -- long names in a row ------------------------------------------------------------------------
+
+def test_a_long_name_ends_in_dots_not_in_half_a_letter(themed) -> None:
+    from ui.widgets.card_rows import CardRow
+
+    long = "A very long name that a student typed into the box on the phone"
+    row = CardRow("film", long, "Short")
+    row.resize(240, 52)
+    row.show()
+    _pump()
+    assert row.lbl_title.text() == long and row.lbl_title.toolTip() == long, "nothing else changes"
+    shown = row.lbl_title.shown_text()
+    assert shown.endswith("…") and row.lbl_title.fontMetrics().horizontalAdvance(shown) <= row.lbl_title.width()
+    assert row.lbl_line.shown_text() == "Short"
+    ink = row.lbl_title.grab().toImage()
+    edge = [ink.pixelColor(ink.width() - 1, y) for y in range(ink.height())]
+    assert len({c.name() for c in edge}) == 1, "no letter runs into the edge"
+    row.close()

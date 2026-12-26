@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from ui import chrome
@@ -20,6 +21,25 @@ class IconTile(QToolButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         chrome.bind_icon(self, icon, role=tone or "muted", size=15)
+
+
+class RowLabel(QLabel):
+    """One line of words that ends in "…" where there is no room for all of them; the tooltip has the rest."""
+
+    def shown_text(self) -> str:
+        if self.wordWrap():
+            return self.text()
+        return self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.contentsRect().width())
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        shown = self.shown_text()
+        if shown == self.text():
+            super().paintEvent(event)
+            return
+        p = QPainter(self)
+        self.style().drawItemText(p, self.contentsRect(), int(self.alignment()), self.palette(), self.isEnabled(), shown,
+                                  self.foregroundRole())
+        p.end()
 
 
 class CardRow(QWidget):
@@ -40,9 +60,9 @@ class CardRow(QWidget):
             self.row.addWidget(IconTile(icon, self, tone), 0, Qt.AlignmentFlag.AlignVCenter)
         words = QVBoxLayout()
         words.setSpacing(0)
-        self.lbl_title = QLabel(title, self)
+        self.lbl_title = RowLabel(title, self)
         self.lbl_title.setObjectName("rowTitle")
-        self.lbl_line = QLabel(line, self)
+        self.lbl_line = RowLabel(line, self)
         self.lbl_line.setObjectName("rowLine")
         self.lbl_line.setVisible(bool(line))
         for lbl in (self.lbl_title, self.lbl_line):
