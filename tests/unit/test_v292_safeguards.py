@@ -112,6 +112,17 @@ def test_building_again_after_a_success_asks_again(tmp_path):
     assert len(wire.sent) == 2
 
 
+def test_every_ai_studio_setting_has_a_place_and_plain_words_in_the_redrawn_settings_window():
+    from contracts.settings_schema import SETTINGS_TABLE
+    from ui.dialogs.settings_dialog import _HIDDEN_KEYS
+    from ui.labels import settings as words
+
+    offered = [s.key for s in SETTINGS_TABLE if s.category == "AI Studio" and s.key not in _HIDDEN_KEYS]
+    placed = [key for _title, keys in words.SECTIONS["AI Studio"] for key in keys]
+    assert [k for k in offered if k not in placed] == []
+    assert [k for k in offered if k not in words.WORDS] == []
+
+
 def test_what_the_teacher_says_about_the_class_is_sent_and_declared(tmp_path):
     note = "They know loops but not recursion."
     svc, wire, token = _ready(tmp_path, _reply(DRAFT), class_notes=note)

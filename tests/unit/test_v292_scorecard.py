@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from application.ai_studio.scorecard import score_lesson, score_reply
+from tools.ai_studio_scorecard import score_lesson, score_reply
 
 ROOT = Path(__file__).resolve().parents[2]
 NOTE = "Ask the class to predict the next step before you show it, then compare two answers aloud and name the difference."

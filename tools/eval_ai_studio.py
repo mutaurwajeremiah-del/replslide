@@ -18,10 +18,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from application.ai_studio.consent import ConsentToken  # noqa: E402
-from application.ai_studio.scorecard import Score, score_lesson, score_reply  # noqa: E402
 from application.ai_studio.service import AIStudioService  # noqa: E402
 from domain.ai_studio.models import StudioRequest, StudioSettings  # noqa: E402
 from infrastructure.ai_studio.secrets_store import default_secret_store  # noqa: E402
+from tools.ai_studio_scorecard import Score, score_lesson, score_reply  # noqa: E402
 
 REQUESTS = (
     "Make a 30 minute lecture on binary search with slides, code and a poll",
