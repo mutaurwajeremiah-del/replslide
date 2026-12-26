@@ -1272,7 +1272,7 @@ class AIStudioPage(QWidget):
         found, why, fix = self._service.check_pasted(reply)
         self.bridge_card.problem.say(why, fix)
         if why:
-            self._say(why)
+            self._say("")  # the card says why, next to the answer
             return
         if changing:
             self._change_from_reply(reply, prompt_text)
@@ -1410,7 +1410,8 @@ class AIStudioPage(QWidget):
             view.mark = self._service.undo_mark() if result.changes else ""
         if unfinished and view.stoppable and not self.prompt_edit.toPlainText().strip():
             self.prompt_edit.setPlainText(view.request)  # so it can be sent again
-        self._set_busy(False, view.title)
+        said = f"{ai_labels.LINE_CHANGED}." if view.title == ai_labels.CHANGE_DONE else view.title
+        self._set_busy(False, said)
         self._refresh_artifacts_summary()
         self._refresh_preview_default()
         self._refresh_chats_list()

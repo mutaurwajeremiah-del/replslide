@@ -88,7 +88,9 @@ def _agree(page: AIStudioPage, asked: list | None = None) -> None:
 def _until(condition, seconds: float = 15.0) -> None:
     deadline = time.monotonic() + seconds
     while not condition() and time.monotonic() < deadline:
-        QTest.qWait(30)
+        # not QTest.qWait: it keeps Python's lock while it waits, so a worker writing the lesson crawls
+        QApplication.processEvents()
+        time.sleep(0.01)
     assert condition()
 
 
@@ -129,6 +131,7 @@ def test_a_message_changes_the_lesson_and_can_be_undone(made):
     _send(page, "Make slide 3 a guessing game")
     _until(lambda: _finished(page))
     card = _shown(page, ChangeCard)[-1]
+    assert page.lbl_status.text() == "Lesson changed."  # not the card's heading over again
     assert asked and "Make slide 3 a guessing game" in asked[0].preview
     assert _titles(svc)[0] == "A guessing game" and _titles(svc)[1:] == before[1:]
     said = card.text()
@@ -289,6 +292,7 @@ def test_an_answer_that_cannot_be_read_stays_in_the_box_with_a_fix_to_copy(made,
     card.btn_build.click()
     assert card.ed_reply.toPlainText() == '{"name": "x", "age": 3}'
     assert card.lbl_found.isVisibleTo(card) and "nothing was built" in card.lbl_found.text().lower()
+    assert page.lbl_status.text() == ""  # said once, under the box, not again in the top bar
     QGuiApplication.clipboard().clear()
     card.btn_fix.click()
     assert "send the same answer again" in QGuiApplication.clipboard().text().lower()
