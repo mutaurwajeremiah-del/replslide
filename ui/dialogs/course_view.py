@@ -202,7 +202,7 @@ class CourseViewDialog(DialogShell):
 
 def new_course(window) -> None:
     """Ask for a name and a folder, then show the new course."""
-    title, ok = QInputDialog.getText(window, "New Course", "Course name:")
+    title, ok = QInputDialog.getText(window, "New course", "Course name:")
     if not ok or not title.strip():
         return
     folder = QFileDialog.getExistingDirectory(window, "Choose a folder for the course", str(Path.home()))
@@ -215,14 +215,14 @@ def new_course(window) -> None:
         try:
             CourseService().create_course(Path(folder), title.strip())
         except COURSE_ERRORS as exc:
-            QMessageBox.warning(window, "New Course", f"The course could not be created: {_reason(exc)}")
+            QMessageBox.warning(window, "New course", f"The course could not be created: {_reason(exc)}")
             return
     show_course(window, course_file)
 
 
 def open_course(window) -> None:
     chosen, _filter = QFileDialog.getOpenFileName(
-        window, "Open Course", str(Path.home()), f"ReplSlide course ({COURSE_FILE_NAME})"
+        window, "Open course", str(Path.home()), f"ReplSlide course ({COURSE_FILE_NAME})"
     )
     if chosen:
         show_course(window, Path(chosen))
@@ -233,7 +233,7 @@ def show_course(window, course_file: Path) -> None:
     try:
         dlg = CourseViewDialog(course_file, parent=window)
     except COURSE_ERRORS as exc:
-        QMessageBox.warning(window, "Open Course", f"This course file could not be read: {_reason(exc)}")
+        QMessageBox.warning(window, "Open course", f"This course file could not be read: {_reason(exc)}")
         return
     picked: list[Path] = []
 

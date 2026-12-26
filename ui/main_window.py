@@ -1070,9 +1070,9 @@ class MainWindow(QMainWindow):
             act.triggered.connect(lambda _checked=False, cid=spec.id: self.execute_command(cid))
             self._actions[spec.id] = act
 
-        # The existing "Move Active File to Recycle Bin" action (File dropdown, danger section).
+        # The existing "Move this file to the Recycle Bin" action (File dropdown, danger section).
         if not hasattr(self, "_act_trash_file"):
-            self._act_trash_file = QAction("Move Active File to Recycle Bin", self)
+            self._act_trash_file = QAction("Move this file to the Recycle Bin", self)
             self._act_trash_file.triggered.connect(self._move_active_file_to_trash)
         if hasattr(self, "ribbon_chrome"):
             self.ribbon_chrome.set_shortcuts(self._command_shortcuts())
@@ -1108,7 +1108,7 @@ class MainWindow(QMainWindow):
 
         self.lbl_caret = QLabel("Line 1, column 1", sb)
         self.lbl_caret.setAccessibleName("Cursor line and column")
-        self.lbl_caret.setToolTip("Click to Go to Line (Ctrl+G)")
+        self.lbl_caret.setToolTip("Click to go to a line (Ctrl+G)")
         self.lbl_caret.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_caret.mousePressEvent = lambda _e: self.execute_command("edit.goto_line")  # type: ignore[method-assign]
         sb.addPermanentWidget(self.lbl_caret)
@@ -2461,9 +2461,9 @@ class MainWindow(QMainWindow):
         # Resizing every widget takes a moment: say so first and show a busy cursor, so the
         # press never looks ignored.
         if self._projector_active:
-            self.toast.show_toast("Projector Preset ON — high-visibility classroom sizing enabled.")
+            self.toast.show_toast("Classroom sizing is on: larger text and buttons.")
         else:
-            self.toast.show_toast("Projector Preset OFF — restored personal workspace sizing.")
+            self.toast.show_toast("Classroom sizing is off.")
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
@@ -3058,13 +3058,13 @@ class MainWindow(QMainWindow):
         try:
             restored = restore_missing_samples(self.controller, self._samples_dir())
         except (OSError, AppError) as exc:
-            QMessageBox.warning(self, "Restore Sample Projects", f"The samples could not be restored: {exc}")
+            QMessageBox.warning(self, "Restore the sample lessons", f"The samples could not be restored: {exc}")
             return
         self._refresh_home_data()
         if restored:
             self.toast.show_toast(f"Restored {len(restored)} sample project(s). Your own projects were not touched.")
         else:
-            self.toast.show_toast("All 3 sample projects are already there. Nothing was changed.")
+            self.toast.show_toast("All 3 sample lessons are already there. Nothing was changed.")
 
     def _show_template_gallery(self) -> None:
         if self.controller.projects.root is not None and self.pages.currentIndex() != 0:
@@ -3152,7 +3152,7 @@ class MainWindow(QMainWindow):
                             self,
                             "Reference Not Attached",
                             f"The reference file '{dlg.reference_path}' could not be found, so it "
-                            "was not attached. Use File → Attach → Reference… to add it later.",
+                            "was not attached. Use File > Attach > Finished code to add it later.",
                         )
                 self._post_open_ui_sync(res.recovery)
         finally:
@@ -3203,7 +3203,7 @@ class MainWindow(QMainWindow):
             self._post_open_ui_sync(res.recovery)
         except AppError as exc:
             self.controller.record_error_code(exc.info.code)
-            QMessageBox.warning(self, "Cannot Open Project", exc.info.safe_message)
+            QMessageBox.warning(self, "This project can't be opened", exc.info.safe_message)
 
     def _open_sample_project(self) -> None:
         if not self._leave_current_project():
@@ -3212,7 +3212,7 @@ class MainWindow(QMainWindow):
             res = self.controller.create_or_open_sample_project()
         except AppError as exc:  # its project.pw.json was damaged (an edit, a OneDrive conflict)
             self.controller.record_error_code(exc.info.code)
-            QMessageBox.warning(self, "Cannot Open Project", exc.info.safe_message)
+            QMessageBox.warning(self, "This project can't be opened", exc.info.safe_message)
             return
         self._post_open_ui_sync(res.recovery)
         self.toast.show_toast("Loaded Sample Project: Sorting Algorithms Lesson.")
@@ -3360,7 +3360,7 @@ class MainWindow(QMainWindow):
         if dest:
             count = self.controller.export_project_zip(Path(dest))
             root = self.controller.projects.root
-            left_out = " Student code was left out." if root is not None and (root / "submissions").is_dir() else ""
+            left_out = " Student work was left out." if root is not None and (root / "submissions").is_dir() else ""
             self.toast.show_toast(f"Exported {count} project files to {Path(dest).name}.{left_out}")
 
     def _import_project_archive(self) -> None:
@@ -4117,7 +4117,7 @@ class MainWindow(QMainWindow):
             return
         n, ok = QInputDialog.getInt(
             self,
-            "Go to Slide",
+            "Go to slide",
             f"Slide number (1–{st.slide_count}):",
             max(1, st.slide_index),
             1,
@@ -4195,9 +4195,9 @@ class MainWindow(QMainWindow):
     def _on_tab_moves_focus_changed(self, on: bool) -> None:
         self.controller._tab_moves_focus = on
         self.toast.show_toast(
-            "Tab Moves Focus ON (Ctrl+M to return Tab to code editing)."
+            "Tab now moves between controls. Ctrl+M gives Tab back to the code."
             if on
-            else "Tab Moves Focus OFF — Tab inserts indentation / accepts suggestions."
+            else "Tab writes in the code again."
         )
         self._refresh_enablement()
 

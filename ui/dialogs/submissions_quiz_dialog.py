@@ -69,7 +69,7 @@ class SubmissionsQuizDialog(DialogShell):
         self.setMinimumWidth(640)
         self.resize(820, 486)
         self.tabs = QTabWidget(self)
-        self.tabs.addTab(self._build_code_tab(), "Student code")
+        self.tabs.addTab(self._build_code_tab(), "Student work")
         self.tabs.addTab(self._build_quiz_tab(), "Quiz")
         self.body.addWidget(self.tabs, 1)
 
@@ -90,7 +90,7 @@ class SubmissionsQuizDialog(DialogShell):
         self.lbl_status.label.setAccessibleName("Status")
         self.lbl_status.hide()
         self.body.addWidget(self.lbl_status)
-        self.note = InfoLine("Student code never runs by itself. Read it before you run a copy.", icon="shield-check", parent=self)
+        self.note = InfoLine("Student work never runs by itself. Read it before you run a copy.", icon="shield-check", parent=self)
         self.body.addWidget(self.note)
 
         self.btn_load_quiz = self.add_button("Open a quiz", "ghostButton")

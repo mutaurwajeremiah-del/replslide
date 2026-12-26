@@ -107,4 +107,4 @@ def test_opening_a_damaged_sample_project_warns(app) -> None:
 
     win._open_sample_project()  # raised FileCorruptionError before v2.4.2
     _pump()
-    assert warned and warned[-1][0] == "Cannot Open Project"
+    assert warned and warned[-1][0] == "This project can't be opened"

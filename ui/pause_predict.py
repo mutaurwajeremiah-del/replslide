@@ -140,7 +140,7 @@ class PredictCardWindow(ActivityCardWindow):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(L.PREDICT_CARD_TITLE, parent)
-        self.setAccessibleName("Pause & Predict question on the projector")
+        self.setAccessibleName("Pause and predict question on the projector")
         self.bars.setAccessibleName("Prediction results")
 
     def apply(self, st: PredictViewState) -> None:

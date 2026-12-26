@@ -367,7 +367,7 @@ def test_scenes_set_both_screens_and_show_pressed(show) -> None:
     view = coord.view
     scenes = view.show_bar.scene_actions
     assert [a.text().split(":")[0] for a in scenes.values()] == ["Explain", "Show code", "Run it", "Board"]
-    assert [b.text().replace("&&", "&") for b in view.activity_buttons.values()] == ["Poll", "Pause & Predict"]
+    assert [b.text().replace("&&", "&") for b in view.activity_buttons.values()] == ["Poll", "Pause and predict"]
     assert not any(view.show_bar.isAncestorOf(b) for b in view.activity_buttons.values())
 
     scenes["run_it"].trigger()

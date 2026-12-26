@@ -118,7 +118,7 @@ def test_the_layout_button_holds_the_views_and_the_set_ups(win) -> None:
     menu = win.layout_menu
     menu.aboutToShow.emit()
     names = [a.text() for a in menu.actions() if a.text()]
-    for wanted in ("Split", "Lab only", "Stage only"):
+    for wanted in ("Split", "Code only", "Slides only"):
         assert wanted in names
     profiles = [a.text() for a in win.workspace_picker.menu.actions() if a.data() not in (None, "__save__")]
     assert profiles
@@ -129,11 +129,11 @@ def test_the_layout_button_holds_the_views_and_the_set_ups(win) -> None:
 def test_the_layout_menu_changes_the_layout(win) -> None:
     menu = win.layout_menu
     menu.aboutToShow.emit()
-    next(a for a in menu.actions() if a.text() == "Stage only").trigger()
+    next(a for a in menu.actions() if a.text() == "Slides only").trigger()
     _pump()
     assert win.workbench.isHidden() and win.stage.isVisible()
     menu.aboutToShow.emit()
-    assert next(a for a in menu.actions() if a.text() == "Stage only").isChecked()
+    assert next(a for a in menu.actions() if a.text() == "Slides only").isChecked()
     win.execute_command("view.restore_split")
     _pump()
     assert win.workbench.isVisible()

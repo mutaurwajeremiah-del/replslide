@@ -74,7 +74,7 @@ def show(tmp_path: Path):
 
 def test_command_and_key() -> None:
     spec = COMMAND_BY_ID["share.predict"]
-    assert spec.label == "Pause & Predict…" and spec.shortcut == "Ctrl+Shift+Q"
+    assert spec.label == "Pause and predict…" and spec.shortcut == "Ctrl+Shift+Q"
 
 
 def test_activities_row_starts_a_round_beside_the_notes_with_the_projector_fixed(show) -> None:

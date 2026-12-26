@@ -66,7 +66,7 @@ class PillCombo(QComboBox):
         event.ignore()  # scrolling the page past a menu must not change it
 
     def _make_panel(self) -> FormPopover:
-        raise NotImplementedError
+        raise TypeError(f"{type(self).__name__} has no panel of its own")
 
     def _first(self) -> Optional[QWidget]:
         return None

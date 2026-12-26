@@ -67,10 +67,10 @@ class PredictRound:
     def __post_init__(self) -> None:
         q = " ".join(str(self.question).split())
         if not q:
-            raise ValueError("Pause & Predict needs a question.")
+            raise ValueError("Pause and predict needs a question.")
         opts = tuple(o.strip() for o in self.options if o and o.strip())
         if len(opts) < 2 or len({o.lower() for o in opts}) != len(opts):
-            raise ValueError("Pause & Predict needs at least two different options.")
+            raise ValueError("Pause and predict needs at least two different options.")
         self.question = q[:300]
         self.options = opts[:8]
         zero = tuple(0 for _ in self.options)

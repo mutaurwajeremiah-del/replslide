@@ -70,8 +70,8 @@ class RecordingIndicator(QWidget):
         self.btn_menu.setAccessibleName("Recording options")
         self.btn_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         m = QMenu(self.btn_menu)
-        m.addAction("Add Chapter…", self.chapter_requested.emit)
-        m.addAction("Open Session Replay…", self.replay_requested.emit)
+        m.addAction("Mark this moment…", self.chapter_requested.emit)
+        m.addAction("Open Session replay…", self.replay_requested.emit)
         m.addSeparator()
         m.addAction("Stop Recording", self.stop_requested.emit)
         m.addAction("Delete This Session's Recording…", self.delete_requested.emit)
@@ -523,7 +523,7 @@ class MainWindowReplay:
         rec = self._rec()
         if rec is not None and rec.state is not RecorderState.OFF:
             self.c.stop_session_recording()
-            self.w.toast.show_toast("Session recording stopped. Open Session Replay to review it.")
+            self.w.toast.show_toast("Recording stopped. Open Session replay to look at it again.")
             return
         try:
             self.c.start_session_recording()
@@ -535,9 +535,9 @@ class MainWindowReplay:
     def add_chapter(self) -> bool:
         rec = self._rec()
         if rec is None or rec.state is not RecorderState.RECORDING:
-            self.w.toast.show_toast("Start session recording to add chapters.")
+            self.w.toast.show_toast("Start recording first, then mark moments.")
             return False
-        label = self.ask_text("Add Chapter", "Chapter name:")
+        label = self.ask_text("Mark this moment", "What should it be called?")
         return bool(label) and rec.mark("chapter", label.strip())
 
     def delete_current(self) -> bool:

@@ -97,7 +97,7 @@ class ExplorerSidebar(QFrame):
     ) -> None:
         super().__init__(parent)
         self.setObjectName("explorerSidebar")
-        self.setAccessibleName("Project Explorer and Search sidebar")
+        self.setAccessibleName("Files and search")
         self._search_fn = search_fn
         self._active_path = ""
         self._file_paths: tuple[str, ...] = ()

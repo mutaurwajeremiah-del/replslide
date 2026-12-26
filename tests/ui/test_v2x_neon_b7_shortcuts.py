@@ -33,7 +33,7 @@ def test_shortcut_editor_search_conflicts_scopes_reset_and_json_persistence(tmp_
     dlg = ShortcutEditorDialog(store, on_saved=lambda: saved_calls.append(1))
     try:
         # 1. Search shows only the rows that match
-        dlg.set_search_text("Bottom Panel")
+        dlg.set_search_text("Bottom panel")
         assert "view.toggle_bottom_panel" in dlg.list.shown_ids()
         assert "file.save" not in dlg.list.shown_ids()
         dlg.set_search_text("")

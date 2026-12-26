@@ -341,7 +341,7 @@ class PresenterWindow(QWidget):
         self.btn_join.hide()  # only while Classroom Share is on
         bl.addWidget(self.btn_join)
         self.btn_share = self._tool(L.START_SHARING, "", lambda: self.command_requested.emit("share.start"),
-                                    tip="Classroom Share: students join on their phones with the QR code or the PIN")
+                                    tip="Share with the class: students join on their phones with the QR code or the PIN")
         bl.addWidget(self.btn_share)
         bot.foldable = [b for b in (self.btn_prev, *tools) if b.text()]
         return bot

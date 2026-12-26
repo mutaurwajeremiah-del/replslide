@@ -294,4 +294,4 @@ def test_an_ampersand_shows_in_students_see(show) -> None:
     win.controller.predict.start("What prints?", ("1", "2"))
     _pump()
     coord.sync_header()
-    assert coord.view.show_bar.btn_more.text() == "Pause && Predict"  # && is drawn as &
+    assert coord.view.show_bar.btn_more.text() == "Pause and predict"  # && is drawn as &

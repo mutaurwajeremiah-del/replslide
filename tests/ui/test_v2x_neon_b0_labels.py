@@ -27,7 +27,7 @@ def test_labels_init_exact_docstring() -> None:
 def test_shell_names_and_no_navigation_collisions() -> None:
     assert shell_labels.RIBBON_TABS == ("Home", "Code", "Insert", "Slide Show", "Classroom", "Tools")
     assert shell_labels.WORKBENCH_MODES == ("Code", "Notes", "Whiteboard", "Image")
-    assert shell_labels.LAYOUT_OPTIONS == ("Split", "Lab only", "Stage only", "Custom")
+    assert shell_labels.LAYOUT_OPTIONS == ("Split", "Code only", "Slides only", "Custom")
     assert "Projector Preset" not in shell_labels.LAYOUT_OPTIONS
     assert shell_labels.WORKSPACE_PICKER_LABEL == "Set up for:"
     assert shell_labels.WORKSPACE_PROFILES == (

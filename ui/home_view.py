@@ -535,7 +535,7 @@ class HomeView(QWidget):
         elif self._filter == "pinned":
             words = "Nothing pinned yet. Right-click a lesson and choose Pin."
         elif self._filter == "samples":
-            words = "No sample lessons. Help, then Restore sample projects, brings them back."
+            words = "No sample lessons. Help > Restore the sample lessons brings them back."
         self.lbl_no_match.setText(words)
         self.lbl_no_match.setVisible(bool(words) and not entries and not self.lessons_header.isHidden())
         self._fit()

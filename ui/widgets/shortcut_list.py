@@ -7,7 +7,7 @@ from PySide6.QtCore import QPoint, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QListWidget, QListWidgetItem, QStyledItemDelegate, QWidget
 
-from contracts.commands import COMMAND_TABLE
+from contracts.commands import COMMAND_TABLE, FORMER_NAMES
 from ui import chrome
 from ui.labels.shell import COMMAND_HELP
 from ui.widgets.row_paint import draw_keys, key_names
@@ -129,7 +129,8 @@ class ShortcutList(QListWidget):
             for at, command_id in enumerate(order):
                 self.insertItem(at, self.takeItem(self.row(self._at[command_id])))
         for command_id, item in self._at.items():
-            hay = f"{item.text()} {command_id} {item.data(AREA)} {item.data(KEYS)} {item.toolTip()}".casefold()
+            hay = f"{item.text()} {command_id} {item.data(AREA)} {item.data(KEYS)} {item.toolTip()} " \
+                  f"{FORMER_NAMES.get(command_id, '')}".casefold()
             fits = all(w in hay for w in words) and (not area or item.data(AREA) == area) and (not only or command_id in only)
             item.setHidden(not fits)
             found += fits

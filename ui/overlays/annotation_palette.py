@@ -127,8 +127,8 @@ class AnnotationPalette(QFrame):
 
         # Shapes and the Spotlight tool.
         self.btn_spot = self._make_tool_btn("Spotlight", "Spotlight focus cutout (4 / Ctrl+Shift+L)", AnnotationTool.SPOTLIGHT)
-        self.btn_box = self._make_tool_btn("Box", "Highlight Box (5)", AnnotationTool.BOX)
-        self.btn_arrow = self._make_tool_btn("Arrow", "Pointer Arrow (6)", AnnotationTool.ARROW)
+        self.btn_box = self._make_tool_btn("Box", "Box (5)", AnnotationTool.BOX)
+        self.btn_arrow = self._make_tool_btn("Arrow", "Arrow (6)", AnnotationTool.ARROW)
         grid.addWidget(self.btn_box, 0, 2)
         grid.addWidget(self.btn_arrow, 1, 2)
         grid.addWidget(self.btn_spot, 0, 3)

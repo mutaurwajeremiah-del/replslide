@@ -93,7 +93,7 @@ def test_unified_palette_prefixes_recents_shortcuts_and_latency(app) -> None:
         # Fuzzy match (subsequence)
         pal.open_mode(">wrdwrp")
         assert pal.list_results.count() >= 1
-        assert "Word Wrap" in pal.list_results.item(0).text()
+        assert "Wrap long lines" in pal.list_results.item(0).text()
 
         # Recent-first ranking
         pal.record_recent("cmd:view.word_wrap")
@@ -111,4 +111,10 @@ def test_hostile_numbers_in_the_palette_never_raise(app) -> None:
     for query in ("slide " + "1" * 5000, "go to slide " + "9" * 5000, "#" + "4" * 5000,
                   "src/main.c:" + "7" * 5000, "src/main.c:²", "main:¹²³"):
         pal._build_entries(query)  # raised ValueError before v2.4.1
-    assert pal._build_entries("go to slide 2")[0].label.startswith("Go to Slide #2")
+    assert pal._build_entries("go to slide 2")[0].label.startswith("Go to slide 2")
+
+
+def test_a_command_is_found_by_its_name_before_v291(app) -> None:
+    pal = CommandPaletteDialog(files_provider=lambda: [], slides_provider=lambda: [])
+    for old, command in (("maximise stage", "view.max_stage"), ("empirical", "tools.complexity_studio"), ("quick open", "file.quick_open")):
+        assert command in [e.payload for e in pal._build_entries(old)][:3], old

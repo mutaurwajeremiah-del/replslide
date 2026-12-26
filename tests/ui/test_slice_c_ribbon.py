@@ -27,8 +27,8 @@ def test_the_map_names_only_real_commands() -> None:
 
 def test_file_run_help_dropdowns_follow_the_spec_structure() -> None:
     top = [e.label for e in rm.FILE_MENU if e.command_id != "-"]
-    assert top == ["New", "Open", "Save", "Save All", "Attach", "Import Image…", "Export", "Close Project",
-                   "Move Active File to Recycle Bin", "Settings…", "Quit"]
+    assert top == ["New", "Open", "Save", "Save all", "Attach", "Add a picture…", "Export", "Close project",
+                   "Move this file to the Recycle Bin", "Settings…", "Quit"]
     new = next(e for e in rm.FILE_MENU if e.label == "New")
     assert [c.command_id for c in new.children] == ["file.new_project", "file.new_file", "file.new_from_template", "file.new_course"]
     trash = next(e for e in rm.FILE_MENU if e.command_id == rm.SPECIAL_TRASH_FILE)
@@ -43,7 +43,7 @@ def test_file_run_help_dropdowns_follow_the_spec_structure() -> None:
 def test_tabs_and_home_groups() -> None:
     assert [t.label for t in rm.TABS] == ["Home", "Code", "Insert", "Slide Show", "Classroom", "Tools"]
     home = [g.caption for g in rm.HOME_TAB.groups if not g.contextual]
-    assert home == ["History", "Workbench", "Layout", "Students see", "Ink"]
+    assert home == ["History", "Work in", "Layout", "Students see", "Ink"]
 
 
 def test_ribbon_display_decision() -> None:
@@ -141,8 +141,8 @@ def test_file_dropdown_lists_recents_and_greys_disabled_items(teacher_win) -> No
     pop = _chrome(w).show_file_menu()
     QApplication.processEvents()
     titles = [r.item.title for r in pop.row_widgets]
-    assert titles[:2] == ["New", "Open"] and "Move Active File to Recycle Bin" in titles
-    trash = next(r for r in pop.row_widgets if r.item.title.startswith("Move Active"))
+    assert titles[:2] == ["New", "Open"] and "Move this file to the Recycle Bin" in titles
+    trash = next(r for r in pop.row_widgets if r.item.title.startswith("Move this"))
     assert trash.item.danger
     open_row = next(r for r in pop.row_widgets if r.item.title == "Open")
     assert open_row.item.submenu_items[0].title == "Project…"

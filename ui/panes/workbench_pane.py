@@ -202,10 +202,10 @@ class WorkbenchPane(QWidget):
         al.addWidget(chrome.divider(self.action_cluster))
 
         self.btn_annot = chrome.tool_button(
-            self.action_cluster, text="Annotate", icon="highlighter",
+            self.action_cluster, text="Draw", icon="highlighter",
             tip="Toggle Lab Annotation (Ctrl+Shift+M)", checkable=True,
         )
-        self.btn_annot.setAccessibleName("Annotate workbench pane")
+        self.btn_annot.setAccessibleName("Draw on the code")
         self.btn_annot.toggled.connect(self._on_workbench_annot_toggled)
         al.addWidget(self.btn_annot)
 
@@ -410,7 +410,7 @@ class WorkbenchPane(QWidget):
         chrome.decorate(self.btn_compare_ref, "git-compare")
         rl.addWidget(self.btn_compare_ref)
 
-        self.btn_attach_ref = QPushButton("Attach Reference…", self.ref_bar)
+        self.btn_attach_ref = QPushButton("Attach finished code…", self.ref_bar)
         self.btn_attach_ref.setAccessibleName("Attach reference code file")
         self.btn_attach_ref.clicked.connect(self.attach_reference_requested.emit)
         self.btn_attach_ref.setObjectName("ghostButton")
@@ -1197,7 +1197,7 @@ class WorkbenchPane(QWidget):
             self.btn_compare_ref.setEnabled(state.active_path is not None)
         else:
             self.lbl_refs.setText("")
-            self.lbl_refs.setToolTip("No reference file attached (Attach Reference… in the Code group)")
+            self.lbl_refs.setToolTip("No reference file attached (File > Attach > Finished code)")
             self.btn_compare_ref.setEnabled(False)
 
         self._fit_tab_strip()
@@ -1318,7 +1318,7 @@ class WorkbenchPane(QWidget):
         cur_line = self.editor.textCursor().blockNumber() + 1
         line, ok = QInputDialog.getInt(
             self,
-            "Go to Line",
+            "Go to line",
             f"Line number (1–{max_line}):",
             cur_line,
             1,

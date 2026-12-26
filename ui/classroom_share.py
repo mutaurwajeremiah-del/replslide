@@ -165,14 +165,14 @@ class ShareIndicator(QWidget):
         self.chip = QToolButton(self)
         self.chip.setAutoRaise(True)
         self.chip.setObjectName("chipLive")
-        self.chip.setAccessibleName("Classroom Share details")
+        self.chip.setAccessibleName("Class sharing details")
         lay.addWidget(self.chip)
         self.btn_join = QPushButton("Hide Join Slide", self)
         self.btn_join.setAccessibleName("Show or hide the class join slide on the projector")
         self.btn_join.setToolTip("The QR code and PIN are projected for the students (Ctrl+Alt+J)")
         lay.addWidget(self.btn_join)
         self.btn_stop = QPushButton("Stop Sharing", self)
-        self.btn_stop.setAccessibleName("Stop Classroom Share")
+        self.btn_stop.setAccessibleName("Stop sharing")
         lay.addWidget(self.btn_stop)
         self.hide()
 
@@ -232,7 +232,7 @@ class MainWindowShare:
 
     def stop(self) -> None:
         self.c.share.stop()
-        self.w.toast.show_toast("Classroom Share stopped. The PIN no longer works.")
+        self.w.toast.show_toast("Sharing stopped. The PIN no longer works.")
 
     # -- the projected join slide ------------------------------------------------
 
@@ -279,7 +279,7 @@ class MainWindowShare:
             self.hide_join_slide()
             return False
         if not self.c.share.active:
-            self.w.toast.show_toast("Start Classroom Share first: the join slide shows its QR code.")
+            self.w.toast.show_toast("Share with the class first: the join slide shows its QR code.")
             return False
         return self.show_join_slide()
 

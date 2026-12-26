@@ -106,7 +106,7 @@ def test_stopping_share_removes_it_and_toggle_needs_a_share(shared) -> None:
     assert not ui.join_visible and w.presenter.view.btn_join.isHidden()
     toasts = []
     w.toast.show_toast = lambda m, *a, **k: toasts.append(m)
-    assert ui.toggle_join_slide() is False and "Start Classroom Share" in toasts[-1]
+    assert ui.toggle_join_slide() is False and "Share with the class" in toasts[-1]
 
 
 def test_it_covers_and_follows_the_open_projector(shared) -> None:

@@ -144,6 +144,6 @@ class MainWindowUpdates:
 
         def tell(res: UpdateCheckResult) -> None:
             if res.release is not None and not getattr(self.w, "_show_was_running", False):
-                self.w.toast.show_toast(f"{res.message} See Help → Check for updates.")
+                self.w.toast.show_toast(f"{res.message} See Help > Check for updates.")
 
         self._check(tell)

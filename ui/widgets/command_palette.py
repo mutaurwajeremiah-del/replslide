@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from contracts.commands import COMMAND_TABLE
+from contracts.commands import COMMAND_TABLE, FORMER_NAMES
 from contracts.view_states import SlideSummary
 from ui import chrome
 from ui.labels import shell as shell_labels
@@ -103,10 +103,10 @@ class CommandPaletteDialog(RoundWindow):
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Command Palette")
+        self.setWindowTitle("Search everything")
         self.setObjectName("commandPalette")
         self.setProperty("instantOpen", True)
-        self.setAccessibleName("Command Palette")
+        self.setAccessibleName("Search everything")
         self._files_provider = files_provider
         self._slides_provider = slides_provider
         self._symbols_provider = symbols_provider
@@ -187,7 +187,7 @@ class CommandPaletteDialog(RoundWindow):
 
     def open_mode(self, initial_text: str = "", *, files_only: bool = False) -> None:
         self._files_only = files_only
-        self.setWindowTitle("Open a file" if files_only else "Command Palette")
+        self.setWindowTitle("Open a file" if files_only else "Search everything")
         self.ed_query.setPlaceholderText(
             shell_labels.FILE_SEARCH_PLACEHOLDER if files_only else shell_labels.SEARCH_PLACEHOLDER)
         self.lbl_hint.setText(shell_labels.FILE_SEARCH_HINT if files_only else shell_labels.SEARCH_HINT)
@@ -271,7 +271,7 @@ class CommandPaletteDialog(RoundWindow):
         for spec in COMMAND_TABLE:
             enabled, reason = self._enablement_provider(spec.id)
             sc_str = shortcuts.get(spec.id, spec.shortcut or "")
-            hay = f"{spec.label} {spec.id} {spec.scope}"
+            hay = f"{spec.label} {spec.id} {spec.scope} {FORMER_NAMES.get(spec.id, '')}"
             sc = self._fuzzy_score(needle, hay)
             if sc < 0:
                 continue
@@ -328,7 +328,7 @@ class CommandPaletteDialog(RoundWindow):
                     10_000 + self._recent_boost(key),
                     PaletteEntry(
                         "slide",
-                        f"Go to Slide #{target_num}: {title}",
+                        f"Go to slide {target_num}: {title}",
                         "Hidden" if (found and found.hidden) else "Slide",
                         target_num,
                         key=key,

@@ -36,12 +36,12 @@ SOURCE_LABELS = {
     FOLLOW: "Follow me",
     "slides": "Slides",
     "code": "Code",
-    "code_output": "Code + Output",
+    "code_output": "Code and output",
     "output": "Output",
     "whiteboard": "Whiteboard",
-    "image": "Image",
-    "slides_code": "Slides + Code",
-    "slides_whiteboard": "Slides + Whiteboard",
+    "image": "Picture",
+    "slides_code": "Slides and code",
+    "slides_whiteboard": "Slides and whiteboard",
 }
 
 # Mirror surfaces the UI knows how to copy.
