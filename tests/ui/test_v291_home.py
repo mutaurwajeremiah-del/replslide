@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication
 from application.lesson_preview import LessonPreview
 from core.recents import RecentEntry
 from theme.tokens import ThemeTokens
+from ui import motion
 from ui.home_view import HomeView
 
 NOW = datetime.now(timezone.utc).isoformat()
@@ -213,10 +214,37 @@ def test_enter_and_double_click_open_a_card(home) -> None:
     assert got == ["C:/l/trees"]
 
 
-def test_the_side_menu_uses_the_same_lettering_as_the_page(home) -> None:
+def test_the_side_menu_uses_the_same_lettering_as_the_page(themed, home) -> None:
     for w in (home.rail.items["home"], home.btn_keep_editing):
         w.ensurePolished()
-    assert home.rail.items["home"].font().family() == home.btn_keep_editing.font().family()
+    menu, page = home.rail.items["home"].font(), home.btn_keep_editing.font()
+    assert menu.family() == page.family() and abs(menu.pixelSize() - page.pixelSize()) <= 1
+
+
+@pytest.fixture
+def still():
+    motion.set_reduced_motion_provider(lambda: True)
+    yield
+    motion.set_reduced_motion_provider(lambda: False)
+
+
+def test_home_does_not_move_when_windows_asks_for_less_motion(home, still) -> None:
+    home.rail.set_expanded(not home.rail.is_expanded)
+    assert not home.rail.moving
+    home.recents_list.stagger([0, 40, 80])
+    assert all(home.recents_list.arrived(i) == 1.0 for i in range(3))
+
+
+def test_closing_the_menu_half_way_turns_it_round_without_a_jump(home, monkeypatch) -> None:
+    monkeypatch.setattr(motion, "duration_for", lambda *a, **k: 400)
+    home.rail.set_expanded(True, animate=False)
+    home.rail.set_expanded(False)
+    QTest.qWait(150)
+    part = home.rail.width()
+    home.rail.set_expanded(True)
+    _pump(1)
+    assert home.rail.moving and abs(home.rail.width() - part) <= 24
+    home.rail.finish()
 
 
 # -- the three samples are always there --------------------------------------

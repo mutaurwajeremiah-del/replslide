@@ -69,6 +69,19 @@ class _Reader:
     ("\\sqrt{x}", "√x"),
     ("y^{z+1}", "y^(z+1)"),
     ("\\unknown{x", "\\unknown{x"),
+    ("\\frac{1}{2n}", "1/(2n)"),
+    ("\\frac{ab}{cd}", "(ab)/(cd)"),
+    ("\\frac{12}{0.5}", "12/0.5"),
+    ("\\frac{1}{2}x", "(1/2)x"),
+    ("x\\frac{1}{2} + 1", "x(1/2) + 1"),
+    ("\\frac{a}{b}^2", "(a/b)²"),
+    ("\\frac{\\frac{1}{2}}{3}", "(1/2)/3"),
+    ("\\sqrt{2n}", "√(2n)"),
+    ("\\sqrt{x}^2", "(√x)²"),
+    ("\\sqrt{2}y", "(√2)y"),
+    ("a \\le b", "a ≤ b"),
+    ("\\int x\\,dx", "∫ x dx"),
+    ("\\sin x + \\log_{2} n", "sin x + log₂ n"),
 ))
 def test_latex_reads_like_maths_in_a_list(latex, plain) -> None:
     assert readable(latex) == plain

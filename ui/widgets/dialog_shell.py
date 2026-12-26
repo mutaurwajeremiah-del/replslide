@@ -109,6 +109,8 @@ class DialogShell(RoundWindow):
         self.lbl_purpose = QLabel(purpose, self)
         self.lbl_purpose.setObjectName("shellPurpose")
         self.lbl_purpose.setWordWrap(True)
+        for lbl in (self.lbl_title, self.lbl_purpose):
+            lbl.setTextFormat(Qt.TextFormat.PlainText)
         words.addWidget(self.lbl_title)
         words.addWidget(self.lbl_purpose)
         head.addLayout(words, 1)

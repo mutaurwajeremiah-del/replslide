@@ -255,8 +255,10 @@ class MiniFilmstrip(QScrollArea):
         return self._canvas._current
 
     def set_slides(self, slides: Sequence[SlideSummary], current_index: int) -> None:
+        before = self._canvas._slides, self._canvas._current
         self._canvas.set_slides(slides, current_index)
-        self.ensure_current_visible()
+        if (self._canvas._slides, self._canvas._current) != before:  # else it stays where the teacher scrolled it
+            self.ensure_current_visible()
 
     def set_cues(self, rows: Sequence[CueRow]) -> None:
         self._canvas.set_cues(rows)

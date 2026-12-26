@@ -98,6 +98,36 @@ def test_play_steps_through_the_changes_and_stops_at_the_end(replay) -> None:
     assert not replay.playing and replay.slider.value() == replay.slider.maximum()
 
 
+def test_playing_keeps_the_changed_line_in_sight(show, monkeypatch) -> None:
+    import ui.session_replay as sr
+
+    long = "".join(f"line {i}\n" for i in range(400))
+    s = Session("s2", "2026-12-24T09:00:00")
+    s.events += [Snap(0.0, "a.py", long), Delta(1.0, "a.py", len(long), 0, "last"), Marker(2.0, "run", "Ran a.py"),
+                 Delta(3.0, "a.py", 0, 0, "first ")]
+    diffs = []
+    real = sr.unified_diff
+    monkeypatch.setattr(sr, "unified_diff", lambda *a, **k: (diffs.append(1), real(*a, **k))[1])
+    dlg = show(sr.ReplayDialog([s], lambda _f: long))
+    bar = dlg.view.verticalScrollBar()
+    dlg.slider.setValue(0)
+    _pump()
+    assert bar.value() == 0
+    dlg.slider.setValue(1)
+    _pump()
+    assert bar.value() > 300, "the change at the end of the file is on screen"
+    at = bar.value()
+    dlg.slider.setValue(2)  # nothing in this file changed
+    _pump()
+    assert bar.value() == at
+    dlg.slider.setValue(3)
+    _pump()
+    assert bar.value() == 0
+    assert not diffs, "nobody is looking at the changes"
+    dlg.btn_since.click()
+    assert diffs and "first" in dlg.diff.toPlainText()
+
+
 def test_replay_without_recordings_says_how_to_make_one(show) -> None:
     from ui.session_replay import ReplayDialog
 

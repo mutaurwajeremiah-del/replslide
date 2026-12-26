@@ -241,10 +241,8 @@ class ShortcutEditorDialog(DialogShell):
         keys_now = self._effective_map()
         current = keys_now[command_id]
 
-        def used_by(keys: str) -> str:
-            if keys == current:
-                return ""
-            return next((name_of(COMMAND_BY_ID[cid].label) for cid, k in keys_now.items() if k == keys and cid != command_id), "")
+        def used_by(keys: str) -> list[str]:
+            return [name_of(COMMAND_BY_ID[cid].label) for cid, k in keys_now.items() if k == keys and cid != command_id]
 
         dlg = KeyCaptureDialog(cmd.label, current, self, used_by=used_by)
         try:
@@ -253,6 +251,8 @@ class ShortcutEditorDialog(DialogShell):
             chosen = dlg.chord.strip()
         finally:
             dlg.deleteLater()
+        if chosen == current:
+            return
         if chosen:
             try:
                 chosen = str(parse_chord(chosen))

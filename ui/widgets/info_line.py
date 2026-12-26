@@ -27,6 +27,7 @@ class InfoLine(QFrame):
         row.addWidget(self._picture, 0, Qt.AlignmentFlag.AlignTop)
         self.label = QLabel(text, self)
         self.label.setObjectName("infoText")
+        self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setWordWrap(True)
         row.addWidget(self.label, 1)
         self.say(text, tone)

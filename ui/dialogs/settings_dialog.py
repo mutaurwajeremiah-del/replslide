@@ -1,7 +1,7 @@
 """Settings (v2.9.1): one page for each subject, small headings, plain words, and a reset for one setting or a page."""
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QBrush, QColor
@@ -727,12 +727,13 @@ class KeyCaptureDialog(DialogShell):
     """Press the new keys. Esc cancels, Backspace empties the box."""
 
     def __init__(self, label: str, current: str, parent: Optional[QWidget] = None, *,
-                 used_by: Callable[[str], str] = lambda _keys: "") -> None:
-        """``used_by``: the name of another command that has these keys now, or nothing."""
+                 used_by: Callable[[str], Sequence[str]] = lambda _keys: ()) -> None:
+        """``used_by``: the names of the other commands that have these keys now."""
         super().__init__("Change shortcut", label.rstrip("\u2026"), parent=parent)
         self.resize(400, 328)
         self.chord = current
         self._used_by = used_by
+        self._before = current
         box = QFrame(self)
         box.setObjectName("keyBox")
         col = QVBoxLayout(box)
@@ -763,9 +764,13 @@ class KeyCaptureDialog(DialogShell):
     def _show_keys(self, keys: str) -> None:
         self.chord = keys
         self.lbl_chord.setText(keys)
-        other = self._used_by(keys) if keys else ""
-        if other:
-            self.lbl_state.say(f"{other} uses these keys now. It will have none.", "warning")
+        others = list(self._used_by(keys)) if keys and keys != self._before else []
+        if keys and keys == self._before:
+            self.lbl_state.say("These are its keys now.")
+        elif len(others) == 1:
+            self.lbl_state.say(f"{others[0]} uses these keys now. It will have none.", "warning")
+        elif others:
+            self.lbl_state.say(f"{', '.join(others[:-1])} and {others[-1]} use these keys now. They will have none.", "warning")
         elif keys:
             self.lbl_state.say("Nothing else uses these keys.", "success")
         else:

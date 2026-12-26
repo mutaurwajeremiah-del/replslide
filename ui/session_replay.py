@@ -4,6 +4,7 @@ with diff-against-now and searchable chapters, and the export preview.
 from __future__ import annotations
 
 from datetime import datetime
+from os.path import commonprefix
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -118,6 +119,21 @@ def _count(n: int, one: str) -> str:
     return f"No {one}s" if not n else f"1 {one}" if n == 1 else f"{n:,} {one}s"
 
 
+def _show_change(view: QPlainTextEdit, text: str) -> None:
+    """Show this text and keep the place, moving only as far as the first changed line."""
+    old = view.toPlainText()
+    if text == old:
+        return
+    at, bar = len(commonprefix((old, text))), view.verticalScrollBar()
+    place = bar.value()
+    view.setPlainText(text)
+    bar.setValue(place)
+    cursor = view.textCursor()
+    cursor.setPosition(min(at, view.document().characterCount() - 1))
+    view.setTextCursor(cursor)
+    view.ensureCursorVisible()
+
+
 def _code_view(name: str, parent: QWidget) -> QPlainTextEdit:
     view = QPlainTextEdit(parent)
     view.setObjectName("reportText")
@@ -198,6 +214,8 @@ class ReplayDialog(DialogShell):
         self.diff = _code_view("Changes from then to now", self.views)
         self.views.addWidget(self.view)
         self.views.addWidget(self.diff)
+        self._then: Optional[str] = None  # the file at the chosen time
+        self.views.currentChanged.connect(self._render_changes)
         right.addWidget(self.views, 1)
         middle.addLayout(right, 8)
         self.body.addLayout(middle, 1)
@@ -314,11 +332,16 @@ class ReplayDialog(DialogShell):
         self.lbl_time.setText(fmt_t(t))
         self.lbl_total.setText(fmt_t(s.duration))
         self._mark_moment()
-        then = s.text_at(f, t)
-        self.view.setPlainText(then if then is not None else "This file was not open yet.")
-        now = self._now(f)
-        self.diff.setPlainText(unified_diff(then or "", now, old_label=f"{f} @ {fmt_t(t)}", new_label=f"{f} now")
-                               or "Nothing has changed since then.")
+        self._then = s.text_at(f, t)
+        _show_change(self.view, self._then if self._then is not None else "This file was not open yet.")
+        self._render_changes()
+
+    def _render_changes(self, *_args) -> None:
+        """Only while its page is open: comparing a long file takes time, and playing asks twice a second."""
+        f = self.file_combo.currentData()
+        if f and self.views.currentWidget() is self.diff:
+            _show_change(self.diff, unified_diff(self._then or "", self._now(f), old_label=f"{f} @ {fmt_t(self.time())}",
+                                                 new_label=f"{f} now") or "Nothing has changed since then.")
 
 
 def _file_rows(session: Session, card: ScrollCard, changed: Callable[[], None]) -> dict[str, TickRow]:

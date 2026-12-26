@@ -6,11 +6,13 @@ right muted / accent / disabled colour without per-widget theme code.
 """
 from __future__ import annotations
 
+import html
 import weakref
 from typing import Iterable, Optional, Sequence
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
+from PySide6.QtGui import Qt as QtText
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -266,6 +268,11 @@ def divider(parent: QWidget) -> QFrame:
     line.setObjectName("commandDivider")
     line.setFixedWidth(1)
     return line
+
+
+def plain_tip(text: str) -> str:
+    """Words for a tooltip, letter by letter: Qt would read a name such as "<img ...>" as a page."""
+    return f"<qt>{html.escape(text)}</qt>" if QtText.mightBeRichText(text) else text
 
 
 def chip(parent: QWidget, text: str, kind: str = "chip") -> QLabel:

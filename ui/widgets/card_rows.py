@@ -47,7 +47,8 @@ class CardRow(QWidget):
         self.lbl_line.setVisible(bool(line))
         for lbl in (self.lbl_title, self.lbl_line):
             lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            lbl.setToolTip(lbl.text())
+            lbl.setTextFormat(Qt.TextFormat.PlainText)  # names come from students, packs and files
+            lbl.setToolTip(chrome.plain_tip(lbl.text()))
             words.addWidget(lbl)
         if wrap:
             self.lbl_line.setWordWrap(True)
@@ -59,7 +60,7 @@ class CardRow(QWidget):
     def say(self, line: str) -> None:
         """Change the line under the name."""
         self.lbl_line.setText(line)
-        self.lbl_line.setToolTip(line)
+        self.lbl_line.setToolTip(chrome.plain_tip(line))
         self.lbl_line.setVisible(bool(line))
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802

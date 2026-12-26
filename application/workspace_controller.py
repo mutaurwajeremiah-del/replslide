@@ -1235,7 +1235,7 @@ class WorkspaceController:
                 logger.warning("COM backend init failed (%s), falling back to outline.", exc)
                 return StdlibOutlineBackend(), BackendChoice(
                     mode=BackendMode.OUTLINE_ONLY,
-                    reason=f"PowerPoint COM unavailable ({exc}); using outline mode.",
+                    reason=f"PowerPoint did not start ({exc}). The outline is shown instead.",
                     alternatives=(),
                 )
 

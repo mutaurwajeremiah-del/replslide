@@ -975,7 +975,7 @@ class AIStudioPage(QWidget):
         if not self.chk_external.isChecked():
             self._say("Sending is off. Turn on “Allow online AI” in AI service first.")
             return None
-        here = manifest.destination_host.split(":")[0] in ("localhost", "127.0.0.1", "[")
+        here = parts.on_this_computer(manifest.destination_host)
         if not parts.SendCheck(manifest, SERVICE_NAMES.get(provider_id, provider_id), here=here, parent=self).agreed():
             self._say("Nothing was sent.")
             return None

@@ -1298,6 +1298,7 @@ class WorkbenchPane(QWidget):
             self.image_combo.setCurrentIndex(sel_idx)
             self._on_image_selected(sel_idx)
         self._sync_image_empty_state()
+        self._sync_header()
 
     def _sync_image_empty_state(self) -> None:
         empty = not self._image_paths

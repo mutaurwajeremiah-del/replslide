@@ -8,6 +8,7 @@ import shiboken6
 import re
 import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -239,6 +240,9 @@ def qt_event_to_chord(event: QKeyEvent) -> Optional[KeyChord]:
         return None
 
 
+_SHORTCUT_KEYS = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier
+
+
 def _reserve_button_label_widths(buttons) -> None:
     """Give dialog buttons their label width plus 16 px of padding per side."""
     for button in buttons:
@@ -294,6 +298,7 @@ class MainWindow(QMainWindow):
         self._projector_theme = "light"
         self._saved_h_sizes: Optional[list[int]] = None
         self._held_view: Optional[tuple[FocusZone, WorkbenchMode]] = None  # what Follow me keeps showing
+        self._blank_over = False  # "Blank" covers a view that is not the slides; that view comes back after it
         self._focus_zone = FocusZone.WORKBENCH
         self._actions: dict[str, QAction] = {}
         self._find_in_project_dlg: Optional[FindInProjectDialog] = None
@@ -524,7 +529,7 @@ class MainWindow(QMainWindow):
 
         if self.controller.safe_mode:
             self.lbl_top_banner.setText(
-                "Safe Mode active — PowerPoint COM automation and classroom extensions are disabled for this session."
+                "Safe mode: PowerPoint and extensions stay off until you start the app normally."
             )
             self.top_mode_banner.show()
 
@@ -1854,6 +1859,9 @@ class MainWindow(QMainWindow):
         self._refresh_light(state)
         if self._present_when_ready is not None:
             self._present_if_ready()
+        if self._blank_over and state.blank is BlankKind.NONE:  # lifted by the bar, a key or the clicker, or the show ended
+            self._blank_over = False
+            self._refresh_projector_layout()
         running = state.session_state is SessionState.RUNNING
         was_running = getattr(self, "_show_was_running", False)
         self._show_was_running = running
@@ -2101,7 +2109,7 @@ class MainWindow(QMainWindow):
         if etype != QEvent.Type.KeyPress and etype != QEvent.Type.MouseButtonPress:
             return False
         if self._held_view is not None and isinstance(watched, QWidget):
-            if etype == QEvent.Type.MouseButtonPress or event.text().strip():
+            if etype == QEvent.Type.MouseButtonPress or (event.text().strip() and not event.modifiers() & _SHORTCUT_KEYS):
                 self._follow_again(watched)
         if etype == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
             if self._handle_routed_keypress(event):
@@ -2698,6 +2706,7 @@ class MainWindow(QMainWindow):
 
     def _set_projector_source(self, key: str) -> None:
         self._held_view = None
+        self._blank_over = False
         source = normalize_source(key)
         self.controller.settings.set("display.projector_source", source)
         # v2x-neon: keep Workbench, Layout, and Students see strictly independent (changing
@@ -2723,8 +2732,18 @@ class MainWindow(QMainWindow):
             else:
                 self.polls_ui.start()
 
+    def blank_over_this_view(self) -> None:
+        """Only the slides can go blank, so they take the place of the chosen view until the blank is
+        lifted. The choice itself stays saved."""
+        self._held_view = None
+        self._blank_over = True
+        self._refresh_projector_layout()
+
+    def students_see_choice(self) -> str:
+        return "slides" if self._blank_over else normalize_source(self.controller.settings.get("display.projector_source"))
+
     def _refresh_projector_layout(self, *_args) -> None:
-        chosen = normalize_source(self.controller.settings.get("display.projector_source"))
+        chosen = self.students_see_choice()
         zone, mode = self._held_view or (self._focus_zone, self.workbench.mode)
         layout = resolve_layout(
             chosen,
@@ -2857,6 +2876,7 @@ class MainWindow(QMainWindow):
 
     def _exit_stage_mode(self) -> None:
         self._projector_for_show = False
+        self._held_view = None
         if self.stage_mode_window.isVisible():
             self._unpin_show()
             self.stage_mode_window.close()
@@ -3237,14 +3257,19 @@ class MainWindow(QMainWindow):
         self._open_recent_path(path_str)
         root = self.controller.projects.root
         if self.pages.currentIndex() == 1 and root is not None and Path(path_str).resolve() == root.resolve():
-            self._present_when_ready = root
+            self._wait_to_present(root)
             self._present_if_ready()
 
+    def _wait_to_present(self, root: Optional[Path]) -> None:
+        self._present_when_ready = root
+        self._present_until = time.monotonic() + 60  # PowerPoint can be slow to start
+
     def _present_if_ready(self) -> None:
-        if self.controller.projects.root != self._present_when_ready:
-            self._present_when_ready = None  # another lesson was opened meanwhile
-            return
         state = self.controller.presentation.view_state()
+        if (self.controller.projects.root != self._present_when_ready  # another lesson was opened meanwhile
+                or state.session_state is SessionState.ERROR or time.monotonic() > self._present_until):
+            self._present_when_ready = None  # a show must never start by itself later on
+            return
         if state.session_state is SessionState.READY and state.slide_count > 0:
             self._present_when_ready = None
             # After this event, so the lesson has gone back to its last slide first.

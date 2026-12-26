@@ -37,7 +37,7 @@ class _PackRow(CardRow):
         icon = "alert-triangle" if item.fault else "puzzle"
         super().__init__(icon, item.name, line, parent, tone="warning" if item.fault else "", wrap=True)
         kind = "Comes with ReplSlide" if item.builtin else "Added by you"
-        self.setToolTip("\n".join(p for p in (f"{kind}, version {item.version}", contents(item)) if p))
+        self.setToolTip(chrome.plain_tip("\n".join(p for p in (f"{kind}, version {item.version}", contents(item)) if p)))
         self.btn_remove: Optional[QToolButton] = None
         if not item.builtin:
             self.btn_remove = QToolButton(self)
